@@ -11,6 +11,7 @@ import type { AccessProfileDefinition, AccessProfileId } from "./access-profiles
 import type { BotDesktopNetwork, BotWorksOn } from "./bot-computer";
 import type { BotFileAccess } from "./bot-containment";
 import type { GameBriefStatus } from "./game-brief";
+import type { ClawHubSkillRef } from "./clawhub-skill-ref";
 import { GPU_TOOL_NAMES } from "./gpu-machines";
 import { DEFAULT_OPENAI_SPEECH_VOICE, type OpenAISpeechVoice } from "./openai-voices";
 
@@ -18,7 +19,7 @@ import { DEFAULT_OPENAI_SPEECH_VOICE, type OpenAISpeechVoice } from "./openai-vo
 
 // Theme and Appearance types
 export type ThemeMode = "light" | "dark" | "system";
-export type VisualTheme = "terminal" | "warm" | "oblivion" | "calm";
+export type VisualTheme = "warm" | "oblivion" | "calm";
 export type AccentColor =
   | "cyan"
   | "blue"
@@ -76,7 +77,7 @@ export interface AppearanceSettings {
   disclaimerAccepted?: boolean;
   onboardingCompleted?: boolean;
   onboardingCompletedAt?: string; // ISO timestamp of when onboarding was completed
-  assistantName?: string; // User-chosen name for the assistant (default: "CoWork")
+  assistantName?: string; // User-chosen name for the assistant (default: "CoWork OS")
 }
 
 // Tray (Menu Bar) Settings
@@ -677,16 +678,16 @@ export interface WorkspaceKitProjectCreateRequest {
 
 export type WorkspaceKitTemplatePreset = "default" | "venture_operator";
 
-export const ACCENT_COLORS: { id: AccentColor; label: string }[] = [
-  { id: "cyan", label: "Cyan" },
-  { id: "blue", label: "Blue" },
-  { id: "purple", label: "Purple" },
-  { id: "pink", label: "Pink" },
-  { id: "rose", label: "Rose" },
-  { id: "orange", label: "Orange" },
-  { id: "green", label: "Green" },
-  { id: "teal", label: "Teal" },
-  { id: "coral", label: "Coral" },
+export const ACCENT_COLORS: readonly AccentColor[] = [
+  "cyan",
+  "blue",
+  "purple",
+  "pink",
+  "rose",
+  "orange",
+  "green",
+  "teal",
+  "coral",
 ];
 
 export type TaskStatus =
@@ -887,9 +888,12 @@ export type EventType =
   | "event_wait_parked"
   | "event_wait_resolved"
   | "worktree_created" // Worktree was set up for this task
+  | "worktree_ready" // Auto-commit finished without a new commit
   | "worktree_committed" // Auto-commit happened in worktree
+  | "worktree_checked" // A check bound to an immutable worktree candidate
   | "worktree_merge_start" // Merge to base branch started
   | "worktree_merged" // Successfully merged to base branch
+  | "worktree_repository_merged" // One of several repositories merged; others still wait
   | "worktree_conflict" // Merge conflict detected
   | "resource_conflict" // Another task in the same folder is changing this file (write refused)
   | "worktree_cleaned" // Worktree removed after completion
@@ -912,6 +916,14 @@ export type EventType =
   // Suggested tasks (propose_task): payload TaskProposalEventPayload
   | "task_proposal_created"
   | "task_proposal_updated"
+  // Skill drafts offered in the conversation: payload SkillDraftEventPayload
+  | "skill_draft_created"
+  | "skill_draft_updated"
+  // Child sessions (start_session): payload ChildSessionEventPayload
+  | "child_session_started"
+  // Connector screens (MCP Apps): payload ConnectorScreenEventPayload
+  | "connector_screen_created"
+  | "connector_screen_call" // A screen ran one of its connector's tools (audit only)
   // Deep work mode events
   | "progress_journal" // Periodic human-readable status update for long-running tasks
   | "research_recovery_started" // Agent began researching error before retry
@@ -1227,10 +1239,12 @@ export type PermissionEffectClass =
   | "ordinary"
   | "network_read"
   | "data_export"
-  | "protected_credential";
+  | "protected_credential"
+  | "email_send"
+  | "calendar_event";
 
 export type PermissionScopeConstraints = {
-  /** Missing only on legacy rules; never authorizes exports or credentials. */
+  /** Missing only on legacy rules; never authorizes exports, credentials, emails or events. */
   effectClass?: PermissionEffectClass;
   http?: { method: string; hasBody: boolean; hasCustomHeaders: boolean; credentialId?: string };
 };
@@ -2367,6 +2381,22 @@ export const TOOL_RISK_LEVELS: Record<ToolType, ToolRiskLevel> = {
  */
 export type GatewayContextType = "private" | "group" | "public";
 
+/** STUDIO_TOOL_NAMES of the main process, which shared code can't import; a test compares them. */
+const STUDIO_CREW_TOOLS: readonly string[] = [
+  "studio_status",
+  "studio_inbox",
+  "studio_send",
+  "studio_wait",
+  "studio_claim",
+  "studio_release",
+  "studio_shot_update",
+  "studio_item_update",
+  "studio_submit",
+  "studio_job_start",
+  "studio_job_status",
+  "studio_job_stop",
+];
+
 /**
  * Tool restrictions based on gateway context
  * Implements C1: Memory Tool Isolation in Shared Contexts
@@ -2397,6 +2427,8 @@ export const CONTEXT_TOOL_RESTRICTIONS: Record<
       "read_terminal",
       // The owner's rented machines, reached with their SSH key and billed to them.
       ...GPU_TOOL_NAMES,
+      // The owner's film crew can start jobs on those machines and holds private messages.
+      ...STUDIO_CREW_TOOLS,
     ],
     requireApprovalFor: ["delete_file"],
   },
@@ -2413,6 +2445,8 @@ export const CONTEXT_TOOL_RESTRICTIONS: Record<
       "read_terminal",
       // The owner's rented machines, reached with their SSH key and billed to them.
       ...GPU_TOOL_NAMES,
+      // The owner's film crew can start jobs on those machines and holds private messages.
+      ...STUDIO_CREW_TOOLS,
     ],
     requireApprovalFor: ["delete_file"],
   },
@@ -2729,6 +2763,17 @@ export interface AgentConfig {
   sideChatTurnContext?: string;
   /** Set only by the daemon, on the hidden session of a second opinion: what it is about. */
   secondOpinion?: import("./second-opinion").SecondOpinionConfig;
+  /**
+   * Set only by the main process: the session this one was started from (child-sessions.ts).
+   * A link for the UI, not a sub-agent relation (that is Task.parentTaskId).
+   */
+  startedFrom?: import("./child-sessions").StartedFrom;
+  /** Set only by the daemon: facts for the model's first turn that the conversation doesn't show. */
+  startNote?: string;
+  /** Main-process origin for the first provider turn, including while it waits in the queue. */
+  studioInitialTurn?: "automatic" | "person";
+  /** Issued in the main process. Reopening the same transfer returns the existing task. */
+  agentHandoff?: import("./agent-handoff").AgentHandoffReceipt;
   /** Internal scheduled-job identifier used to prevent duplicate cron task creation after restarts. */
   scheduledJobId?: string;
   /** Exact persisted cron run lease timestamp; scopes restart recovery to one occurrence. */
@@ -2883,6 +2928,13 @@ export interface AgentConfig {
    * variant to the same commit so they differ only in what each task did.
    */
   worktreeBaseCommit?: string;
+  /**
+   * Where the session starts in each repository of a project folder that holds several. The main
+   * process verifies them against the folder; omit to use every repository's current branch.
+   */
+  worktreeRepositories?: WorktreeRepositoryStart[];
+  /** User-chosen check for a single isolated checkout, run under the task's normal permissions. */
+  worktreeCheckCommand?: string;
   /** Build Compare: the variants of one request share this id. */
   compareGroupId?: string;
   /** Build Compare: this variant's number, from 1. */
@@ -3136,6 +3188,9 @@ export interface Task {
   rawPrompt?: string; // Original prompt used for intent routing (without strategy decoration)
   userPrompt?: string; // Original user prompt (before agent dispatch formatting)
   sidebarPromptPreview?: string; // Bounded prompt preview for sidebar title/search summaries
+  sidebarAgentLabel?: string; // Display only. Never used to select or start an agent.
+  /** The paired computer it runs on. Set only in the window that lists it, never stored. */
+  pairedComputer?: { id: string; name: string; online: boolean };
   status: TaskStatus;
   pinned?: boolean;
   workspaceId: string;
@@ -3355,7 +3410,45 @@ export interface WorktreeWorkspaceInfo {
   available: boolean;
   reason?: string;
   currentBranch?: string;
+  /** The selected folder is narrower than the repository used by isolated checkouts. */
+  isSubfolder?: boolean;
+  /** Omitted when Git cannot inspect the checkout. Zero means known clean. */
+  dirtyFiles?: number;
+  headCommit?: string;
   branches: string[];
+  /** Set when the folder is no repository itself but holds some, which a session works in together. */
+  repositories?: Array<WorktreeRepositoryStart & { dirtyFiles?: number }>;
+  /** Repositories in the folder that a session can't work in, and why. */
+  leftOut?: Array<{ path: string; reason: string }>;
+}
+
+/** Where a session's branch starts in one repository of a project folder that holds several. */
+export interface WorktreeRepositoryStart {
+  /** The repository's folder in the project, such as "shop-api". Always with "/". */
+  path: string;
+  /** Its local branch, which the session's work is merged into. */
+  branch: string;
+  /** The exact commit the session's branch starts from. */
+  commit: string;
+}
+
+/** The commit a new session starts from: one, or one per repository of the project folder. */
+export type WorktreeStart =
+  | { commit: string; repositories?: undefined }
+  | { commit?: undefined; repositories: WorktreeRepositoryStart[] };
+
+/** One repository in the checkout of a session that works in several. */
+export interface WorktreeRepository {
+  /** Its folder, in the project and in the session's folder alike. Always with "/". */
+  path: string;
+  baseBranch: string;
+  baseCommit: string;
+  lastCommitSha?: string;
+  lastCommitMessage?: string;
+  /** The last merge of this repository's branch. The session can commit more after it. */
+  mergeResult?: MergeResult;
+  /** The branch's commit that merge covered. Later commits still wait. */
+  mergedHead?: string;
 }
 
 export interface WorktreeInfo {
@@ -3371,6 +3464,14 @@ export interface WorktreeInfo {
   lastCommitSha?: string; // SHA of the last auto-commit
   lastCommitMessage?: string;
   mergeResult?: MergeResult;
+  /**
+   * Set for a session in a project folder that holds several repositories. `repoPath` is then that
+   * folder and `worktreePath` the session's own, with one checkout per entry, all on `branchName`.
+   * The base branch and commit are empty here: every entry has its own.
+   */
+  repositories?: WorktreeRepository[];
+  /** Which of those repositories this describes (`repositoryCheckouts`). Never stored. */
+  repository?: string;
 }
 
 /** One task holding a claim on a resource it is changing (shared-change coordination, WP11). */
@@ -3391,6 +3492,111 @@ export interface ResourceOverlap {
   holders: ResourceClaimHolder[];
 }
 
+export interface WorktreeCheck {
+  revision: string;
+  taskId: string;
+  /** The checked repository, when the session works in several. */
+  repository?: string;
+  workspaceId: string;
+  runId: string;
+  attempt: number;
+  branch: string;
+  head: string;
+  tree: string;
+  baseBranch: string;
+  target: string;
+  startingCommit: string;
+  checkedAt: number;
+  environment: string;
+  command: string;
+  kind: "command" | "files" | "patch";
+  passed: boolean;
+  exitCode?: number;
+  message: string;
+  paths: string[];
+}
+
+export interface WorktreeCandidate {
+  /** Opaque host-generated identity. Includes the source, target, run, rule and pending edits. */
+  revision: string;
+  head: string;
+  tree: string;
+  target: string;
+  ancestor: string;
+  targetBlock?: string;
+  environment: string;
+  baseBranch: string;
+  startingCommit: string;
+  checkout: string;
+  pending: string[];
+  untracked: string[];
+  targetDirty: number;
+  /** The first few pending paths in the project folder, to name what blocks a merge. */
+  targetPending?: Array<{ path: string; untracked: boolean }>;
+  behind: boolean;
+  command: string;
+  kind: WorktreeCheck["kind"];
+  state: "unchecked" | "changed" | "dirty" | "behind" | "failed" | "passed" | "empty" | "blocked";
+  reason: string;
+  history: WorktreeCheck[];
+}
+
+export type WorktreeReviewAction = {
+  taskId: string;
+  /** Which repository, when the session works in several. */
+  repository?: string;
+} & (
+  | { action: "status"; revision?: string }
+  | { action: "inspect" | "prepare" | "update" | "check" | "remove"; revision: string }
+  | { action: "checkpoint"; revision: string; commit: string }
+);
+
+/** Only commits reachable on the selected branch since it diverged. */
+export interface ReviewCheckpoint {
+  commit: string;
+  parent: string;
+  at: number;
+  source: "run" | "prepared" | "commit" | "integration";
+}
+
+export type WorktreeSnapshot = Pick<WorktreeCandidate, "state" | "targetBlock"> & {
+  revision?: string;
+  checkedAt?: number;
+  head?: string;
+  kind?: WorktreeCheck["kind"];
+  pending?: number;
+};
+
+export interface WorktreeReviewResult {
+  /** A freshness probe reports changes in eligibility without returning the full patch. */
+  snapshot?: WorktreeSnapshot;
+  /**
+   * Every repository of a session that works in several, in the project's order. A probe that names
+   * none answers with these, and `snapshot` is then the one that needs the person most.
+   */
+  repositories?: Array<WorktreeSnapshot & { repository: string; files: number }>;
+  /** What the session changed beside those repositories, in words. */
+  besideNote?: string;
+  /** One authorized patch for the session pane. No cross-project comparison is needed. */
+  inspected?: {
+    branch: string;
+    baseBranch: string;
+    head: string;
+    ancestor: string;
+    revision: string;
+    pending: number;
+    stats: { filesChanged: number; linesAdded: number; linesRemoved: number };
+  };
+  checkpoints?: ReviewCheckpoint[];
+  olderCheckpoints?: boolean;
+  success: boolean;
+  message: string;
+  diff?: string;
+  pendingDiff?: string;
+  truncated?: boolean;
+  check?: WorktreeCheck;
+}
+
 export interface MergeReviewTask extends Pick<
   Task,
   | "runId"
@@ -3401,6 +3607,8 @@ export interface MergeReviewTask extends Pick<
   | "outcomeReason"
 > {
   taskId: string;
+  /** Which repository this row is about, when the session works in several. */
+  repository?: string;
   title: string;
   branch: string;
   status: string;
@@ -3409,11 +3617,15 @@ export interface MergeReviewTask extends Pick<
   variant?: number;
   /** The latest result of the task's check command, when it has one. */
   check?: { passed: boolean; message?: string };
+  candidate?: WorktreeCandidate;
+  inspecting?: boolean;
+  unavailable?: string;
+  agentLabel?: string;
   diff: { files: number; additions: number; deletions: number };
   changedFiles: string[];
 }
 
-/** Tasks that want the same thing: one Compare request, or tasks with the same title. */
+/** Only explicit Compare groups denote alternative implementations. */
 export interface MergeReviewGroup {
   intent: string;
   compareGroupId?: string;
@@ -3426,20 +3638,45 @@ export interface MergeReviewGroup {
  */
 export interface MergeReview {
   workspaceId: string;
+  inspecting?: boolean;
   groups: MergeReviewGroup[];
   checks: {
-    overlaps: Array<{ path: string; taskIds: string[] }>;
-    conflicts: Array<{ taskIds: [string, string]; files: string[] }>;
+    overlaps: Array<{ path: string; taskIds: string[]; repository?: string }>;
+    conflicts: Array<{ taskIds: [string, string]; files: string[]; repository?: string }>;
     /** False when git could not compute merges (git older than 2.38). */
     conflictCheckAvailable: boolean;
+    coverage?: {
+      total: number;
+      inspected: number;
+      pairs: number;
+      compared: number;
+      skipped: number;
+      nextBatch?: number;
+    };
   };
 }
 
 export interface MergeResult {
   success: boolean;
   mergeSha?: string; // SHA of the merge commit if successful
+  /** Exact host-verified result retained even after a clean worktree is removed. */
+  checkedRevision?: WorktreeCheck;
   conflictFiles?: string[]; // List of files with conflicts
   error?: string;
+  /** Repositories of the same session that still have something to merge. */
+  remaining?: string[];
+  /** Work of a session in several repositories that no merge brings over, in words. */
+  besideNote?: string;
+  /** Merged on GitHub, not here: `success` stays false, and the project folder may lack it. */
+  pullRequest?: MergedPullRequest;
+}
+
+export interface MergedPullRequest {
+  url: string;
+  number: number;
+  baseBranch: string;
+  /** The commit the merge made on `baseBranch`. */
+  mergeSha?: string;
 }
 
 export interface PullRequestResult {
@@ -3555,6 +3792,8 @@ export interface SpeculativeRun {
   deadlineAt: number;
   finishedAt?: number;
   report?: SpeculativeFixReport;
+  /** Exact source and target seen by the delivery decision, including after restart. */
+  reviewedRevision?: string;
   filesChanged?: number;
   linesAdded?: number;
   linesRemoved?: number;
@@ -3622,6 +3861,7 @@ export const MESSAGE_SURFACE_ORIGINS = [
   "code_block",
   "browser_page",
   "suggested_task",
+  "connector_screen",
 ] as const;
 export type MessageSurfaceOrigin = (typeof MESSAGE_SURFACE_ORIGINS)[number];
 
@@ -3646,7 +3886,13 @@ export type TaskPromptProvenance = "user_typed" | "user_spoken";
  * A runtime notice that reaches the session as a follow-up event: work that finished outside
  * the turn (a background job or a spawned child agent), or a watchdog steering nudge.
  */
-export type RuntimeNotificationKind = "background_process" | "agent_output" | "watchdog";
+export type RuntimeNotificationKind =
+  | "background_process"
+  | "agent_output"
+  | "watchdog"
+  | "pull_request"
+  | "usage_limit"
+  | "studio";
 
 export interface TaskFollowUpInput {
   /** Captured user preference, applied at a turn boundary. */
@@ -3684,6 +3930,9 @@ export interface TaskFollowUpInput {
    * "background_process": a tracked run_command job finished. "agent_output": a child agent
    * started with spawn_agent finished; its report is agent output, not user input.
    * "watchdog": a steering nudge from the watchdog control loop.
+   * "pull_request": a pull request the person asked CoWork to watch needs work.
+   * "usage_limit": the usage limit that stopped the session is over.
+   * "studio": messages of other agents in the film's crew this session belongs to.
    */
   notificationKind?: RuntimeNotificationKind;
   /** Stable ID used to correlate an agent message with its delivery event. */
@@ -3702,8 +3951,9 @@ export interface TaskFollowUpInput {
    * ("code_block"). "browser_page": the user sent it from the in-app browser and it carries
    * web page content they did not type (a selection, console output, element values, an
    * answer drawn from a video). "suggested_task": the user clicked Do it here on a task the
-   * agent proposed, so the text is the agent's brief. Set only by the desktop app's own send
-   * paths.
+   * agent proposed, so the text is the agent's brief. "connector_screen": a connector's
+   * interactive screen asked for it and the user agreed. Set only by the desktop app's own
+   * send paths.
    */
   surfaceOrigin?: MessageSurfaceOrigin;
   /**
@@ -4599,10 +4849,17 @@ export type TaskStatusStripState =
 
 export interface TaskStatusStripViewModel {
   visible: boolean;
+  /** The run ended well and the conversation, with its files line, says everything there is. */
+  saidByConversation?: boolean;
   state: TaskStatusStripState;
   tone: "neutral" | "active" | "success" | "warning" | "danger";
   primaryLabel: string;
   phaseLabel?: string;
+  /**
+   * What happens now, while the task works. The conversation's live line shows it as well, so the
+   * two always say the same.
+   */
+  nowLabel?: string;
   failureLabel?: string;
   compactMetricSlots: TaskStatusMetricSlot[];
   planSteps: PlanStep[];
@@ -4794,11 +5051,24 @@ export type ShellSessionStatus =
   | "ended"
   | "fallback";
 
+/** A shell keeps its original checkout even when the user changes directory. */
+export interface TerminalCheckout {
+  kind: "workspace" | "worktree";
+  root: string;
+  /** Only isolated tabs belong to an individual task. */
+  taskId?: string;
+  startingBranch?: string;
+  branch?: string;
+  changedFiles?: number;
+}
+
 export interface ShellSessionInfo {
   id: string;
   taskId: string;
   workspaceId: string;
   scope: ShellSessionScope;
+  /** Older tabs without an origin remain workspace tabs. */
+  checkout?: TerminalCheckout;
   cwd: string;
   status: ShellSessionStatus;
   retained: boolean;
@@ -5368,6 +5638,13 @@ export function isTempWorkspaceId(id: string | null | undefined): boolean {
  */
 export type SandboxType = "auto" | "macos" | "docker" | "space" | "none";
 
+/** The sandbox shell commands get on this computer, for Settings. */
+export interface CommandSandboxStatus {
+  type: "macos" | "docker" | "none";
+  /** Administrator policy lets a command run without a sandbox once the user approves it. */
+  unsandboxedAllowed: boolean;
+}
+
 /** Explicit workspace file selection for the opt-in remote SPACE backend.
  * Connection credentials live in the host environment, never in workspace JSON. */
 export interface SpaceSandboxConfig {
@@ -5512,6 +5789,10 @@ export interface PlanStep {
   verificationAttempts?: number;
   /** What a verification step found, for the step that writes the final message. */
   checkFindings?: string;
+  /** The session this step started (start_session), which now does the work. */
+  startedSessionId?: string;
+  /** File names and formats that session was told about, so this task no longer owes them. */
+  handedOverOutputs?: string[];
 }
 
 export interface Plan {
@@ -5613,6 +5894,8 @@ export interface RequestUserInputPreview {
   text: string;
   /** Characters left out when the content was longer than the card shows. */
   omittedChars?: number;
+  /** The same change file by file, when all of it fits. `text` is for places that can't draw it. */
+  changes?: RequestUserInputFileChange[];
   /** For a command: what in it needs the person's yes. */
   risks?: CommandRisk[];
   /** Places beyond the listed ones. Each reason is listed at least once. */
@@ -5623,6 +5906,19 @@ export interface RequestUserInputPreview {
   purpose?: string;
   /** What happens when nobody answers, where that is not simply waiting. */
   unanswered?: string;
+}
+
+/** One file an approval would change. */
+export interface RequestUserInputFileChange {
+  /** As the person reads it, inside the workspace where that is possible. */
+  path: string;
+  /** The file as the request names it. The copy captured for this request has the same name. */
+  target: string;
+  /** The text that is replaced. Absent when the whole file is written. */
+  before?: string;
+  after: string;
+  /** Every match of `before` is replaced, not one. */
+  everyMatch?: boolean;
 }
 
 /** One reason a command needs consent, and the part of the command it is about. */
@@ -7085,6 +7381,30 @@ export interface ManagedSessionCreateInput {
   };
 }
 
+export interface SessionHandoffFile {
+  /** Workspace-relative artifact path. */
+  path: string;
+  size: number;
+  sha256: string;
+}
+
+export interface HandoffCheckoutSummary {
+  branch: string;
+  base: string;
+  head: string;
+  files: Array<SessionHandoffFile & { baseSha256: string }>;
+}
+
+export interface HandoffCheckoutPreview extends HandoffCheckoutSummary {
+  revision: string;
+  diff: string;
+}
+
+export interface HandoffCheckoutSelection {
+  paths: string[];
+  revision: string;
+}
+
 /** Result of exporting a session handoff package (`cowork.session-handoff`). */
 export interface SessionHandoffExportResult {
   packageId: string;
@@ -7092,7 +7412,40 @@ export interface SessionHandoffExportResult {
   manifestPath: string;
   /** Files copied into the package after their checksum still matched the session record. */
   artifactsCopied: number;
+  files: SessionHandoffFile[];
+  checkout?: HandoffCheckoutSummary;
+  canSelectCheckout?: boolean;
+  manifestChecksum: string;
+  sourceWorkspaceId: string;
+  sourceTaskId: string;
   warnings: string[];
+}
+
+export interface SessionHandoffReview {
+  manifestChecksum: string;
+  sourceWorkspaceId: string;
+  sourceTaskId: string;
+  destination: {
+    workspaceId: string;
+    environmentId: string;
+    environmentRevision: number;
+    agentId: string;
+    agentVersion: number;
+  };
+  files: Array<SessionHandoffFile & { alreadyPresent: boolean }>;
+  checkout?: HandoffCheckoutSummary & { targetBranch: string; targetFingerprint: string };
+  /** Binds the manifest, destination, files and omissions shown during a dry run. */
+  reviewDigest: string;
+  verification: "rerun-required";
+}
+
+export interface SessionHandoffReceipt {
+  sessionId: string;
+  taskId: string;
+  recordedAt: number;
+  reviewDigest: string;
+  manifestChecksum: string;
+  status: "received" | "partial";
 }
 
 /** Result of importing a session handoff package into a new managed session. */
@@ -7103,6 +7456,12 @@ export interface SessionHandoffImportResult {
   /** Files restored (or, for a dry run, that would be restored). */
   restoredPaths: string[];
   skipped: string[];
+  review: SessionHandoffReview;
+  /** Local review only. Never persisted with the receipt or sent to the agent. */
+  checkoutDiff?: string;
+  checkoutRoot?: string;
+  /** Only the destination records a receipt. A dry run never has one. */
+  receipt?: SessionHandoffReceipt;
   /** The checksum guards against damage; who exported the package is not verified. */
   originVerified: false;
   dryRun?: boolean;
@@ -8462,6 +8821,10 @@ export const IPC_CHANNELS = {
   TASK_PROPOSAL_START_ALL: "taskProposal:startAll",
   TASK_PROPOSAL_DO_HERE: "taskProposal:doHere",
   TASK_PROPOSAL_DISMISS: "taskProposal:dismiss",
+  // Skill drafts offered in a conversation (docs/skill-suggestions.md)
+  SKILL_DRAFT_LIST: "skillDraft:list",
+  SKILL_DRAFT_SAVE: "skillDraft:save",
+  SKILL_DRAFT_DECLINE: "skillDraft:decline",
   TASK_RENAME: "task:rename",
   TASK_ARCHIVE: "task:archive",
   TASK_UNARCHIVE: "task:unarchive",
@@ -8896,6 +9259,7 @@ export const IPC_CHANNELS = {
   CUSTOM_SKILL_OPEN_FOLDER: "customSkill:openFolder",
   CUSTOM_SKILL_GET_SETTINGS: "customSkill:getSettings",
   CUSTOM_SKILL_SET_EXTERNAL_DIRS: "customSkill:setExternalDirs",
+  CUSTOM_SKILL_SET_SUGGESTIONS: "customSkill:setSuggestions",
   CUSTOM_SKILL_OPEN_EXTERNAL_FOLDER: "customSkill:openExternalFolder",
 
   // Skill Registry (SkillHub)
@@ -9200,6 +9564,8 @@ export const IPC_CHANNELS = {
   COMPUTER_USE_ALLOWED_APPS_LIST: "computerUse:allowedApps:list",
   COMPUTER_USE_ALLOWED_APPS_REMOVE: "computerUse:allowedApps:remove",
   COMPUTER_USE_APP_ICON: "computerUse:appIcon",
+  // Which sandbox shell commands get on this computer
+  COMMAND_SANDBOX_STATUS: "commandSandbox:status",
 
   // Chronicle (desktop passive screen context)
   CHRONICLE_GET_SETTINGS: "chronicle:getSettings",
@@ -9352,6 +9718,7 @@ export const IPC_CHANNELS = {
   MANAGED_SESSION_EVENTS_LIST_IPC: "managedSession:eventsListIpc",
   MANAGED_SESSION_WORKPAPER_GET_IPC: "managedSession:workpaperGetIpc",
   SESSION_HANDOFF_EXPORT_IPC: "sessionHandoff:exportIpc",
+  SESSION_HANDOFF_CHECKOUT_PREVIEW: "sessionHandoff:checkoutPreview",
   SESSION_MEMBERS_GET_IPC: "session:membersGetIpc",
   SESSION_INVITE_CREATE_IPC: "session:inviteCreateIpc",
   SESSION_INVITE_ACCEPT_IPC: "session:inviteAcceptIpc",
@@ -9412,6 +9779,7 @@ export const IPC_CHANNELS = {
   DEVICE_GET_SUMMARY: "device:getSummary",
   DEVICE_CONNECT: "device:connect",
   DEVICE_DISCONNECT: "device:disconnect",
+  DEVICE_RETRY_CONNECTIONS: "device:retryConnections",
   DEVICE_PROXY_REQUEST: "device:proxyRequest",
   DEVICE_LIST_TASKS: "device:listTasks",
   DEVICE_LIST_FILES: "device:listFiles",
@@ -9620,6 +9988,8 @@ export const IPC_CHANNELS = {
   WORKTREE_CLEANUP: "worktree:cleanup",
   WORKTREE_RESOLVE_BASE_COMMIT: "worktree:resolveBaseCommit",
   WORKTREE_MERGE_REVIEW: "worktree:mergeReview",
+  WORKTREE_REVIEW_ACTION: "worktree:reviewAction",
+  WORKTREE_PREFLIGHT: "worktree:preflight",
   WORKTREE_GET_SETTINGS: "worktree:getSettings",
   WORKTREE_SAVE_SETTINGS: "worktree:saveSettings",
 
@@ -9798,6 +10168,7 @@ export const CUSTOM_LLM_PROVIDER_TYPES = [
   "cheaperinference",
   "scrokroad",
   "trustedrouter",
+  "nodecode",
   "kimi-code",
   "kimi-coding",
   "anthropic-compatible",
@@ -11510,6 +11881,8 @@ export interface WatchdogDecision {
 export interface ToastNotification {
   id: string;
   type: "success" | "error" | "info" | "warning";
+  /** Drawn instead of the icon that belongs to `type`. */
+  icon?: "star";
   title: string;
   message?: string;
   taskId?: string;
@@ -11656,6 +12029,8 @@ export interface SkillStatusEntry extends CustomSkill {
     os: string[];
   };
   securityReport?: CapabilitySecurityReport;
+  /** The ClawHub skill this one was installed from, worked out by CoWork and never by the skill. */
+  clawHub?: ClawHubSkillRef;
 }
 
 /**
@@ -11697,6 +12072,8 @@ export interface SkillRegistryEntry {
   version: string;
   source?: "cowork" | "clawhub";
   author?: string;
+  /** ClawHub only: the author's handle. An id is unique only together with it. */
+  ownerHandle?: string;
   downloads?: number;
   stars?: number;
   installsCurrent?: number;
@@ -11716,6 +12093,8 @@ export interface SkillSearchResult {
   page: number;
   pageSize: number;
   results: SkillRegistryEntry[];
+  /** The catalog could not be reached, so an empty list doesn't mean that nothing matches. */
+  failed?: true;
 }
 
 // Install progress event
@@ -11816,6 +12195,7 @@ export interface SkillsConfig {
   autoUpdate?: boolean; // Auto-update managed skills
   allowlist?: string[]; // Only allow these skill IDs (if set)
   denylist?: string[]; // Block these skill IDs
+  suggestSkillsFromWork?: boolean; // Offer skill drafts in conversations (default: on)
 }
 
 // ============ Notification Types ============
@@ -12152,7 +12532,7 @@ export interface SSHTunnelConfig {
   autoReconnect?: boolean;
   /** Reconnect delay in milliseconds */
   reconnectDelayMs?: number;
-  /** Maximum reconnect attempts (0 = unlimited) */
+  /** Not used: a wanted tunnel is tried again without a limit. Older settings still hold it. */
   maxReconnectAttempts?: number;
   /** Connection timeout in milliseconds */
   connectionTimeoutMs?: number;
@@ -12228,7 +12608,7 @@ export interface RemoteGatewayConfig {
   autoReconnect?: boolean;
   /** Reconnect interval in milliseconds (default: 5000) */
   reconnectIntervalMs?: number;
-  /** Maximum reconnect attempts (default: 10, 0 = unlimited) */
+  /** Not used: a wanted computer is tried again without a limit. Older settings still hold it. */
   maxReconnectAttempts?: number;
   /** SSH tunnel configuration (when using SSH tunnel for connection) */
   sshTunnel?: SSHTunnelConfig;
@@ -12291,6 +12671,8 @@ export interface ManagedDevice {
   purpose: ManagedDevicePurpose;
   transport: ManagedDeviceTransport;
   status: RemoteGatewayConnectionState | "local";
+  /** With status "error": why CoWork OS stopped trying, and what to do about it. */
+  connectionError?: string;
   platform: NodePlatform;
   version?: string;
   modelIdentifier?: string;
@@ -12300,6 +12682,7 @@ export interface ManagedDevice {
   taskNodeId?: string | null;
   tags?: string[];
   config?: RemoteGatewayConfig;
+  /** The person wants this computer connected, also after a restart. Disconnect turns it off. */
   autoConnect?: boolean;
   attentionState?: ManagedDeviceAttentionState;
   activeRunCount?: number;
@@ -12396,6 +12779,8 @@ export interface RemoteGatewayStatus {
   scopes?: string[];
   /** Last error message (if state is 'error') */
   error?: string;
+  /** Why trying again was given up (if state is 'error'); other failures keep "reconnecting" */
+  stopReason?: import("./remote-connection").RemoteConnectionStopReason;
   /** Number of reconnect attempts */
   reconnectAttempts?: number;
   /** Last activity timestamp */
@@ -13508,7 +13893,7 @@ export function createTraitsFromPreset(presetId: string): PersonalityTrait[] {
  */
 export const DEFAULT_PERSONALITY_CONFIG_V2: PersonalityConfigV2 = {
   version: 2,
-  agentName: "CoWork",
+  agentName: "CoWork OS",
   traits: createDefaultTraits(),
   rules: [],
   style: DEFAULT_COMMUNICATION_STYLE,

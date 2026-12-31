@@ -50,6 +50,7 @@ import type {
   PermissionSettingsData,
 } from "../../shared/types";
 import { isTempWorkspaceId, LOCAL_MANAGED_DEVICE_ID } from "../../shared/types";
+import { remoteTaskId } from "../../shared/remote-sessions";
 import {
   BUILTIN_ACCESS_PROFILE_IDS,
   BUILTIN_ACCESS_PROFILES,
@@ -65,9 +66,11 @@ import { RemoteFilePicker } from "./RemoteFilePicker";
 import { RemoteDeviceControlVisual } from "./RemoteDeviceControlVisual";
 import { AlwaysOnDeviceBrowser } from "./AlwaysOnDeviceBrowser";
 import { hasHostMethod, isBrowserHost } from "../host/browser-capabilities";
+import { SessionHandoffReceive } from "./session-handoff/SessionHandoffReceive";
 import { scrollBehavior } from "../utils/motion";
 import { deviceMetricLabel } from "../utils/device-metrics";
 import { remoteGatewayUrlProblem } from "../utils/remote-gateway-url";
+import { REMOTE_OFFLINE_LABEL } from "../../shared/remote-connection";
 
 type DeviceChannel = Pick<ChannelData, "id" | "name" | "type" | "enabled" | "status">;
 interface DeviceAccount {
@@ -172,12 +175,21 @@ function deviceConnectionLabel(device: ManagedDevice): string {
     case "authenticating":
       return "Authenticating";
     case "reconnecting":
-      return "Reconnecting";
+      return REMOTE_OFFLINE_LABEL;
     case "error":
       return "Needs attention";
     default:
       return "Saved";
   }
+}
+
+/** CoWork OS is connecting this computer, or trying again until it can be reached. */
+function isDeviceBeingTried(device: ManagedDevice): boolean {
+  return (
+    device.status === "connecting" ||
+    device.status === "authenticating" ||
+    device.status === "reconnecting"
+  );
 }
 
 function deviceAttentionLabel(level?: ManagedDevice["attentionState"]): string | null {
@@ -265,6 +277,7 @@ function toSavedRemoteDevice(device: ManagedDevice): SavedRemoteGatewayDevice | 
     clientId: device.clientId,
     connectedAt: device.connectedAt,
     lastActivityAt: device.lastSeenAt,
+    autoConnect: device.autoConnect,
   };
 }
 
@@ -348,7 +361,7 @@ const TASK_DOMAIN_LABEL: Record<TaskDomain, string> = {
   media: "Video",
 };
 
-const APP_NAME = "CoWork";
+const APP_NAME = "CoWork OS";
 
 const DISPATCH_CHANNELS = [
   { type: "whatsapp" as const, label: "WhatsApp", icon: MessageCircle, settingsTab: "whatsapp" },
@@ -529,6 +542,9 @@ export function DevicesPanel({
 
   useEffect(() => {
     void loadDevices();
+    // Someone is looking: do not make them wait for the next try of a computer that is back.
+    // An older host in the browser does not know this call; its own tries go on as before.
+    window.electronAPI?.retryDeviceConnections?.().catch(() => undefined);
 
     // A single agent turn streams many events. Coalesce them so concurrent
     // device runs don't request every host's entire summary for each token.
@@ -940,7 +956,7 @@ export function DevicesPanel({
   if (loading) {
     return (
       <div className="devices-panel">
-        <div className="devices-loading">Loading devices...</div>
+        <div className="devices-loading loading-note">Loading devices...</div>
       </div>
     );
   }
@@ -949,6 +965,7 @@ export function DevicesPanel({
     <div className="devices-panel">
       <div className="dp-header">
         <h1 className="dp-title">Devices</h1>
+        <SessionHandoffReceive onOpenTask={onOpenTask} />
       </div>
 
       <div
@@ -1258,7 +1275,6 @@ export function DevicesPanel({
                               fill="none"
                               stroke="currentColor"
                               strokeWidth="2"
-                              className="check-icon"
                             >
                               <path d="M20 6L9 17l-5-5" />
                             </svg>
@@ -1288,7 +1304,6 @@ export function DevicesPanel({
                                   fill="none"
                                   stroke="currentColor"
                                   strokeWidth="2"
-                                  className="check-icon"
                                 >
                                   <path d="M20 6L9 17l-5-5" />
                                 </svg>
@@ -1322,7 +1337,6 @@ export function DevicesPanel({
                                 fill="none"
                                 stroke="currentColor"
                                 strokeWidth="2"
-                                className="check-icon"
                               >
                                 <path d="M20 6L9 17l-5-5" />
                               </svg>
@@ -1424,7 +1438,7 @@ export function DevicesPanel({
                     className="dp-task-card"
                     onClick={() =>
                       onOpenTask(
-                        task.id,
+                        remoteTaskId(task),
                         taskDevice
                           ? { deviceId: taskDevice.id, deviceName: taskDevice.name }
                           : undefined,
@@ -1550,7 +1564,13 @@ export function DevicesPanel({
                       </div>
                     </div>
                     <div className="dp-device-footer">
-                      {summary?.alerts?.length ? (
+                      {device.connectionError ? (
+                        <div className="dp-device-alert-strip">{device.connectionError}</div>
+                      ) : device.status === "reconnecting" ? (
+                        <div className="dp-device-hint">
+                          CoWork OS connects again as soon as this computer can be reached.
+                        </div>
+                      ) : summary?.alerts?.length ? (
                         <div className="dp-device-alert-strip">{summary.alerts[0].title}</div>
                       ) : (
                         <div className="dp-device-hint">
@@ -1559,7 +1579,7 @@ export function DevicesPanel({
                       )}
                       <div className="dp-device-actions">
                         {device.role === "remote" ? (
-                          device.status === "connected" ? (
+                          device.status === "connected" || isDeviceBeingTried(device) ? (
                             <button
                               type="button"
                               className="dp-ghost-btn"
@@ -1570,7 +1590,7 @@ export function DevicesPanel({
                               disabled={actionBusy}
                             >
                               <Unplug size={14} />
-                              Disconnect
+                              {device.status === "connected" ? "Disconnect" : "Stop trying"}
                             </button>
                           ) : (
                             <button
@@ -1828,7 +1848,7 @@ export function DevicesPanel({
           <span className="dp-section-label">Dispatch</span>
         </div>
         {dispatchLoading ? (
-          <div className="dispatch-loading">Loading…</div>
+          <div className="dispatch-loading loading-note">Loading…</div>
         ) : (
           (() => {
             const connectedChannels = dispatchChannels.filter((c) => c.status === "connected");
@@ -1889,7 +1909,7 @@ export function DevicesPanel({
                         <button
                           type="button"
                           className="dispatch-link"
-                          onClick={() => onOpenSettings?.("system")}
+                          onClick={() => onOpenSettings?.("general")}
                         >
                           Learn more
                         </button>
@@ -2065,7 +2085,7 @@ function DeviceConnectionOverlay({
   const [showToken, setShowToken] = useState(false);
   const [remoteUrl, setRemoteUrl] = useState("ws://127.0.0.1:18789");
   const [remoteToken, setRemoteToken] = useState("");
-  const [remoteDeviceName, setRemoteDeviceName] = useState("CoWork Remote Client");
+  const [remoteDeviceName, setRemoteDeviceName] = useState("CoWork OS Remote Client");
   const [purpose, setPurpose] = useState<ManagedDevice["purpose"]>("general");
   const [deviceStatus, setDeviceStatus] = useState<Record<string, RemoteGatewayStatus>>({});
   const [testResult, setTestResult] = useState<TestResult | null>(null);
@@ -2075,7 +2095,7 @@ function DeviceConnectionOverlay({
     setSelectedDeviceId(device.id);
     setRemoteUrl(device.config?.url || "ws://127.0.0.1:18789");
     setRemoteToken(device.config?.token || "");
-    setRemoteDeviceName(device.name || device.config?.deviceName || "CoWork Remote Client");
+    setRemoteDeviceName(device.name || device.config?.deviceName || "CoWork OS Remote Client");
     setPurpose(device.purpose || "general");
     setTestResult(null);
   }, []);
@@ -2122,36 +2142,42 @@ function DeviceConnectionOverlay({
     (): RemoteGatewayConfig => ({
       url: remoteUrl.trim(),
       token: remoteToken.trim(),
-      deviceName: remoteDeviceName.trim() || "CoWork Remote Client",
+      deviceName: remoteDeviceName.trim() || "CoWork OS Remote Client",
       autoReconnect: true,
       reconnectIntervalMs: 5000,
-      maxReconnectAttempts: 10,
     }),
     [remoteDeviceName, remoteToken, remoteUrl],
   );
 
   const buildManagedDevice = useCallback(
-    (id: string): ManagedDevice => ({
-      id,
-      name: remoteDeviceName.trim() || "CoWork Remote Client",
-      role: "remote",
-      purpose,
-      transport: inferTransport(buildConfig()),
-      status: deviceStatus[id]?.state || "disconnected",
-      platform: "linux",
-      taskNodeId: `remote-gateway:${id}`,
-      config: buildConfig(),
-      attentionState: "none",
-      activeRunCount: 0,
-      storageSummary: { workspaceCount: 0, artifactCount: 0 },
-      appsSummary: {
-        channelsTotal: 0,
-        channelsEnabled: 0,
-        workspacesTotal: 0,
-        approvalsPending: 0,
-        inputRequestsPending: 0,
-      },
-    }),
+    (id: string, saved?: ManagedDevice): ManagedDevice => {
+      const edited = buildConfig();
+      // The form does not show the tunnel, the pinned certificate or whether the computer should
+      // stay connected. Keep them, unless the address is now that of another computer.
+      const config = saved?.config?.url === edited.url ? { ...saved.config, ...edited } : edited;
+      return {
+        id,
+        name: remoteDeviceName.trim() || "CoWork OS Remote Client",
+        role: "remote",
+        purpose,
+        transport: inferTransport(config),
+        status: deviceStatus[id]?.state || "disconnected",
+        platform: "linux",
+        taskNodeId: `remote-gateway:${id}`,
+        config,
+        autoConnect: saved?.autoConnect,
+        attentionState: "none",
+        activeRunCount: 0,
+        storageSummary: { workspaceCount: 0, artifactCount: 0 },
+        appsSummary: {
+          channelsTotal: 0,
+          channelsEnabled: 0,
+          workspacesTotal: 0,
+          approvalsPending: 0,
+          inputRequestsPending: 0,
+        },
+      };
+    },
     [buildConfig, deviceStatus, purpose, remoteDeviceName],
   );
 
@@ -2171,7 +2197,10 @@ function DeviceConnectionOverlay({
         const existingManaged = (settings?.managedDevices || []).filter(
           (device) => device.id !== LOCAL_MANAGED_DEVICE_ID,
         );
-        const nextDevice = buildManagedDevice(nextId);
+        const nextDevice = buildManagedDevice(
+          nextId,
+          existingManaged.find((device) => device.id === nextId),
+        );
         const nextManagedDevices = upsertManagedRemoteDevice(existingManaged, nextDevice);
         const nextSavedDevices = nextManagedDevices
           .map((device) => toSavedRemoteDevice(device))
@@ -2192,7 +2221,12 @@ function DeviceConnectionOverlay({
         if (connectAfterSave) {
           const result = await window.electronAPI?.connectDevice?.(nextId);
           if (!result?.ok) {
-            throw new Error(result?.error || "Unable to connect device");
+            const problem = result?.error || "Unable to connect device";
+            throw new Error(
+              result?.status?.state === "reconnecting"
+                ? `Saved, but this computer can't be reached yet (${problem}). CoWork OS keeps trying.`
+                : problem,
+            );
           }
           await onRefresh();
           onClose();
@@ -2437,18 +2471,18 @@ function DeviceDetailsDrawer({
         </div>
 
         <div className="dp-drawer-actions">
-          {device.role === "remote" ? (
-            device.status === "connected" ? (
-              <button className="dp-secondary-btn" onClick={() => void onDisconnect(device.id)}>
-                <Unplug size={14} />
-                Disconnect
-              </button>
-            ) : (
-              <button className="dp-primary-btn" onClick={() => void onConnect(device.id)}>
-                <Plug2 size={14} />
-                Connect
-              </button>
-            )
+          {device.role === "remote" && device.status !== "connected" ? (
+            <button className="dp-primary-btn" onClick={() => void onConnect(device.id)}>
+              <Plug2 size={14} />
+              {isDeviceBeingTried(device) ? "Try now" : "Connect"}
+            </button>
+          ) : null}
+          {device.role === "remote" &&
+          (device.status === "connected" || isDeviceBeingTried(device)) ? (
+            <button className="dp-secondary-btn" onClick={() => void onDisconnect(device.id)}>
+              <Unplug size={14} />
+              {device.status === "connected" ? "Disconnect" : "Stop trying"}
+            </button>
           ) : null}
           {device.role === "remote" ? (
             <button className="dp-secondary-btn danger" onClick={() => void onRemove(device.id)}>

@@ -76,7 +76,7 @@ reaches far, for example the home folder, a whole project or a Git repository; s
 
 Connected MCP tools are available to the agent without mentioning MCP, a server
 name, or an exact tool name. Their approval policy is independent of blanket
-external-service consent. In **Settings → Integrations → MCP → Configure**,
+external-service consent. In **Settings → Tools & Integrations → MCP Servers → Configure**,
 **Tool approvals** supports the same policy choices as Codex:
 
 - **Automatic** (`auto`, the default): annotated read-only calls run silently;
@@ -150,7 +150,7 @@ silently adopt a broader profile later.
 
 ### Defaults and custom profiles
 
-Open **Settings → System & Security → Permissions** to:
+Open **Settings → Security → Permissions** to:
 
 - choose the default profile for newly created tasks;
 - create, edit, validate, or remove custom profiles;

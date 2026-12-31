@@ -95,7 +95,7 @@ export async function approveExternalDelegation(
     },
     approvalPreview: { label: "External agent brief", text: brief },
     approvalReviewPermissions: [
-      `Start ${target} as ${workerRole} in ${workspace.path} with Full access. This CLI can read local data and use its own provider. CoWork will deny additional CLI permission requests.`,
+      `Start ${target} as ${workerRole} in ${workspace.path} with Full access. This CLI can read local data and use its own provider. CoWork OS will deny additional CLI permission requests.`,
     ],
   };
 

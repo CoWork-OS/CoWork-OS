@@ -53,7 +53,7 @@ export interface RouterConfig {
 }
 
 export const DEFAULT_CONFIG: RouterConfig = {
-  welcomeMessage: "👋 Welcome to CoWork! I can help you with tasks in your workspace.",
+  welcomeMessage: "👋 Welcome to CoWork OS! I can help you with tasks in your workspace.",
   unauthorizedMessage:
     "⚠️ You are not authorized to use this bot. Please contact the administrator.",
   pairingRequiredMessage: "🔐 Please enter your pairing code to get started.",

@@ -124,6 +124,43 @@ describe("browser navigation desktop methods", () => {
     expect(Object.keys(defs).some((name) => name.toLowerCase().includes("ipc"))).toBe(false);
   });
 
+  it("validates linked approval fields and keeps the normal workspace permission check", async () => {
+    const respond = vi.fn().mockResolvedValue({ status: "completed" });
+    Object.assign(routineService, {
+      getWorkflowRun: async (id: string) => ({ id, routineId: "routine" }),
+      get: async () => ({ workspaceId: workspace.id }),
+      respondToWorkflowApproval: respond,
+    });
+    const defs = definitions();
+    const name = "respondToRoutineWorkflowApproval";
+    const decision = {
+      runId: "run",
+      stepId: "step",
+      approvalId: "approval",
+      reviewDigest: "a".repeat(64),
+      linkedReviewUpdatedAt: 12345,
+      approved: true,
+    };
+    for (const change of [
+      { approvalId: undefined },
+      { reviewDigest: "a" },
+      { linkedReviewUpdatedAt: false },
+      { linkedReviewUpdatedAt: 0 },
+    ]) {
+      await expect(invoke(defs, name, [{ ...decision, ...change }])).rejects.toThrow();
+    }
+    expect(respond).not.toHaveBeenCalled();
+    await invoke(defs, name, [decision]);
+    expect(respond).toHaveBeenCalledWith(decision);
+    const permissions = await managed.getMyWorkspacePermissions(workspace.id);
+    vi.mocked(managed.getMyWorkspacePermissions).mockResolvedValue({
+      ...permissions,
+      canRunAgents: false,
+    });
+    await expect(invoke(defs, name, [decision])).rejects.toThrow(/access/i);
+    expect(respond).toHaveBeenCalledTimes(1);
+  });
+
   it("previews bounded scheduling input without exposing the host name to a browser", async () => {
     const schedule = { kind: "cron", expr: "0 9 * * *" };
     const previewSchedule = vi.fn().mockReturnValue({
@@ -704,6 +741,38 @@ describe("browser navigation desktop methods", () => {
     expect(packs[0]).toMatchObject({ state: "error", enabled: false });
   });
 
+  it("takes a skill's ClawHub origin from the main process, not from its links", async () => {
+    const homepage = "https://clawhub.ai/alice/pdf";
+    const skill = (id: string, clawHub?: unknown) => ({
+      id,
+      source: "managed",
+      metadata: { author: "alice", homepage, repository: homepage },
+      clawHub,
+    });
+    const defs = definitions(undefined, {
+      getSkillStatus: vi.fn(async () => ({
+        skills: [
+          skill("claimed"),
+          skill("installed", { owner: "alice", slug: "pdf" }),
+          skill("unknown-author", { owner: "not a handle", slug: "pdf" }),
+          skill("malformed", { slug: "../pdf" }),
+        ],
+      })),
+    });
+
+    const report = (await invoke(defs, "getSkillStatus")) as {
+      skills: Array<{ id: string; clawHub?: unknown }>;
+    };
+
+    expect(report.skills.map((entry) => [entry.id, entry.clawHub])).toEqual([
+      ["claimed", undefined],
+      ["installed", { owner: "alice", slug: "pdf" }],
+      ["unknown-author", { slug: "pdf" }],
+      ["malformed", undefined],
+    ]);
+    expect(JSON.stringify(report.skills[0])).not.toContain("clawhub.ai");
+  });
+
   it("returns skill readiness without prompts, configuration values, security paths, or host directories", async () => {
     const defs = definitions(undefined, {
       getSkillStatus: vi.fn(async () => ({
@@ -726,6 +795,7 @@ describe("browser navigation desktop methods", () => {
               homepage: "https://clawhub.ai/owner/outline?token=private-token",
               repository: "https://example.test/private-repository",
             },
+            clawHub: { owner: "owner", slug: "outline", token: "private-token" },
             eligible: false,
             disabled: false,
             blockedByAllowlist: true,
@@ -759,9 +829,10 @@ describe("browser navigation desktop methods", () => {
       eligible: false,
       blockedByAllowlist: true,
       missing: { bins: ["python"], env: ["PRIVATE_API_TOKEN"] },
-      metadata: { version: "1.2.0", homepage: "https://clawhub.ai/owner/outline" },
       securityReport: { verdict: "warning" },
     });
+    expect(skills[0]?.metadata).toEqual({ version: "1.2.0" });
+    expect(skills[0]?.clawHub).toEqual({ owner: "owner", slug: "outline" });
     expect(report).toMatchObject({
       workspaceDir: "",
       managedSkillsDir: "",
@@ -848,7 +919,7 @@ describe("browser navigation desktop methods", () => {
           description: "Public catalog entry",
           version: "1.0.0",
           source: "cowork",
-          author: "CoWork",
+          author: "CoWork OS",
           tags: ["review"],
           homepage: "https://example.test/hidden-homepage",
           prompt: "private catalog payload",
@@ -880,9 +951,22 @@ describe("browser navigation desktop methods", () => {
     }));
     const defs = definitions(undefined, {
       searchSkillRegistry,
-      searchClawHubSkills: vi.fn(async () => ({ results: [] })),
+      searchClawHubSkills: vi.fn(async () => ({
+        results: ["alice", "../bob"].map((ownerHandle) => ({
+          id: "pdf",
+          name: "pdf",
+          source: "clawhub",
+          ownerHandle,
+        })),
+      })),
       searchPackRegistry,
     });
+
+    // Skills of two authors can share an id, so the author's handle has to reach the page.
+    const clawHub = (await invoke(defs, "searchClawHubSkills", ["pdf"])) as {
+      results: Array<Record<string, unknown>>;
+    };
+    expect(clawHub.results.map((entry) => entry.ownerHandle)).toEqual(["alice", undefined]);
 
     const skills = (await invoke(defs, "searchSkillRegistry", [
       "outline",
@@ -906,6 +990,20 @@ describe("browser navigation desktop methods", () => {
     ]);
     expect(JSON.stringify(packs)).not.toContain("untrusted-download");
     expect(JSON.stringify(packs)).not.toContain("untrusted-git");
+    expect(packs).not.toHaveProperty("failed");
+
+    searchPackRegistry.mockResolvedValueOnce({
+      query: "pack",
+      total: 0,
+      page: 1,
+      pageSize: 24,
+      results: [],
+      failed: true,
+    } as never);
+    expect(await invoke(defs, "searchPackRegistry", ["pack"])).toMatchObject({
+      results: [],
+      failed: true,
+    });
 
     await expect(
       invoke(defs, "searchSkillRegistry", ["outline", { pageSize: 51 }]),
@@ -924,7 +1022,7 @@ describe("browser navigation desktop methods", () => {
       name: "PostgreSQL",
       description: "Read-only database connector",
       version: "1.0.0",
-      author: "CoWork",
+      author: "CoWork OS",
       homepage: "https://example.test/homepage",
       repository: "https://example.test/repository",
       license: "MIT",

@@ -168,7 +168,7 @@ describeWithSqlite("AgentDaemon bot recovery", () => {
   });
 
   it("does not restore revoked membership during normalization or ordinary reopen, including legacy team names", async () => {
-    const f = await fixture("CoWork Bot Team");
+    const f = await fixture("CoWork OS Bot Team");
     const role = f.roles[1];
     f.memberRepo.removeByTeamAndRole(f.team.id, role.id);
     const source = f.conversation(role);
@@ -302,7 +302,7 @@ describeWithSqlite("AgentDaemon bot recovery", () => {
   });
 
   it("does not reconcile a foreign team when its conversation was moved to another workspace", async () => {
-    const f = await fixture("CoWork Bot Team");
+    const f = await fixture("CoWork OS Bot Team");
     const source = f.conversation();
     const foreign = { ...source, workspaceId: "__temp_workspace__:different" };
     const normalized = f.daemon.ensureBotTaskTeam(foreign);

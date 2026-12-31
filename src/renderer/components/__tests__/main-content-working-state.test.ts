@@ -31,11 +31,13 @@ import {
   TaskAutomationModal,
   TaskSessionLineageFooter,
 } from "../MainContent";
+import { titleFromRequest } from "../../../shared/session-title";
 import { AgentReasoningPanel } from "../MainContent/MainContent";
 import {
   hasAgentReasoningPanelContent,
   type AgentReasoningPanelState,
 } from "../MainContent/task-feed-logic";
+import { findInitialPromptEventId } from "../MainContent/task-event-presentation";
 import { shouldShowCancelledTaskBanner } from "../../utils/bot-conversations";
 import { isTaskActivelyWorking } from "../../utils/task-working-state";
 import {
@@ -339,6 +341,39 @@ describe("shouldSuppressInitialPromptUserEvent", () => {
         taskCreatedAt: 10_000,
       }),
     ).toBe(false);
+  });
+
+  it.each([
+    ["starts with the opening prompt", `${initialPrompt} Then repeat it.`],
+    ["repeats the opening prompt", initialPrompt],
+  ])("keeps a follow-up sent within the first minute that %s", (_case, message) => {
+    const opening = makeEvent("opening", 10_100, "user_message", { message: initialPrompt });
+    const followUp = makeEvent("follow-up", 13_000, "user_message", {
+      message,
+      deliveryMode: "follow_up",
+      messageId: "message-1",
+    });
+    const initialPromptEventId = findInitialPromptEventId([opening, followUp], initialPrompt);
+    const isHidden = (event: TaskEvent) =>
+      shouldSuppressInitialPromptUserEvent({
+        event,
+        initialPromptEventId,
+        trimmedPrompt: initialPrompt,
+        taskCreatedAt: 10_000,
+      });
+
+    expect(initialPromptEventId).toBe("opening");
+    expect([opening, followUp].map(isHidden)).toEqual([true, false]);
+    // Only the latest part of a long session is loaded, without its opening message.
+    expect(findInitialPromptEventId([followUp], initialPrompt)).toBeNull();
+  });
+
+  it("finds an opening message that goes on after the prompt shown for it", () => {
+    const opening = makeEvent("opening", 10_100, "user_message", {
+      message: `${initialPrompt}\n\nAdded context`,
+    });
+    expect(findInitialPromptEventId([opening], initialPrompt)).toBe("opening");
+    expect(findInitialPromptEventId([opening], "")).toBeNull();
   });
 });
 
@@ -785,7 +820,7 @@ describe("artifact sidebar open behavior", () => {
 
     expect(appSource).toContain("function ArtifactSidebarFallback()");
     expect(appSource).toContain("<Suspense fallback={<ArtifactSidebarFallback />}>");
-    expect(appSource).toContain("onRevealRightSidebar?.();");
+    expect(appSource).toContain("onOpen: onRevealRightSidebar,");
   });
 });
 
@@ -896,6 +931,18 @@ describe("isTaskActivelyWorking", () => {
 
     expect(presentation.showHeaderTitle).toBe(false);
     expect(presentation.trimmedPrompt).toBe("run command 'echo hello world'");
+  });
+
+  it("hides the header title when it is the opening of a request with line breaks or a link", () => {
+    const prompt =
+      "Clean up the shared folder:\n- read [the rules](https://example.org/rules/2026)\n- remove duplicates and old scans";
+    for (const title of [titleFromRequest(prompt), `${prompt.slice(0, 50)}...`]) {
+      const presentation = deriveTaskHeaderPresentation({ title, prompt });
+      expect(presentation.showHeaderTitle).toBe(false);
+      expect(presentation.headerTitle).toBe(
+        "Clean up the shared folder: - read the rules - remove duplicates and…",
+      );
+    }
   });
 
   it("keeps the header title when it adds distinct context beyond the prompt", () => {

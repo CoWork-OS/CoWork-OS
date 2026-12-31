@@ -19,6 +19,7 @@ import {
   ConnectedAgentsSettings,
   describeAgentStatus,
 } from "../ConnectedAgentsSettings";
+import { filterRegistry, RegistryAgentRow } from "../AgentRegistry";
 import { AgentSource } from "../MainContent/AgentSource";
 import { AgentQuickPanel } from "../MainContent/ModelDropdown";
 
@@ -86,6 +87,47 @@ describe("the settings of added agents", () => {
     }
     vi.stubGlobal("window", { coworkBrowserHost: true });
     expect(renderToStaticMarkup(createElement(ConnectedAgentsSettings))).toContain("desktop app");
+  });
+  it("keeps sign-in and environment configuration with the installed adapters", () => {
+    const programs = ["codex-acp", "agy", "muse"] as const;
+    for (const program of programs) {
+      const markup = card({
+        program,
+        status: status({ state: "sign_in", signIn: [{ id: "browser", name: "Browser" }] }),
+      });
+      expect(markup).toContain("terminal");
+      expect(markup).not.toContain("Environment variables");
+      expect(markup).not.toContain(">Sign in</button>");
+    }
+  });
+
+  it("offers a registry agent only where it is installed, with what would start", () => {
+    const listed = {
+      id: "goose",
+      name: "goose",
+      description: "An extensible agent",
+      authors: "Block",
+      license: "Apache-2.0",
+      website: "https://example.com/",
+    };
+    const row = (more: object) =>
+      renderToStaticMarkup(
+        createElement(RegistryAgentRow, {
+          agent: { ...listed, ...more },
+          busy: false,
+          onAdd: () => {},
+        }),
+      );
+    const found = row({ starts: "/opt/homebrew/bin/goose acp" });
+    expect(found).toContain('aria-label="Add goose"');
+    expect(found).toContain("<code>/opt/homebrew/bin/goose acp</code>");
+    const missing = row({ install: "npm install -g goose" });
+    expect(missing).not.toContain("Add goose");
+    expect(missing).toContain("npm install -g goose");
+    expect(missing).toContain('href="https://example.com/"');
+    expect(filterRegistry([listed], "BLOCK agent")).toHaveLength(1);
+    expect(filterRegistry([listed], "gemini")).toEqual([]);
+    expect(card({ program: "registry", command: "goose acp" })).toContain("goose acp");
   });
 
   it.each<[ConnectedAgentStatus["state"], string]>([
@@ -166,6 +208,7 @@ describe("added agents in the model menu", () => {
     const panel = (more: Partial<AgentChoice>, shown = agent()) =>
       renderToStaticMarkup(
         createElement(AgentQuickPanel, {
+          favorites: createElement("button", null, "Use favorite Gateway"),
           choice: { ...choice(more), chosen: shown },
           modelLabel: "GPT Test",
           onUseModel: () => {},
@@ -173,9 +216,11 @@ describe("added agents in the model menu", () => {
         }),
       );
     expect(panel({})).toContain("Use GPT Test instead");
+    expect(panel({})).toContain("Use favorite Gateway");
     expect(panel({ choices: { model: "zen/big" } })).toContain("Model: Big");
     const session = panel({ session: true });
     expect(session).toContain("Use another provider");
+    expect(session).toContain("Use favorite Gateway");
     expect(session).not.toContain("GPT Test");
     // Removed from the settings: there is nothing left to choose in it.
     expect(panel({ session: true, agents: [] })).not.toContain("Model:");
@@ -191,14 +236,18 @@ describe("added agents in the model menu", () => {
   });
 
   it("explains which access and which drafts it takes", () => {
-    const access = (id: string) =>
+    const access = (id: string, program?: "opencode") =>
       describeAgentAccess(
         "Work agent",
         BUILTIN_ACCESS_PROFILES.find((item) => item.id === id)!,
+        program,
       );
     expect(access("full_access")).toContain("decides itself what to ask");
     expect(access("ask_for_approval")).toContain("works only with Full access");
     expect(access("approve_for_me")).toContain("works only with Full access");
+    expect(access("ask_for_approval", "opencode")).toContain("asks you before every change");
+    expect(access("approve_for_me", "opencode")).toContain("only with Ask for approval or Full");
+    expect(access("full_access", "opencode")).toContain("decides itself what to ask");
     expect(describeUnsupportedDraft("Work agent", {})).toBeNull();
     expect(describeUnsupportedDraft("Work agent", { mentions: true })).toMatch(/^Work agent can't/);
   });

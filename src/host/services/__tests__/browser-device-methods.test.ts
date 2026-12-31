@@ -10,6 +10,8 @@ import type {
   RemoteGatewayConfig,
   Workspace,
 } from "../../../shared/types";
+import { ConnectionStoppedError } from "../../../electron/control-plane/reconnector";
+import { remoteConnectionStopAdvice } from "../../../shared/remote-connection";
 import { SSHHostKeyError } from "../../../electron/control-plane/ssh-tunnel";
 import { createBrowserDeviceDefinitions } from "../browser-device-methods";
 
@@ -480,6 +482,7 @@ describe("browser Devices definitions", () => {
 
   it("turns SSH host key failures into fixed, actionable messages", async () => {
     vi.spyOn(ControlPlaneSettingsManager, "loadSettings").mockReturnValue(settingsFixture());
+    vi.spyOn(ControlPlaneSettingsManager, "updateSettings").mockReturnValue(settingsFixture());
     for (const [issue, pattern] of [
       ["unknown", /not trusted yet.*trust the host/],
       ["changed", /does not match the trusted key/],
@@ -494,5 +497,34 @@ describe("browser Devices definitions", () => {
       expect(result.error).toMatch(pattern);
       expect(result.error).not.toContain("ssh output");
     }
+  });
+
+  it("keeps a connected computer wanted until it is disconnected", async () => {
+    vi.spyOn(ControlPlaneSettingsManager, "loadSettings").mockReturnValue(settingsFixture());
+    const keep = vi
+      .spyOn(ControlPlaneSettingsManager, "setRemoteDeviceAutoConnect")
+      .mockReturnValue(undefined);
+    const fleet = {
+      connectDevice: vi.fn(async () => {
+        throw new ConnectionStoppedError("token", "details that must not reach the browser");
+      }),
+      disconnectDevice: vi.fn(),
+      getStatus: vi.fn(() => ({ state: "error" })),
+      retryNow: vi.fn(),
+    };
+    vi.spyOn(fleetManagerModule, "getFleetConnectionManager").mockReturnValue(
+      fleet as unknown as fleetManagerModule.FleetConnectionManager,
+    );
+
+    const result = await call("connectDevice", ["device-1"]);
+    expect(result).toMatchObject({ ok: false, error: remoteConnectionStopAdvice("token") });
+    expect(keep).toHaveBeenLastCalledWith(expect.objectContaining({ id: "device-1" }), true);
+
+    await call("retryDeviceConnections");
+    expect(fleet.retryNow).toHaveBeenCalledOnce();
+
+    await call("disconnectDevice", ["device-1"]);
+    expect(fleet.disconnectDevice).toHaveBeenCalledWith("device-1");
+    expect(keep).toHaveBeenLastCalledWith(expect.objectContaining({ id: "device-1" }), false);
   });
 });

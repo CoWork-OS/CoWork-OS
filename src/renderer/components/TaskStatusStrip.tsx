@@ -29,6 +29,7 @@ import { LivePlan } from "./LivePlan";
 import { NEEDS_INPUT_LABEL, NeedsInputStatus } from "./NeedsInputStatus";
 import { TaskStatusPlanStepDescription } from "./TaskStatusPlanStepDescription";
 import { formatTaskImpactMetric } from "../utils/task-impact-metrics";
+import { namedActivityLabel } from "../utils/task-status-projection";
 import type { FileInfo } from "../utils/task-event-derived";
 import { artifactTabLabels } from "../utils/artifact-tabs";
 import { incrementRendererPerfCounter } from "../utils/renderer-perf";
@@ -69,6 +70,10 @@ interface TaskStatusStripProps {
   onViewSubAgents?: () => void;
   /** A question or approval card is open under the strip, whatever the run itself is doing. */
   asking?: boolean;
+  /** The open card is an approval that says by itself that the task waits. */
+  approvalCardOpen?: boolean;
+  /** The conversation is at its newest line, which says what happens now. */
+  liveLineInView?: boolean;
 }
 
 function StatusIcon({ model, still }: { model: TaskStatusStripViewModel; still: boolean }) {
@@ -140,6 +145,8 @@ export function TaskStatusStrip({
   onViewSubAgents,
   notice,
   asking = false,
+  approvalCardOpen = false,
+  liveLineInView = false,
 }: TaskStatusStripProps) {
   const [open, setOpen] = useState(false);
   const outputLabels = useMemo(() => {
@@ -231,30 +238,47 @@ export function TaskStatusStrip({
           ),
         }
       : undefined);
+  // Only a screen reader is told then: whoever sees the window reads it right above or below.
+  const saidElsewhere =
+    !card && !leading && !actions && (approvalCardOpen || Boolean(model.saidByConversation));
+  const announcer = (
+    <span className="sr-only" aria-live="polite" aria-atomic="true">
+      {announcement}
+    </span>
+  );
+  if (saidElsewhere && !livePlan) return announcer;
   // The card shows a short message in full, so only a cut or reworded one is worth repeating.
   const failureText = failed ? (model.failureLabel ?? "") : "";
   const showFailureText =
     failureText.length > 100 || failureText !== failureReasonForDisplay(failureText);
   // The live plan above already lists the planner's steps.
   const showPlan = model.planSteps.length > 0 && livePlan?.source !== "plan";
+  const latestActivity =
+    model.nowLabel ?? namedActivityLabel(activityGroups.at(-1)?.latestActivityLabel);
   const hasOutputs = !hideOutputs && availableFiles?.some((file) => file.action !== "deleted");
   const hasDetails = Boolean(
     showFailureText ||
     model.verificationLabel ||
     model.blockingLabel ||
     showPlan ||
-    activityGroups.length ||
+    latestActivity ||
     outcomeMetrics.length ||
     hasOutputs,
   );
-  // The plan above marks the current step, so the line only adds what the plan doesn't say.
+  // Each thing is said in one place. The plan above names the step, and the conversation ends with
+  // what happens now, so the line repeats that only for someone who has scrolled away from it.
   const currentPlanItem = livePlan?.items.find((item) => item.id === livePlan.activeId);
-  const phaseInPlan = Boolean(
-    currentPlanItem && model.phaseLabel && repeatsLabel(model.phaseLabel, currentPlanItem.label),
+  const saysNow = Boolean(model.nowLabel) && model.phaseLabel === model.nowLabel;
+  const phaseShownElsewhere = Boolean(
+    model.phaseLabel &&
+    ((saysNow && liveLineInView) ||
+      (currentPlanItem && repeatsLabel(model.phaseLabel, currentPlanItem.label))),
   );
+  // A narrow window has room for one of the two, and what goes on now says more than a count.
+  const nowFirst = saysNow && !phaseShownElsewhere;
   // Two counts leave no room for a label, and what goes on now says more than the second one.
   const metricSlots =
-    model.state === "working" && model.phaseLabel && !phaseInPlan
+    model.state === "working" && model.phaseLabel && !phaseShownElsewhere
       ? model.compactMetricSlots.slice(0, 1)
       : model.compactMetricSlots;
   const stripContent = (
@@ -279,17 +303,27 @@ export function TaskStatusStrip({
         </span>
       )}
       {/* While the task waits, the card says what is asked; the rest stays in the drawer. */}
+      {!needsInput && nowFirst && (
+        <span className="task-status-strip-phase phase-1">{model.phaseLabel}</span>
+      )}
       {!needsInput &&
         metricSlots.map((slot, index) => (
-          <span key={slot.id} className={`task-status-strip-metric metric-${index + 1}`}>
+          <span
+            key={slot.id}
+            className={`task-status-strip-metric metric-${index + (nowFirst ? 2 : 1)}`}
+          >
             {slot.label}
           </span>
         ))}
-      {!needsInput && metricSlots.length < 2 && model.phaseLabel && !phaseInPlan && (
-        <span className={`task-status-strip-phase phase-${metricSlots.length + 1}`}>
-          {model.phaseLabel}
-        </span>
-      )}
+      {!needsInput &&
+        !nowFirst &&
+        metricSlots.length < 2 &&
+        model.phaseLabel &&
+        !phaseShownElsewhere && (
+          <span className={`task-status-strip-phase phase-${metricSlots.length + 1}`}>
+            {model.phaseLabel}
+          </span>
+        )}
     </>
   );
   const toggleDrawer = () => {
@@ -305,9 +339,7 @@ export function TaskStatusStrip({
       className={`task-status-strip-shell tone-${model.tone}${card ? " task-notice-card" : ""}`}
       onKeyDown={handleDrawerKeyDown}
     >
-      <span className="sr-only" aria-live="polite" aria-atomic="true">
-        {announcement}
-      </span>
+      {announcer}
       <LivePlan
         plan={livePlan}
         scopeKey={livePlanScopeKey}
@@ -345,7 +377,7 @@ export function TaskStatusStrip({
           {card.message}
         </NoticeLayout>
       )}
-      {open && hasDetails && (
+      {open && hasDetails && !saidElsewhere && (
         <div id="task-status-drawer" className="task-status-drawer">
           {showFailureText && (
             <section className="task-status-drawer-section" aria-labelledby="task-status-error">
@@ -358,8 +390,8 @@ export function TaskStatusStrip({
           {!card &&
             !needsInput &&
             model.phaseLabel &&
-            !phaseInPlan &&
-            model.phaseLabel !== activityGroups.at(-1)?.latestActivityLabel && (
+            !phaseShownElsewhere &&
+            model.phaseLabel !== latestActivity && (
               <p className="task-status-phase">{model.phaseLabel}</p>
             )}
           {model.verificationLabel && (
@@ -403,16 +435,17 @@ export function TaskStatusStrip({
             </section>
           )}
 
-          {activityGroups.length > 0 && (
+          {latestActivity && (
             <section className="task-status-drawer-section" aria-labelledby="task-status-activity">
               <h3 id="task-status-activity">Latest activity</h3>
               <button
                 type="button"
                 className="task-status-latest-activity"
                 onClick={() => scrollToGroup(activityGroups.at(-1)?.id)}
+                disabled={activityGroups.length === 0}
               >
-                <span>{activityGroups.at(-1)?.latestActivityLabel}</span>
-                <span>{activityGroups.at(-1)?.status}</span>
+                <span>{latestActivity}</span>
+                <span>{model.nowLabel ? "running" : activityGroups.at(-1)?.status}</span>
               </button>
             </section>
           )}
@@ -452,7 +485,7 @@ export function TaskStatusStrip({
         </div>
       )}
 
-      {!card && (
+      {!card && !saidElsewhere && (
         <div className="task-status-strip-row">
           {hasDetails ? (
             <button

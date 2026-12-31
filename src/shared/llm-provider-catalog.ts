@@ -592,8 +592,21 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     ],
     apiKeyLabel: "TrustedRouter API Key",
     apiKeyPlaceholder: "sk-tr-...",
-    apiKeyUrl: "https://trustedrouter.com/console/api-keys?utm_source=cowork-os",
+    apiKeyUrl: "https://trustedrouter.com/console/api-keys",
     description: "OpenAI-compatible gateway to models from many vendors.",
+  },
+  {
+    id: "nodecode",
+    name: "Nodecode",
+    compatibility: "openai",
+    baseUrl: "https://api.nodecode.ai/v1",
+    defaultModel: "nodecode-cyber-v1",
+    knownModels: ["nodecode-cyber-v1"],
+    apiKeyLabel: "Nodecode API Key",
+    apiKeyPlaceholder: "sk-nc-...",
+    apiKeyUrl: "https://nodecode.ai/account/keys",
+    description:
+      "OpenAI-compatible API for Cyber v1, an uncensored DeepSeek V4.1 Flash for coding and authorized security testing.",
   },
   {
     id: "kimi-code",
@@ -627,7 +640,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     apiKeyPlaceholder: "Leave empty unless Atomic Chat proxy auth is enabled",
     apiKeyOptional: true,
     description:
-      "Use an already-running Atomic Chat local API for inference. CoWork keeps its own tools, permissions, approvals, and task runtime.",
+      "Use an already-running Atomic Chat local API for inference. CoWork OS keeps its own tools, permissions, approvals, and task runtime.",
   },
   {
     id: "hf-agents",
@@ -651,7 +664,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     apiKeyPlaceholder: "Enter your oMLX API key if authentication is enabled",
     apiKeyOptional: true,
     description:
-      "Connect to an already-running oMLX server on Apple Silicon. Start oMLX, refresh models, and select a chat model. CoWork does not manage the oMLX server or model downloads.",
+      "Connect to an already-running oMLX server on Apple Silicon. Start oMLX, refresh models, and select a chat model. CoWork OS does not manage the oMLX server or model downloads.",
   },
   {
     id: "rapid-mlx",
@@ -663,7 +676,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     apiKeyPlaceholder: "Enter RAPID_MLX_API_KEY if the server requires one",
     apiKeyOptional: true,
     description:
-      "Connect to an already-running Rapid-MLX server on Apple Silicon (brew install rapid-mlx, then rapid-mlx serve <model>). Refresh models and select a chat model. If port 8000 was busy, Rapid-MLX uses the next free port up to 8009; match the Base URL. CoWork does not manage the Rapid-MLX server or model downloads.",
+      "Connect to an already-running Rapid-MLX server on Apple Silicon (brew install rapid-mlx, then rapid-mlx serve <model>). Refresh models and select a chat model. If port 8000 was busy, Rapid-MLX uses the next free port up to 8009; match the Base URL. CoWork OS does not manage the Rapid-MLX server or model downloads.",
   },
   {
     id: "mlx",

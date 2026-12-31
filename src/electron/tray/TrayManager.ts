@@ -95,6 +95,7 @@ import {
 import { showDesktopNotification } from "../notifications/desktop-delivery";
 import { PermissionSettingsManager } from "../security/permission-settings-manager";
 import { taskAgentConfigForCreation } from "../../shared/security/task-entrypoint";
+import { titleFromRequest } from "../../shared/session-title";
 import { USER_SPOKEN_TASK_PROMPT, USER_TYPED_TASK_PROMPT } from "../agent/task-prompt-provenance";
 import { getTrayIconImage } from "../branding";
 
@@ -272,6 +273,8 @@ export class TrayManager {
   private liveSessionHostReady: LiveSessionHost | null = null;
   private connectedChannels: number = 0;
   private contextMenuSequence = 0;
+  /** The menu the tray holds now, as text, or null for none. */
+  private shownContextMenu: string | null = null;
   private activeTaskCount: number = 0;
   private quickInputWindow: QuickInputWindow | null = null;
   private currentQuickTaskId: string | null = null;
@@ -507,21 +510,19 @@ export class TrayManager {
    */
   private formatResponseForDisplay(text: string): string {
     // Basic markdown-like formatting
-    return (
-      toPlainAnswerText(text)
-        // Escape HTML
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        // Bold
-        .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
-        // Code blocks
-        .replace(/```(\w*)\n?([\s\S]*?)```/g, "<pre><code>$2</code></pre>")
-        // Inline code
-        .replace(/`([^`]+)`/g, "<code>$1</code>")
-        // Line breaks
-        .replace(/\n/g, "<br>")
-    );
+    return toPlainAnswerText(text)
+      // Escape HTML
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      // Bold
+      .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
+      // Code blocks
+      .replace(/```(\w*)\n?([\s\S]*?)```/g, "<pre><code>$2</code></pre>")
+      // Inline code
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      // Line breaks
+      .replace(/\n/g, "<br>");
   }
 
   /**
@@ -639,7 +640,7 @@ export class TrayManager {
 
       // Create task
       const task = await this.taskRepo.create({
-        title: prompt.slice(0, 50) + (prompt.length > 50 ? "..." : ""),
+        title: titleFromRequest(prompt),
         prompt,
         workspaceId: wsId,
         status: "queued",
@@ -1028,14 +1029,16 @@ export class TrayManager {
 
     try {
       this.tray = new Tray(getTrayIconImage());
+      this.shownContextMenu = null;
       this.tray.setToolTip("CoWork OS");
 
       // Build and set context menu
       this.updateContextMenu();
 
-      // Handle click events - always show context menu on click
+      // Linux desktops open the menu themselves and leave the click to the app.
       this.tray.on("click", () => {
-        this.tray?.popUpContextMenu();
+        if (process.platform === "linux") this.showMainWindow();
+        else this.tray?.popUpContextMenu();
       });
     } catch (error) {
       console.error("[TrayManager] Failed to create tray:", error);
@@ -1153,6 +1156,10 @@ export class TrayManager {
       },
     ];
 
+    // Linux desktops close an open menu when it is replaced, and this runs every few seconds.
+    const shown = JSON.stringify([menuTemplate, workspaces.map((workspace) => workspace.id)]);
+    if (process.platform === "linux" && shown === this.shownContextMenu) return;
+    this.shownContextMenu = shown;
     const contextMenu = Menu.buildFromTemplate(menuTemplate);
     this.tray.setContextMenu(contextMenu);
   }

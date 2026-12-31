@@ -263,7 +263,7 @@ function SessionMembers({ taskId, refreshKey }: { taskId: string; refreshKey?: s
         <div className="session-invite-token">
           <div>
             <strong>Local-only invite token</strong>
-            <span>Usable only in this CoWork installation. It expires in 24 hours.</span>
+            <span>Usable only in this CoWork OS installation. It expires in 24 hours.</span>
           </div>
           <code>{inviteToken}</code>
           <button type="button" onClick={() => void copyInvite()} aria-label="Copy invite token">

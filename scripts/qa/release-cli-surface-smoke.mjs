@@ -6,6 +6,9 @@ import path from "node:path";
 import http from "node:http";
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const pkg = path.resolve(process.argv[2] || process.cwd());
 assert.ok(fs.existsSync(path.join(pkg, "bin/cowork-cli.js")), "Expected an installed package");
@@ -275,6 +278,7 @@ const env = {
   COWORK_DISABLE_UPDATE_CHECK: "1",
   COWORK_BACKGROUND_AUTOSTART: "0",
   COWORK_IMPORT_ENV_SETTINGS: "1",
+  COWORK_SKIP_ENV_FILE: "1",
   COWORK_STARTUP_QUIET: "1",
   OLLAMA_BASE_URL: `http://127.0.0.1:${server.address().port}`,
   OLLAMA_MODEL: "release-fixture",

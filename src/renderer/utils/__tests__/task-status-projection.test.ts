@@ -38,6 +38,33 @@ describe("deriveTaskStatusStrip for a finished task", () => {
       outputSummary: null,
     }).visible;
 
+  it("leaves a plain success to the conversation, and speaks up about anything else", () => {
+    const strip = (overrides: Record<string, unknown> = {}, kinds: string[] = []) =>
+      deriveTaskStatusStrip({
+        task: {
+          id: "task-1",
+          status: "completed",
+          terminalStatus: "ok",
+          updatedAt: 1,
+          ...overrides,
+        } as Any,
+        events: [event("completed", 3, "task_completed")],
+        planSteps: [],
+        activityGroups: [],
+        outcomeMetrics: kinds.map((kind) => ({ kind, value: 2, sourceEventIds: ["e"] })) as Any,
+        outputSummary: null,
+      });
+    // The line under the answer names the files, so their number is not repeated.
+    expect(strip({}, ["files_changed", "artifacts_created"])).toMatchObject({
+      saidByConversation: true,
+      compactMetricSlots: [],
+    });
+    expect(strip({}, ["sources_collected"]).saidByConversation).toBeUndefined();
+    const failed = strip({ status: "failed" }, ["files_changed"]);
+    expect(failed.saidByConversation).toBeUndefined();
+    expect(failed.compactMetricSlots).toHaveLength(1);
+  });
+
   it("stays while a follow-up is recorded but its run has not started", () => {
     const finished = [
       event("prompt", 1, "user_message"),
@@ -453,10 +480,10 @@ describe("activity and status projections", () => {
     expect(model.blockingLabel).toBe("Send email");
   });
 
-  it("drops a phase label that just repeats the primary state label", () => {
+  it("says that the model is thinking when the group has no better name", () => {
     const model = deriveTaskStatusStrip({
       task: { id: "task-1", status: "executing", updatedAt: 1_001 } as Any,
-      events: [event("tool", 1, "tool_call", { tool: "run_command" })],
+      events: [event("prompt", 1, "user_message")],
       planSteps: [],
       activityGroups: [
         {
@@ -473,7 +500,7 @@ describe("activity and status projections", () => {
     });
 
     expect(model.primaryLabel).toBe("Working");
-    expect(model.phaseLabel).toBeUndefined();
+    expect(model.phaseLabel).toBe("Thinking");
   });
 
   it("keeps a phase label that adds information", () => {
@@ -496,6 +523,130 @@ describe("activity and status projections", () => {
     });
 
     expect(model.phaseLabel).toBe("Running a command");
+  });
+});
+
+describe("what a working task does now", () => {
+  const now = (
+    events: TaskEvent[],
+    task: Record<string, unknown> = {},
+    planSteps: Any[] = [],
+  ): ReturnType<typeof deriveTaskStatusStrip> => {
+    const working = { id: "task-1", status: "executing", updatedAt: 2_000, ...task } as Any;
+    return deriveTaskStatusStrip({
+      task: working,
+      events,
+      planSteps,
+      activityGroups: deriveActivityGroups({
+        task: working,
+        timelineItems: [
+          {
+            kind: "action_block",
+            blockId: "block-1",
+            events,
+            eventIndices: events.map((_, index) => index),
+            timestamp: 1_000,
+          },
+        ] as Any,
+        planSteps,
+      }),
+      outcomeMetrics: [],
+      outputSummary: null,
+    });
+  };
+  const call = event("call", 1, "tool_call", { tool: "read_file", toolUseId: "a" });
+
+  it("names a tool only while it runs", () => {
+    const done = event("done", 2, "tool_result", { tool: "read_file", toolUseId: "a" });
+    expect(now([call]).nowLabel).toBe("Reading a file");
+    expect(now([call, done]).nowLabel).toBe("Thinking");
+  });
+
+  it("does not report a failed tool as the state of a run that goes on", () => {
+    const failed = {
+      ...event("failed", 2, "timeline_error", { tool: "read_file", toolUseId: "a" }),
+      legacyType: "tool_error",
+      status: "failed",
+    } as TaskEvent;
+    const model = now([call, failed]);
+    expect(model.nowLabel).toBe("Thinking");
+    expect(model.primaryLabel).toBe("Working");
+    // Nor does the failed call come back as the open one when a later tool is done.
+    const next = event("next", 3, "tool_call", { tool: "grep", toolUseId: "b" });
+    const done = event("done", 4, "tool_result", { tool: "grep", toolUseId: "b" });
+    expect(now([call, failed, next]).nowLabel).toBe("Searching in files");
+    expect(now([call, failed, next, done]).nowLabel).toBe("Thinking");
+  });
+
+  it("ends a refused call, which is logged without its id, but not the one beside it", () => {
+    const refused = event("refused", 3, "tool_blocked", { tool: "read_file" });
+    const beside = event("beside", 2, "tool_call", { tool: "grep", toolUseId: "b" });
+    expect(now([call, refused]).nowLabel).toBe("Thinking");
+    expect(now([call, beside, refused]).nowLabel).toBe("Searching in files");
+  });
+
+  it("finds how a call ended when the status events hold only the call", () => {
+    const task = { id: "task-1", status: "executing", updatedAt: 2_000 } as Any;
+    const failed = event("failed", 2, "timeline_error", { tool: "read_file", toolUseId: "a" });
+    const model = deriveTaskStatusStrip({
+      task,
+      events: [call],
+      retryEvents: [call, failed],
+      planSteps: [],
+      activityGroups: [],
+      outcomeMetrics: [],
+      outputSummary: null,
+    });
+    expect(model.nowLabel).toBe("Thinking");
+  });
+
+  it("shows what a slow tool says about its progress, but not a bare sign of life", () => {
+    const image = event("image", 1, "tool_call", { tool: "generate_image", toolUseId: "i" });
+    const beat = (seq: number, message: string) =>
+      event(`beat-${seq}`, seq, "progress_update", { tool: "generate_image", message });
+    const said = event("said", 2, "progress_update", {
+      action: "generate_image",
+      message: "Trying the fallback model",
+    });
+    expect(now([image, beat(2, "Running generate_image")]).nowLabel).toBe("Generating an image");
+    expect(now([image, said, beat(3, "Still running generate_image (24s elapsed)")]).nowLabel).toBe(
+      "Trying the fallback model",
+    );
+    const done = event("done", 4, "tool_result", { tool: "generate_image", toolUseId: "i" });
+    expect(now([image, said, done]).nowLabel).toBe("Thinking");
+  });
+
+  it("takes a new message from the model as the end of its earlier calls", () => {
+    expect(now([call, event("text", 2, "assistant_message")]).nowLabel).toBe("Thinking");
+  });
+
+  it("does not take a step, or a nudge to finish one, for something that happens", () => {
+    const started = event("step", 1, "step_started", { step: { id: "1", description: "Read" } });
+    const nudged = event("nudge", 2, "step_contract_escalated", { reason: "no_write" });
+    expect(now([started]).nowLabel).toBe("Thinking");
+    expect(now([started, nudged]).nowLabel).toBe("Thinking");
+    expect(now([nudged]).nowLabel).toBe("Thinking");
+  });
+
+  it("says that it plans before there is a plan", () => {
+    expect(now([event("prompt", 1, "user_message")], { status: "planning" }).nowLabel).toBe(
+      "Planning the approach",
+    );
+  });
+
+  it("says nothing once the task stops or waits", () => {
+    expect(now([call], { status: "paused" }).nowLabel).toBeUndefined();
+    expect(now([call], { status: "completed", terminalStatus: "ok" }).nowLabel).toBeUndefined();
+    expect(
+      now([call, event("ask", 2, "approval_requested")], { status: "blocked" }).nowLabel,
+    ).toBeUndefined();
+  });
+
+  it("does not count the only step of a plan", () => {
+    const step = (id: string, status: string) => ({ id, description: `Step ${id}`, status });
+    const one = [step("1", "in_progress")];
+    expect(now([call], {}, one).primaryLabel).toBe("Working");
+    expect(now([call], {}, [...one, step("2", "pending")]).primaryLabel).toBe("Step 1 / 2");
   });
 });
 

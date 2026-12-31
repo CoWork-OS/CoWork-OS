@@ -74,6 +74,7 @@ const TOOL_KINDS: Record<string, ActivityIconKind> = {
   run_command: "command",
   search_files: "search",
   spawn_agent: "agent",
+  start_session: "agent",
   tool_result_read: "read",
   web_fetch: "web",
   web_search: "web",
@@ -92,10 +93,11 @@ export function activityIconKindForTool(tool: string): ActivityIconKind {
 // A plan step has no tool to go by, only its wording, which starts with what it does.
 const LABEL_KINDS: [RegExp, ActivityIconKind][] = [
   [/^wait/i, "wait"],
+  [/^start(?:ing|ed) (?:a )?subagents?\b/i, "agent"],
   [/^approv/i, "approval"],
   [/^(?:look|review|inspect|examin|view|compar|analy[sz])/i, "view"],
   [/^(?:search|find|found|explor|discover|research|matched)/i, "search"],
-  [/^read(?!y)/i, "read"],
+  [/^(?:read(?!y)|list(?:ing|ed)\b)/i, "read"],
   [/^(?:verif|check|test|confirm|validat)/i, "verify"],
   [/^(?:run|ran|stopped|execut|install|build|built)(?:n?ing|ed|s)?\b/i, "command"],
   [/^(?:brows|open|visit|fetch|navigat)/i, "web"],

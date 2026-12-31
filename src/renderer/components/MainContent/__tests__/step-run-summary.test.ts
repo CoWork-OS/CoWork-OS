@@ -41,6 +41,32 @@ describe("summarizeStepActions", () => {
     expect(summarizeStepActions(actions)?.label).toBe("Ran 1 command, 1 request denied");
   });
 
+  it("says how many commands failed", () => {
+    const command = (failed = false) => ({ kind: "command", failed }) as const;
+    expect(summarizeStepActions([command(), command(true), command()])?.label).toBe(
+      "Ran 3 commands, 1 failed",
+    );
+    expect(summarizeStepActions([command(true)])?.label).toBe("1 command failed");
+  });
+
+  it("names a command that was all the agent did", () => {
+    const command = { kind: "command", label: "Ran npm test" } as const;
+    expect(summarizeStepActions([command])).toEqual({ label: "Ran npm test", icon: "command" });
+    expect(summarizeStepActions([command, command])?.label).toBe("Ran 2 commands");
+    expect(summarizeStepActions([command, stepActionForTool("edit_file", "/w/a.ts")])?.label).toBe(
+      "Edited a.ts, ran 1 command",
+    );
+  });
+
+  it("names what did not work only when nothing else is left to say", () => {
+    const failed = { kind: "failed", label: "Couldn't read a.ts", icon: "read" } as const;
+    expect(summarizeStepActions([failed])).toEqual({ label: "Couldn't read a.ts", icon: "read" });
+    expect(summarizeStepActions([failed, failed])?.label).toBe("2 steps failed");
+    expect(summarizeStepActions([failed, stepActionForTool("read_file", "/w/a.ts")])?.label).toBe(
+      "Read a.ts",
+    );
+  });
+
   it("says nothing when nothing has a name", () => {
     expect(summarizeStepActions([])).toBeUndefined();
   });

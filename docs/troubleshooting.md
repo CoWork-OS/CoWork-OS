@@ -14,21 +14,15 @@ This changes the installed application version; it does not remove the CoWork da
 
 An **unsupported operating system** message is not a Gatekeeper/signing problem. Gatekeeper messages mention Apple verification, malware checking, or **Open Anyway**. The macOS version requirement cannot be bypassed with `xattr`, `codesign`, or Privacy & Security settings; upgrade macOS or use `0.5.51`.
 
-## WSL/WSLg title bar or window controls look wrong
+## Linux title bar or window buttons look different
 
-When the Electron process is running on Linux under WSL, CoWork keeps the native window frame enabled and renders the in-app toolbar as a normal non-draggable row. Detection requires `process.platform === "linux"` plus either `WSL_DISTRO_NAME` or a kernel release containing `Microsoft`.
+On Linux, also under WSL, the window uses the frame and buttons of your desktop, so they follow your theme and window manager. CoWork's own toolbar is a normal row below them. The menu bar is hidden; its shortcuts keep working.
 
-Check the environment from the same shell that launches CoWork:
+When you run CoWork from source, use `npm run dev`, not `npm run dev:react`, so the page receives the Electron preload APIs and platform flags. WSL is not part of the release checks.
 
-```bash
-echo "$WSL_DISTRO_NAME"
-uname -r
-npm run dev
-```
+## The tray icon doesn't show on Linux
 
-Use `npm run dev`, not `npm run dev:react`, so the renderer receives the Electron preload APIs and platform flags. Restart CoWork after moving between a native Linux session and WSL. If neither WSL signal is present, native-frame mode is not selected automatically.
-
-This is a best-effort WSL/WSLg compatibility path, not a claim of general Linux desktop support. Title-bar appearance and control placement depend on the Windows host, WSLg, desktop theme, and window manager, so release validation still requires a real WSL visual check.
+GNOME has no tray of its own. Ubuntu includes the AppIndicator extension that adds one; on Fedora, install `gnome-shell-extension-appindicator` and turn it on in the Extensions app. Without a tray icon, open CoWork again from the app menu to bring its window back.
 
 ## Windows says "Windows protected your PC"
 
@@ -220,7 +214,7 @@ outcomes.
 If the composer shows **Unavailable access profile**, the named profile is
 missing, malformed, or cannot be represented by the active sandbox backend.
 Choose **Ask for approval** or another valid profile, or repair the custom
-profile under **Settings > System & Security > Permissions**. The task remains
+profile under **Settings > Security > Permissions**. The task remains
 read-only and paused until a valid profile is selected; an approval prompt or
 legacy permission mode cannot widen it.
 
@@ -267,11 +261,11 @@ npm run setup
 
 ## Computer use issues
 
-If **screenshots fail or time out** on macOS, grant **Screen Recording** for the helper path shown in **Settings → Tools → Computer use**, then **quit and restart** the app. If **clicks or typing do nothing**, enable **Accessibility** for that helper path the same way.
+If **screenshots fail or time out** on macOS, grant **Screen Recording** for the helper path shown in **Settings → Tools & Integrations → Built-in Tools → Computer use**, then **quit and restart** the app. If **clicks or typing do nothing**, enable **Accessibility** for that helper path the same way.
 
 On Windows, keep the target window visible and non-minimized. If the target app is running as administrator, run CoWork with comparable privileges; protected apps may block capture or input.
 
-If the agent **never uses** the computer-use tools, confirm **Settings → Tools → Built-in tools** includes the **computer use** category, and phrase tasks as **native app / window / dialog** work (not pure browser or CLI tasks).
+If the agent **never uses** the computer-use tools, confirm **Settings → Tools & Integrations → Built-in Tools** includes the **computer use** category, and phrase tasks as **native app / window / dialog** work (not pure browser or CLI tasks).
 
 See the full guide: [Computer use](computer-use.md).
 
@@ -329,7 +323,7 @@ The composer `@` menu uses local configured state, so a stale Google token can s
 
 Fix:
 
-1. Open **Settings > Integrations > Google Workspace**.
+1. Open **Settings > Tools & Integrations > Connectors > Google Workspace**.
 2. Confirm the client id and client secret match the OAuth client you want to use.
 3. Leave the default Google Workspace scopes enabled, or make sure any custom scope list includes Drive, Gmail read/send/modify, Calendar, Spreadsheets, Documents, Tasks, Presentations, Chat messages, and Chat spaces readonly.
 4. Click **Connect** again and finish the Google OAuth flow.
@@ -345,7 +339,7 @@ This applies to the shared Google Workspace path used by Gmail, Calendar, and Dr
 
 Fix:
 
-1. Open the settings path named in the notification, usually **Settings > Integrations** or the provider-specific settings page.
+1. Open the settings path named in the notification, usually **Settings > Tools & Integrations > Connectors** or the provider-specific settings page.
 2. Reconnect the provider or update the missing API key/OAuth credentials.
 3. If the provider asks for new scopes, approve the updated scope set.
 4. Retry the task or automation after the integration shows connected.
@@ -607,8 +601,8 @@ If **Save** returns an inline error, the modal is showing the routine creation o
 
 If Chronicle never seems to help with prompts like `what is this on the right side` or `why is this failing`, check these in order:
 
-1. **Enable Chronicle** in **Settings > Tools > Chronicle** and accept the consent prompt.
-2. Confirm **Settings > Tools > Built-in tools** still has the **Chronicle** category enabled.
+1. **Enable Chronicle** in **Settings > Tools & Integrations > Built-in Tools > Chronicle** and accept the consent prompt.
+2. Confirm **Settings > Tools & Integrations > Built-in Tools** still has the **Chronicle** category enabled.
 3. Make sure the per-task **Chronicle ON** toggle was not turned off in the task composer or Devices panel.
 4. Confirm **Screen Recording** is granted for CoWork OS.
 5. If Chronicle is enabled but paused, resume it from the Chronicle settings card or the tray menu.
@@ -722,7 +716,7 @@ The full table is in the [Security Guide](security-guide.md#what-signed-updates-
 
 The built-in tunnel only connects to a server whose key it already knows.
 
-- **Not trusted yet:** in **Settings > Access > Remote Access**, run **Test SSH**. The app shows the server's key type and fingerprint. Compare it with the key on the server (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` run there), choose **Trust this host**, then **Create Tunnel** so the key is saved.
+- **Not trusted yet:** in **Settings > Remote Access > Control Plane**, run **Test SSH**. The app shows the server's key type and fingerprint. Compare it with the key on the server (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` run there), choose **Trust this host**, then **Create Tunnel** so the key is saved.
 - **Changed:** the server answered with a different key from the one you trusted. This happens after a server reinstall, and it is also what an intercepted connection looks like. Confirm the new key with whoever runs the server before you remove the old one and trust the new one.
 
 Details, limits and the terminal alternative are in [Host Keys in the Built-in Tunnel](remote-access.md#host-keys-in-the-built-in-tunnel).
@@ -872,6 +866,7 @@ To tune behavior, use Guardrails > Web Search Policy:
 Notes:
 
 - `cached` is the default mode.
+- Both limits also apply to follow-up messages. Each new message starts with a full allowance, and one follow-up counts as one step.
 - If strict cached provider behavior is unavailable, runtime falls back to `live` and emits `web_search_mode_fallback_live`.
 - Domain filtering emits `web_search_domain_filtered_result_count`. If all results are filtered, `web_search` returns a structured policy error.
 

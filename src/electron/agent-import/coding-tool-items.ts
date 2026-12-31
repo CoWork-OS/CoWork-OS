@@ -78,7 +78,7 @@ export function customInstructionsItem(
       id,
       "custom_instructions",
       label,
-      `${text.length} characters; CoWork's limit is ${MAX_CUSTOM_INSTRUCTIONS_CHARS}. Copy the parts you need into Settings > Personality.`,
+      `${text.length} characters; CoWork OS's limit is ${MAX_CUSTOM_INSTRUCTIONS_CHARS}. Copy the parts you need into Settings > Personality.`,
     );
   }
   return readyItem(

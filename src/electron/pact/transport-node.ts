@@ -45,7 +45,7 @@ function mapError(error: unknown, timedOut: boolean, callerAborted: boolean): Pa
   if (callerAborted) return new PactTransportError("aborted", "The request was cancelled");
   const message = error instanceof Error ? error.message : String(error);
   if (/exceeds the \d+-byte limit/.test(message)) {
-    return new PactTransportError("too_large", "The response is larger than CoWork accepts");
+    return new PactTransportError("too_large", "The response is larger than CoWork OS accepts");
   }
   if (error instanceof TypeError && /Invalid URL/i.test(message)) {
     return new PactTransportError("invalid_url", "The URL is not valid");

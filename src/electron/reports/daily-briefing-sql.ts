@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { localTasksSql } from "../database/local-tasks-sql";
 
 /**
  * The daily briefing's task counts as synchronous SQL (async SQLite migration plan, DB6):
@@ -8,7 +9,7 @@ export class DailyBriefingStore {
   constructor(private db: Database.Database) {}
 
   countTasks(workspaceId: string, status: string, afterMs?: number): number {
-    let sql = "SELECT COUNT(*) as count FROM tasks WHERE workspace_id = ? AND status = ?";
+    let sql = `SELECT COUNT(*) as count FROM tasks WHERE workspace_id = ? AND status = ? AND ${localTasksSql()}`;
     const params: (string | number)[] = [workspaceId, status];
     if (afterMs) {
       sql += " AND updated_at > ?";

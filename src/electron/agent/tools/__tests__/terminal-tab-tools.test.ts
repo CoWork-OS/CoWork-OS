@@ -13,7 +13,7 @@ const BEL = String.fromCodePoint(0x07);
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
     id: "ws-1",
-    name: "CoWork",
+    name: "CoWork OS",
     path: "/Users/almarion/code/cowork",
     createdAt: 0,
     permissions: { read: true, write: true, delete: false, network: false, shell: true },
@@ -86,6 +86,25 @@ async function readOutput(raw: string, input: Record<string, unknown> = {}): Pro
 }
 
 describe("list_terminal_tabs", () => {
+  it("only exposes the agent's own isolated checkout, even after a shell changes cwd", async () => {
+    const root = workspace().path + "/.cowork-worktrees/12345678";
+    const current = shellTab({
+      id: "tab:ws-1:current",
+      checkout: { kind: "worktree", taskId: "task-1", root },
+    });
+    const other = shellTab({
+      id: "tab:ws-1:other",
+      checkout: { kind: "worktree", taskId: "task-2", root },
+    });
+    const legacy = shellTab({ id: "tab:ws-1:legacy", cwd: root });
+    const source = dock([current, other, legacy]);
+    const tools = makeTools(workspace({ path: root }), source);
+    expect(tools.listTerminalTabs()).toMatchObject({ tabs: [{ id: current.id }] });
+    expect(makeTools(workspace(), source).listTerminalTabs()).toMatchObject({
+      tabs: [{ id: legacy.id }],
+    });
+    await expect(tools.readTerminal({ tab_id: other.id })).rejects.toThrow("no terminal tab");
+  });
   it("lists the workspace's shell tabs with a label, link and last command", () => {
     const tools = makeTools(
       workspace(),

@@ -219,7 +219,7 @@ export function TaskGovernance({
         throw new Error("The host did not confirm this decision.");
       }
       setAttempt(null);
-      setNotice("Decision recorded by your CoWork host.");
+      setNotice("Decision recorded by your CoWork OS host.");
       setRefresh((current) => current + 1);
     } catch (cause) {
       if (
@@ -286,7 +286,7 @@ export function TaskGovernance({
         throw new Error("The host did not confirm this response.");
       }
       setAttempt(null);
-      setNotice("Response recorded by your CoWork host.");
+      setNotice("Response recorded by your CoWork OS host.");
       setRefresh((current) => current + 1);
     } catch (cause) {
       if (await reconcile("input_request", request.id, status, request.expectedVersion)) return;
@@ -520,7 +520,7 @@ export function PactSignInCard({
       )}
       <p className="web-muted">
         {summary?.verificationOrigin
-          ? `The sign-in page is ${summary.verificationOrigin}. CoWork never sees your password.`
+          ? `The sign-in page is ${summary.verificationOrigin}. CoWork OS never sees your password.`
           : "The sign-in happens on the business's own page."}
       </p>
       {summary?.verificationOrigin && summary.verificationOriginMatchesBusiness === false && (

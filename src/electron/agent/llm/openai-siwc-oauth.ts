@@ -542,7 +542,7 @@ async function readTokenError(response: Response): Promise<OpenAISiwcError> {
   const message = requiresReauth
     ? "Your ChatGPT sign-in has expired. Sign in with ChatGPT again in Settings."
     : code === "invalid_client"
-      ? "OpenAI rejected CoWork's client registration (invalid_client). Sign in with ChatGPT again."
+      ? "OpenAI rejected CoWork OS's client registration (invalid_client). Sign in with ChatGPT again."
       : `ChatGPT token request failed (${response.status}${code ? ` ${code}` : ""})${
           description ? `: ${description}` : ""
         }`;

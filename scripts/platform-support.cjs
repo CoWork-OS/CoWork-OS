@@ -47,7 +47,7 @@ function getLauncherPlatformCompatibility(options = {}) {
     message: [
       reason,
       `CoWork OS ${macos.lastMontereyCompatibleVersion} is the final Monterey-compatible release.`,
-      "Your existing CoWork data will not be removed.",
+      "Your existing CoWork OS data will not be removed.",
       "To reinstall the compatible npm release, run:",
       `  npm install -g cowork-os@${macos.lastMontereyCompatibleVersion}`,
     ].join("\n"),

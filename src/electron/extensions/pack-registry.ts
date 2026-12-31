@@ -5,6 +5,10 @@
  * Mirrors the SkillRegistry pattern with static catalog and REST API modes.
  */
 
+import { createLogger } from "../utils/logger";
+
+const logger = createLogger("PackRegistry");
+
 /** Default registry URL — overridable via PLUGIN_PACK_REGISTRY env var */
 const DEFAULT_REGISTRY_URL =
   process.env.PLUGIN_PACK_REGISTRY ||
@@ -43,6 +47,8 @@ export interface PackSearchResult {
   page: number;
   pageSize: number;
   results: PackRegistryEntry[];
+  /** The catalog could not be reached, so an empty list doesn't mean that nothing matches. */
+  failed?: true;
 }
 
 export interface PackRegistryConfig {
@@ -100,6 +106,11 @@ export class PackRegistry {
    * Fetch the static catalog.json and cache it
    */
   private async fetchCatalog(): Promise<PackRegistryEntry[]> {
+    return this.loadCatalog().catch(() => []);
+  }
+
+  /** Rejects when the catalog can't be reached and no earlier copy is at hand. */
+  private async loadCatalog(): Promise<PackRegistryEntry[]> {
     if (this.catalogCache && Date.now() - this.catalogCache.fetchedAt < CATALOG_CACHE_TTL_MS) {
       return this.catalogCache.entries;
     }
@@ -112,7 +123,7 @@ export class PackRegistry {
       const response = await this.fetchWithTimeout(catalogUrl);
       if (!response.ok) {
         if (response.status === 404) {
-          console.log("[PackRegistry] Catalog not found (404) — no remote catalog available");
+          logger.info("Catalog not found (404) — no remote catalog available");
           return this.catalogCache?.entries || [];
         }
         throw new Error(`Failed to fetch pack catalog: ${response.status}`);
@@ -121,11 +132,12 @@ export class PackRegistry {
       const data = (await response.json()) as { packs?: PackRegistryEntry[] };
       const entries = Array.isArray(data.packs) ? data.packs : [];
       this.catalogCache = { entries, fetchedAt: Date.now() };
-      console.log(`[PackRegistry] Loaded catalog with ${entries.length} packs`);
+      logger.info(`Loaded catalog with ${entries.length} packs`);
       return entries;
     } catch (error) {
-      console.error("[PackRegistry] Failed to fetch catalog:", error);
-      return this.catalogCache?.entries || [];
+      logger.error("Failed to fetch catalog:", error);
+      if (this.catalogCache) return this.catalogCache.entries;
+      throw error;
     }
   }
 
@@ -159,8 +171,8 @@ export class PackRegistry {
 
       return (await response.json()) as PackSearchResult;
     } catch (error) {
-      console.error("[PackRegistry] Search failed:", error);
-      return { query, total: 0, page, pageSize, results: [] };
+      logger.error("Search failed:", error);
+      return { query, total: 0, page, pageSize, results: [], failed: true };
     }
   }
 
@@ -174,7 +186,7 @@ export class PackRegistry {
     category?: string,
   ): Promise<PackSearchResult> {
     try {
-      const entries = await this.fetchCatalog();
+      const entries = await this.loadCatalog();
       const q = (query || "").toLowerCase().trim();
 
       let filtered = entries;
@@ -204,8 +216,8 @@ export class PackRegistry {
 
       return { query, total: filtered.length, page, pageSize, results };
     } catch (error) {
-      console.error("[PackRegistry] Catalog search failed:", error);
-      return { query, total: 0, page, pageSize, results: [] };
+      logger.error("Catalog search failed:", error);
+      return { query, total: 0, page, pageSize, results: [], failed: true };
     }
   }
 
@@ -215,7 +227,7 @@ export class PackRegistry {
   async getPackDetails(packId: string): Promise<PackRegistryEntry | null> {
     const safeId = sanitizePackId(packId);
     if (!safeId) {
-      console.error(`[PackRegistry] Invalid pack ID: ${packId}`);
+      logger.error(`Invalid pack ID: ${packId}`);
       return null;
     }
 
@@ -233,7 +245,7 @@ export class PackRegistry {
       }
       return (await response.json()) as PackRegistryEntry;
     } catch (error) {
-      console.error(`[PackRegistry] Failed to get pack ${packId}:`, error);
+      logger.error(`Failed to get pack ${packId}:`, error);
       return null;
     }
   }
@@ -301,7 +313,7 @@ export class PackRegistry {
         }
       }
     } catch (error) {
-      console.error("[PackRegistry] Failed to check for updates:", error);
+      logger.error("Failed to check for updates:", error);
     }
 
     return updates;

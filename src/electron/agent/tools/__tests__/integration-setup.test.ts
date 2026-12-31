@@ -248,7 +248,7 @@ vi.mock("../../../settings/personality-manager", () => ({
     saveSettings: vi.fn(),
     setUserName: vi.fn(),
     getUserName: vi.fn(),
-    getAgentName: vi.fn().mockReturnValue("CoWork"),
+    getAgentName: vi.fn().mockReturnValue("CoWork OS"),
     setActivePersona: vi.fn(),
     setResponseStyle: vi.fn(),
     setQuirks: vi.fn(),
@@ -608,7 +608,7 @@ describe("skill_proposal tool", () => {
     const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-skill-proposal-approve-"));
     return new ToolRegistry(
       createWorkspace(workspacePath),
-      { logEvent: vi.fn(), ...daemon } as Any,
+      { logEvent: vi.fn(), getTask: () => ({ id: "task-1" }), ...daemon } as Any,
       "task-1",
     );
   }
@@ -617,7 +617,7 @@ describe("skill_proposal tool", () => {
     const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-skill-proposal-create-"));
     const registry = new ToolRegistry(
       createWorkspace(workspacePath),
-      { logEvent: vi.fn() } as Any,
+      { logEvent: vi.fn(), getTask: () => ({ id: "task-1" }) } as Any,
       "task-1",
     );
 
@@ -637,6 +637,65 @@ describe("skill_proposal tool", () => {
 
     expect(created.success).toBe(true);
     expect(created.proposal.id).toBeDefined();
+    expect(mocks.createWorkspaceSkill).not.toHaveBeenCalled();
+  });
+
+  it("create shows the draft's card and leaves the decision to the user", async () => {
+    const logEvent = vi.fn();
+    const getTask = () => ({
+      id: "task-1",
+      agentConfig: {
+        initialUntrustedSources: [{ path: "https://example.test", trustLevel: "untrusted" }],
+      },
+    });
+    const registry = createRegistry({ logEvent, getTask });
+
+    const created = await registry.executeTool("skill_proposal", jiraProposal);
+
+    expect(created.message).toMatch(/The user now sees this draft/);
+    expect(created.message).toMatch(/Do not call approve/);
+    expect(created.proposal).toMatchObject({
+      taskId: "task-1",
+      reason: { kind: "agent" },
+      readUntrusted: true,
+    });
+    expect(logEvent).toHaveBeenCalledWith("task-1", "skill_draft_created", {
+      draftId: created.proposal.id,
+      status: "completed",
+    });
+    expect(mocks.createWorkspaceSkill).not.toHaveBeenCalled();
+  });
+
+  it("create refuses a draft with a secret in it", async () => {
+    const logEvent = vi.fn();
+    const registry = createRegistry({ logEvent });
+    const prompt = "Sign in with password=hunter2-correct-horse";
+    const result = await registry.executeTool("skill_proposal", {
+      ...jiraProposal,
+      draft_skill: { ...jiraProposal.draft_skill, prompt },
+    });
+    expect(result.success).toBe(false);
+    expect(logEvent).not.toHaveBeenCalledWith("task-1", "skill_draft_created", expect.anything());
+    expect((await registry.executeTool("skill_proposal", { action: "list" })).proposals).toEqual(
+      [],
+    );
+  });
+
+  it("approve saves nothing when the user decided on the card while it was asking", async () => {
+    let registry: ToolRegistry;
+    let proposalId = "";
+    const requestApproval = vi.fn(async () => {
+      await registry.executeTool("skill_proposal", { action: "reject", proposal_id: proposalId });
+      return true;
+    });
+    registry = createRegistry({ requestApproval });
+    proposalId = (await registry.executeTool("skill_proposal", jiraProposal)).proposal.id;
+
+    const result = await registry.executeTool("skill_proposal", {
+      action: "approve",
+      proposal_id: proposalId,
+    });
+    expect(result).toMatchObject({ success: false, message: expect.stringMatching(/already/) });
     expect(mocks.createWorkspaceSkill).not.toHaveBeenCalled();
   });
 
@@ -772,7 +831,7 @@ describe("skill_proposal tool", () => {
     const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-skill-proposal-reject-"));
     const registry = new ToolRegistry(
       createWorkspace(workspacePath),
-      { logEvent: vi.fn() } as Any,
+      { logEvent: vi.fn(), getTask: () => ({ id: "task-1" }) } as Any,
       "task-1",
     );
 

@@ -146,9 +146,10 @@ describe("AgentDaemon timeline projection backend", () => {
     expect(daemon.timelineWriter.pendingCount()).toBe(1);
 
     daemon.persistTimelineEvent(event("e2", 2));
-    await new Promise((resolve) => setImmediate(resolve));
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(execute.mock.calls.map(([command]) => command)).toContain("timeline.applyWrites");
+    // The writer collects rows for a moment first, so both go in one batch.
+    await vi.waitFor(() => expect(daemon.timelineWriter.pendingCount()).toBe(0));
+    const writes = execute.mock.calls.filter(([command]) => command === "timeline.applyWrites");
+    expect(writes).toHaveLength(1);
   });
 
   it("hands milestone events to the worker and lets boundaries await the commit", async () => {

@@ -68,6 +68,10 @@ const CI_ONLY = new Map([
     "reads the pull request title and body from the CI event payload",
   ],
   [
+    "npm run qa:fix-has-test -- --base HEAD^1",
+    "compares a pull request with its base; run `npm run qa:fix-has-test` on a branch",
+  ],
+  [
     "npm run qa:harness",
     "needs the sqlite3 CLI and a native better-sqlite3 rebuild; its test files also run in `npm test`",
   ],

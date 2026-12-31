@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ASSISTANT_APPROVAL_QUESTION_ID } from "../../../shared/approval-draft-presentation";
 import type { InputRequest, Task } from "../../../shared/types";
-import { showsInputRequest } from "../input-request-visibility";
+import { isPlainApprovalCard, showsInputRequest } from "../input-request-visibility";
 
 const tasks = [
   { id: "main" },
@@ -33,4 +33,14 @@ describe("which chat shows an input request", () => {
     expect(showsInputRequest(request("lane", "choice"), "main", tasks)).toBe(true);
     expect(showsInputRequest(request("main", "choice"), "main", tasks)).toBe(true);
   });
+});
+
+it("tells an approval that explains itself from one with a card of its own", () => {
+  const approval = request("main");
+  expect(isPlainApprovalCard(approval)).toBe(true);
+  expect(isPlainApprovalCard(request("main", "choice"))).toBe(false);
+  for (const card of [{ appCard: {} }, { actionCard: {} }]) {
+    const questions = [{ ...approval.questions[0], ...card }] as InputRequest["questions"];
+    expect(isPlainApprovalCard({ ...approval, questions })).toBe(false);
+  }
 });

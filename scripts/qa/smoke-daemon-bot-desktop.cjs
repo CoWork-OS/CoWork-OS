@@ -17,6 +17,8 @@ const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 
+require("./qa-temp.mjs").useQaTemp();
+
 const root = path.resolve(__dirname, "../..");
 const daemonEntry = path.join(root, "dist/daemon/daemon/main.js");
 assert.ok(fs.existsSync(daemonEntry), "Run npm run build:daemon first.");
@@ -313,7 +315,7 @@ async function useInBrowserApp(bot, origin, code) {
     await takeOverAndHandBack(page, bot, bot.name, shot);
     assert.ok(
       sockets.every((url) => url.origin === origin.replace("http", "ws")),
-      "The page talks to CoWork's own address only.",
+      "The page talks to CoWork OS's own address only.",
     );
     await useHelperScreen(page, shot);
 
@@ -351,13 +353,16 @@ async function chooseComputers(page, shot) {
   });
   await page.reload();
   const main = page.getByRole("navigation", { name: "Main", exact: true });
-  await main.getByRole("button", { name: "More", exact: true }).click();
-  await main.getByRole("menuitem", { name: "Build", exact: true }).click();
-  await page.getByLabel("Task computer").selectOption("bot-desktop");
-  await page.getByRole("button", { name: /^Permission access mode/ }).click();
+  await main.getByRole("button", { name: "Build", exact: true }).click();
+  const place = page.getByRole("button", { name: /^Where to work:/ });
+  await place.click();
+  await page.getByRole("menuitemradio", { name: /^Fresh Linux computer/ }).click();
+  await page.getByRole("button", { name: /^Access:/ }).click();
   await page.getByRole("menuitemradio", { name: /Full access/ }).click();
   await page.getByRole("button", { name: "Confirm" }).click();
+  await place.click();
   await page.getByText(/can run at once on this server|One can run at a time/).waitFor();
+  await page.keyboard.press("Escape");
   await page.getByLabel("Describe what to build").fill(BUILD.prompt);
   await shot("build");
   await page.getByRole("button", { name: "Start building" }).click();
@@ -409,6 +414,7 @@ async function main() {
         COWORK_CONTROL_PLANE_HOST: "127.0.0.1",
         COWORK_CONTROL_PLANE_PORT: String(port),
         COWORK_IMPORT_ENV_SETTINGS: "1",
+        COWORK_SKIP_ENV_FILE: "1",
         COWORK_WEB_ENABLED: "1",
         COWORK_LLM_PROVIDER: "ollama",
         OLLAMA_BASE_URL: `http://127.0.0.1:${provider.address().port}`,

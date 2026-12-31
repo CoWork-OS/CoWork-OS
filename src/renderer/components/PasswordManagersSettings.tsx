@@ -119,7 +119,7 @@ export function PasswordManagersSettings() {
         Keep provider keys and connector secrets in your password manager. In any API key field, or
         in an MCP server&apos;s environment variables and headers, paste a reference instead of the
         key: <code>op://Vault/Item/field</code> for 1Password, <code>bws://secret-id</code> for
-        Bitwarden Secrets Manager, or <code>bw://Item/field</code> for a Bitwarden item. CoWork
+        Bitwarden Secrets Manager, or <code>bw://Item/field</code> for a Bitwarden item. CoWork OS
         reads the value when it is needed and keeps it in memory for up to 10 minutes; it is never
         saved.
       </p>
@@ -138,9 +138,9 @@ export function PasswordManagersSettings() {
         <h3>1Password</h3>
         <p className="settings-description">
           {cliState(op?.installed, "The 1Password CLI (op)")} With the 1Password app&apos;s CLI
-          integration turned on, CoWork asks the app for each key and you approve it there. For runs
-          nobody watches, such as <code>cowork run</code> or scheduled tasks, add a service account
-          token.
+          integration turned on, CoWork OS asks the app for each key and you approve it there. For
+          runs nobody watches, such as <code>cowork run</code> or scheduled tasks, add a service
+          account token.
         </p>
         <div className="settings-field">
           <label htmlFor="op-service-account-token">Service account token (optional)</label>
@@ -275,8 +275,8 @@ export function PasswordManagersSettings() {
         <p className="settings-description">
           {cliState(bw?.installed, "The Bitwarden CLI (bw)")} Sign in once with{" "}
           <code>bw login</code> in a terminal, then unlock here. The session stays in memory and
-          ends when you lock it, quit CoWork, or after 30 idle minutes. For <code>cowork run</code>,
-          set <code>BW_SESSION</code> from <code>bw unlock --raw</code>.
+          ends when you lock it, quit CoWork OS, or after 30 idle minutes. For{" "}
+          <code>cowork run</code>, set <code>BW_SESSION</code> from <code>bw unlock --raw</code>.
         </p>
         {bw?.unlocked ? (
           <div className="password-managers-actions">
@@ -324,7 +324,7 @@ export function PasswordManagersSettings() {
       <section className="settings-section" aria-label="Test a reference">
         <h3>Test a reference</h3>
         <p className="settings-description">
-          Checks that CoWork can read a reference. The value itself is not shown.
+          Checks that CoWork OS can read a reference. The value itself is not shown.
         </p>
         <div className="settings-field">
           <label htmlFor="secret-reference-test">Reference</label>

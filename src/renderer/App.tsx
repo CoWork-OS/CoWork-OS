@@ -22,11 +22,42 @@ import {
   hasBrowserHostFolderPicker,
 } from "./host/browser-host-folders";
 import { BrowserFolderPickerHost } from "./components/BrowserFolderPicker/BrowserFolderPicker";
+import type { WorkPaneState } from "./components/work/WorkView";
+import {
+  navigationModalOpen,
+  usePaneNavigation,
+  type PaneNavigation,
+} from "./hooks/usePaneNavigation";
 import { isClaudeCodeRuntime } from "../shared/claude-code-runtime";
 import { isPersonalRuntime } from "../shared/connected-agents";
+import { listenForHandoff, type HandoffAction } from "./components/AgentHandoff/open-handoff";
+import { listenForPullRequest } from "./components/PullRequestReview/open-pull-request";
+import { showProjectsInSidebar } from "./utils/sidebar-shown-projects";
+import {
+  canContinueChats,
+  listenForContinueChat,
+  type ContinueChatRequest,
+} from "./components/ContinueChat/open-continue-chat";
+import { listenForBranchReview, type OpenReview } from "./components/BranchReview/open-review";
+import {
+  DockContext,
+  sharedCheckoutId,
+  useDiffDock,
+  useSharedCheckout,
+} from "./components/BranchReview/dock-controls";
+import {
+  openPhoneScreen,
+  usePhoneDock,
+  usePhoneScreenAvailable,
+} from "./components/PhoneScreen/open-phone-screen";
+import {
+  listenForVisualCheck,
+  type VisualCheckRequest,
+} from "./components/BrowserWorkbench/open-visual-check";
 import { matchBrowserShortcut } from "../shared/browser-shortcuts";
 import {
   memo,
+  type ReactNode,
   type RefObject,
   useState,
   useEffect,
@@ -42,6 +73,7 @@ import {
 } from "react";
 import { PulseConsentPrompt } from "./components/PulseConsentPrompt";
 import {
+  OPEN_IN_EDITOR_COMMAND,
   getSessionCommands,
   runSessionCommand,
   subscribeSessionCommands,
@@ -52,16 +84,47 @@ import { useTaskDuration } from "./hooks/useTaskDuration";
 import { useMeetingRecorder } from "./hooks/useMeetingRecorder";
 import { useComposerDraft } from "./hooks/useComposerDraft";
 import { useThreadModelSelection } from "./hooks/useThreadModelSelection";
+import { draftModelConfig } from "../shared/draft-model";
 import { useAttentionSnapshot } from "./hooks/useAttentionSnapshot";
+import { useDeferredQuestions } from "./hooks/useDeferredQuestions";
 import { useInFlight } from "./hooks/useInFlight";
+import { usePairedComputers } from "./hooks/usePairedComputers";
+import { useRemoteSessionRequests } from "./hooks/useRemoteSessionRequests";
+import {
+  applyRemoteSessions,
+  findOpenRemoteRow,
+  findPairedComputer,
+  newlyFinishedSessions,
+  waitingVersion,
+  withPairedComputers,
+} from "./utils/paired-sessions";
+import {
+  remoteTaskId,
+  type PairedComputer,
+  type RemoteSessionEvent,
+  type RemoteSessionsChange,
+} from "../shared/remote-sessions";
 import type { InFlightModel } from "./utils/in-flight";
 import { useBrowserTabAttention } from "./hooks/useBrowserTabAttention";
 import { useBrowserNotifications } from "./hooks/useBrowserNotifications";
-import { attentionWaitingByTask, type AttentionItem } from "../shared/attention";
-import { ArrowLeft, ArrowRight, Globe, Moon, PanelTop, SquareTerminal, Sun } from "lucide-react";
+import { snoozedSessions, useSnoozeReturns, wakeSession } from "./state/session-snooze-store";
+import { attentionWaitingByTask, isLocalTaskNode, type AttentionItem } from "../shared/attention";
+import {
+  ArrowLeft,
+  ArrowRight,
+  FolderOpen,
+  Globe,
+  Moon,
+  PanelTop,
+  Smartphone,
+  SquareTerminal,
+  Sun,
+} from "lucide-react";
 import { TitleBarMoreMenu } from "./components/TitleBarMoreMenu";
 import { Sidebar, shouldShowTaskInSidebarSessions } from "./components/Sidebar";
 import type { SettingsTab } from "./components/Settings";
+import type { SettingsAnchor } from "./components/SettingsNav/reveal-setting";
+import type { SettingsTarget } from "./components/SettingsNav/settings-pages";
 import {
   isCommandMenuShortcut,
   type CommandMenuAction,
@@ -70,12 +133,26 @@ import {
   type CommandMenuScope,
 } from "./components/CommandMenu/command-menu-model";
 import {
+  ariaShortcutKeys,
   buildKeyboardShortcuts,
   isNextAttentionShortcut,
   isShortcutListShortcut,
+  sessionHistoryStep,
   sessionPositionFromShortcut,
+  shortcutKeys,
 } from "./components/CommandMenu/keyboard-shortcuts";
-import { nextAttentionSessionId, sessionIdAtPosition } from "./utils/session-navigation";
+import { matchesShortcut, useShortcutOverrides } from "./components/CommandMenu/shortcut-overrides";
+import {
+  CODE_EDITOR_PROBLEM_EVENT,
+  openInCodeEditor,
+  shortcutProject,
+} from "./state/code-editor-store";
+import {
+  attentionSessionOrder,
+  nextAttentionSessionId,
+  sessionIdAtPosition,
+} from "./utils/session-navigation";
+import { tryNextWorkReview } from "./utils/work-review-navigation";
 import { isLiveSessionRecord } from "./utils/live-session-record";
 import { DEFAULT_RUNNING_SEND_MODE, isRunningSendMode } from "./utils/running-send";
 import { windowCaptureAttachments, type WindowCaptureRequest } from "./utils/window-capture";
@@ -86,10 +163,7 @@ import {
   type HomeSessions,
 } from "./utils/home-sessions";
 import { SidebarRail } from "./components/sidebar/SidebarRail";
-import {
-  readSidebarPanelHidden,
-  writeSidebarPanelHidden,
-} from "./components/sidebar/sidebar-panel-hidden";
+import { SidebarDrawerBackdrop } from "./components/sidebar/SidebarDrawerBackdrop";
 import { SidebarResizeHandle } from "./components/sidebar/SidebarResizeHandle";
 import { TITLE_BAR_CONTEXT_SLOT_ID } from "./utils/title-bar-slot";
 import { useMainColumnRightEdge } from "./hooks/useMainColumnRightEdge";
@@ -125,10 +199,6 @@ import {
   type FirstTaskDraft,
   type OnboardingExit,
 } from "./components/Onboarding/first-task-submission";
-import {
-  firstTaskAgentConfig,
-  readFirstTaskAccess,
-} from "./components/Onboarding/first-task-access";
 import { ContextualConnectorSetup } from "./components/ContextualConnectorSetup";
 import { useContextualConnectorSetup } from "./hooks/useContextualConnectorSetup";
 import { ToastContainer } from "./components/Toast";
@@ -140,7 +210,6 @@ import {
   BrowserUseApprovalDialog,
   isBrowserUseDomainApproval,
 } from "./components/BrowserUseApprovalDialog";
-import { GenericApprovalDialog } from "./components/GenericApprovalDialog";
 import {
   approvalMatchesBrowserSession,
   isBrowserTabApproval,
@@ -162,6 +231,15 @@ import {
 } from "./components/NotificationPanel";
 import type { NavigationEntry } from "./utils/navigation-history";
 import { useSessionTabs } from "./hooks/useSessionTabs";
+import {
+  isOpenElsewhere,
+  ownSessionId,
+  sessionWindowsApi,
+  useSessionWindows,
+} from "./state/session-windows-store";
+import type { MainWindowTarget } from "../shared/session-windows";
+import { listenForSessionWindow } from "./utils/session-window-events";
+import "./components/session-window.css";
 
 import { approvalResponseDisposition } from "./utils/approval-response-result";
 import {
@@ -214,8 +292,15 @@ import {
   latestArtifactWrite,
   normalizeWorkspacePathKey,
 } from "./utils/artifact-revisions";
+import {
+  TaskFilePrefixContext,
+  taskFilePrefix,
+  UNAVAILABLE_TASK_FILE,
+  useTaskFilePath,
+} from "./utils/task-file-path";
 import { getEffectiveTaskEventType, getStoredTaskEventType } from "./utils/task-event-compat";
 import {
+  canResizeSidebar,
   clampResizableSidebarWidth,
   getResizableSidebarWidthConstraints,
   getWorkbenchSidebarWidth,
@@ -223,7 +308,7 @@ import {
   RESIZABLE_SIDEBAR_MIN_WIDTH,
 } from "./utils/resizable-sidebar-layout";
 import {
-  canDockBesideWorkbench,
+  hasRoomForDockedPanel,
   getDockedRightPanelReservedWidth,
   isDockedPanelCrowdedOut,
   resolveRightPanelPlacement,
@@ -231,6 +316,12 @@ import {
 } from "./utils/right-panel-dock";
 import { useIsCalmTheme } from "./hooks/useIsCalmTheme";
 import { useElementWidth } from "./hooks/useElementWidth";
+import { useLeftSidebar } from "./hooks/useLeftSidebar";
+import {
+  INITIAL_RIGHT_PANEL_ROOM,
+  useRightPanelRoom,
+  type RightPanelRoom,
+} from "./hooks/useRightPanelRoom";
 import { RightPanelFrame } from "./components/RightPanelFrame/RightPanelFrame";
 import {
   getLatestTaskSnapshotAfterCreate,
@@ -239,6 +330,7 @@ import {
 import { isLlmRequestCancelledEvent } from "./utils/task-event-visibility";
 import { markSessionAutoResolvingApproval } from "./utils/approval-event-state";
 import { useSessionToolUsage, type SessionToolUsage } from "./hooks/useSessionToolUsage";
+import { useStarRequest } from "./hooks/useStarRequest";
 import { appendRendererTaskEvents, capTaskEvents } from "./utils/task-event-append";
 import {
   accumulateTaskUsage,
@@ -252,6 +344,7 @@ import {
   selectMessageSearchTranscript,
 } from "./utils/load-message-search-context";
 import type { TranscriptSearchJump } from "./components/MainContent/transcript-search-jump";
+import type { RemoteSessionView } from "./components/MainContent/remote-session-view";
 import {
   deriveBotConversationProjection,
   type BotConversationRosterProjection,
@@ -299,6 +392,8 @@ import {
   isOlderRunSnapshot,
   isStaleTaskRunEvent,
   projectTaskRunEvent,
+  changesTaskCheckout,
+  projectTaskCheckout,
 } from "./utils/task-run-update";
 import {
   getFirstRunReadiness,
@@ -363,6 +458,10 @@ import {
 import { resolveComposerDraftOwnerContext } from "./utils/composer-draft-owner";
 import { taskSurfaceStore } from "./state/task-surface-store";
 import { composerDraftStore } from "./state/composer-draft-store";
+import { draftGitHubSession } from "./utils/github-work-draft";
+import type { GitHubItem, GitHubProject } from "../shared/github-work";
+import { titleFromRequest } from "../shared/session-title";
+import { showLanguage } from "./i18n/language";
 import { prefetchWhenIdle } from "./utils/idle-prefetch";
 import { preloadableLazy } from "./utils/preloadable-lazy";
 import {
@@ -375,6 +474,8 @@ import { serializeTaskSurfaceKey, type TaskSurfaceKey } from "./state/task-view-
 const Onboarding = preloadableLazy(() =>
   import("./components/Onboarding").then((module) => module.Onboarding),
 );
+/** Only a first start needs this. */
+const loadFirstTaskAccess = () => import("./components/Onboarding/first-task-access");
 const LibraryPanel = preloadableLazy(() =>
   import("./components/calm/LibraryPanel").then((module) => module.LibraryPanel),
 );
@@ -404,22 +505,42 @@ const Settings = preloadableLazy(() =>
 const MainContent = preloadableLazy(() =>
   import("./components/MainContent/MainContent").then((module) => module.MainContent),
 );
+const GenericApprovalDialog = preloadableLazy(() =>
+  import("./components/GenericApprovalDialog").then((module) => module.GenericApprovalDialog),
+);
 const RightPanel = preloadableLazy(() =>
   import("./components/RightPanel").then((module) => module.RightPanel),
 );
 // Shown only with two or more tabs open, so it loads on first use.
+const AgentHandoffDialog = lazy(() => import("./components/AgentHandoff/AgentHandoffDialog"));
+const ContinueChatDialog = lazy(() => import("./components/ContinueChat/ContinueChatDialog"));
+// Browser review links are handled from the URL hash. Desktop startup doesn't need this dialog.
+const LinkedWorkflowReview = lazy(() =>
+  import("./components/workflow-review/WorkflowReview").then((module) => ({
+    default: module.LinkedWorkflowReview,
+  })),
+);
+const ChangesPane = preloadableLazy(() =>
+  import("./components/BranchReview/ChangesPane").then((module) => module.default),
+);
+const OpenBranchReviewDialog = lazy(() =>
+  import("./components/BranchReview/BranchReviewDialog").then((module) => ({
+    default: module.BranchReviewDialog,
+  })),
+);
 const SessionTabStrip = lazy(() =>
   import("./components/SessionTabs/SessionTabStrip").then((module) => ({
     default: module.SessionTabStrip,
   })),
 );
-const SecondOpinionPanel = lazy(() =>
-  import("./second-opinion/SecondOpinionPanel").then((module) => ({
-    default: module.SecondOpinionPanel,
-  })),
+const SecondOpinionPanel = preloadableLazy(() =>
+  import("./second-opinion/SecondOpinionPanel").then((module) => module.SecondOpinionPanel),
 );
-const SideChatPanel = lazy(() =>
-  import("./components/SideChatPanel").then((module) => ({ default: module.SideChatPanel })),
+const PhoneScreenPanel = preloadableLazy(() =>
+  import("./components/PhoneScreen/PhoneScreenPanel").then((module) => module.PhoneScreenPanel),
+);
+const SideChatPanel = preloadableLazy(() =>
+  import("./components/SideChatPanel").then((module) => module.SideChatPanel),
 );
 const TerminalTabsDock = lazy(() =>
   import("./components/TerminalTabsDock").then((module) => ({ default: module.TerminalTabsDock })),
@@ -475,19 +596,20 @@ const BrowserWorkbenchView = lazy(() =>
     default: module.BrowserWorkbenchView,
   })),
 );
-const SpawnedAgentSidebar = lazy(() =>
-  import("./components/SpawnedAgentSidebar").then((module) => ({
-    default: module.SpawnedAgentSidebar,
-  })),
+const SpawnedAgentSidebar = preloadableLazy(() =>
+  import("./components/SpawnedAgentSidebar").then((module) => module.SpawnedAgentSidebar),
 );
 const BrowserView = lazy(() =>
   import("./components/BrowserView").then((module) => ({ default: module.BrowserView })),
 );
-const HomeDashboard = lazy(() =>
-  import("./components/HomeDashboard").then((module) => ({ default: module.HomeDashboard })),
+const HomeDashboard = preloadableLazy(() =>
+  import("./components/HomeDashboard").then((module) => module.HomeDashboard),
 );
 const WorkView = preloadableLazy(() =>
   import("./components/work/WorkView").then((module) => module.WorkView),
+);
+const StudioView = preloadableLazy(() =>
+  import("./components/film-studio/FilmStudioView").then((module) => module.StudioView),
 );
 const TeamView = preloadableLazy(() =>
   import("./components/team/TeamView").then((module) => module.TeamView),
@@ -495,8 +617,8 @@ const TeamView = preloadableLazy(() =>
 const AutomationStudioPanel = preloadableLazy(() =>
   import("./components/AutomationStudioPanel").then((module) => module.default),
 );
-const DevicesPanel = lazy(() =>
-  import("./components/DevicesPanel").then((module) => ({ default: module.DevicesPanel })),
+const DevicesPanel = preloadableLazy(() =>
+  import("./components/DevicesPanel").then((module) => module.DevicesPanel),
 );
 const InboxAgentPanel = preloadableLazy(() =>
   import("./components/InboxAgentPanel").then((module) => module.InboxAgentPanel),
@@ -504,29 +626,44 @@ const InboxAgentPanel = preloadableLazy(() =>
 const AgentsHubPanel = preloadableLazy(() =>
   import("./components/AgentsHubPanel").then((module) => module.AgentsHubPanel),
 );
+const MissionControlPanel = preloadableLazy(() =>
+  import("./components/mission-control").then((module) => module.MissionControlPanel),
+);
 // Loaded while idle after startup, so a first open renders at once instead of suspending.
 const IDLE_PREFETCHED_SCREENS = [
   LazyMarkdownRenderer.preload,
   LazyHighlightedCodeBlock.preload,
   RightPanel.preload,
+  GenericApprovalDialog.preload,
   // The placeholder of a question card is taller than the card, so without this the feed moved
   // twice when the first one opened.
   () =>
     import("./components/MainContent/MainContent").then((module) => module.preloadPromptCards()),
   Settings.preload,
+  () => import("./components/Settings").then((module) => module.preloadFirstSettingsPage()),
   InboxAgentPanel.preload,
   AgentsHubPanel.preload,
   AutomationStudioPanel.preload,
   WorkView.preload,
   TeamView.preload,
+  StudioView.preload,
+  LibraryPanel.preload,
+  BuildPanel.preload,
+  ChangesPane.preload,
   LazyHighlightedCodePreview.preload,
+  ProjectPanel.preload,
+  GitChangesPanel.preload,
+  HomeDashboard.preload,
+  PersonalAppsPanel.preload,
+  DevicesPanel.preload,
+  MissionControlPanel.preload,
+  BotDetailsRail.preload,
+  SideChatPanel.preload,
+  SecondOpinionPanel.preload,
+  PhoneScreenPanel.preload,
+  SpawnedAgentSidebar.preload,
 ];
 const IDLE_PREFETCH_DELAY_MS = 2_000;
-const MissionControlPanel = lazy(() =>
-  import("./components/mission-control").then((module) => ({
-    default: module.MissionControlPanel,
-  })),
-);
 
 const SPREADSHEET_SIDEBAR_WIDTH_STORAGE_KEY = "cowork:spreadsheetSidebarWidth";
 type ActiveArtifactKind = ArtifactTab["kind"];
@@ -535,6 +672,7 @@ type BrowserWorkbenchOpenRequest = {
   taskId: string;
   sessionId: string;
   url?: string;
+  visualCheck?: VisualCheckRequest;
 };
 
 function readPersistedSpreadsheetSidebarWidth(): number | null {
@@ -792,22 +930,9 @@ function getEffectiveTheme(themeMode: ThemeMode): "light" | "dark" {
   return themeMode;
 }
 
-function LazyViewFallback({ className = "main-content" }: { className?: string }) {
+function SnowLeopardLoadingLogo({ label }: { label: string }) {
   return (
-    <main className={className}>
-      <div className="loading">Loading...</div>
-    </main>
-  );
-}
-
-function SnowLeopardLoadingLogo({ decorative = false }: { decorative?: boolean }) {
-  return (
-    <div
-      className="task-view-loading-logo"
-      role={decorative ? undefined : "status"}
-      aria-label={decorative ? undefined : "Loading main area"}
-      aria-hidden={decorative ? true : undefined}
-    >
+    <div className="task-view-loading-logo" role="status" aria-label={label}>
       <img src="./cowork-os-mark-paper.svg" alt="" aria-hidden="true" className="logo-for-dark" />
       <img src="./cowork-os-mark-ink.svg" alt="" aria-hidden="true" className="logo-for-light" />
     </div>
@@ -817,7 +942,7 @@ function SnowLeopardLoadingLogo({ decorative = false }: { decorative?: boolean }
 function TaskViewSkeleton() {
   return (
     <main className="main-content task-view-skeleton" aria-busy="true">
-      <SnowLeopardLoadingLogo />
+      <SnowLeopardLoadingLogo label="Loading main area" />
     </main>
   );
 }
@@ -825,27 +950,26 @@ function TaskViewSkeleton() {
 function RightPanelFallback() {
   return (
     <aside
-      className="right-panel"
+      className="right-panel pane-loading"
+      aria-busy="true"
       style={{
         width: "var(--right-panel-width)",
         height: "100%",
         minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
         paddingTop: "var(--title-bar-height)",
         background: "var(--color-bg-sidebar)",
         borderLeft: "1px solid var(--color-border-subtle)",
       }}
     >
-      <div className="loading">Loading...</div>
+      <SnowLeopardLoadingLogo label="Loading panel" />
     </aside>
   );
 }
 
 function ArtifactSidebarFallback() {
   return (
-    <aside className="spreadsheet-viewer spreadsheet-viewer-sidebar" aria-busy="true">
-      <div className="loading">Loading...</div>
+    <aside className="pane-loading" aria-busy="true">
+      <SnowLeopardLoadingLogo label="Loading panel" />
     </aside>
   );
 }
@@ -949,6 +1073,7 @@ type AppView =
   | "library"
   | "git"
   | "build"
+  | "studio"
   | "project"
   | "personalApps";
 /** Views rendered inside the rail and sidebar panel shell. */
@@ -965,6 +1090,7 @@ const SIDEBAR_SHELL_VIEWS: ReadonlySet<AppView> = new Set<AppView>([
   "library",
   "git",
   "build",
+  "studio",
   "project",
   "personalApps",
 ]);
@@ -972,11 +1098,22 @@ const SIDEBAR_SHELL_VIEWS: ReadonlySet<AppView> = new Set<AppView>([
 const RAIL_VIEWS: ReadonlySet<AppView> = new Set<AppView>([...SIDEBAR_SHELL_VIEWS, "settings"]);
 const isAppView = (view: string): view is AppView =>
   view === "browser" || RAIL_VIEWS.has(view as AppView);
-/** A tab's session is gone once it no longer exists or was archived. */
-const isSessionGone = async (taskId: string): Promise<boolean> => {
+/**
+ * A tab's session is gone once it no longer exists or was archived. One of a computer that isn't
+ * known counts as gone too. At start none is known yet, so a tab with one isn't restored: it
+ * couldn't open before that computer is connected.
+ */
+const isSessionGone = async (
+  taskId: string,
+  computers: readonly PairedComputer[],
+): Promise<boolean> => {
   if (typeof window.electronAPI?.getTask !== "function") return false;
   const task = (await window.electronAPI.getTask(taskId)) as Task | null;
-  return !task || task.sessionArchived === true;
+  return (
+    !task ||
+    task.sessionArchived === true ||
+    (!isLocalTaskNode(task.targetNodeId) && !findPairedComputer(task, computers))
+  );
 };
 type RemoteTaskView = {
   deviceId: string;
@@ -996,7 +1133,7 @@ type SideChatState = {
   sending: boolean;
 };
 
-type WorkbenchNavigation = { canLeave: () => boolean; panelWouldCoverFile: boolean };
+type WorkbenchNavigation = { canLeave: () => boolean; panelHasNoRoom: boolean };
 type SelectedTaskWorkspaceViewProps = {
   workbenchNavigation: RefObject<WorkbenchNavigation | null>;
   task: Task | undefined;
@@ -1006,6 +1143,8 @@ type SelectedTaskWorkspaceViewProps = {
   replayControls: ReplayControls;
   sharedTaskEventUi: SharedTaskEventUiState | null;
   remoteTaskView: RemoteTaskView | null;
+  remoteSession: RemoteSessionView | null;
+  remoteApprovalCard: ReactNode;
   botConversations: Task[];
   isLoadingBotConversations: boolean;
   draftValue: string;
@@ -1048,7 +1187,9 @@ type SelectedTaskWorkspaceViewProps = {
   subAgentStatsEnabled: boolean;
   autoOpenTurnOutput: boolean;
   runningSendMode: RunningSendMode;
+  paneNavigation: PaneNavigation;
   windowCaptureRequest: WindowCaptureRequest | null;
+  onAttachPicture: (attachment: PendingAttachment) => void;
   onWindowCaptureConsumed: (id: number) => void;
   rendererPerfLoggingEnabled: boolean;
   taskSwitchId: string | null;
@@ -1067,8 +1208,11 @@ type SelectedTaskWorkspaceViewProps = {
   /** Saved task panel mode; a docked panel may still float when a file leaves no room. */
   rightPanelMode: RightPanelMode;
   onRightPanelModeChange: (mode: RightPanelMode) => void;
-  /** Closes the panel without the toggle's side effects (it also closes the terminal). */
+  /** Collapse the inspector independently of the terminal. */
   onCollapseRightPanel: () => void;
+  /** The panel is open wherever the current view shows it. */
+  rightPanelOpen: boolean;
+  rightPanelRoomRef: RefObject<RightPanelRoom>;
   /** Title-bar button a floating panel opens under. */
   rightPanelAnchorRef: RefObject<HTMLButtonElement | null>;
   terminalTabsOpen: boolean;
@@ -1166,6 +1310,8 @@ type SelectedTaskWorkspaceViewProps = {
   onViewTaskOutputs: (taskId: string, primaryOutputPath?: string) => void;
   onViewSubAgents: () => void;
   subAgentsFocusRequest: number;
+  filesFocusRequest: number;
+  onFilesFocusConsumed: () => void;
   onSubAgentsFocusConsumed: () => void;
   onTasksChanged: () => void | Promise<void>;
   onTaskUpdated: (task: Task) => void;
@@ -1198,6 +1344,8 @@ function getAppTaskSignature(task: Task | undefined): string {
     task.pinned ? "pinned" : "unpinned",
     task.sessionId ?? "",
     task.worktreePath ?? "",
+    task.worktreeStatus ?? "",
+    task.worktreeBranch ?? "",
   ].join(":");
 }
 
@@ -1233,6 +1381,8 @@ const SelectedTaskWorkspaceView = memo(
     replayControls,
     sharedTaskEventUi,
     remoteTaskView,
+    remoteSession,
+    remoteApprovalCard,
     botConversations,
     isLoadingBotConversations,
     draftValue,
@@ -1263,7 +1413,9 @@ const SelectedTaskWorkspaceView = memo(
     subAgentStatsEnabled,
     autoOpenTurnOutput,
     runningSendMode,
+    paneNavigation,
     windowCaptureRequest,
+    onAttachPicture,
     onWindowCaptureConsumed,
     rendererPerfLoggingEnabled,
     taskSwitchId,
@@ -1282,6 +1434,8 @@ const SelectedTaskWorkspaceView = memo(
     rightPanelMode,
     onRightPanelModeChange,
     onCollapseRightPanel,
+    rightPanelOpen,
+    rightPanelRoomRef,
     rightPanelAnchorRef,
     terminalTabsOpen,
     terminalFocusRequest,
@@ -1328,6 +1482,8 @@ const SelectedTaskWorkspaceView = memo(
     onViewTaskOutputs,
     onViewSubAgents,
     subAgentsFocusRequest,
+    filesFocusRequest,
+    onFilesFocusConsumed,
     onSubAgentsFocusConsumed,
     onTasksChanged,
     onTaskUpdated,
@@ -1353,6 +1509,7 @@ const SelectedTaskWorkspaceView = memo(
       currentUrl?: string;
       mode: "sidebar" | "fullscreen";
       requestId?: string;
+      visualCheck?: VisualCheckRequest;
     } | null>(null);
     // The sidebar element the docked browser workbench is positioned over.
     const [browserWorkbenchSlot, setBrowserWorkbenchSlot] = useState<HTMLDivElement | null>(null);
@@ -1386,8 +1543,43 @@ const SelectedTaskWorkspaceView = memo(
     );
     const [isSpreadsheetResizing, setIsSpreadsheetResizing] = useState(false);
     const closeSecondOpinionRef = useRef<(() => void) | null>(null);
+    const phone = usePhoneDock(
+      workspace?.path && !remoteTaskView && !replayControls.isReplayMode ? task?.id : undefined,
+      () => {
+        closeSidePanels();
+        setBrowserWorkbench(null);
+        setSpawnedAgentSidebar(null);
+      },
+    );
+    const closePhone = phone.close;
+    const showDiff = useCallback(() => {
+      closePhone();
+      if (sideChat) onCloseSideChat();
+      closeSecondOpinionRef.current?.();
+      setBrowserWorkbench(null);
+      setSpawnedAgentSidebar(null);
+    }, [sideChat, onCloseSideChat, closePhone]);
+    const sharedRepository = useSharedCheckout(
+      !remoteTaskView ? sharedCheckoutId(task, workspace) : undefined,
+    );
+    const { dock: diffDock, close: closeDiff } = useDiffDock(
+      task &&
+        ((task.worktreeBranch && ["active", "conflict"].includes(task.worktreeStatus || "")) ||
+          sharedRepository) &&
+        workspace?.path &&
+        !remoteTaskView &&
+        !task.agentConfig?.botConversation &&
+        !replayControls.isReplayMode &&
+        spreadsheetArtifact?.mode !== "fullscreen" &&
+        visibleBrowserWorkbench?.mode !== "fullscreen"
+        ? task.id
+        : undefined,
+      showDiff,
+    );
     useEffect(() => {
       if (!sideChat?.task?.id) return;
+      closeDiff();
+      closePhone();
       // The side chat takes the slot temporarily. The hidden file dock stays mounted
       // so closing the chat returns to the same tabs and unsaved edits.
       setBrowserWorkbench(null);
@@ -1419,9 +1611,11 @@ const SelectedTaskWorkspaceView = memo(
     sideChatOpenRef.current = Boolean(sideChat);
     /** The side chat and the second opinion cover the side panel's files, browser and helpers. */
     const closeSidePanels = useCallback(() => {
+      closeDiff();
+      closePhone();
       if (sideChatOpenRef.current) onCloseSideChat();
       closeSecondOpinionRef.current?.();
-    }, [onCloseSideChat]);
+    }, [onCloseSideChat, closeDiff, closePhone]);
     const secondOpinions = useSecondOpinions(
       task,
       isClaudeCodeRuntime(task?.agentConfig)
@@ -1430,6 +1624,8 @@ const SelectedTaskWorkspaceView = memo(
       {
         enabled: !remoteTaskView,
         onOpen: () => {
+          closeDiff();
+          closePhone();
           if (sideChatOpenRef.current) onCloseSideChat();
           setBrowserWorkbench(null);
           setSpawnedAgentSidebar(null);
@@ -1438,9 +1634,16 @@ const SelectedTaskWorkspaceView = memo(
     );
     closeSecondOpinionRef.current = secondOpinions.close;
     const secondOpinionPanel = secondOpinions.panel;
+    const filePrefix = taskFilePrefix(workspace?.path, task);
+    const resolveTaskFile = useTaskFilePath(filePrefix, workspace?.path);
     const openArtifact = useCallback(
       (kind: ArtifactTab["kind"], requestedPath: string) => {
-        const path = normalizeWorkspacePathKey(workspace?.path, requestedPath);
+        const scoped = resolveTaskFile(requestedPath);
+        if (!scoped) {
+          window.alert(UNAVAILABLE_TASK_FILE);
+          return;
+        }
+        const path = normalizeWorkspacePathKey(workspace?.path, scoped);
         const current = spreadsheetArtifactRef.current;
         if (current?.path === path && current.kind === kind) {
           closeSidePanels();
@@ -1463,7 +1666,7 @@ const SelectedTaskWorkspaceView = memo(
         );
         showArtifact({ kind, path }, current?.mode ?? "sidebar");
       },
-      [closeSidePanels, showArtifact, workspace?.path],
+      [closeSidePanels, resolveTaskFile, showArtifact, workspace?.path],
     );
     const openSpreadsheetArtifact = useCallback(
       (path: string) => openArtifact("spreadsheet", path),
@@ -1577,7 +1780,12 @@ const SelectedTaskWorkspaceView = memo(
       );
     }, []);
     const openBrowserWorkbenchSidebar = useCallback(
-      (request: { sessionId?: string; url?: string; requestId?: string }) => {
+      (request: {
+        sessionId?: string;
+        url?: string;
+        requestId?: string;
+        visualCheck?: VisualCheckRequest;
+      }) => {
         if (!canUseInteractiveBrowser) return;
         if (!canReplaceArtifact()) return;
         closeSidePanels();
@@ -1586,11 +1794,18 @@ const SelectedTaskWorkspaceView = memo(
         const sessionId = request.sessionId || "default";
         // Reopening the same session keeps its view mode and live tabs.
         setBrowserWorkbench((current) => ({
-          sessionId,
+          sessionId: request.visualCheck ? current?.sessionId || sessionId : sessionId,
           url: request.url,
-          currentUrl: current?.sessionId === sessionId ? current.currentUrl : undefined,
-          mode: current?.sessionId === sessionId ? current.mode : "sidebar",
+          currentUrl:
+            request.visualCheck || current?.sessionId === sessionId
+              ? current?.currentUrl
+              : undefined,
+          mode:
+            (request.visualCheck || current?.sessionId === sessionId) && current
+              ? current.mode
+              : "sidebar",
           requestId: request.requestId,
+          visualCheck: request.visualCheck,
         }));
       },
       [canUseInteractiveBrowser, canReplaceArtifact, closeSidePanels],
@@ -1703,6 +1918,7 @@ const SelectedTaskWorkspaceView = memo(
         sessionId: browserWorkbenchRequest.sessionId || "default",
         url: browserWorkbenchRequest.url,
         requestId: browserWorkbenchRequest.requestId,
+        visualCheck: browserWorkbenchRequest.visualCheck,
       });
     }, [
       browserWorkbenchRequest,
@@ -1736,6 +1952,8 @@ const SelectedTaskWorkspaceView = memo(
         visibleBrowserWorkbench ||
         spawnedAgentSidebar ||
         sideChat ||
+        diffDock?.visible ||
+        phone.visible ||
         secondOpinionPanel) &&
       workspace?.path &&
       !remoteTaskView,
@@ -1758,7 +1976,7 @@ const SelectedTaskWorkspaceView = memo(
           if (artifactUnsavedRef.current) showArtifact(null);
           return true;
         },
-        panelWouldCoverFile: dockedPanelCrowdedOut,
+        panelHasNoRoom: dockedPanelCrowdedOut,
       };
       return () => {
         workbenchNavigation.current = null;
@@ -1770,40 +1988,18 @@ const SelectedTaskWorkspaceView = memo(
       showRightPanel &&
       workbenchOpen &&
       (rightPanelPlacement === "docked" || rightPanelDockPreview);
-    const canDockRightPanel =
-      !workbenchOpen ||
-      canDockBesideWorkbench(splitLayoutWidth || window.innerWidth, RIGHT_PANEL_WIDTH);
+    const canDockRightPanel = hasRoomForDockedPanel(rightPanelLayoutInput);
     const reservedRightWidth = rightPanelBesideWorkbench
       ? getDockedRightPanelReservedWidth(RIGHT_PANEL_WIDTH)
       : 0;
     reservedRightWidthRef.current = reservedRightWidth;
-    // When a file leaves no room for a docked panel, close it rather than drop it over the
-    // file; the title-bar button then opens it floating. Once there is room again (wider
-    // window, file closed) a panel closed this way comes back. Runs before paint, so the
-    // panel never flashes over the file.
-    const dockedPanelCrowdedOutRef = useRef(dockedPanelCrowdedOut);
-    const panelClosedForRoomRef = useRef(false);
-    useLayoutEffect(() => {
-      const wasCrowdedOut = dockedPanelCrowdedOutRef.current;
-      dockedPanelCrowdedOutRef.current = dockedPanelCrowdedOut;
-      if (dockedPanelCrowdedOut && !wasCrowdedOut && showRightPanel) {
-        panelClosedForRoomRef.current = true;
-        onCollapseRightPanel();
-        return;
-      }
-      // The user opened it (floating) or closed it themselves: it is theirs again.
-      if (showRightPanel) panelClosedForRoomRef.current = false;
-      if (!dockedPanelCrowdedOut && wasCrowdedOut && panelClosedForRoomRef.current) {
-        panelClosedForRoomRef.current = false;
-        if (!showRightPanel && !remoteTaskView) onRevealRightSidebar?.();
-      }
-    }, [
-      dockedPanelCrowdedOut,
-      onCollapseRightPanel,
-      onRevealRightSidebar,
-      remoteTaskView,
-      showRightPanel,
-    ]);
+    useRightPanelRoom({
+      roomRef: rightPanelRoomRef,
+      crowdedOut: dockedPanelCrowdedOut,
+      open: rightPanelOpen,
+      onClose: onCollapseRightPanel,
+      onOpen: onRevealRightSidebar,
+    });
     const layoutWidth = splitLayoutWidth || window.innerWidth;
     const sidebarWidthConstraints = getResizableSidebarWidthConstraints(
       layoutWidth,
@@ -1846,6 +2042,8 @@ const SelectedTaskWorkspaceView = memo(
           (resizeHandle.nextElementSibling as HTMLElement | null)?.getBoundingClientRect().right ??
           rect.right;
         const reserved = reservedRightWidthRef.current;
+        // Without room to move, a press would only replace the width chosen for wider windows.
+        if (!canResizeSidebar(rect.width, reserved)) return;
         const clampWidth = (width: number) =>
           toPreferredSidebarWidth(
             clampResizableSidebarWidth(width, rect.width, reserved),
@@ -1883,6 +2081,7 @@ const SelectedTaskWorkspaceView = memo(
       (event: ReactKeyboardEvent<HTMLDivElement>) => {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();
+        if (!canResizeSidebar(layoutWidth, reservedRightWidth)) return;
         setPreferredSidebarWidth(
           toPreferredSidebarWidth(
             clampResizableSidebarWidth(
@@ -1957,8 +2156,8 @@ const SelectedTaskWorkspaceView = memo(
           ? buildSpreadsheetTurnContext({
               task,
               events: spreadsheetEvents,
-              filePath: spreadsheetArtifact.path,
-              workspacePath: workspace?.path,
+              filePath: spreadsheetArtifact.path.slice(filePrefix?.length ?? 0),
+              workspacePath: task?.worktreePath || workspace?.path,
               isWorking: effectiveSpreadsheetTaskWorking,
               durationLabel: spreadsheetWorkDuration,
               turnStartedAt: activeSpreadsheetTurnStartedAt,
@@ -1967,6 +2166,7 @@ const SelectedTaskWorkspaceView = memo(
       [
         activeSpreadsheetTurnStartedAt,
         effectiveSpreadsheetTaskWorking,
+        filePrefix,
         spreadsheetArtifact,
         spreadsheetEvents,
         spreadsheetWorkDuration,
@@ -1979,14 +2179,16 @@ const SelectedTaskWorkspaceView = memo(
       return latestArtifactWrite(
         spreadsheetEvents,
         task?.id,
-        spreadsheetArtifact.path,
-        workspace?.path,
+        spreadsheetArtifact.path.slice(filePrefix?.length ?? 0),
+        task?.worktreePath || workspace?.path,
       );
     }, [
       effectiveSpreadsheetTaskWorking,
+      filePrefix,
       spreadsheetArtifact?.path,
       spreadsheetEvents,
       task?.id,
+      task?.worktreePath,
       workspace?.path,
     ]);
     useEffect(() => {
@@ -2072,6 +2274,7 @@ const SelectedTaskWorkspaceView = memo(
               sessionId={visibleBrowserWorkbench.sessionId}
               initialUrl={visibleBrowserWorkbench.url}
               openRequestId={visibleBrowserWorkbench.requestId}
+              visualCheck={visibleBrowserWorkbench.visualCheck}
               workspaceId={workspace?.id}
               botId={task.assignedAgentRoleId || undefined}
               workspacePath={workspace?.path}
@@ -2204,119 +2407,131 @@ const SelectedTaskWorkspaceView = memo(
         >
           <div className="selected-workspace-main-row">
             <Suspense fallback={<TaskViewSkeleton />}>
-              <MainContent
-                key={task?.id || "empty"}
-                autoOpenTurnOutput={autoOpenTurnOutput}
-                runningSendMode={runningSendMode}
-                windowCaptureRequest={windowCaptureRequest}
-                onWindowCaptureConsumed={onWindowCaptureConsumed}
-                headerPlacement="title-bar"
-                rightPanelOpen={!effectiveRightCollapsed && !remoteTaskView}
-                task={task}
-                selectedTaskId={selectedTaskId}
-                workspace={workspace}
-                events={transcriptSearchEvents ?? replayControls.replayEvents}
-                sharedTaskEventUi={
-                  replayControls.isReplayMode || transcriptSearchEvents ? null : sharedTaskEventUi
-                }
-                replayControls={replayControls}
-                botConversations={botConversations}
-                isLoadingBotConversations={isLoadingBotConversations}
-                conversationProjection={botConversationProjection}
-                draftValue={draftValue}
-                draftRevision={draftRevision}
-                onDraftValueChange={onDraftValueChange}
-                onDraftAccepted={onDraftAccepted}
-                draftSnapshot={draftSnapshot}
-                onReadDraftForSubmission={onReadDraftForSubmission}
-                onDraftPatch={onDraftPatch}
-                onStageDraftAttachment={onStageDraftAttachment}
-                onResolveDraftAttachment={onResolveDraftAttachment}
-                onReleaseDraftAttachment={onReleaseDraftAttachment}
-                childTasks={remoteTaskView ? [] : childTasks}
-                childEvents={remoteTaskView ? [] : childEvents}
-                attentionLabel={remoteTaskView ? undefined : attentionLabel}
-                onSelectChildTask={onSelectChildTask}
-                onSelectBotConversation={onSelectBotConversation}
-                onNewBotConversation={onNewBotConversation}
-                onSelectTask={onSelectTask}
-                homeSessions={homeSessions}
-                onSendMessage={onSendMessage}
-                onStartOnboarding={onStartOnboarding}
-                onStartFreshSession={onStartFreshSession}
-                onOpenPersonalAppBuilder={onOpenPersonalAppBuilder}
-                onCreateTask={onCreateTask}
-                onAskInbox={onAskInbox}
-                onChangeWorkspace={onChangeWorkspace}
-                onSelectWorkspace={onSelectWorkspace}
-                onOpenSettings={onOpenSettings as Any}
-                onViewRoutine={onViewRoutine}
-                onReviewApproval={onReviewApproval}
-                onStopTask={onStopTask}
-                onContinueWithoutCommandsForPausedTask={onContinueWithoutCommandsForPausedTask}
-                onWrapUpTask={onWrapUpTask}
-                inputRequest={activeInputRequest}
-                pendingInputRequests={pendingInputRequests}
-                onSubmitInputRequest={onSubmitInputRequest}
-                onDismissInputRequest={onDismissInputRequest}
-                onOpenBrowserView={canUseInteractiveBrowser ? onOpenBrowserView : undefined}
-                onViewTaskOutputs={remoteTaskView || botRailActive ? undefined : onViewTaskOutputs}
-                onViewSubAgents={viewSubAgents}
-                onTasksChanged={onTasksChanged}
-                onTaskUpdated={onTaskUpdated}
-                selectedModel={selectedModel}
-                selectedProvider={selectedProvider}
-                selectedReasoningEffort={selectedReasoningEffort}
-                availableModels={availableModels}
-                onModelChange={onModelChange}
-                availableProviders={availableProviders}
-                uiDensity={uiDensity}
-                homeResearchVaultEnabled={homeResearchVaultEnabled}
-                homeNextActionsEnabled={homeNextActionsEnabled}
-                todayFeedEnabled={todayFeedEnabled}
-                rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
-                taskSwitchId={taskSwitchId}
-                hasMoreTimelineHistory={hasMoreTimelineHistory}
-                isLoadingTimelineHistory={isLoadingTimelineHistory}
-                timelineHistoryError={timelineHistoryError}
-                onLoadMoreTimelineHistory={onLoadMoreTimelineHistory}
-                transcriptSearchJump={transcriptSearchJump}
-                onReturnToLatestMessages={onReturnToLatestMessages}
-                onTranscriptSearchJumpResult={onTranscriptSearchJumpResult}
-                onLoadTaskEventDetail={onLoadTaskEventDetail}
-                onReleaseTaskEventDetail={onReleaseTaskEventDetail}
-                remoteSession={
-                  remoteTaskView
-                    ? { deviceId: remoteTaskView.deviceId, deviceName: remoteTaskView.deviceName }
-                    : null
-                }
-                onOpenSpreadsheetArtifact={openSpreadsheetArtifact}
-                onOpenDocumentArtifact={openDocumentArtifact}
-                onOpenPresentationArtifact={openPresentationArtifact}
-                onOpenWebArtifact={openWebArtifact}
-                onOpenSecurityFindings={openSecurityFindings}
-                onOpenBrowserWorkbenchSidebar={
-                  canUseInteractiveBrowser && task && workspace?.path && !remoteTaskView
-                    ? openEmptyBrowserWorkbenchSidebar
-                    : undefined
-                }
-                onOpenWebLinkInSidebar={
-                  canUseInteractiveBrowser && task && workspace?.path && !remoteTaskView
-                    ? openWebLinkInBrowserSidebar
-                    : undefined
-                }
-                onOpenSideChat={onOpenSideChat}
-                onSendInBackground={onSendInBackground}
-                onOpenChildAgentSidebar={openSpawnedAgentSidebar}
-              />
+              <DockContext.Provider value={diffDock}>
+                <MainContent
+                  key={task?.id || "empty"}
+                  autoOpenTurnOutput={autoOpenTurnOutput}
+                  runningSendMode={runningSendMode}
+                  paneNavigation={paneNavigation}
+                  windowCaptureRequest={windowCaptureRequest}
+                  onWindowCaptureConsumed={onWindowCaptureConsumed}
+                  headerPlacement="title-bar"
+                  rightPanelOpen={!effectiveRightCollapsed && !remoteTaskView}
+                  task={task}
+                  selectedTaskId={selectedTaskId}
+                  workspace={workspace}
+                  events={transcriptSearchEvents ?? replayControls.replayEvents}
+                  sharedTaskEventUi={
+                    replayControls.isReplayMode || transcriptSearchEvents ? null : sharedTaskEventUi
+                  }
+                  replayControls={replayControls}
+                  botConversations={botConversations}
+                  isLoadingBotConversations={isLoadingBotConversations}
+                  conversationProjection={botConversationProjection}
+                  draftValue={draftValue}
+                  draftRevision={draftRevision}
+                  onDraftValueChange={onDraftValueChange}
+                  onDraftAccepted={onDraftAccepted}
+                  draftSnapshot={draftSnapshot}
+                  onReadDraftForSubmission={onReadDraftForSubmission}
+                  onDraftPatch={onDraftPatch}
+                  onStageDraftAttachment={onStageDraftAttachment}
+                  onResolveDraftAttachment={onResolveDraftAttachment}
+                  onReleaseDraftAttachment={onReleaseDraftAttachment}
+                  childTasks={remoteTaskView ? [] : childTasks}
+                  childEvents={remoteTaskView ? [] : childEvents}
+                  attentionLabel={remoteTaskView ? undefined : attentionLabel}
+                  onSelectChildTask={onSelectChildTask}
+                  onSelectBotConversation={onSelectBotConversation}
+                  onNewBotConversation={onNewBotConversation}
+                  onSelectTask={onSelectTask}
+                  homeSessions={homeSessions}
+                  onSendMessage={onSendMessage}
+                  onStartOnboarding={onStartOnboarding}
+                  onStartFreshSession={onStartFreshSession}
+                  onOpenPersonalAppBuilder={onOpenPersonalAppBuilder}
+                  onCreateTask={onCreateTask}
+                  onAskInbox={onAskInbox}
+                  onChangeWorkspace={onChangeWorkspace}
+                  onSelectWorkspace={onSelectWorkspace}
+                  onOpenSettings={onOpenSettings as Any}
+                  onViewRoutine={onViewRoutine}
+                  onReviewApproval={onReviewApproval}
+                  onStopTask={onStopTask}
+                  onContinueWithoutCommandsForPausedTask={onContinueWithoutCommandsForPausedTask}
+                  onWrapUpTask={onWrapUpTask}
+                  inputRequest={activeInputRequest}
+                  pendingInputRequests={pendingInputRequests}
+                  onSubmitInputRequest={onSubmitInputRequest}
+                  onDismissInputRequest={onDismissInputRequest}
+                  onOpenBrowserView={canUseInteractiveBrowser ? onOpenBrowserView : undefined}
+                  onViewTaskOutputs={
+                    remoteTaskView || botRailActive ? undefined : onViewTaskOutputs
+                  }
+                  onViewSubAgents={viewSubAgents}
+                  onTasksChanged={onTasksChanged}
+                  onTaskUpdated={onTaskUpdated}
+                  selectedModel={selectedModel}
+                  selectedProvider={selectedProvider}
+                  selectedReasoningEffort={selectedReasoningEffort}
+                  availableModels={availableModels}
+                  onModelChange={onModelChange}
+                  availableProviders={availableProviders}
+                  uiDensity={uiDensity}
+                  homeResearchVaultEnabled={homeResearchVaultEnabled}
+                  homeNextActionsEnabled={homeNextActionsEnabled}
+                  todayFeedEnabled={todayFeedEnabled}
+                  rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
+                  taskSwitchId={taskSwitchId}
+                  hasMoreTimelineHistory={hasMoreTimelineHistory}
+                  isLoadingTimelineHistory={isLoadingTimelineHistory}
+                  timelineHistoryError={timelineHistoryError}
+                  onLoadMoreTimelineHistory={onLoadMoreTimelineHistory}
+                  transcriptSearchJump={transcriptSearchJump}
+                  onReturnToLatestMessages={onReturnToLatestMessages}
+                  onTranscriptSearchJumpResult={onTranscriptSearchJumpResult}
+                  onLoadTaskEventDetail={onLoadTaskEventDetail}
+                  onReleaseTaskEventDetail={onReleaseTaskEventDetail}
+                  remoteSession={remoteSession}
+                  remoteApprovalCard={remoteApprovalCard}
+                  onOpenSpreadsheetArtifact={openSpreadsheetArtifact}
+                  onOpenDocumentArtifact={openDocumentArtifact}
+                  onOpenPresentationArtifact={openPresentationArtifact}
+                  onOpenWebArtifact={openWebArtifact}
+                  onOpenSecurityFindings={openSecurityFindings}
+                  onOpenBrowserWorkbenchSidebar={
+                    canUseInteractiveBrowser && task && workspace?.path && !remoteTaskView
+                      ? openEmptyBrowserWorkbenchSidebar
+                      : undefined
+                  }
+                  onOpenWebLinkInSidebar={
+                    canUseInteractiveBrowser && task && workspace?.path && !remoteTaskView
+                      ? openWebLinkInBrowserSidebar
+                      : undefined
+                  }
+                  onOpenSideChat={onOpenSideChat}
+                  onSendInBackground={onSendInBackground}
+                  onOpenChildAgentSidebar={openSpawnedAgentSidebar}
+                />
+              </DockContext.Provider>
             </Suspense>
-            {(sideChat || secondOpinionPanel) && workspace?.path && !remoteTaskView ? (
+            {(sideChat || secondOpinionPanel || phone.visible || diffDock?.visible) &&
+            workspace?.path &&
+            !remoteTaskView ? (
               <>
                 <ResizableDividerHandle
                   className="spreadsheet-sidebar-resize-handle"
                   role="separator"
                   orientation="vertical"
-                  aria-label={sideChat ? "Resize side conversation" : "Resize second opinion"}
+                  aria-label={
+                    sideChat
+                      ? "Resize side conversation"
+                      : secondOpinionPanel
+                        ? "Resize second opinion"
+                        : phone.visible
+                          ? "Resize phone screen"
+                          : "Resize changes pane"
+                  }
                   aria-valuemin={sidebarWidthConstraints.minWidth}
                   aria-valuemax={sidebarWidthConstraints.maxWidth}
                   aria-valuenow={Math.round(spreadsheetSidebarWidth)}
@@ -2328,7 +2543,7 @@ const SelectedTaskWorkspaceView = memo(
                   className="spreadsheet-resizable-sidebar"
                   style={{ width: `${spreadsheetSidebarWidth}px` }}
                 >
-                  <Suspense fallback={<RightPanelFallback />}>
+                  <Suspense fallback={<ArtifactSidebarFallback />}>
                     {sideChat ? (
                       <SideChatPanel
                         parentTask={sideChat.parentTask}
@@ -2359,6 +2574,26 @@ const SelectedTaskWorkspaceView = memo(
                         onOpenThread={(id) => {
                           secondOpinions.close();
                           return onOpenSideChatFullThread(id);
+                        }}
+                      />
+                    ) : phone.visible && task ? (
+                      <PhoneScreenPanel
+                        key={task.id}
+                        workspaceId={task.workspaceId}
+                        onClose={phone.dismiss}
+                        onPicture={onAttachPicture}
+                      />
+                    ) : diffDock?.visible && task && (task.worktreeBranch || sharedRepository) ? (
+                      <ChangesPane
+                        key={task.id}
+                        taskId={task.id}
+                        workspaceId={task.workspaceId}
+                        branch={task.worktreeBranch}
+                        onClose={diffDock.toggle}
+                        addToDraft={(text) => {
+                          if (draftValue.split("\n").includes(text)) return false;
+                          onDraftValueChange(draftValue ? draftValue + "\n" + text : text);
+                          return true;
                         }}
                       />
                     ) : null}
@@ -2460,6 +2695,7 @@ const SelectedTaskWorkspaceView = memo(
                 {(rightPanelHeader) => (
                   <Suspense fallback={<RightPanelFallback />}>
                     <RightPanel
+                      paneNavigation={paneNavigation}
                       header={rightPanelHeader}
                       task={rightPanelInput.task}
                       workspace={rightPanelInput.workspace}
@@ -2481,6 +2717,8 @@ const SelectedTaskWorkspaceView = memo(
                       costReceiptEnabled={costReceiptEnabled}
                       subAgentStatsEnabled={subAgentStatsEnabled}
                       subAgentsFocusRequest={subAgentsFocusRequest}
+                      filesFocusRequest={filesFocusRequest}
+                      onFilesFocusConsumed={onFilesFocusConsumed}
                       onSubAgentsFocusConsumed={onSubAgentsFocusConsumed}
                       highlightOutputPath={rightPanelInput.highlightOutputPath}
                       onHighlightConsumed={onHighlightConsumed}
@@ -2491,23 +2729,36 @@ const SelectedTaskWorkspaceView = memo(
               </RightPanelFrame>
             ) : null}
           </div>
-          {!remoteTaskView && terminalTabsOpen && (
-            <Suspense fallback={null}>
-              <TerminalTabsDock
-                workspace={workspace}
-                taskId={task?.id ?? selectedTaskId ?? null}
-                focusRequest={terminalFocusRequest}
-                onClose={onCloseTerminalTabs}
-              />
-            </Suspense>
-          )}
+          {!remoteTaskView &&
+            terminalTabsOpen &&
+            workspace &&
+            (!selectedTaskId ||
+              (task?.id === selectedTaskId && task.workspaceId === workspace.id)) && (
+              <Suspense fallback={null}>
+                <TerminalTabsDock
+                  key={JSON.stringify([
+                    workspace.id,
+                    task?.id,
+                    task?.worktreePath,
+                    task?.worktreeStatus,
+                    task?.worktreeBranch,
+                  ])}
+                  workspace={workspace}
+                  taskId={selectedTaskId}
+                  focusRequest={terminalFocusRequest}
+                  onClose={onCloseTerminalTabs}
+                />
+              </Suspense>
+            )}
         </div>
       </>
     );
     return (
       <SecondOpinionActionsContext.Provider value={secondOpinions.actions}>
         <SecondOpinionReviewsContext.Provider value={secondOpinions.reviews}>
-          {workspaceView}
+          <TaskFilePrefixContext.Provider value={filePrefix}>
+            {workspaceView}
+          </TaskFilePrefixContext.Provider>
         </SecondOpinionReviewsContext.Provider>
       </SecondOpinionActionsContext.Provider>
     );
@@ -2524,6 +2775,8 @@ const SelectedTaskWorkspaceView = memo(
     prev.botConversations === next.botConversations &&
     prev.isLoadingBotConversations === next.isLoadingBotConversations &&
     prev.remoteTaskView?.deviceId === next.remoteTaskView?.deviceId &&
+    prev.remoteSession === next.remoteSession &&
+    prev.remoteApprovalCard === next.remoteApprovalCard &&
     prev.remoteTaskView?.task.id === next.remoteTaskView?.task.id &&
     prev.remoteTaskView?.events === next.remoteTaskView?.events &&
     prev.draftValue === next.draftValue &&
@@ -2559,14 +2812,19 @@ const SelectedTaskWorkspaceView = memo(
     prev.subAgentStatsEnabled === next.subAgentStatsEnabled &&
     prev.autoOpenTurnOutput === next.autoOpenTurnOutput &&
     prev.runningSendMode === next.runningSendMode &&
+    prev.paneNavigation === next.paneNavigation &&
     prev.windowCaptureRequest === next.windowCaptureRequest &&
+    prev.onAttachPicture === next.onAttachPicture &&
     prev.onWindowCaptureConsumed === next.onWindowCaptureConsumed &&
     prev.subAgentsFocusRequest === next.subAgentsFocusRequest &&
+    prev.filesFocusRequest === next.filesFocusRequest &&
     prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled &&
     prev.effectiveRightCollapsed === next.effectiveRightCollapsed &&
     prev.rightPanelMode === next.rightPanelMode &&
     prev.onRightPanelModeChange === next.onRightPanelModeChange &&
     prev.onCollapseRightPanel === next.onCollapseRightPanel &&
+    prev.rightPanelOpen === next.rightPanelOpen &&
+    prev.rightPanelRoomRef === next.rightPanelRoomRef &&
     prev.rightPanelAnchorRef === next.rightPanelAnchorRef &&
     prev.terminalTabsOpen === next.terminalTabsOpen &&
     prev.terminalFocusRequest === next.terminalFocusRequest &&
@@ -2812,8 +3070,11 @@ export function App() {
   const [missingWorkspaceId, setMissingWorkspaceId] = useState<string | null>(null);
   // The folder whose project plan is open when it was picked from the sidebar's folder menu;
   // null shows the current workspace's.
+  const [openStudioFolder, setOpenStudioFolder] = useState<Pick<Workspace, "id" | "name"> | null>(
+    null,
+  );
   const [projectWorkspace, setProjectWorkspace] = useState<Workspace | null>(null);
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const [loadedTasks, setTasks] = useState<Task[]>([]);
   // Bot transcripts use a dedicated feed so the paged Sessions list cannot
   // hide older conversations belonging to a bot.
   const [botConversationTasks, setBotConversationTasks] = useState<Task[]>([]);
@@ -2824,14 +3085,43 @@ export function App() {
   const [hasMoreTasks, setHasMoreTasks] = useState(true);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [remoteTaskView, setRemoteTaskView] = useState<RemoteTaskView | null>(null);
+  const remoteSessionsChangedRef = useRef<(change: RemoteSessionsChange) => void>(() => {});
+  const pairedComputers = usePairedComputers((change) => remoteSessionsChangedRef.current(change));
+  const pairedComputersRef = useRef(pairedComputers);
+  pairedComputersRef.current = pairedComputers;
+  const tasks = useMemo(
+    () => withPairedComputers(loadedTasks, pairedComputers),
+    [loadedTasks, pairedComputers],
+  );
+  // The open session's row in the lists. One of a paired computer can have a row id of its own.
+  const openRemoteRow = useMemo(
+    () =>
+      remoteTaskView
+        ? findOpenRemoteRow(tasks, pairedComputers, {
+            deviceId: remoteTaskView.deviceId,
+            taskId: remoteTaskView.task.id,
+          })
+        : undefined,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- its events change all the time
+    [pairedComputers, remoteTaskView?.deviceId, remoteTaskView?.task.id, tasks],
+  );
+  const listedTaskId = openRemoteRow?.id ?? selectedTaskId;
+  const listedTaskIdRef = useRef(listedTaskId);
+  listedTaskIdRef.current = listedTaskId;
   const workbenchNavigation = useRef<WorkbenchNavigation | null>(null);
   const canLeaveWorkbench = useCallback(
     () => workbenchNavigation.current?.canLeave() !== false,
     [],
   );
   const [currentView, setView] = useState<AppView>("main");
+  /** A screen this session's own window asked the main one for. */
+  const [mainWindowView, setMainWindowView] = useState<{ view: AppView } | null>(null);
   const setCurrentView = useCallback(
     (view: AppView) => {
+      if (ownSessionId) {
+        if (view !== "main") setMainWindowView({ view });
+        return;
+      }
       // All non-session views unmount the file editor, including Settings and Library.
       if (view === "main" || canLeaveWorkbench()) setView(view);
     },
@@ -2912,7 +3202,10 @@ export function App() {
   const [memoryReviewRequest, setMemoryReviewRequest] = useState(0);
   // A connector a sidebar notice asked Settings to open (registry id).
   const [settingsConnector, setSettingsConnector] = useState<string | undefined>(undefined);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
+  /** The tab Settings opens on, or one place in it picked in the command menu. */
+  const [settingsTab, setSettingsTab] = useState<
+    SettingsTab | { target: SettingsTarget; anchor?: SettingsAnchor }
+  >("general");
   // Bumped to remount Settings on a new tab while it is already open; it reads the tab once.
   const [settingsNavKey, setSettingsNavKey] = useState(0);
   const [commandMenuOpen, setCommandMenuOpen] = useState(false);
@@ -2960,6 +3253,8 @@ export function App() {
   // The shared needs-you queue (provided once in main.tsx): Today, Work, Team, the bell and
   // the sidebar all read this snapshot, so their counts agree.
   const attentionSnapshot = useAttentionSnapshot(true);
+  const workQuestions = useDeferredQuestions(attentionSnapshot.items);
+  const workPaneStates = useRef(new Map<string, WorkPaneState>()).current;
   // Sessions the queue says wait on the user. Same reference while unchanged, so the
   // memoized sidebar only re-renders when the waiting set or a reason changes.
   const attentionWaitingRef = useRef<ReadonlyMap<string, string>>(new Map());
@@ -2975,14 +3270,13 @@ export function App() {
   // Only the home screen lists sessions; keep the reference stable across task updates
   // that don't change what it shows, so the memoized workspace view doesn't re-render.
   const homeSessionsRef = useRef<HomeSessions>(EMPTY_HOME_SESSIONS);
-  const [homeWorkspaces, setHomeWorkspaces] = useState<ReadonlyMap<string, Workspace>>();
   const homeSessions = useMemo(() => {
     const next = selectedTask
       ? EMPTY_HOME_SESSIONS
-      : buildHomeSessions(tasks, Date.now(), attentionWaiting, homeWorkspaces);
+      : buildHomeSessions(tasks, Date.now(), attentionWaiting);
     if (!sameHomeSessions(homeSessionsRef.current, next)) homeSessionsRef.current = next;
     return homeSessionsRef.current;
-  }, [selectedTask, tasks, attentionWaiting, homeWorkspaces]);
+  }, [selectedTask, tasks, attentionWaiting]);
   // Everything running, waiting on the user or blocked, for the right panel's "In flight".
   const inFlight = useInFlight(tasks, attentionSnapshot.items);
   // Browser sessions only: the tab title and favicon show how many sessions wait on you.
@@ -3038,17 +3332,27 @@ export function App() {
   const [selectedReasoningEffort, setSelectedReasoningEffort] = useState<
     LLMReasoningEffort | undefined
   >(undefined);
-  const [sessionModelOverride, setSessionModelOverride] = useState<string>("");
   const [availableModels, setAvailableModels] = useState<LLMModelInfo[]>([]);
   const [availableProviders, setAvailableProviders] = useState<LLMProviderInfo[]>([]);
-  // The open conversation's own model (when pinned) drives the picker inside that conversation.
-  const threadModel = useThreadModelSelection({
-    task: remoteTaskView ? undefined : selectedTask,
+  const modelDefaults = {
     globalModel: selectedModel,
     globalProvider: selectedProvider,
     globalModels: availableModels,
     globalReasoningEffort: selectedReasoningEffort,
     globalProviders: availableProviders,
+  };
+  // Build can cover a selected conversation. Its composer never targets that conversation.
+  const buildDraft = useComposerDraft({
+    scope: "local",
+    workspaceId: currentWorkspace?.id ?? "",
+    surface: "build",
+    enabled: currentView === "build" && Boolean(currentWorkspace),
+  });
+  const buildModel = buildDraft.draft?.model;
+  const buildPicker = useThreadModelSelection({
+    ...modelDefaults,
+    task: undefined,
+    draft: buildModel,
   });
 
   // Update notification state
@@ -3056,7 +3360,7 @@ export function App() {
 
   // Theme state (loaded from main process on mount)
   const [themeMode, setThemeMode] = useState<ThemeMode>("dark");
-  const [visualTheme, setVisualTheme] = useState<VisualTheme>("warm");
+  const [visualTheme, setVisualTheme] = useState<VisualTheme>("calm");
   const [accentColor, setAccentColor] = useState<AccentColor>("cyan");
   const [transparencyEffectsEnabled, setTransparencyEffectsEnabled] = useState(true);
   const [uiDensity, setUiDensity] = useState<UiDensity>("focused");
@@ -3094,6 +3398,12 @@ export function App() {
   const [windowCaptureRequest, setWindowCaptureRequest] = useState<WindowCaptureRequest | null>(
     null,
   );
+  // A picture from a panel beside the session goes to its message box the same way.
+  const handleAttachPicture = useCallback(
+    (attachment: PendingAttachment) =>
+      setWindowCaptureRequest({ id: Date.now(), attachments: [attachment] }),
+    [],
+  );
   const handleWindowCaptureConsumed = useCallback((id: number) => {
     setWindowCaptureRequest((current) => (current?.id === id ? null : current));
   }, []);
@@ -3124,9 +3434,20 @@ export function App() {
 
   // Sidebar collapse state. Collapsing hides the panel; the rail stays and lists the panel's
   // projects and sessions as icons. Kept after a restart.
-  const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(readSidebarPanelHidden);
+  const sidebarState = useLeftSidebar(`${currentView}:${selectedTaskId ?? ""}`);
+  // A session's own window has no sidebar to show.
+  const leftSidebar = ownSessionId
+    ? { ...sidebarState, collapsed: true, drawerOpen: false }
+    : sidebarState;
+  const {
+    collapsed: leftSidebarCollapsed,
+    closeDrawer: closeSidebarDrawer,
+    narrow: isNarrowWindow,
+    show: showLeftSidebar,
+  } = leftSidebar;
   const [sidebarPanelTab, setSidebarPanelTab] = useState<SidebarPanelTab>("sessions");
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false);
+  const rightPanelRoomRef = useRef(INITIAL_RIGHT_PANEL_ROOM);
   const [rightPanelMode, setRightPanelMode] = useState<RightPanelMode>("docked");
   const rightPanelModeRef = useRef<RightPanelMode>("docked");
   rightPanelModeRef.current = rightPanelMode;
@@ -3138,6 +3459,7 @@ export function App() {
   const handleCloseTerminalTabs = useCallback(() => {
     setTerminalTabsOpen(false);
   }, []);
+  useEffect(() => setTerminalFocusRequest(null), [selectedTaskId]);
   // A session link in a message (an @-mention) opens that session. openTaskById is defined
   // further down, so it is reached through a ref.
   const openTaskByIdRef = useRef<((taskId: string) => Promise<void> | void) | null>(null);
@@ -3203,6 +3525,7 @@ export function App() {
   const pendingToolEventsForceFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastBatchableAppendAtRef = useRef(0);
   const terminalEventRefreshInFlightRef = useRef<Set<string>>(new Set());
+  const checkoutReads = useRef(new Map<string, symbol>());
   const latestAttentionEventByTaskIdRef = useRef<Map<string, TaskEvent>>(new Map());
   const taskSwitchStartedAtRef = useRef<Map<string, number>>(new Map());
   const taskSwitchIdByTaskIdRef = useRef<Map<string, string>>(new Map());
@@ -3277,6 +3600,11 @@ export function App() {
     ...(remoteTaskView?.deviceId ? { remoteDeviceId: remoteTaskView.deviceId } : {}),
     enabled: composerDraftReady,
   });
+  const threadModel = useThreadModelSelection({
+    ...modelDefaults,
+    task: remoteTaskView ? undefined : selectedTask,
+    draft: !selectedTaskId && !remoteTaskView ? composerDraft.draft?.model : undefined,
+  });
   const sideChatTask = sideChat?.task;
   const sideChatWorkspaceId = sideChatTask?.workspaceId?.trim() || "";
   const sideChatDraftReady = Boolean(sideChatWorkspaceId && sideChatTask?.id);
@@ -3289,6 +3617,16 @@ export function App() {
   });
   const selectTaskAfterDraftFlush = useCallback(
     async (nextTaskId: string | null, valid?: () => boolean): Promise<boolean> => {
+      if (ownSessionId && nextTaskId !== ownSessionId) {
+        // This window stays on its session. The main process closes it when that ends.
+        if (nextTaskId) void sessionWindowsApi()?.showInMain({ taskId: nextTaskId });
+        else void sessionWindowsApi()?.showInMain({ view: "main" });
+        return false;
+      }
+      if (nextTaskId && isOpenElsewhere(nextTaskId)) {
+        void sessionWindowsApi()?.open(nextTaskId);
+        return false;
+      }
       if (nextTaskId !== selectedTaskIdRef.current && !canLeaveWorkbench()) {
         return false;
       }
@@ -3509,7 +3847,10 @@ export function App() {
       };
       // The new status is an urgent update, and a transition would be drawn after it: for a
       // frame the feed would show the new status with the old events, and jump.
-      if (commitEventsWithStatusRef.current) applyEvents();
+      // A paired computer's session keeps its events and status in one state. With one of them in
+      // a transition, React repeats the other in every render before it, each time as a new
+      // object, and the effects that follow it never settle.
+      if (commitEventsWithStatusRef.current || taskEventTarget.source === "remote") applyEvents();
       else startTransition(applyEvents);
     };
 
@@ -4119,6 +4460,7 @@ export function App() {
   const isWindows = platform === "win32";
   useLayoutEffect(() => {
     document.documentElement.classList.toggle("platform-darwin", platform === "darwin");
+    document.documentElement.classList.toggle("platform-linux", platform === "linux");
     document.documentElement.classList.toggle("platform-native-frame", usesNativeWindowFrame);
     if (isWindows) {
       document.documentElement.classList.add("platform-win32");
@@ -4198,7 +4540,7 @@ export function App() {
       .then((settings) => {
         if (!settings || generation !== onboardingGeneration.current) return;
         setThemeMode(settings.themeMode);
-        setVisualTheme(settings.visualTheme || "warm");
+        setVisualTheme(settings.visualTheme || "calm");
         setAccentColor(settings.accentColor);
       })
       .catch((error) => {
@@ -4215,7 +4557,7 @@ export function App() {
         type: "info",
         title: "Interactive browser unavailable",
         message:
-          "This browser session does not provide an interactive browser yet. Use the CoWork desktop app for browser work.",
+          "This browser session does not provide an interactive browser yet. Use the CoWork OS desktop app for browser work.",
       });
       return;
     }
@@ -4227,6 +4569,8 @@ export function App() {
   }, []);
   // Bumped to make the right panel expand and scroll to its Subagents section.
   const [subAgentsFocusRequest, setSubAgentsFocusRequest] = useState(0);
+  const [filesFocusRequest, setFilesFocusRequest] = useState(0);
+  const handleFilesFocusConsumed = useCallback(() => setFilesFocusRequest(0), []);
   const handleViewSubAgents = useCallback(() => {
     setRightSidebarCollapsed(false);
     setSubAgentsFocusRequest((count) => count + 1);
@@ -4254,7 +4598,6 @@ export function App() {
       setSelectedModel(config.currentModel);
       setSelectedProvider(config.currentProvider);
       setSelectedReasoningEffort(config.currentReasoningEffort);
-      setSessionModelOverride("");
       setAvailableModels(config.models);
       setAvailableProviders(config.providers);
     } catch (error) {
@@ -4278,8 +4621,8 @@ export function App() {
       );
       // "connectors" opens Integrations, whose first sub-tab is Connectors.
       setSettingsTab(
-        tab === "appearance"
-          ? "appearance"
+        tab === "general" || tab === "appearance"
+          ? tab
           : tab === "connectors"
             ? "integrations"
             : tab === "search"
@@ -4323,11 +4666,12 @@ export function App() {
           return;
         }
         setThemeMode(settings.themeMode);
-        setVisualTheme(settings.visualTheme || "warm");
+        setVisualTheme(settings.visualTheme || "calm");
         setAccentColor(settings.accentColor);
         setTransparencyEffectsEnabled(settings.transparencyEffectsEnabled !== false);
         setTypography(normalizeTypography(settings.typography));
         setUiDensity(settings.uiDensity || "focused");
+        void showLanguage(settings.language);
         if (isCommandOutputStyle(settings.commandOutputStyle)) {
           setCommandOutputStyle(settings.commandOutputStyle);
           publishCommandOutputStyle(settings.commandOutputStyle);
@@ -4355,7 +4699,9 @@ export function App() {
         setOnboardingCompletedAt(undefined);
       }
     };
-    loadAppearanceSettings();
+    void loadAppearanceSettings();
+    if (!ownSessionId) return;
+    return sessionWindowsApi()?.onAppearanceChanged(() => void loadAppearanceSettings());
   }, []);
 
   // Check for migration status and show one-time notification if needed
@@ -4363,7 +4709,7 @@ export function App() {
   // and encrypted credentials (API keys) need to be re-entered
   const migrationCheckDone = useRef(false);
   useEffect(() => {
-    if (!window.electronAPI?.getMigrationStatus) return;
+    if (ownSessionId || !window.electronAPI?.getMigrationStatus) return;
 
     // Prevent double execution in React StrictMode
     if (migrationCheckDone.current) return;
@@ -4431,7 +4777,7 @@ export function App() {
 
   // Check for updates on mount
   useEffect(() => {
-    if (!window.electronAPI?.checkForUpdates) return;
+    if (ownSessionId || !window.electronAPI?.checkForUpdates) return;
 
     const checkUpdates = async () => {
       try {
@@ -4464,11 +4810,9 @@ export function App() {
     // dark is default, no class needed unless specified otherwise by visual styles
 
     // Remove existing visual theme classes
-    root.classList.remove("visual-terminal", "visual-warm", "visual-oblivion", "visual-calm");
+    root.classList.remove("visual-calm");
     // Calm layers its overrides on top of the modern (oblivion) styles.
-    const resolvedVisualTheme =
-      visualTheme === "warm" || visualTheme === "calm" ? "oblivion" : visualTheme;
-    root.classList.add(`visual-${resolvedVisualTheme}`);
+    root.classList.add("visual-oblivion");
     if (visualTheme === "calm") {
       root.classList.add("visual-calm");
     }
@@ -4674,6 +5018,8 @@ export function App() {
 
   // Toast helper functions
   const addToast = (toast: Omit<ToastNotification, "id"> & { id?: string }) => {
+    // News about other sessions belongs in the main window.
+    if (ownSessionId && toast.taskId && toast.taskId !== ownSessionId) return toast.id ?? "";
     const id = toast.id || `toast-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
     const newToast: ToastNotification = { ...toast, id };
     setToasts((prev) => (prev.some((t) => t.id === id) ? prev : [...prev, newToast]));
@@ -4685,6 +5031,24 @@ export function App() {
 
     return id;
   };
+
+  useStarRequest({
+    enabled: hasElectronAPI && !isBrowserHost && !ownSessionId,
+    isBusy: () =>
+      toasts.length > 0 ||
+      pendingApprovalsRef.current.size > 0 ||
+      pendingInputRequestsRef.current.size > 0,
+    addToast,
+  });
+
+  useEffect(() => {
+    const onEditorProblem = (event: Event) => {
+      const message = (event as CustomEvent<unknown>).detail;
+      if (typeof message === "string") addToast({ type: "error", title: message });
+    };
+    window.addEventListener(CODE_EDITOR_PROBLEM_EVENT, onEditorProblem);
+    return () => window.removeEventListener(CODE_EDITOR_PROBLEM_EVENT, onEditorProblem);
+  }, [addToast]);
 
   useEffect(() => {
     if (!isBrowserHost) return;
@@ -5029,12 +5393,39 @@ export function App() {
   useEffect(() => {
     if (!window.electronAPI?.onBrowserWorkbenchOpenRequest) return;
     return window.electronAPI.onBrowserWorkbenchOpenRequest(async (request) => {
-      if (!request?.taskId || !(await selectTaskAfterDraftFlush(request.taskId))) return;
+      if (!request?.taskId) return;
+      // Browser tabs are drawn in this window, so the session comes back for them.
+      if (isOpenElsewhere(request.taskId)) {
+        await sessionWindowsApi()?.returnToMain(request.taskId);
+      }
+      if (!(await selectTaskAfterDraftFlush(request.taskId))) return;
       setCurrentView("main");
       setRemoteTaskView(null);
       setBrowserWorkbenchRequest(request);
     });
   }, [selectTaskAfterDraftFlush]);
+
+  useEffect(
+    () =>
+      listenForVisualCheck(async ({ taskId, step, onOpened }) => {
+        if (!hasHostCapability("browser.interactive") || !hasHostMethod("listVisualChecks")) {
+          addToast({ type: "info", title: "Open the desktop app to record visual checks." });
+          return;
+        }
+        if (!taskId || (taskId === selectedTaskIdRef.current && !canLeaveWorkbench())) return;
+        if (!(await selectTaskAfterDraftFlush(taskId))) return;
+        onOpened();
+        setCurrentView("main");
+        setRemoteTaskView(null);
+        setBrowserWorkbenchRequest({
+          taskId,
+          sessionId: "default",
+          requestId: crypto.randomUUID(),
+          visualCheck: { taskId, step },
+        });
+      }),
+    [addToast, canLeaveWorkbench, selectTaskAfterDraftFlush, setCurrentView],
+  );
 
   // Restore session auto-approve state from main process (survives HMR and renderer resets)
   useEffect(() => {
@@ -5093,60 +5484,59 @@ export function App() {
   useEffect(() => {
     const remoteDeviceId = remoteTaskView?.deviceId;
     const remoteTaskId = remoteTaskView?.task.id;
-    if (!window.electronAPI?.onTaskEvent || !remoteDeviceId || !remoteTaskId) return;
-    const unsubscribe = window.electronAPI.onTaskEvent(
-      (rawEvent: TaskEvent & { deviceId?: string }) => {
-        if (rawEvent.deviceId !== remoteDeviceId || rawEvent.taskId !== remoteTaskId) return;
-        const effectiveType = getEffectiveTaskEventType(rawEvent);
-        const event = { ...rawEvent, type: effectiveType } as TaskEvent;
-        const activeTarget = taskEventTargetRef.current;
-        if (
-          !activeTarget ||
-          activeTarget.source !== "remote" ||
-          activeTarget.taskId !== remoteTaskId ||
-          activeTarget.deviceId !== remoteDeviceId
-        ) {
-          return;
-        }
-        if (RENDERER_DROPPED_EVENT_TYPES.has(event.type)) return;
-        const newStatus = isLlmRequestCancelledEvent(event)
-          ? undefined
-          : getTaskEventStatus(event.type, event.payload);
-        const shownStatus = remoteTaskViewRef.current?.task.status;
-        commitEventsWithStatusRef.current = Boolean(newStatus && newStatus !== shownStatus);
-        try {
-          taskEventSchedulerRef.current.enqueue({
-            target: activeTarget,
-            generation: taskEventGenerationRef.current,
-            event: { ...event, type: getStoredTaskEventType(rawEvent) },
-          });
-          if (commitEventsWithStatusRef.current) taskEventSchedulerRef.current.flush(activeTarget);
-        } finally {
-          commitEventsWithStatusRef.current = false;
-        }
-        if (newStatus) {
-          setRemoteTaskView((prev) =>
-            prev && prev.task.id === remoteTaskId && prev.deviceId === remoteDeviceId
-              ? {
-                  ...prev,
-                  task: projectTaskRunEvent(prev.task, event, newStatus),
-                }
-              : prev,
-          );
-        }
-      },
-    );
+    if (!hasHostMethod("onRemoteSessionEvent") || !remoteDeviceId || !remoteTaskId) return;
+    const unsubscribe = window.electronAPI.onRemoteSessionEvent((rawEvent: RemoteSessionEvent) => {
+      if (rawEvent.deviceId !== remoteDeviceId || rawEvent.taskId !== remoteTaskId) return;
+      const effectiveType = getEffectiveTaskEventType(rawEvent);
+      const event = { ...rawEvent, type: effectiveType } as TaskEvent;
+      const activeTarget = taskEventTargetRef.current;
+      if (
+        !activeTarget ||
+        activeTarget.source !== "remote" ||
+        activeTarget.taskId !== remoteTaskId ||
+        activeTarget.deviceId !== remoteDeviceId
+      ) {
+        return;
+      }
+      if (RENDERER_DROPPED_EVENT_TYPES.has(event.type)) return;
+      const newStatus = isLlmRequestCancelledEvent(event)
+        ? undefined
+        : getTaskEventStatus(event.type, event.payload);
+      const shownStatus = remoteTaskViewRef.current?.task.status;
+      commitEventsWithStatusRef.current = Boolean(newStatus && newStatus !== shownStatus);
+      try {
+        taskEventSchedulerRef.current.enqueue({
+          target: activeTarget,
+          generation: taskEventGenerationRef.current,
+          event: { ...event, type: getStoredTaskEventType(rawEvent) },
+        });
+        if (commitEventsWithStatusRef.current) taskEventSchedulerRef.current.flush(activeTarget);
+      } finally {
+        commitEventsWithStatusRef.current = false;
+      }
+      if (newStatus) {
+        setRemoteTaskView((prev) =>
+          prev && prev.task.id === remoteTaskId && prev.deviceId === remoteDeviceId
+            ? {
+                ...prev,
+                task: projectTaskRunEvent(prev.task, event, newStatus),
+              }
+            : prev,
+        );
+      }
+    });
     return typeof unsubscribe === "function" ? unsubscribe : undefined;
   }, [remoteTaskView?.deviceId, remoteTaskView?.task.id]);
 
-  // Subscribe to all task events to update task status (local tasks only when not viewing remote)
+  // Subscribe to all task events of this computer to update task status
   useEffect(() => {
     if (!window.electronAPI?.onTaskEvent) return;
-    if (remoteTaskView) return;
     const effectSelectedTaskId = selectedTaskId;
     const effectTaskTimelineCacheKey = taskTimelineCacheKey;
 
     const unsubscribe = window.electronAPI.onTaskEvent((rawEvent: TaskEvent) => {
+      // None of them belongs to a session that is open from a paired computer.
+      const shownTaskId = remoteTaskViewRef.current ? null : selectedTaskIdRef.current;
       const effectiveType = getEffectiveTaskEventType(rawEvent);
       const event = markSessionAutoResolvingApproval(
         {
@@ -5158,6 +5548,30 @@ export function App() {
       noteRendererTaskEventReceived(event, rendererPerfLoggingEnabled);
       const knownTask = tasksRef.current.find((task) => task.id === event.taskId);
       if (knownTask && isStaleTaskRunEvent(knownTask, event)) return;
+      if (changesTaskCheckout(event) && window.electronAPI?.getTask) {
+        const { taskId } = event;
+        const request = Symbol();
+        const pending = checkoutReads.current;
+        pending.set(taskId, request);
+        void window.electronAPI
+          .getTask(taskId)
+          .then((saved) => {
+            if (!saved || pending.get(taskId) !== request) return;
+            const apply = (rows: Task[]) =>
+              updateTaskPreservingIdentity(rows, taskId, (task) =>
+                projectTaskCheckout(task, saved),
+              );
+            tasksRef.current = apply(tasksRef.current);
+            setTasks(apply);
+            setBotConversationTasks(apply);
+          })
+          .catch((error) => {
+            console.error("Could not refresh the session checkout.", error);
+          })
+          .finally(() => {
+            if (pending.get(taskId) === request) pending.delete(taskId);
+          });
+      }
       if (
         knownTask &&
         (event.type === "approval_requested" || event.type === "input_request_created") &&
@@ -5360,7 +5774,7 @@ export function App() {
           updateTaskStatus,
         );
         selectedStatusChanged =
-          event.taskId === selectedTaskIdRef.current &&
+          event.taskId === shownTaskId &&
           tasksRef.current.find((t) => t.id === event.taskId)?.status !== previousStatus;
         const applyTaskStatusUpdate = () => {
           setTasks((prev) => updateTaskPreservingIdentity(prev, event.taskId, updateTaskStatus));
@@ -5369,7 +5783,7 @@ export function App() {
           );
         };
 
-        if (event.taskId === selectedTaskIdRef.current) {
+        if (event.taskId === shownTaskId) {
           applyTaskStatusUpdate();
         } else {
           startTransition(() => {
@@ -5391,7 +5805,7 @@ export function App() {
 
       if (
         shouldRefreshCanonicalEventsForTerminalUpdate({
-          selectedTaskId: selectedTaskIdRef.current,
+          selectedTaskId: shownTaskId,
           event,
           nextStatus,
         }) &&
@@ -5406,7 +5820,12 @@ export function App() {
         });
       }
 
-      if (event.type === "approval_requested" && !isAutoApprovalRequested) {
+      // A session's own window asks only for its session and the sub-agents of it.
+      const asksHere =
+        !ownSessionId ||
+        event.taskId === ownSessionId ||
+        tasksRef.current.find((t) => t.id === event.taskId)?.parentTaskId === ownSessionId;
+      if (event.type === "approval_requested" && !isAutoApprovalRequested && asksHere) {
         const approval = event.payload?.approval as ApprovalRequest | undefined;
         if (approval?.id) {
           pendingApprovalsRef.current.set(approval.id, approval);
@@ -5445,7 +5864,8 @@ export function App() {
             event.payload,
             event.type === "approval_granted",
           );
-          if (approvalFeedback) {
+          // Every window hears this; the main one tells it once.
+          if (approvalFeedback && !ownSessionId) {
             void (async () => {
               try {
                 const traySettings = await window.electronAPI.getTraySettings();
@@ -5648,15 +6068,17 @@ export function App() {
       // Track completed tasks and outputs without a completion popup.
       if (event.type === "task_completed") {
         const isMainView = currentViewRef.current === "main";
-        const isSelectedTask = selectedTaskIdRef.current === event.taskId;
+        const isSelectedTask = shownTaskId === event.taskId;
         const speculative = isSpeculativeTask(tasksRef.current.find((t) => t.id === event.taskId));
-        if (!speculative && shouldTrackUnseenCompletion({ isMainView, isSelectedTask })) {
+        if (
+          !speculative &&
+          !isOpenElsewhere(event.taskId) &&
+          shouldTrackUnseenCompletion({ isMainView, isSelectedTask })
+        ) {
           setUnseenCompletedTaskIds((prev) => addUniqueTaskId(prev, event.taskId));
         }
         const fallbackEventsForTask =
-          event.taskId === selectedTaskIdRef.current
-            ? capTaskEvents([...eventsRef.current, event])
-            : undefined;
+          event.taskId === shownTaskId ? capTaskEvents([...eventsRef.current, event]) : undefined;
         const outputSummary = resolveTaskOutputSummaryFromCompletionEvent(
           event,
           fallbackEventsForTask,
@@ -5673,8 +6095,7 @@ export function App() {
           });
           // A floating panel would open over the conversation, so it only gets the badge.
           const panelFloats =
-            rightPanelModeRef.current === "floating" ||
-            workbenchNavigation.current?.panelWouldCoverFile;
+            rightPanelModeRef.current === "floating" || workbenchNavigation.current?.panelHasNoRoom;
           if (panelBehavior.autoOpenPanel && !panelFloats) {
             setRightSidebarCollapsed(false);
             if (primaryOutputPath) {
@@ -5705,9 +6126,9 @@ export function App() {
       }
 
       // Add event to events list if it's for the selected task
-      const isSelectedTask = event.taskId === selectedTaskIdRef.current;
+      const isSelectedTask = event.taskId === shownTaskId;
       const shouldIncludeInSelectedSession = shouldIncludeTaskEventInSelectedSession({
-        selectedTaskId: selectedTaskIdRef.current,
+        selectedTaskId: shownTaskId,
         event,
         tasks: tasksRef.current,
       });
@@ -5937,7 +6358,6 @@ export function App() {
     };
   }, [
     rendererPerfLoggingEnabled,
-    remoteTaskView,
     selectTaskAfterDraftFlush,
     selectedTaskId,
     scheduleBotConversationProjectionRefresh,
@@ -6850,11 +7270,31 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  remoteSessionsChangedRef.current = (change) => {
+    const belongs = (task: Task) => {
+      if (task.agentConfig?.botConversation === true) return false;
+      if (task.source && MAIN_SIDEBAR_EXCLUDED_TASK_SOURCES.includes(task.source)) return false;
+      // Older ones than the loaded page come as the person scrolls.
+      const end = hasMoreTasksRef.current ? sidebarTaskCursorRef.current : null;
+      return !end || (task.updatedAt || task.createdAt) >= (end.updatedAt || end.createdAt || 0);
+    };
+    const finished = newlyFinishedSessions(tasksRef.current, change.tasks).filter(
+      (id) => currentViewRef.current !== "main" || listedTaskIdRef.current !== id,
+    );
+    if (finished.length > 0) {
+      setUnseenCompletedTaskIds((prev) => finished.reduce(addUniqueTaskId, prev));
+    }
+    const apply = () => setTasks((prev) => applyRemoteSessions(prev, change, belongs));
+    apply();
+    // A page that was being read when this arrived can still hold the older rows.
+    void sidebarReloadRef.current.then(apply);
+  };
+
   // Restore the last task for each workspace only after the initial sidebar
   // page has settled.  The task may be outside that page, so hydrate it via
   // the point lookup without making the sidebar load unbounded.
   useEffect(() => {
-    if (!currentWorkspace || remoteTaskView || isInitialTaskListLoading) return;
+    if (ownSessionId || !currentWorkspace || remoteTaskView || isInitialTaskListLoading) return;
     const workspaceId = currentWorkspace.id;
     if (restoredSelectionWorkspaceRef.current === workspaceId) return;
     restoredSelectionWorkspaceRef.current = workspaceId;
@@ -6932,6 +7372,7 @@ export function App() {
     // still settling.  Restoration runs after that load and needs the value
     // that was written by the previous renderer session.
     if (
+      ownSessionId ||
       !currentWorkspace ||
       remoteTaskView ||
       isInitialTaskListLoading ||
@@ -7077,6 +7518,28 @@ export function App() {
       const requestId = ++selectedTaskRequestSeqRef.current;
       await composerDraft.flush();
       if (selectedTaskRequestSeqRef.current !== requestId) return;
+      const source = currentWorkspaceRef.current;
+      if (
+        !onSelected &&
+        source &&
+        source.id !== workspace.id &&
+        currentViewRef.current === "build"
+      ) {
+        try {
+          await composerDraftStore.carry(
+            { scope: "local", workspaceId: source.id, surface: "build" },
+            { scope: "local", workspaceId: workspace.id, surface: "build" },
+          );
+        } catch {
+          addToast({
+            type: "error",
+            title: "Couldn't move the build",
+            message: "Your draft is still in this folder. Try choosing the folder again.",
+          });
+          return;
+        }
+        if (selectedTaskRequestSeqRef.current !== requestId) return;
+      }
       restoredSelectionWorkspaceRef.current = workspace.id;
       if (onSelected) selectionRestorationSettledWorkspaceRef.current = workspace.id;
       requestedTaskIdRef.current = null;
@@ -7086,7 +7549,7 @@ export function App() {
       setCurrentWorkspace(workspace);
       onSelected?.();
     },
-    [composerDraft.flush, canLeaveWorkbench],
+    [composerDraft.flush, canLeaveWorkbench, addToast],
   );
 
   const handlePickBuildFolder = async () => {
@@ -7200,19 +7663,12 @@ export function App() {
         : undefined;
     // The person's own Claude Code or other agent picks its model itself and needs no provider.
     const runsClaudeCode = isPersonalRuntime(explicitAgentConfig);
-    const trimmedSessionModelOverride =
-      options?.submissionId || runsClaudeCode ? "" : sessionModelOverride.trim();
-    const hasSelectedModelInCurrentProvider = availableModels.some(
-      (m) => m.key === trimmedSessionModelOverride,
-    );
-    const effectiveSessionModelOverride = hasSelectedModelInCurrentProvider
-      ? trimmedSessionModelOverride
-      : "";
-    const effectiveLlmProfile = effectiveSessionModelOverride ? undefined : llmProfile;
-    const effectiveLlmProfileForced = effectiveSessionModelOverride ? false : llmProfileForced;
+    const effectiveLlmProfile =
+      explicitAgentConfig?.modelPinned || runsClaudeCode ? undefined : llmProfile;
+    const effectiveLlmProfileForced =
+      explicitAgentConfig?.modelPinned || runsClaudeCode ? false : llmProfileForced;
 
     const agentConfig =
-      effectiveSessionModelOverride ||
       autonomousMode ||
       collaborativeMode ||
       isMultitaskCommand ||
@@ -7230,7 +7686,6 @@ export function App() {
       explicitAgentConfig
         ? {
             ...explicitAgentConfig,
-            ...(effectiveSessionModelOverride ? { modelKey: effectiveSessionModelOverride } : {}),
             ...(autonomousMode
               ? { allowUserInput: false, humanInputPolicy: "none" as const, autonomousMode: true }
               : {}),
@@ -7376,9 +7831,16 @@ export function App() {
     void firstTask.dispatch(command, {
       currentWorkspace: () => currentWorkspaceRef.current,
       temporaryWorkspace: () => window.electronAPI.getTempWorkspace({ createNew: true }),
-      route: async () => (await readFirstTaskAccess()).route,
+      route: async () => {
+        const { readFirstTaskAccess } = await loadFirstTaskAccess();
+        const access = await readFirstTaskAccess();
+        // Back to the start page with the reason, where another one can be chosen.
+        if (access.problem) throw new Error(access.problem);
+        return access.route;
+      },
       create: async (workspace, isSubmissionCurrent, route) => {
         const prompt = command.prompt.trim();
+        const { firstTaskAgentConfig } = await loadFirstTaskAccess();
         const access = await firstTaskAgentConfig(route);
         return handleCreateTask(
           prompt.slice(0, 80),
@@ -7778,8 +8240,88 @@ export function App() {
     ],
   );
   const deferredRightPanelInput = useDeferredValue(rightPanelInput);
+  const openRemoteTaskViewRef = useRef<
+    (
+      taskId: string,
+      remote: { deviceId: string; deviceName: string },
+      refresh?: boolean,
+    ) => Promise<void>
+  >(async () => undefined);
+  const openRemoteRef = useMemo(
+    () =>
+      remoteTaskView ? { deviceId: remoteTaskView.deviceId, taskId: remoteTaskView.task.id } : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- its events change all the time
+    [remoteTaskView?.deviceId, remoteTaskView?.task.id],
+  );
+  const openRemoteComputer = pairedComputers.find(
+    (computer) => computer.id === remoteTaskView?.deviceId,
+  );
+  const remoteRequestsVersion = useMemo(
+    () => waitingVersion(tasks, openRemoteComputer, remoteTaskView),
+    [openRemoteComputer, remoteTaskView, tasks],
+  );
+  const { requests: remoteRequests, answer: answerRemoteRequest } = useRemoteSessionRequests(
+    openRemoteRef,
+    remoteRequestsVersion,
+    (reason) =>
+      addToastRef.current(
+        reason === null
+          ? { type: "info", title: "Already answered" }
+          : { type: "error", title: "Your answer was not sent", message: reason },
+      ),
+  );
+  const remoteApproval = remoteRequests.approvals[0];
+  const remoteDeviceName = openRemoteComputer?.name ?? remoteTaskView?.deviceName;
+  const remoteApprovalCard = useMemo(
+    () =>
+      remoteApproval?.revisionHash && remoteDeviceName ? (
+        <Suspense fallback={null}>
+          <GenericApprovalDialog
+            key={remoteApproval.id}
+            approval={remoteApproval}
+            computerName={remoteDeviceName}
+            onRespond={(action) =>
+              void answerRemoteRequest({
+                kind: "approval",
+                approvalId: remoteApproval.id,
+                revisionHash: remoteApproval.revisionHash!,
+                approved: action === "allow_once",
+              })
+            }
+          />
+        </Suspense>
+      ) : null,
+    [answerRemoteRequest, remoteApproval, remoteDeviceName],
+  );
+  const remoteDeviceId = remoteTaskView?.deviceId;
+  const remoteOffline = openRemoteComputer?.online === false;
+  // What happened there while it couldn't be reached was not sent, so read it once it is back.
+  const missedEventsRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!openRemoteRef) {
+      missedEventsRef.current = null;
+    } else if (remoteOffline) {
+      missedEventsRef.current = openRemoteRef.taskId;
+    } else if (missedEventsRef.current === openRemoteRef.taskId && remoteDeviceName) {
+      missedEventsRef.current = null;
+      const { deviceId, taskId } = openRemoteRef;
+      void openRemoteTaskViewRef.current(taskId, { deviceId, deviceName: remoteDeviceName }, true);
+    }
+  }, [openRemoteRef, remoteDeviceName, remoteOffline]);
+  const remoteSession = useMemo<RemoteSessionView | null>(
+    () =>
+      remoteDeviceId && remoteDeviceName
+        ? {
+            deviceId: remoteDeviceId,
+            deviceName: remoteDeviceName,
+            offline: remoteOffline,
+            answerElsewhere: remoteRequests.elsewhere,
+          }
+        : null,
+    [remoteDeviceId, remoteDeviceName, remoteOffline, remoteRequests.elsewhere],
+  );
   const activeInputRequest = useMemo(() => {
-    if (remoteTaskView) return null;
+    if (remoteTaskView) return remoteRequests.inputRequests[0] ?? null;
     if (!selectedTaskId) return null;
     const candidates = pendingInputRequests.filter(
       (request) =>
@@ -7787,7 +8329,7 @@ export function App() {
     );
     if (candidates.length === 0) return null;
     return [...candidates].sort((a, b) => b.requestedAt - a.requestedAt)[0];
-  }, [pendingInputRequests, selectedTaskId, remoteTaskView, tasks]);
+  }, [pendingInputRequests, selectedTaskId, remoteRequests, remoteTaskView, tasks]);
 
   const clearRemoteTaskView = useCallback(() => {
     remoteTaskOpenRequestSeqRef.current += 1;
@@ -7798,8 +8340,15 @@ export function App() {
   }, []);
 
   const openRemoteTaskView = useCallback(
-    async (taskId: string, remote: { deviceId: string; deviceName: string }) => {
-      const requestSequence = ++remoteTaskOpenRequestSeqRef.current;
+    async (
+      taskId: string,
+      remote: { deviceId: string; deviceName: string },
+      /** Reads the open session again, without moving the person anywhere. */
+      refresh = false,
+    ) => {
+      // Reading again never takes the place of a session that is being opened.
+      if (!refresh) remoteTaskOpenRequestSeqRef.current += 1;
+      const requestSequence = remoteTaskOpenRequestSeqRef.current;
       try {
         const [taskResult, timelineResult] = await Promise.all([
           window.electronAPI?.deviceProxyRequest?.({
@@ -7842,7 +8391,7 @@ export function App() {
               largestEventPayloadBytes: 0,
             },
           };
-          if (fallbackEvents.length >= TASK_TIMELINE_MAX_PAGE_LIMIT) {
+          if (fallbackEvents.length >= TASK_TIMELINE_MAX_PAGE_LIMIT && !refresh) {
             addToast({
               id: `remote-history-limited:${remote.deviceId}:${taskId}`,
               type: "warning",
@@ -7853,7 +8402,10 @@ export function App() {
           }
         }
         if (!remoteTask || requestSequence !== remoteTaskOpenRequestSeqRef.current) return;
+        const open = remoteTaskViewRef.current;
+        if (refresh && (open?.deviceId !== remote.deviceId || open.task.id !== taskId)) return;
         if (
+          !refresh &&
           !(await selectTaskAfterDraftFlush(
             remoteTask.id,
             () => requestSequence === remoteTaskOpenRequestSeqRef.current,
@@ -7873,10 +8425,12 @@ export function App() {
           cursor: timelinePage.nextCursor,
           hasMoreHistory: timelinePage.hasMoreHistory,
         });
+        if (refresh) return;
         setCurrentView("main");
         setRightSidebarCollapsed(true);
       } catch (error) {
         console.error("Failed to open remote task view:", error);
+        if (refresh) return;
         addToast({
           type: "error",
           title: "Remote task unavailable",
@@ -7886,6 +8440,7 @@ export function App() {
     },
     [selectTaskAfterDraftFlush],
   );
+  openRemoteTaskViewRef.current = openRemoteTaskView;
 
   const handleSendMessage = async (
     message: string,
@@ -7927,6 +8482,8 @@ export function App() {
             : prev,
         );
       } else {
+        // Working on it again is the opposite of putting it aside.
+        wakeSession(selectedTaskId);
         setTasks((prev) =>
           updateTaskPreservingIdentity(prev, selectedTaskId, (task) =>
             mergeTaskPreservingIdentity(task, { updatedAt: sentAt }),
@@ -8068,7 +8625,7 @@ export function App() {
   const handleQuickTask = async (prompt: string) => {
     if (!currentWorkspace) return;
 
-    const title = prompt.slice(0, 50) + (prompt.length > 50 ? "..." : "");
+    const title = titleFromRequest(prompt);
     setCurrentView("main");
     clearRemoteTaskView();
     await handleCreateTask(title, prompt, { generateTitle: true });
@@ -8090,7 +8647,7 @@ export function App() {
         return false;
       }
     }
-    const title = prompt.slice(0, 50) + (prompt.length > 50 ? "..." : "");
+    const title = titleFromRequest(prompt);
     let message = prompt;
     let images: ImageAttachment[] | undefined;
     if (attachments.length > 0 && workspace) {
@@ -8112,21 +8669,28 @@ export function App() {
       }
     }
     const admitted = await handleCreateTask(
-      title,
+      taskOptions?.compareVariant
+        ? `Approach ${["A", "B", "C"][taskOptions.compareVariant - 1]} · ${title}`
+        : title,
       message,
       {
-        generateTitle: true,
+        generateTitle: !taskOptions?.compareGroupId,
+        openAfterCreate: taskOptions?.openAfterCreate,
+        onCreated: taskOptions?.onCreated,
         ...(taskOptions?.accessProfileId ? { accessProfileId: taskOptions.accessProfileId } : {}),
         ...(isBuildPrompt(prompt)
           ? {
               agentConfig: {
                 taskOrigin: "build" as const,
+                ...(taskOptions?.route ?? draftModelConfig(buildModel)),
                 executionEnvironment: taskOptions?.executionEnvironment,
                 worktreeMode: taskOptions?.worktreeMode,
                 worktreeBaseBranch: taskOptions?.worktreeBaseBranch,
+                worktreeBaseCommit: taskOptions?.worktreeBaseCommit,
+                worktreeRepositories: taskOptions?.worktreeRepositories,
+                worktreeCheckCommand: taskOptions?.worktreeCheckCommand,
                 ...(taskOptions?.compareGroupId
                   ? {
-                      worktreeBaseCommit: taskOptions.worktreeBaseCommit,
                       compareGroupId: taskOptions.compareGroupId,
                       compareVariant: taskOptions.compareVariant,
                       compareCheckCommand: taskOptions.compareCheckCommand,
@@ -8139,23 +8703,51 @@ export function App() {
       images,
       workspace || undefined,
     );
-    if (admitted) clearRemoteTaskView();
+    if (admitted) {
+      clearRemoteTaskView();
+    }
     return admitted;
   };
 
   const handleNewProjectSession = useCallback(
     (workspace: Workspace) => {
       void selectWorkspaceForDraft(workspace, () => {
+        closeSidebarDrawer();
         clearRemoteTaskView();
         setCurrentView("main");
       });
     },
-    [selectWorkspaceForDraft, clearRemoteTaskView],
+    [closeSidebarDrawer, selectWorkspaceForDraft, clearRemoteTaskView],
   );
+
+  const handleStartGitHubItem = async (project: GitHubProject, item: GitHubItem) => {
+    const workspace = await window.electronAPI
+      .listWorkspaces()
+      .then((list) => list.find((candidate) => candidate.id === project.workspaceId))
+      .catch(() => undefined);
+    if (!workspace) {
+      addToast({ type: "error", title: "Error", message: "Could not open this project" });
+      return;
+    }
+    await selectWorkspaceForDraft(workspace, () => {
+      closeSidebarDrawer();
+      clearRemoteTaskView();
+      setCurrentView("main");
+      draftGitHubSession(composerDraftStore, project, item).catch(() =>
+        addToast({
+          type: "error",
+          title: "Couldn't write the request",
+          message:
+            "Your draft in this project couldn't be read, so it was left as it is. Try again.",
+        }),
+      );
+    });
+  };
 
   const handleNewSession = async () => {
     if (!(await selectTaskAfterDraftFlush(null))) return;
     const requestId = selectedTaskRequestSeqRef.current;
+    closeSidebarDrawer();
     setCurrentView("main");
     setEvents([]);
     clearRemoteTaskView();
@@ -8222,7 +8814,9 @@ export function App() {
   }, []);
 
   const handleClearTaskView = async () => {
-    if (!(await selectTaskAfterDraftFlush(null))) return;
+    // Saving the draft takes a moment. Whoever has opened another page by then stays there.
+    const view = currentViewRef.current;
+    if (!(await selectTaskAfterDraftFlush(null, () => currentViewRef.current === view))) return;
     setCurrentView("main");
     setEvents([]);
     clearRemoteTaskView();
@@ -8240,11 +8834,22 @@ export function App() {
     setBotConversationTasks(merge);
   }, []);
 
-  const handleModelChange = async (selection: {
-    providerType?: LLMProviderType;
-    modelKey: string;
-    reasoningEffort?: LLMReasoningEffort;
-  }) => {
+  const [handoff, setHandoff] = useState<HandoffAction>();
+  const [directReview, setDirectReview] = useState<OpenReview>();
+  useEffect(() => listenForBranchReview(setDirectReview), []);
+  useEffect(() => listenForHandoff(setHandoff), []);
+  // Work takes the pull request itself, also when it opens only now.
+  useEffect(() => listenForPullRequest(() => setCurrentView("work")), []);
+  const [continueChat, setContinueChat] = useState<ContinueChatRequest>();
+  useEffect(() => listenForContinueChat(setContinueChat), []);
+  const handleModelChange = async (
+    selection: {
+      providerType?: LLMProviderType;
+      modelKey: string;
+      reasoningEffort?: LLMReasoningEffort;
+    },
+    confirmed = false,
+  ) => {
     const modelKey = selection.modelKey.trim();
     if (!modelKey) return;
     // In an open conversation the choice belongs to that conversation: it keeps its history
@@ -8252,6 +8857,20 @@ export function App() {
     const conversationTask = remoteTaskView ? undefined : selectedTask;
     if (conversationTask && window.electronAPI?.setTaskModel) {
       const providerType = selection.providerType || threadModel.providerType;
+      if (
+        !confirmed &&
+        !isBrowserHost &&
+        !conversationTask.agentConfig?.botConversation &&
+        (providerType !== threadModel.providerType ||
+          isPersonalRuntime(conversationTask.agentConfig))
+      ) {
+        setHandoff({
+          taskId: conversationTask.id,
+          destination: { kind: "model", ...selection, providerType, modelKey },
+          keepConversation: () => handleModelChange(selection, true),
+        });
+        return;
+      }
       try {
         const updated = await window.electronAPI.setTaskModel({
           taskId: conversationTask.id,
@@ -8263,17 +8882,8 @@ export function App() {
           setTasks((prev) => upsertTaskPreservingIdentity(prev, updated));
           setBotConversationTasks((prev) => upsertTaskPreservingIdentity(prev, updated));
         }
-        if (selection.reasoningEffort && providerType === selectedProvider) {
-          setSelectedReasoningEffort(selection.reasoningEffort);
-        }
-        if (selection.reasoningEffort) {
-          // task:setModel saved it as the provider's effort; show it without a reload.
-          const effort = selection.reasoningEffort;
-          setAvailableProviders((prev) =>
-            prev.map((p) => (p.type === providerType ? { ...p, reasoningEffort: effort } : p)),
-          );
-        }
       } catch (error) {
+        if (confirmed) throw error;
         console.error("Failed to set the conversation model:", error);
         addToast({
           type: "error",
@@ -8284,32 +8894,11 @@ export function App() {
       }
       return;
     }
-    const providerType = selection.providerType || selectedProvider;
-    setSelectedModel(modelKey);
-    setSelectedProvider(providerType);
-    setSelectedReasoningEffort(selection.reasoningEffort);
-    setSessionModelOverride("");
-    try {
-      await window.electronAPI?.setLLMModel?.({
-        providerType,
-        modelKey,
-        ...(selection.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {}),
-      });
-      await loadLLMConfig();
-    } catch (error) {
-      console.error("Failed to save LLM model selection:", error);
-      addToast({
-        type: "error",
-        title: "Model not saved",
-        message: error instanceof Error ? error.message : "Could not update the default model.",
-      });
-    }
-    // When model changes during a task, clear the current task to start fresh
-    if (selectedTaskId) {
-      if (!(await selectTaskAfterDraftFlush(null))) return;
-      setEvents([]);
-      clearRemoteTaskView();
-    }
+    addToast({
+      type: "error",
+      title: "Model not changed",
+      message: "This conversation cannot change its model on this device.",
+    });
   };
 
   const handleThemeChange = (theme: ThemeMode) => {
@@ -8451,12 +9040,15 @@ export function App() {
     if (isBotConversationSurface) {
       if (panelMemory.active) return;
 
-      const previousCollapsed = rightSidebarCollapsedRef.current;
+      // A panel closed for room counts as open: it comes back after the bot, if it then fits.
+      const { closedForRoom } = rightPanelRoomRef.current;
+      const previousCollapsed = rightSidebarCollapsedRef.current && !closedForRoom;
+      rightPanelRoomRef.current = { ...rightPanelRoomRef.current, closedForRoom: false };
       botConversationPanelMemoryRef.current = {
         active: true,
         previousCollapsed,
       };
-      if (!previousCollapsed) {
+      if (!rightSidebarCollapsedRef.current) {
         setRightSidebarCollapsed(true);
       }
       return;
@@ -8468,6 +9060,10 @@ export function App() {
       active: false,
       previousCollapsed: null,
     };
+    if (panelMemory.previousCollapsed === false && workbenchNavigation.current?.panelHasNoRoom) {
+      rightPanelRoomRef.current = { ...rightPanelRoomRef.current, closedForRoom: true };
+      return;
+    }
     if (
       panelMemory.previousCollapsed !== null &&
       rightSidebarCollapsedRef.current !== panelMemory.previousCollapsed
@@ -8478,10 +9074,8 @@ export function App() {
 
   const unseenOutputCount = unseenOutputTaskIds.length;
   const showTitleBarTerminalToggle =
-    currentView === "main" &&
-    !effectiveRightCollapsed &&
-    Boolean(currentWorkspace?.path) &&
-    !remoteTaskView;
+    currentView === "main" && Boolean(currentWorkspace?.path) && !remoteTaskView;
+  const phoneScreenAvailable = usePhoneScreenAvailable();
   const titleBarBrowserTaskId = showTitleBarTerminalToggle ? selectedTask?.id : undefined;
   const visibleRightPanelInput = effectiveRightCollapsed
     ? EMPTY_RIGHT_PANEL_INPUT
@@ -8489,13 +9083,7 @@ export function App() {
 
   const handleRightSidebarToggle = useCallback(() => {
     const startedAtMs = typeof performance !== "undefined" ? performance.now() : null;
-    setRightSidebarCollapsed((collapsed) => {
-      const nextCollapsed = !collapsed;
-      if (nextCollapsed) {
-        setTerminalTabsOpen(false);
-      }
-      return nextCollapsed;
-    });
+    setRightSidebarCollapsed((collapsed) => !collapsed);
     if (startedAtMs === null) return;
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -8508,17 +9096,52 @@ export function App() {
     });
   }, [rendererPerfLoggingEnabled]);
 
+  /** Opens a listed session of a paired computer. False for one of this computer. */
+  const openPairedSession = useCallback(
+    (task: Task | null | undefined): boolean => {
+      const computer = findPairedComputer(task, pairedComputersRef.current);
+      if (!task || !computer) return false;
+      closeSidebarDrawer();
+      const taskId = remoteTaskId(task);
+      const open = remoteTaskViewRef.current;
+      if (open?.deviceId === computer.id && open.task.id === taskId) {
+        setCurrentView("main");
+      } else if (!computer.online) {
+        addToastRef.current({
+          id: `computer-offline:${computer.id}`,
+          type: "info",
+          title: `${computer.name} is offline`,
+          message: "You can open this session when it is back.",
+        });
+        return true;
+      } else {
+        void openRemoteTaskView(taskId, { deviceId: computer.id, deviceName: computer.name });
+      }
+      setUnseenCompletedTaskIds((prev) => removeTaskId(prev, task.id));
+      return true;
+    },
+    [closeSidebarDrawer, openRemoteTaskView],
+  );
+
   const handleSelectTaskFromShell = useCallback(
     async (taskId: string | null) => {
+      if (taskId && openPairedSession(tasksRef.current.find((task) => task.id === taskId))) return;
       markTaskSwitchStart(taskId);
       if (!(await selectTaskAfterDraftFlush(taskId))) return;
+      closeSidebarDrawer();
       clearRemoteTaskView();
       if (taskId) {
         setUnseenCompletedTaskIds((prev) => removeTaskId(prev, taskId));
       }
       setCurrentView("main");
     },
-    [clearRemoteTaskView, markTaskSwitchStart, selectTaskAfterDraftFlush],
+    [
+      clearRemoteTaskView,
+      closeSidebarDrawer,
+      markTaskSwitchStart,
+      openPairedSession,
+      selectTaskAfterDraftFlush,
+    ],
   );
   const handleNewBotConversation = useCallback(
     async (botRoleId: string) => {
@@ -8618,6 +9241,7 @@ export function App() {
         if (botTask && !matchesBotConversation(botTask, workspaceId, bot.id)) {
           throw new Error("Restart CoWork OS to load the updated bot transcript service.");
         }
+        closeSidebarDrawer();
         clearRemoteTaskView();
         if (botTask) {
           setBotConversationTasks((prev) =>
@@ -8659,6 +9283,7 @@ export function App() {
     [
       addToast,
       clearRemoteTaskView,
+      closeSidebarDrawer,
       continueBotConversationInWorkspace,
       currentWorkspace?.id,
       handleCreateTask,
@@ -8813,12 +9438,15 @@ export function App() {
         return;
       }
       setSidebarPanelTab(destination.panel === "bots" ? "bots" : "sessions");
-      if (destination.panel) setLeftSidebarCollapsed(false);
+      // In a narrow window the sidebar would cover the page that opens.
+      if (destination.panel && !(isNarrowWindow && available)) showLeftSidebar();
       if (!available) return;
+      closeSidebarDrawer();
 
       switch (id) {
         case "home":
-          setCurrentView("main");
+          // Home itself, also from an open session: the session keeps its place in the list.
+          void handleClearTaskViewRef.current();
           return;
         case "work":
           setCurrentView("work");
@@ -8851,6 +9479,9 @@ export function App() {
         case "build":
           setCurrentView("build");
           return;
+        case "studio":
+          setCurrentView("studio");
+          return;
         case "projectPlan":
           setProjectWorkspace(null);
           setCurrentView("project");
@@ -8862,19 +9493,42 @@ export function App() {
           setPersonalAppSelection(null);
           setCurrentView("personalApps");
           return;
-        case "addTools":
-          setSettingsTab("addtools");
-          setCurrentView("settings");
-          return;
       }
     },
-    [handleOpenMissionControl, notifySidebarDestinationUnavailable],
+    [
+      closeSidebarDrawer,
+      handleOpenMissionControl,
+      isNarrowWindow,
+      notifySidebarDestinationUnavailable,
+      showLeftSidebar,
+    ],
   );
 
-  const handleOpenWorkspacePlan = useCallback((workspace: Workspace) => {
-    setProjectWorkspace(workspace);
-    setCurrentView("project");
-  }, []);
+  const handleOpenSidebarApp = useCallback(
+    (appId: string) => {
+      closeSidebarDrawer();
+      openPersonalApp(appId);
+    },
+    [closeSidebarDrawer, openPersonalApp],
+  );
+
+  const handleOpenWorkspaceStudio = useCallback(
+    (workspace: Workspace) => {
+      closeSidebarDrawer();
+      setOpenStudioFolder({ id: workspace.id, name: workspace.name });
+      setCurrentView("studio");
+    },
+    [closeSidebarDrawer, setCurrentView],
+  );
+
+  const handleOpenWorkspacePlan = useCallback(
+    (workspace: Workspace) => {
+      closeSidebarDrawer();
+      setProjectWorkspace(workspace);
+      setCurrentView("project");
+    },
+    [closeSidebarDrawer],
+  );
 
   const handleSidebarRailOpenSettings = useCallback(() => {
     if (!hasHostMethod("getLLMSettings") || !hasHostMethod("getLLMConfigStatus")) {
@@ -8898,7 +9552,7 @@ export function App() {
   }, []);
 
   // Only while the panel is hidden; kept stable so the memoized rail skips unrelated renders.
-  const stripSelectedTaskId = currentView === "main" ? selectedTaskId : null;
+  const stripSelectedTaskId = currentView === "main" ? listedTaskId : null;
   const sidebarStrip = useMemo(
     () =>
       leftSidebarCollapsed
@@ -8908,11 +9562,10 @@ export function App() {
             selectedTaskId: stripSelectedTaskId,
             attentionWaiting,
             unseenCompletedTaskIds,
+            pairedComputers,
             onSelectTask: handleSelectTaskFromShell,
             onNewSession: () => void handleNewSessionRef.current(),
-            onShowHome: () => void handleClearTaskViewRef.current(),
             onNewProjectSession: handleNewProjectSession,
-            onKnownWorkspaces: setHomeWorkspaces,
             onProjectWorkspaceIdsChange: handleSidebarProjectWorkspaceIdsChange,
             onSessionOrderChange: handleSidebarSessionOrderChange,
           }
@@ -8925,6 +9578,7 @@ export function App() {
       handleSidebarProjectWorkspaceIdsChange,
       handleSidebarSessionOrderChange,
       leftSidebarCollapsed,
+      pairedComputers,
       stripSelectedTaskId,
       tasks,
       unseenCompletedTaskIds,
@@ -8962,22 +9616,30 @@ export function App() {
   );
   const handleSubmitInputRequestFromMainContent = useCallback(
     (requestId: string, answers: Record<string, { optionLabel?: string; otherText?: string }>) => {
+      if (remoteTaskViewRef.current) {
+        void answerRemoteRequest({ kind: "question", requestId, status: "submitted", answers });
+        return;
+      }
       void handleInputRequestResponse({
         requestId,
         status: "submitted",
         answers,
       });
     },
-    [handleInputRequestResponse],
+    [answerRemoteRequest, handleInputRequestResponse],
   );
   const handleDismissInputRequestFromMainContent = useCallback(
     (requestId: string) => {
+      if (remoteTaskViewRef.current) {
+        void answerRemoteRequest({ kind: "question", requestId, status: "dismissed" });
+        return;
+      }
       void handleInputRequestResponse({
         requestId,
         status: "dismissed",
       });
     },
-    [handleInputRequestResponse],
+    [answerRemoteRequest, handleInputRequestResponse],
   );
   const handleViewTaskOutputsFromMainContent = useCallback(
     (taskId: string, primaryOutputPath?: string) => {
@@ -9000,11 +9662,12 @@ export function App() {
 
   const openTaskById = useCallback(
     async (taskId: string, loadedTask?: Task) => {
+      const existingTask = loadedTask ?? tasksRef.current.find((task) => task.id === taskId);
+      if (openPairedSession(existingTask)) return;
       const requestId = ++selectedTaskRequestSeqRef.current;
       setCurrentView("main");
       clearRemoteTaskView();
 
-      const existingTask = loadedTask ?? tasksRef.current.find((task) => task.id === taskId);
       if (existingTask) {
         if (loadedTask) {
           setTasks((prev) =>
@@ -9023,13 +9686,14 @@ export function App() {
         if (!task || requestId !== selectedTaskRequestSeqRef.current) return;
 
         setTasks((prev) => upsertTaskPreservingIdentity(prev, task, { prependIfMissing: true }));
+        if (openPairedSession(task)) return;
         markTaskSwitchStart(task.id);
         void selectTaskAfterDraftFlush(task.id);
       } catch (error) {
         console.error("Failed to open task from shell navigation:", error);
       }
     },
-    [clearRemoteTaskView, markTaskSwitchStart, selectTaskAfterDraftFlush],
+    [clearRemoteTaskView, markTaskSwitchStart, openPairedSession, selectTaskAfterDraftFlush],
   );
   openTaskByIdRef.current = openTaskById;
 
@@ -9057,6 +9721,12 @@ export function App() {
       currentViewRef.current === sourceView;
     if (!isCurrent()) return;
     try {
+      // The message is shown here, so the session leaves its own window for it.
+      if (
+        isOpenElsewhere(target.taskId) &&
+        !(await sessionWindowsApi()?.returnToMain(target.taskId))
+      )
+        return;
       const task = (await window.electronAPI.getTask(target.taskId)) as Task | null;
       if (!isCurrent()) return;
       if (!task || task.id !== target.taskId || task.workspaceId !== target.workspaceId) {
@@ -9112,25 +9782,25 @@ export function App() {
     }
   };
 
-  // Library → Open source task: reopen the conversation that produced an output.
+  // Library → Open session: reopen the conversation that produced an output.
   const openLibrarySourceTask = async (taskId: string) => {
     const requestId = ++selectedTaskRequestSeqRef.current;
     try {
       const task = await window.electronAPI.getTask(taskId);
       if (requestId !== selectedTaskRequestSeqRef.current || currentViewRef.current !== "library")
         return;
-      if (!task) throw new Error("The source task is no longer available.");
+      if (!task) throw new Error("The session is no longer available.");
       await openTaskById(taskId, task);
     } catch (error) {
       addToast({
         type: "error",
-        title: "Could not open source task",
-        message: ipcErrorMessage(error) || "The source task is unavailable.",
+        title: "Could not open the session",
+        message: ipcErrorMessage(error) || "The session is unavailable.",
       });
     }
   };
 
-  // Library → Use in new task: stage the saved output in the new-task draft of the current
+  // Library → Use in a new session: stage the saved output in the new-session draft of the current
   // workspace (or its source workspace when none is open) and show the composer.
   const reuseLibraryArtifact = async (file: LibraryArtifactFile) => {
     const requestId = ++selectedTaskRequestSeqRef.current;
@@ -9161,6 +9831,8 @@ export function App() {
   const meetingRecorderState = meetingRecorder.available
     ? (meetingRecorder.status?.state ?? "idle")
     : null;
+  // The person's own keys, from Settings > Keyboard shortcuts.
+  const shortcutOverrides = useShortcutOverrides();
   const commandMenuActions = useMemo<CommandMenuActionSpec[]>(() => {
     const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
     return [
@@ -9171,6 +9843,16 @@ export function App() {
         shortcut: isMac ? "⌘N" : undefined,
         action: { type: "new-session" },
       },
+      ...(canContinueChats()
+        ? [
+            {
+              id: "continue-chat",
+              title: "Continue a chat from Claude Code or an agent",
+              keywords: ["resume", "import", "terminal", "codex", "earlier", "history", "outside"],
+              action: { type: "continue-chat" as const },
+            },
+          ]
+        : []),
       {
         id: "open-settings",
         title: "Open Settings",
@@ -9198,7 +9880,7 @@ export function App() {
         id: "next-attention-session",
         title: "Next session that needs you",
         keywords: ["unread", "attention", "waiting", "approval", "question", "finished"],
-        shortcut: isMac ? "⌘⇧U" : "Ctrl+Shift+U",
+        shortcut: shortcutKeys("next-attention", isMac, shortcutOverrides),
         action: { type: "next-attention-session" },
       },
       {
@@ -9230,7 +9912,7 @@ export function App() {
         id: "show-shortcuts",
         title: "Keyboard shortcuts",
         keywords: ["keys", "hotkeys", "help"],
-        shortcut: isMac ? "⌘/" : "Ctrl+/",
+        shortcut: shortcutKeys("shortcut-list", isMac, shortcutOverrides),
         action: { type: "show-shortcuts" },
       },
       // Actions on the session on screen: rename, pin, fork, copy as Markdown…
@@ -9250,12 +9932,16 @@ export function App() {
     currentWorkspaceApps,
     selectedTaskId,
     sessionCommands,
+    shortcutOverrides,
     sidebarDestinationContext,
   ]);
   const keyboardShortcuts = useMemo(
     () =>
-      buildKeyboardShortcuts(typeof navigator !== "undefined" && /Mac/i.test(navigator.platform)),
-    [],
+      buildKeyboardShortcuts(
+        typeof navigator !== "undefined" && /Mac/i.test(navigator.platform),
+        shortcutOverrides,
+      ),
+    [shortcutOverrides],
   );
   const commandMenuTasks = useMemo(
     () => tasks.filter((task) => !task.parentTaskId && shouldShowTaskInSidebarSessions(task)),
@@ -9267,14 +9953,42 @@ export function App() {
     setCommandMenuOpenCount((count) => count + 1);
     setCommandMenuOpen(true);
   }, []);
-  // Waiting sessions (approvals, questions) and finished ones not yet opened.
-  const attentionWaitingIdsRef = useRef<string[]>([]);
-  attentionWaitingIdsRef.current = [...attentionWaiting.keys(), ...unseenCompletedTaskIds];
+  // Resolve priorities only when invoked. A fresh completion cannot jump a waiting decision.
+  const attentionNavigationRef = useRef({
+    attentionWaiting,
+    deferred: workQuestions.deferred,
+    unseenCompletedTaskIds,
+  });
+  attentionNavigationRef.current = {
+    attentionWaiting,
+    deferred: workQuestions.deferred,
+    unseenCompletedTaskIds,
+  };
   const goToNextAttentionSession = useCallback(() => {
+    const current = attentionNavigationRef.current;
+    if (
+      currentViewRef.current === "work" &&
+      !attentionSessionOrder(
+        tasksRef.current,
+        current.attentionWaiting,
+        current.deferred,
+        [],
+        snoozedSessions().back,
+      ).length &&
+      tryNextWorkReview()
+    )
+      return;
+    const waiting = attentionSessionOrder(
+      tasksRef.current,
+      current.attentionWaiting,
+      current.deferred,
+      current.unseenCompletedTaskIds,
+      snoozedSessions().back,
+    );
     const next = nextAttentionSessionId(
       sidebarSessionOrderRef.current,
-      attentionWaitingIdsRef.current,
-      currentViewRef.current === "main" ? selectedTaskIdRef.current : null,
+      waiting,
+      currentViewRef.current === "main" ? listedTaskIdRef.current : null,
     );
     if (next) {
       void openTaskById(next);
@@ -9282,16 +9996,15 @@ export function App() {
     }
     addToastRef.current({
       type: "info",
-      title:
-        attentionWaitingIdsRef.current.length > 0
-          ? "No other session needs you"
-          : "No sessions need you",
+      title: waiting.length > 0 ? "No other session needs you" : "No sessions need you",
       durationMs: 2500,
     });
   }, [openTaskById]);
   const handleCommandMenuAction = useCallback(
     (action: CommandMenuAction) => {
       if (action.type === "new-session") void handleNewSessionRef.current();
+      // After the menu closes, so the dialog gets the focus.
+      else if (action.type === "continue-chat") queueMicrotask(() => setContinueChat({}));
       else if (action.type === "open-personal-app") openPersonalApp(action.appId);
       else if (action.type === "open-settings") setCurrentView("settings");
       else if (action.type === "next-attention-session") goToNextAttentionSession();
@@ -9324,10 +10037,17 @@ export function App() {
     },
     [goToNextAttentionSession, handleSidebarNavigate, openCommandMenu, openPersonalApp],
   );
-  const handleCommandMenuOpenSettingsTab = useCallback((tab: string) => {
-    setSettingsTab(tab as SettingsTab);
-    setSettingsNavKey((key) => key + 1);
-    setCurrentView("settings");
+  const handleCommandMenuOpenSetting = useCallback(
+    (target: SettingsTarget, anchor?: SettingsAnchor) => {
+      setSettingsTab({ target, anchor });
+      setSettingsNavKey((key) => key + 1);
+      setCurrentView("settings");
+    },
+    [],
+  );
+  /** Settings took the picked setting over, so opening Settings again only opens its page. */
+  const handleInitialSettingOpened = useCallback(() => {
+    setSettingsTab((tab) => (typeof tab === "string" ? tab : { target: tab.target }));
   }, []);
   useEffect(() => {
     const toggleCommandMenu = (event: KeyboardEvent) => {
@@ -9348,7 +10068,7 @@ export function App() {
     window.addEventListener("keydown", toggleCommandMenu);
     return () => window.removeEventListener("keydown", toggleCommandMenu);
   }, [openCommandMenu]);
-  // Cmd/Ctrl+/ shortcut list, Cmd/Ctrl+Shift+U next session that needs you, and
+  // Shortcut list (Cmd/Ctrl+/), next session that needs you (Cmd/Ctrl+Shift+U), and
   // Ctrl+1–9 (macOS) / Alt+1–9 (elsewhere) for the session at that place in the sidebar.
   useEffect(() => {
     const isMac = /Mac/i.test(navigator.platform);
@@ -9373,6 +10093,15 @@ export function App() {
         goToNextAttentionSession();
         return;
       }
+      if (matchesShortcut("open-in-editor", event, isMac)) {
+        if (isBrowserHost || event.repeat) return;
+        event.preventDefault();
+        if (runSessionCommand(OPEN_IN_EDITOR_COMMAND)) return;
+        const sessionOpen = currentView === "main" && Boolean(selectedTaskId || remoteTaskView);
+        const workspacePath = shortcutProject(sessionOpen, currentWorkspaceRef.current);
+        if (workspacePath) void openInCodeEditor({ workspacePath });
+        return;
+      }
       const position = sessionPositionFromShortcut(event, isMac);
       if (position === null) return;
       const taskId = sessionIdAtPosition(sidebarSessionOrderRef.current, position);
@@ -9382,7 +10111,15 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [goToNextAttentionSession, openCommandMenu, openTaskById]);
+  }, [
+    currentView,
+    goToNextAttentionSession,
+    isBrowserHost,
+    openCommandMenu,
+    openTaskById,
+    remoteTaskView,
+    selectedTaskId,
+  ]);
 
   const handleSelectBotConversation = useCallback(
     async (conversationId: string) => {
@@ -9536,6 +10273,102 @@ export function App() {
     });
   }, [completedTaskIdsSignature]);
 
+  // A session is open in one window at a time: its own, or this one.
+  const sessionWindows = useSessionWindows();
+  const openWindowsRef = useRef(0);
+  useEffect(() => {
+    if (ownSessionId) void openTaskByIdRef.current?.(ownSessionId);
+  }, []);
+  useEffect(() => {
+    // What a window that closed did to its session, such as archiving it, shows in the list.
+    if (!ownSessionId && sessionWindows.size < openWindowsRef.current) void refreshTaskLists();
+    openWindowsRef.current = sessionWindows.size;
+    // Its own window shows what a session finished.
+    setUnseenCompletedTaskIds((prev) =>
+      prev.some((id) => sessionWindows.has(id))
+        ? prev.filter((id) => !sessionWindows.has(id))
+        : prev,
+    );
+  }, [refreshTaskLists, sessionWindows]);
+  useEffect(() => {
+    if (ownSessionId || !selectedTaskId || !sessionWindows.has(selectedTaskId)) return;
+    void selectTaskAfterDraftFlush(null);
+  }, [selectTaskAfterDraftFlush, selectedTaskId, sessionWindows]);
+  useEffect(
+    () =>
+      listenForSessionWindow(async (taskId) => {
+        if (
+          selectedTaskIdRef.current === taskId &&
+          !ownSessionId &&
+          !(await selectTaskAfterDraftFlush(null))
+        )
+          return;
+        composerDraftStore.forgetTask(taskId);
+        try {
+          await sessionWindowsApi()?.open(taskId);
+        } catch (error) {
+          addToastRef.current({
+            type: "error",
+            title: "Couldn't open the window",
+            message: error instanceof Error ? error.message : "Try again.",
+          });
+        }
+      }),
+    [selectTaskAfterDraftFlush],
+  );
+  useEffect(() => {
+    const api = sessionWindowsApi();
+    if (!api) return;
+    if (ownSessionId) {
+      return api.onCloseRequested(async () => {
+        let close = canLeaveWorkbench();
+        if (close) {
+          try {
+            await composerDraftStore.flushAll();
+          } catch {
+            // Nothing is lost with a session that was deleted.
+            close =
+              // Only a session of this computer has a window of its own.
+              (await isSessionGone(ownSessionId!, []).catch(() => false)) ||
+              window.confirm("The text you typed couldn't be saved. Close the window anyway?");
+          }
+        }
+        await api.answerClose(close);
+      });
+    }
+    const show = (target: MainWindowTarget) => {
+      if (target.taskId) void openTaskByIdRef.current?.(target.taskId);
+      else if (target.view === "main") void handleClearTaskViewRef.current();
+      else if (target.view && isAppView(target.view)) {
+        if (target.settings) {
+          setSettingsTab(JSON.parse(target.settings) as typeof settingsTab);
+          setSettingsNavKey((key) => key + 1);
+        }
+        setCurrentView(target.view);
+      }
+    };
+    const stop = api.onMainTarget(show);
+    void api
+      .takeTarget()
+      .then((target) => target && show(target))
+      .catch(() => undefined);
+    return stop;
+  }, [canLeaveWorkbench, setCurrentView]);
+  // Settings may be asked for together with one of its pages, so both are read once settled.
+  useEffect(() => {
+    if (!mainWindowView) return;
+    setMainWindowView(null);
+    void sessionWindowsApi()?.showInMain({
+      view: mainWindowView.view,
+      ...(mainWindowView.view === "settings" ? { settings: JSON.stringify(settingsTab) } : {}),
+    });
+  }, [mainWindowView, settingsTab]);
+  const ownSessionTitle = ownSessionId ? selectedTask?.title : undefined;
+  useEffect(() => {
+    // The name in the system's window list.
+    if (ownSessionTitle) document.title = ownSessionTitle;
+  }, [ownSessionTitle]);
+
   useEffect(() => {
     if (!window.electronAPI?.onNavigateToTask) return;
 
@@ -9645,6 +10478,7 @@ export function App() {
   );
   // Browser sessions only: opt-in system notifications that open what the bell would.
   useBrowserNotifications(handleNotificationClick);
+  useSnoozeReturns(currentView === "main" ? selectedTaskId : null);
   const canShowNotifications =
     !isBrowserHost ||
     (hasHostCapability("notifications.read") && hasHostCapability("notifications.manage"));
@@ -9678,8 +10512,12 @@ export function App() {
     ],
   );
   const macShortcuts = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+  const commandMenuKeys = shortcutKeys("command-menu", macShortcuts, shortcutOverrides);
+  const isLeftSidebarShown = !leftSidebarCollapsed || leftSidebar.drawerOpen;
   const showTitleBarNotifications =
-    canShowNotifications && (leftSidebarCollapsed || !SIDEBAR_SHELL_VIEWS.has(currentView));
+    !ownSessionId &&
+    canShowNotifications &&
+    (leftSidebarCollapsed || !SIDEBAR_SHELL_VIEWS.has(currentView));
 
   // The available actions vary by host, window width and sidebar visibility.
   // Reserve their measured width for both long session titles and foreground tabs.
@@ -9711,21 +10549,26 @@ export function App() {
   });
   const sessionTabs = useSessionTabs<AppView>({
     currentView,
-    selectedTaskId,
+    selectedTaskId: listedTaskId,
     mainView: "main",
     isKnownView: isAppView,
     applyEntryRef: applyNavigationEntryRef,
     canLeave: canLeaveWorkbench,
     tasks,
-    isTaskGone: isSessionGone,
+    isTaskGone: (taskId) => isSessionGone(taskId, pairedComputersRef.current),
+    saved: !ownSessionId,
   });
   const navigationAvailability = sessionTabs;
+  const paneNavigation = usePaneNavigation(sessionTabs.store);
   const handleNavigateHistory = sessionTabs.navigateHistory;
   const { openInNewTab: openInNewSessionTab } = sessionTabs;
   const handleOpenTaskInNewTab = useCallback(
-    (taskId: string, options?: { activate?: boolean }) =>
-      openInNewSessionTab({ view: "main", taskId }, options),
-    [openInNewSessionTab],
+    (taskId: string, options?: { activate?: boolean }) => {
+      // Tabs hold sessions of this computer; one of a paired computer opens in this tab.
+      if (openPairedSession(tasksRef.current.find((task) => task.id === taskId))) return;
+      openInNewSessionTab({ view: "main", taskId }, options);
+    },
+    [openInNewSessionTab, openPairedSession],
   );
   const handleOpenHomeInNewTab = useCallback(
     () => openInNewSessionTab({ view: "main", taskId: null }, { activate: true }),
@@ -9747,6 +10590,34 @@ export function App() {
     }
     handleNavigateHistory(-1);
   }, [closeSettings, currentView, handleNavigateHistory, navigationAvailability.canGoBack]);
+
+  useEffect(() => {
+    if (isBrowserHost || !["main", "work", "library", "studio"].includes(currentView)) return;
+    const navigate = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat) return;
+      const step = sessionHistoryStep(event, macShortcuts);
+      if (!step || navigationModalOpen()) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest(
+          '.browser-workbench, .xterm, .monaco-editor, .cm-editor, [role="dialog"]',
+        )
+      )
+        return;
+      if (step < 0 ? !canNavigateBack : !navigationAvailability.canGoForward) return;
+      event.preventDefault();
+      handleNavigateHistory(step);
+    };
+    window.addEventListener("keydown", navigate);
+    return () => window.removeEventListener("keydown", navigate);
+  }, [
+    currentView,
+    isBrowserHost,
+    macShortcuts,
+    canNavigateBack,
+    navigationAvailability.canGoForward,
+    handleNavigateHistory,
+  ]);
 
   // An automation focused for Settings, or a connector a notice asked it to
   // open, is a one-shot request: clear both however Settings was left, so the
@@ -9829,7 +10700,9 @@ export function App() {
   }
 
   return (
-    <div className={`app${RAIL_VIEWS.has(currentView) ? " app-shell" : ""}`}>
+    <div
+      className={`app${RAIL_VIEWS.has(currentView) ? " app-shell" : ""}${ownSessionId ? " session-window" : ""}`}
+    >
       {contextualConnectorSetup.request && (
         <ContextualConnectorSetup
           request={contextualConnectorSetup.request}
@@ -9838,6 +10711,11 @@ export function App() {
       )}
       <PrivateBrowserPrompts />
       {isBrowserHost && <BrowserFolderPickerHost />}
+      {isBrowserHost && (
+        <Suspense fallback={null}>
+          <LinkedWorkflowReview />
+        </Suspense>
+      )}
       <div
         className={`title-bar${RAIL_VIEWS.has(currentView) ? " title-bar-shell" : ""}`}
         style={
@@ -9860,7 +10738,8 @@ export function App() {
             className="title-bar-btn title-bar-history-btn"
             onClick={handleNavigateBack}
             disabled={!canNavigateBack}
-            title="Back"
+            title={macShortcuts ? "Back (⌘[)" : "Back (Alt+Left)"}
+            aria-keyshortcuts={macShortcuts ? "Meta+[" : "Alt+ArrowLeft"}
             aria-label="Back"
           >
             <ArrowLeft size={16} strokeWidth={1.9} aria-hidden="true" />
@@ -9870,7 +10749,8 @@ export function App() {
             className="title-bar-btn title-bar-history-btn"
             onClick={() => handleNavigateHistory(1)}
             disabled={!navigationAvailability.canGoForward}
-            title="Forward"
+            title={macShortcuts ? "Forward (⌘])" : "Forward (Alt+Right)"}
+            aria-keyshortcuts={macShortcuts ? "Meta+]" : "Alt+ArrowRight"}
             aria-label="Forward"
           >
             <ArrowRight size={16} strokeWidth={1.9} aria-hidden="true" />
@@ -9879,13 +10759,10 @@ export function App() {
           <button
             type="button"
             className="title-bar-btn title-bar-sidebar-toggle"
-            onClick={() => {
-              writeSidebarPanelHidden(!leftSidebarCollapsed);
-              setLeftSidebarCollapsed(!leftSidebarCollapsed);
-            }}
+            onClick={leftSidebar.toggle}
             hidden={!SIDEBAR_SHELL_VIEWS.has(currentView)}
-            title={leftSidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
-            aria-label={leftSidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+            title={isLeftSidebarShown ? "Hide sidebar" : "Show sidebar"}
+            aria-label={isLeftSidebarShown ? "Hide sidebar" : "Show sidebar"}
           >
             <svg
               aria-hidden="true"
@@ -9910,7 +10787,7 @@ export function App() {
             className={`title-bar-context${leftSidebarCollapsed ? " title-bar-context-collapsed" : ""}`}
           />
         )}
-        {sessionTabs.showStrip && RAIL_VIEWS.has(currentView) && (
+        {!ownSessionId && sessionTabs.showStrip && RAIL_VIEWS.has(currentView) && (
           <Suspense fallback={null}>
             <SessionTabStrip
               store={sessionTabs.store}
@@ -9925,14 +10802,14 @@ export function App() {
         )}
         <div className="title-bar-spacer" />
         <div ref={titleBarActionsRef} className="title-bar-actions">
-          {SIDEBAR_SHELL_VIEWS.has(currentView) && (
+          {!ownSessionId && SIDEBAR_SHELL_VIEWS.has(currentView) && (
             <button
               type="button"
               className="title-bar-btn title-bar-search"
               title="Search sessions, messages, files and commands"
               aria-label="Search and commands"
               aria-haspopup="dialog"
-              aria-keyshortcuts={macShortcuts ? "Meta+k" : "Control+k"}
+              aria-keyshortcuts={ariaShortcutKeys(commandMenuKeys)}
               onClick={() => {
                 if (!document.querySelector('[aria-modal="true"], dialog[open], .modal-overlay')) {
                   openCommandMenu("all");
@@ -9940,8 +10817,8 @@ export function App() {
               }}
             >
               <MagnifyingGlassIcon size={16} aria-hidden="true" />
-              <span>Search CoWork</span>
-              <kbd>{macShortcuts ? "⌘K" : "Ctrl K"}</kbd>
+              <span>Search CoWork OS</span>
+              <kbd>{commandMenuKeys}</kbd>
             </button>
           )}
           {showTitleBarNotifications && (
@@ -9963,11 +10840,25 @@ export function App() {
               Sign out
             </button>
           )}
-          {/* Browser, terminal, theme and density sit behind one "More" button;
-              the panel toggle stays on the bar. */}
+          {/* Tools stay available when the task inspector is closed. */}
           <TitleBarMoreMenu
             items={[
-              ...(titleBarBrowserTaskId && !isBrowserHost
+              ...(titleBarBrowserTaskId &&
+              !isBotConversationSurface &&
+              hasHostMethod("readFileForViewer")
+                ? [
+                    {
+                      id: "files",
+                      label: "Files",
+                      icon: <FolderOpen />,
+                      onSelect: () => {
+                        handleRevealRightSidebar();
+                        setFilesFocusRequest((count) => count + 1);
+                      },
+                    },
+                  ]
+                : []),
+              ...(titleBarBrowserTaskId && !isBrowserHost && !ownSessionId
                 ? [
                     {
                       id: "browser",
@@ -9979,6 +10870,16 @@ export function App() {
                           sessionId: "default",
                           requestId: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
                         }),
+                    },
+                  ]
+                : []),
+              ...(titleBarBrowserTaskId && phoneScreenAvailable
+                ? [
+                    {
+                      id: "phone-screen",
+                      label: "Open phone screen",
+                      icon: <Smartphone />,
+                      onSelect: () => openPhoneScreen(titleBarBrowserTaskId),
                     },
                   ]
                 : []),
@@ -10112,15 +11013,17 @@ export function App() {
             </section>
           )}
           <div
-            className={`app-layout ${leftSidebarCollapsed ? "sidebar-panel-collapsed" : ""} ${effectiveRightCollapsed ? "right-collapsed" : ""}`}
+            className={`app-layout ${leftSidebarCollapsed ? "sidebar-panel-collapsed" : ""} ${leftSidebar.drawerOpen ? "sidebar-drawer-open" : ""} ${effectiveRightCollapsed ? "right-collapsed" : ""}`}
           >
-            {sidebarRail}
-            {!leftSidebarCollapsed && (
+            {!ownSessionId && sidebarRail}
+            {leftSidebar.drawerOpen && <SidebarDrawerBackdrop onClose={closeSidebarDrawer} />}
+            {isLeftSidebarShown && (
               <Sidebar
                 workspace={currentWorkspace}
                 tasks={tasks}
+                pairedComputers={pairedComputers}
                 botTasks={botConversationTasks}
-                selectedTaskId={selectedTaskId}
+                selectedTaskId={listedTaskId}
                 highlightSelection={currentView === "main"}
                 selectedBotConversationProjection={selectedBotConversationProjection}
                 botConversationProjections={botConversationProjections}
@@ -10133,12 +11036,14 @@ export function App() {
                 )}
                 onNavigate={handleSidebarNavigate}
                 pinnedPersonalApps={pinnedPersonalApps}
-                onOpenPersonalApp={openPersonalApp}
+                onOpenPersonalApp={handleOpenSidebarApp}
                 isDevicesActive={currentView === "devices"}
                 isLoadingSessions={isInitialTaskListLoading}
                 isLoadingMoreTasks={isLoadingMoreTasks}
                 completionAttentionTaskIds={unseenCompletedTaskIds}
                 attentionWaiting={attentionWaiting}
+                deferredQuestions={workQuestions.deferred}
+                onNextAttentionSession={goToNextAttentionSession}
                 onSelectTask={handleSelectTaskFromShell}
                 onOpenTaskInNewTab={handleOpenTaskInNewTab}
                 onOpenAgents={() => setCurrentView("agents")}
@@ -10151,13 +11056,14 @@ export function App() {
                 }}
                 onNewSession={handleNewSession}
                 onNewProjectSession={handleNewProjectSession}
-                onKnownWorkspaces={setHomeWorkspaces}
                 onOpenBotMemory={handleOpenBotMemory}
                 onTasksChanged={refreshTaskLists}
                 onLoadMoreTasks={loadMoreTasks}
                 onProjectWorkspaceIdsChange={handleSidebarProjectWorkspaceIdsChange}
+                onOpenWorkspaceStudio={isBrowserHost ? undefined : handleOpenWorkspaceStudio}
                 onOpenWorkspacePlan={
-                  sidebarDestinationContext.isCalm &&
+                  (getSidebarDestination("projectPlan").isVisible?.(sidebarDestinationContext) ??
+                    true) &&
                   isSidebarDestinationAvailable(getSidebarDestination("projectPlan"))
                     ? handleOpenWorkspacePlan
                     : undefined
@@ -10168,9 +11074,7 @@ export function App() {
               />
             )}
             {!leftSidebarCollapsed && <SidebarResizeHandle />}
-            <Suspense
-              fallback={currentView === "main" ? <TaskViewSkeleton /> : <LazyViewFallback />}
-            >
+            <Suspense fallback={<TaskViewSkeleton />}>
               {currentView === "automations" ? (
                 <main className="main-content automation-studio-main">
                   <AutomationStudioPanel
@@ -10247,7 +11151,7 @@ export function App() {
                     setCurrentView("main");
                   }}
                   onCreateTaskHere={async (prompt, options) => {
-                    const title = prompt.slice(0, 50) + (prompt.length > 50 ? "..." : "");
+                    const title = titleFromRequest(prompt);
                     clearRemoteTaskView();
                     await handleCreateTask(title, prompt, {
                       generateTitle: true,
@@ -10326,7 +11230,7 @@ export function App() {
                     setSettingsTab(
                       tab === "improvement"
                         ? "subconscious"
-                        : (tab as typeof settingsTab | undefined) || "appearance",
+                        : (tab as SettingsTab | undefined) || "general",
                     );
                     setCurrentView("settings");
                   }}
@@ -10371,11 +11275,13 @@ export function App() {
                 </main>
               ) : currentView === "work" ? (
                 <WorkView
+                  tabs={sessionTabs.store}
+                  paneStates={workPaneStates}
                   tasks={tasks}
-                  onOpenTask={(taskId) => {
-                    void selectTaskAfterDraftFlush(taskId);
-                    setCurrentView("main");
-                  }}
+                  questions={workQuestions}
+                  onNextAttentionSession={goToNextAttentionSession}
+                  onOpenTask={(taskId) => void openTaskById(taskId)}
+                  onStartGitHubItem={(project, item) => void handleStartGitHubItem(project, item)}
                   onTasksChanged={refreshTaskLists}
                   hasMoreTasks={hasMoreTasks}
                   onLoadMoreTasks={loadMoreTasks}
@@ -10407,6 +11313,9 @@ export function App() {
                 />
               ) : currentView === "library" ? (
                 <LibraryPanel
+                  key={paneNavigation.id}
+                  paneNavigation={paneNavigation}
+                  tasks={tasks}
                   workspaceId={currentWorkspace?.id}
                   workspaceName={currentWorkspace?.name}
                   onOpenSourceTask={openLibrarySourceTask}
@@ -10446,6 +11355,7 @@ export function App() {
                 />
               ) : currentView === "build" ? (
                 <BuildPanel
+                  draft={buildDraft}
                   onOpenPersonalApps={isBrowserHost ? undefined : openPersonalAppBuilder}
                   onStart={handleCreateTaskFromPrompt}
                   workspace={currentWorkspace}
@@ -10464,17 +11374,37 @@ export function App() {
                   }
                   showWorkspacePaths={!isBrowserHost}
                   model={{
-                    models: availableModels,
-                    selectedModel,
-                    selectedProvider,
-                    selectedReasoningEffort,
+                    models: buildPicker.models,
+                    selectedModel: buildPicker.modelKey,
+                    selectedProvider: buildPicker.providerType,
+                    selectedReasoningEffort: buildPicker.reasoningEffort,
                     providers: availableProviders,
-                    onModelChange: handleModelChange,
+                    scopeLabel: "This build",
+                    onModelChange: (selection) =>
+                      buildDraft.update({
+                        program: undefined,
+                        model: {
+                          ...selection,
+                          providerType: selection.providerType ?? buildPicker.providerType,
+                        },
+                      }),
                     onOpenSettings: (tab) => {
                       if (tab) setSettingsTab(tab);
                       setCurrentView("settings");
                     },
                   }}
+                />
+              ) : currentView === "studio" ? (
+                <StudioView
+                  folder={openStudioFolder}
+                  onFolderOpened={() => setOpenStudioFolder(null)}
+                  tabs={sessionTabs.store}
+                  onOpenSession={(taskId) => void openTaskById(taskId)}
+                  onOpenSettings={(target) => {
+                    setSettingsTab({ target });
+                    setCurrentView("settings");
+                  }}
+                  onNotify={addToast}
                 />
               ) : currentView === "missionControl" ? (
                 <main className="main-content mission-control-main">
@@ -10506,6 +11436,8 @@ export function App() {
                     replayControls={replayControls}
                     sharedTaskEventUi={sharedTaskEventUi}
                     remoteTaskView={remoteTaskView}
+                    remoteSession={remoteSession}
+                    remoteApprovalCard={remoteApprovalCard}
                     botConversations={botConversationTasks}
                     isLoadingBotConversations={isLoadingBotConversations}
                     draftValue={composerDraft.draft?.text ?? ""}
@@ -10538,7 +11470,9 @@ export function App() {
                     subAgentStatsEnabled={subAgentStatsEnabled}
                     autoOpenTurnOutput={autoOpenTurnOutput}
                     runningSendMode={runningSendMode}
+                    paneNavigation={paneNavigation}
                     windowCaptureRequest={windowCaptureRequest}
+                    onAttachPicture={handleAttachPicture}
                     onWindowCaptureConsumed={handleWindowCaptureConsumed}
                     rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
                     taskSwitchId={selectedTaskSwitchId}
@@ -10565,6 +11499,8 @@ export function App() {
                     rightPanelMode={rightPanelMode}
                     onRightPanelModeChange={handleRightPanelModeChange}
                     onCollapseRightPanel={handleCollapseRightPanel}
+                    rightPanelOpen={!rightSidebarCollapsed}
+                    rightPanelRoomRef={rightPanelRoomRef}
                     rightPanelAnchorRef={rightPanelToggleRef}
                     terminalTabsOpen={terminalTabsOpen}
                     terminalFocusRequest={terminalFocusRequest}
@@ -10602,7 +11538,7 @@ export function App() {
                     onChangeWorkspace={handleChangeWorkspace}
                     onSelectWorkspace={handleSelectWorkspace}
                     onOpenSettings={(tab) => {
-                      setSettingsTab((tab as typeof settingsTab | undefined) || "appearance");
+                      setSettingsTab((tab as SettingsTab | undefined) || "general");
                       setCurrentView("settings");
                     }}
                     browserApproval={browserTabApproval}
@@ -10620,6 +11556,8 @@ export function App() {
                     onViewTaskOutputs={handleViewTaskOutputsFromMainContent}
                     onViewSubAgents={handleViewSubAgents}
                     subAgentsFocusRequest={subAgentsFocusRequest}
+                    filesFocusRequest={filesFocusRequest}
+                    onFilesFocusConsumed={handleFilesFocusConsumed}
                     onSubAgentsFocusConsumed={handleSubAgentsFocusConsumed}
                     onTasksChanged={refreshTaskLists}
                     onTaskUpdated={applyUpdatedTask}
@@ -10633,6 +11571,40 @@ export function App() {
             </Suspense>
           </div>
 
+          {directReview && (
+            <Suspense fallback={null}>
+              <OpenBranchReviewDialog
+                key={reviewRowId(directReview)}
+                initialRepository={directReview.repository}
+                initialView={directReview.view}
+                initialReviewId={directReview.reviewId}
+                workspaceId={directReview.workspaceId}
+                initialTaskId={directReview.taskId}
+                initialSection={directReview.section}
+                onClose={() => setDirectReview(undefined)}
+                onSelectTask={(id) => void handleSelectTaskFromShell(id)}
+              />
+            </Suspense>
+          )}
+          {handoff && (
+            <Suspense fallback={null}>
+              <AgentHandoffDialog
+                key={handoff.taskId}
+                action={handoff}
+                onClose={() => setHandoff(undefined)}
+                onOpen={async (created) => {
+                  setTasks((old) => upsertTaskPreservingIdentity(old, created));
+                  await handleSelectTaskFromShell(created.id);
+                  addToast({
+                    type: "success",
+                    title: "Handoff ready",
+                    message:
+                      "Send your next instruction to start. Your original session is unchanged.",
+                  });
+                }}
+              />
+            </Suspense>
+          )}
           {/* Quick Task FAB */}
           {currentWorkspace && currentView === "main" && (
             <QuickTaskFAB onCreateTask={handleQuickTask} />
@@ -10665,18 +11637,20 @@ export function App() {
               }
             />
           ) : genericApproval ? (
-            <GenericApprovalDialog
-              approval={genericApproval}
-              onRespond={(action, expectedRevisionHash) =>
-                void handleApprovalResponse(
-                  genericApproval,
-                  action.startsWith("allow_"),
-                  action,
-                  expectedRevisionHash,
-                )
-              }
-              onApproveAllSession={showApproveAllWarning}
-            />
+            <Suspense fallback={null}>
+              <GenericApprovalDialog
+                approval={genericApproval}
+                onRespond={(action, expectedRevisionHash) =>
+                  void handleApprovalResponse(
+                    genericApproval,
+                    action.startsWith("allow_"),
+                    action,
+                    expectedRevisionHash,
+                  )
+                }
+                onApproveAllSession={showApproveAllWarning}
+              />
+            </Suspense>
           ) : null}
 
           {/* Ask for Pulse consent after the first successful real task, not at install. */}
@@ -10698,7 +11672,7 @@ export function App() {
         // has no session panel; it lays out like the shell with the panel hidden.
         <div className="app-layout app-layout-settings sidebar-panel-collapsed">
           {sidebarRail}
-          <Suspense fallback={<LazyViewFallback />}>
+          <Suspense fallback={<TaskViewSkeleton />}>
             <Settings
               key={settingsNavKey}
               onBack={closeSettings}
@@ -10733,7 +11707,9 @@ export function App() {
               onAutoOpenTurnOutputChange={handleAutoOpenTurnOutputChange}
               runningSendMode={runningSendMode}
               onRunningSendModeChange={handleRunningSendModeChange}
-              initialTab={settingsTab}
+              initialTab={typeof settingsTab === "string" ? settingsTab : undefined}
+              initialSetting={typeof settingsTab === "string" ? undefined : settingsTab}
+              onInitialSettingOpened={handleInitialSettingOpened}
               initialConnector={settingsConnector}
               memoryReviewRequest={memoryReviewRequest}
               focusAutomation={focusAutomationOwner}
@@ -10757,8 +11733,37 @@ export function App() {
         </div>
       )}
       {currentView === "browser" && (
-        <Suspense fallback={<LazyViewFallback />}>
+        <Suspense fallback={<TaskViewSkeleton />}>
           <BrowserView initialUrl={browserUrl} onBack={() => setCurrentView("main")} />
+        </Suspense>
+      )}
+      {continueChat && (
+        <Suspense fallback={null}>
+          <ContinueChatDialog
+            request={continueChat}
+            onClose={() => setContinueChat(undefined)}
+            onOpened={({ task, shows, newProject }) => {
+              closeSidebarDrawer();
+              if (newProject) showProjectsInSidebar([task.workspaceId]);
+              void openTaskById(task.id, task);
+              if (shows === "all") return;
+              addToast({
+                type: "info",
+                title:
+                  shows === "newest"
+                    ? "Only the newest messages are shown"
+                    : "The earlier messages can't be shown here",
+                message: "The program still has the whole chat and goes on from there.",
+              });
+            }}
+            onOpenSettings={(source) => {
+              setContinueChat(undefined);
+              handleCommandMenuOpenSetting({
+                tab: "aimodels",
+                sub: source?.program === "claude" ? "claude" : "agents",
+              });
+            }}
+          />
         </Suspense>
       )}
       {commandMenuOpen && (
@@ -10774,7 +11779,7 @@ export function App() {
             onRunAction={handleCommandMenuAction}
             onOpenSession={handleSelectTaskFromShell}
             onOpenMessageHit={(target) => void openMessageSearchHit(target)}
-            onOpenSettingsTab={handleCommandMenuOpenSettingsTab}
+            onOpenSetting={handleCommandMenuOpenSetting}
             onOpenFile={hasHostMethod("searchWorkspaceFiles") ? setCommandMenuFile : undefined}
           />
         </Suspense>
@@ -10791,3 +11796,4 @@ export function App() {
     </div>
   );
 }
+import { reviewRowId } from "../shared/project-repositories";

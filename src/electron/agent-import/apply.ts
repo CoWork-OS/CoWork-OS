@@ -175,7 +175,7 @@ class ImportRun {
         if (existing && existing !== payload.text.trim()) {
           return {
             ok: false,
-            reason: "CoWork already has a custom persona; replace it in Settings > Personality.",
+            reason: "CoWork OS already has a custom persona; replace it in Settings > Personality.",
           };
         }
         if (existing) return { ok: false, reason: "Already imported." };
@@ -242,7 +242,7 @@ class ImportRun {
           return { ok: false, reason: ANTHROPIC_SUBSCRIPTION_TOKEN_REFUSED };
         }
         if (targets.providers.hasKey(payload.provider)) {
-          return { ok: false, reason: "CoWork already has a key for this provider." };
+          return { ok: false, reason: "CoWork OS already has a key for this provider." };
         }
         if (!dryRun) targets.providers.saveKey(payload.provider, payload.value);
         this.keysImported.add(payload.provider);
@@ -253,7 +253,7 @@ class ImportRun {
         if (active.configured) {
           return {
             ok: false,
-            reason: "CoWork already has a working model; change it in Settings > Models.",
+            reason: "CoWork OS already has a working model; change it in Settings > Models.",
           };
         }
         const provider = payload.provider;
@@ -329,7 +329,7 @@ class ImportRun {
           return {
             ok: false,
             reason:
-              "CoWork already has response guidance; add to it in Settings > Personality > Instructions.",
+              "CoWork OS already has response guidance; add to it in Settings > Personality > Instructions.",
           };
         }
         if (!dryRun) targets.customInstructions.save(payload.text);
@@ -337,7 +337,7 @@ class ImportRun {
       }
       case "mcp_server": {
         if (targets.mcpServers.exists(payload.server)) {
-          return { ok: false, reason: "CoWork already has this server." };
+          return { ok: false, reason: "CoWork OS already has this server." };
         }
         if (dryRun) return { ok: true };
         return targets.mcpServers.add(payload.server, plan.source);

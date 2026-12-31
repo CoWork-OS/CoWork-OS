@@ -476,7 +476,7 @@ describe("ControlPlaneSettingsManager", () => {
       // Should have defaults for missing fields
       expect(settings.remote!.autoReconnect).toBe(true);
       expect(settings.remote!.reconnectIntervalMs).toBe(5000);
-      expect(settings.remote!.maxReconnectAttempts).toBe(10);
+      expect(settings.remote!.maxReconnectAttempts).toBeUndefined();
     });
 
     it("should return remote token unchanged in display settings", () => {
@@ -529,15 +529,50 @@ describe("ControlPlaneSettingsManager", () => {
       expect(((mockStoredSettings as Any).remote as Any).deviceName).toBe("New Name");
     });
   });
+
+  describe("paired computers", () => {
+    const config = { url: "ws://studio:18789", token: "fixture" };
+    const device = { id: "studio", name: "Studio", role: "remote", config } as Any;
+
+    it("remembers that a computer should stay connected, and that it should not", () => {
+      mockStoredSettings = {
+        managedDevices: [device, { ...device, id: "other" }],
+        savedRemoteDevices: [{ id: "studio", name: "Studio", config }],
+      };
+      ControlPlaneSettingsManager.clearCache();
+
+      ControlPlaneSettingsManager.setRemoteDeviceAutoConnect(device, true);
+      let stored = mockStoredSettings as Any;
+      expect(stored.managedDevices.map((entry: Any) => entry.autoConnect === true)).toEqual([
+        true,
+        false,
+      ]);
+      expect(stored.savedRemoteDevices[0].autoConnect).toBe(true);
+
+      ControlPlaneSettingsManager.setRemoteDeviceAutoConnect(device, false);
+      stored = mockStoredSettings as Any;
+      expect(stored.managedDevices[0].autoConnect).toBe(false);
+      expect(stored.savedRemoteDevices[0].autoConnect).toBe(false);
+    });
+
+    it("forgets the address of a removed computer, so that it does not come back", () => {
+      mockStoredSettings = { remote: config, managedDevices: [device] };
+      ControlPlaneSettingsManager.clearCache();
+
+      ControlPlaneSettingsManager.updateSettings({ managedDevices: [], savedRemoteDevices: [] });
+
+      expect((mockStoredSettings as Any).remote).toBeUndefined();
+    });
+  });
 });
 
 describe("DEFAULT_REMOTE_GATEWAY_CONFIG", () => {
   it("should have expected default values", () => {
     expect(DEFAULT_REMOTE_GATEWAY_CONFIG.url).toBe("ws://127.0.0.1:18789");
     expect(DEFAULT_REMOTE_GATEWAY_CONFIG.token).toBe("");
-    expect(DEFAULT_REMOTE_GATEWAY_CONFIG.deviceName).toBe("CoWork Remote Client");
+    expect(DEFAULT_REMOTE_GATEWAY_CONFIG.deviceName).toBe("CoWork OS Remote Client");
     expect(DEFAULT_REMOTE_GATEWAY_CONFIG.autoReconnect).toBe(true);
     expect(DEFAULT_REMOTE_GATEWAY_CONFIG.reconnectIntervalMs).toBe(5000);
-    expect(DEFAULT_REMOTE_GATEWAY_CONFIG.maxReconnectAttempts).toBe(10);
+    expect(DEFAULT_REMOTE_GATEWAY_CONFIG.maxReconnectAttempts).toBeUndefined();
   });
 });

@@ -12,7 +12,7 @@ import {
   vi as _vi,
   afterEach,
 } from "vitest";
-import { computeNextRunAtMs } from "../schedule";
+import { computeNextRunAtMs, validateCronExpression } from "../schedule";
 import type { CronSchedule } from "../types";
 
 const originalTimezone = process.env.TZ;
@@ -257,6 +257,60 @@ describe("computeNextRunAtMs", () => {
         expect(resultDate.getUTCMonth()).toBe(1); // February (0-indexed)
         expect(resultDate.getUTCDate()).toBe(1);
       }
+    });
+  });
+
+  describe("cron day and month names", () => {
+    // The next 40 runs, or fewer when the search ends.
+    const runs = (expr: string) => {
+      const found: number[] = [];
+      let at = Date.parse("2025-01-01T00:00:00Z");
+      for (let k = 0; k < 40; k += 1) {
+        const next = computeNextRunAtMs({ kind: "cron", expr, tz: "UTC" }, at);
+        if (next === undefined) break;
+        found.push(next);
+        at = next;
+      }
+      return found;
+    };
+
+    it.each([
+      ["0 9 * * MON", "0 9 * * 1"],
+      ["0 9 * * mon-fri", "0 9 * * 1-5"],
+      ["0 9 * * Mon,WED,fri", "0 9 * * 1,3,5"],
+      ["0 9 * * SUN", "0 9 * * 0"],
+      ["0 9 * * 7", "0 9 * * 0"],
+      ["0 9 * * 6,7", "0 9 * * 0,6"],
+      ["0 9 * * 5-7", "0 9 * * 0,5,6"],
+      ["0 9 * * FRI-SUN", "0 9 * * 0,5,6"],
+      ["0 9 * * SUN-TUE", "0 9 * * 0-2"],
+      ["0 9 * * 1-7/2", "0 9 * * 0,1,3,5"],
+      ["0 9 * * 0-7", "0 9 * * 0-6"],
+      ["0 9 1 JAN,jul *", "0 9 1 1,7 *"],
+      ["0 9 1 oct-DEC *", "0 9 1 10-12 *"],
+    ])("reads %s as %s", (expr, numeric) => {
+      expect(validateCronExpression(expr)).toBe(true);
+      expect(runs(expr)).toEqual(runs(numeric));
+      expect(runs(expr).length).toBeGreaterThan(1);
+    });
+
+    it("keeps a step from a weekday inside the week", () => {
+      expect(runs("0 9 * * 1/2")).toEqual(runs("0 9 * * 1,3,5"));
+    });
+
+    it.each([
+      "0 9 * * 8",
+      "0 9 * * 5-8",
+      "0 9 * * 7/2",
+      "0 9 * * FRI-MON",
+      "0 9 * * MONDAY",
+      "0 9 * * JAN",
+      "0 9 1 MON *",
+      "0 9 1 JAN1 *",
+      "0 9 MON * *",
+      "0 7-SUN * * *",
+    ])("still refuses %s", (expr) => {
+      expect(validateCronExpression(expr)).toBe(false);
     });
   });
 

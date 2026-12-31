@@ -31,7 +31,7 @@ export const STORAGE_CATEGORY_LABELS: Record<StorageCategoryId, { label: string;
   },
   chronicle: { label: "Chronicle", hint: "Recent screen captures" },
   files: {
-    label: "Files CoWork made",
+    label: "Files CoWork OS made",
     hint: "Canvases, recordings, attachments and scheduled-task folders",
   },
   skills_tools: { label: "Skills and tools", hint: "Skills, extensions and MCP server data" },

@@ -121,7 +121,7 @@ export function microphoneStartError(name: string | undefined): string {
   switch (name) {
     case "NotAllowedError":
     case "SecurityError":
-      return "CoWork can't use the microphone. Allow it in System Settings > Privacy & Security > Microphone.";
+      return "CoWork OS can't use the microphone. Allow it in System Settings > Privacy & Security > Microphone.";
     case "NotFoundError":
     case "OverconstrainedError":
       return "No microphone was found.";

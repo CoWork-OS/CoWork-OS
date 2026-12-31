@@ -105,8 +105,8 @@ export function ProfileSettings() {
   return (
     <div className="settings-section profile-settings">
       <p className="settings-description">
-        Profiles keep CoWork data isolated by user data directory. Switching restarts the app into
-        the selected profile.
+        Profiles keep CoWork OS data isolated by user data directory. Switching restarts the app
+        into the selected profile.
       </p>
 
       <div className="settings-card profile-settings-group">

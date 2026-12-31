@@ -5,6 +5,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFileSync, spawnSync } = require("node:child_process");
 
+require("./qa-temp.mjs").useQaTemp();
+
 const script = path.join(__dirname, "enforce_eval_regression_policy.cjs");
 
 function runPolicy({ body = "", title = "Improve a local UI flow", evalCase = false, pr = true }) {

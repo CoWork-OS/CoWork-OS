@@ -28,7 +28,7 @@ const RISKY: DecisionQuestion = {
 const ADDRESSED: DecisionQuestion = {
   id: LIVE_DECISION_QUESTIONS.addressed,
   kind: "yesno",
-  question: "Was that speech meant for CoWork?",
+  question: "Was that speech meant for CoWork OS?",
 };
 const STEP_DONE: DecisionQuestion = {
   id: LIVE_DECISION_QUESTIONS.stepDone,

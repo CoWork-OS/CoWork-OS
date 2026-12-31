@@ -128,6 +128,19 @@ export type SettingsCategory =
   | "guardrails"
   | "permissions"
   | "protected-credentials"
+  // User-captured browser checks, encrypted locally and kept out of the source tree.
+  | `visual-checks:${string}`
+  | `related-branches:${string}`
+  | `release-review:${string}`
+  // Pull requests CoWork keeps watching, with what it last saw and did (all sessions).
+  | "pull-request-watches"
+  // The code editor "Open in …" uses, when the person chose one.
+  | "code-editor"
+  // Whether usage insights also read what Claude Code and Codex wrote down on this computer.
+  | "agent-usage"
+  // Sessions that stopped at a plan's usage limit, and what happens after the reset.
+  | "usage-limits"
+  | "release-review-recipes"
   // Tokens CoWork uses to read vault references (1Password, Bitwarden Secrets Manager).
   | "secret-sources"
   | "hooks"
@@ -226,6 +239,8 @@ export type SettingsCategory =
   | "pact:authorization"
   | "pact:signer"
   | "pact:receipts"
+  // API keys of the clouds the Studio rents GPU machines from (studio/rentals/provider-keys.ts).
+  | "studio-provider-keys"
   | `plugin:${string}`;
 
 interface SecureSettingsRow {

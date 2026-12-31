@@ -430,7 +430,7 @@ export class UpdateManager {
           `https://pulse.coworkosapp.com/v1/latest-version?${params.toString()}`,
           { headers: { Accept: "application/json" } },
           BACKGROUND_ENDPOINT_DEADLINE_MS,
-          "CoWork update endpoint",
+          "CoWork OS update endpoint",
         );
         if (ok && this.isReleaseShape(body as GitHubRelease)) return body as GitHubRelease;
       } catch {
@@ -984,10 +984,16 @@ export class UpdateManager {
       app.exit(0);
     } else {
       // For electron-updater, quit and install
+      const failures: Error[] = [];
       try {
         const electronUpdater = await import("electron-updater").catch(() => null);
         if (electronUpdater) {
-          electronUpdater.autoUpdater.quitAndInstall();
+          const { autoUpdater } = electronUpdater;
+          // A Linux package installs before the app quits, and a failure is only emitted.
+          const onError = (error: Error) => void failures.push(error);
+          autoUpdater.on("error", onError);
+          autoUpdater.quitAndInstall();
+          autoUpdater.removeListener("error", onError);
         } else {
           // Fallback: just restart
           app.relaunch();
@@ -998,8 +1004,17 @@ export class UpdateManager {
         app.relaunch();
         app.exit(0);
       }
+      if (failures[0]) throw new Error(describeInstallFailure(failures[0]));
     }
   }
+}
+
+/** pkexec ends with 126 when the person closes its password window. */
+function describeInstallFailure(error: Error): string {
+  if (/exited with code 126\b/.test(error.message)) {
+    return "The update wasn't installed because the password window was closed.";
+  }
+  return `The update couldn't be installed: ${error.message}. You can install the new version from GitHub Releases instead.`;
 }
 
 export const updateManager = new UpdateManager();

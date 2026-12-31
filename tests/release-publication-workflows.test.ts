@@ -14,6 +14,8 @@ type Step = {
   "continue-on-error"?: boolean;
 };
 type Job = {
+  permissions?: Record<string, string>;
+  "timeout-minutes"?: number;
   name?: string;
   steps: Step[];
   needs?: string[];
@@ -21,6 +23,7 @@ type Job = {
   env: Record<string, string>;
 };
 type Workflow = {
+  permissions?: Record<string, string>;
   jobs: Record<string, Job>;
   concurrency: { group: string; "cancel-in-progress": boolean };
 };
@@ -31,6 +34,18 @@ const recovery = read("recover-registry-publication.yml");
 const commands = (job: Job) => job.steps.map((step: Step) => step.run || "").join("\n");
 
 describe("registry publication workflow contracts", () => {
+  it("uses the same token-free npm setup for release and recovery", () => {
+    for (const [workflow, job] of [
+      [release, release.jobs["publish-npm"]],
+      [recovery, recovery.jobs.recover],
+    ] as const) {
+      expect((job.permissions ?? workflow.permissions)?.["id-token"]).toBe("write");
+      expect(JSON.stringify(workflow)).not.toContain("secrets.NPM_TOKEN");
+      expect(job.steps.some((step) => step.with?.["registry-url"])).toBe(false);
+      expect(job["timeout-minutes"]).toBeGreaterThan(40);
+    }
+  });
+
   it("serializes release and recovery for the same repository/tag without cancellation", () => {
     expect(release.concurrency["cancel-in-progress"]).toBe(false);
     expect(recovery.concurrency["cancel-in-progress"]).toBe(false);
@@ -96,7 +111,25 @@ describe("registry publication workflow contracts", () => {
     );
     expect(verified.map((step: Step) => step.env?.RELEASE_TARGET)).toEqual(["npm", "github"]);
     expect(job.steps.at(-1)?.run).toContain("--draft=false");
+    expect(verified[0].env?.RELEASE_DIST_TAG).toBe("latest");
     for (const step of job.steps) expect(step["continue-on-error"]).toBeUndefined();
+  });
+
+  it("prepares what each release step needs before that step runs", () => {
+    const steps = release.jobs.release.steps;
+    const at = (pattern: RegExp, from = 0) => {
+      const index = steps.findIndex((step, i) => i >= from && pattern.test(step.run || ""));
+      expect(index, String(pattern)).toBeGreaterThanOrEqual(0);
+      return index;
+    };
+    const tests = at(/^\s*npm test/m);
+    expect(at(/node_modules\/electron\/install\.js/)).toBeLessThan(tests);
+    // The installed-package check needs the browser application that the build leaves in dist/.
+    expect(at(/release-smoke-install\.mjs/)).toBeGreaterThan(at(/^\s*npm run build\s*$/m));
+    const packaging = steps[at(/run_electron_builder\.mjs --mac/)].run || "";
+    const runtime = packaging.indexOf("npm run numbat:build");
+    expect(runtime).toBeGreaterThanOrEqual(0);
+    expect(runtime).toBeLessThan(packaging.indexOf("run_electron_builder.mjs --mac"));
   });
 
   it("recovers from maintained workflow code and never rebuilds historical packages", () => {

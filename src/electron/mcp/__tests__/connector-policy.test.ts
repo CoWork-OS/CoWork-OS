@@ -8,6 +8,7 @@ import { EventEmitter } from "events";
 
 const policyState = vi.hoisted(() => ({
   blocked: [] as string[],
+  silent: false,
   subscriptions: new Map<string, string[]>(),
 }));
 
@@ -54,12 +55,25 @@ vi.mock("../client/MCPServerConnection", () => ({
       return { content: [{ type: "text", text: JSON.stringify({ tool: toolName, args }) }] };
     }
 
+    isRecovering() {
+      return false;
+    }
+
+    async checkAnswers() {
+      if (policyState.silent) throw new Error("no answer");
+      this.emit("tools_changed", this.tls);
+    }
+
     getStatus() {
       return { id: this.cfg.id, name: this.cfg.name, status: this.st, tools: this.tls };
     }
 
     getTools() {
       return this.tls;
+    }
+
+    getScreenOnlyTools() {
+      return [];
     }
 
     async syncResourceSubscriptions(uris: Iterable<string>) {
@@ -169,6 +183,24 @@ describe("MCPClientManager connector policy", () => {
       blockedByPolicy: true,
     });
     expect(manager.getServerStatus("server-2")?.blockedByPolicy).toBe(true);
+  });
+
+  it("tests a connector without disconnecting one that is in use", async () => {
+    await manager.initialize();
+    expect(await manager.testServer("server-1")).toEqual({ success: true, tools: 1 });
+    expect(manager.getServerStatus("server-1")?.status).toBe("connected");
+    expect(manager.hasTool("tool-server-1")).toBe(true);
+
+    policyState.silent = true;
+    const failed = await manager.testServer("server-1");
+    policyState.silent = false;
+    expect(failed).toMatchObject({ success: false, error: "no answer" });
+    expect(manager.getServerStatus("server-1")?.status).toBe("connected");
+
+    // One that was not connected before the test isn't afterwards.
+    await manager.disconnectServer("server-1");
+    expect(await manager.testServer("server-1")).toEqual({ success: true, tools: 1 });
+    expect(manager.getServerStatus("server-1")?.status).toBe("disconnected");
   });
 
   it("denies tool calls on a connector blocked after it connected", async () => {

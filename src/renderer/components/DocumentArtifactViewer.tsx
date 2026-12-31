@@ -240,8 +240,9 @@ function blockFromElement(element: HTMLElement): EditableDocumentBlock[] {
       },
     ];
   }
+  // Turning paragraphs into a list puts the list inside the first of them.
   if (
-    tagName === "DIV" &&
+    (tagName === "DIV" || tagName === "P" || /^H[1-6]$/.test(tagName)) &&
     Array.from(element.children).some((child) =>
       ["P", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "TABLE"].includes(
         child.tagName.toUpperCase(),

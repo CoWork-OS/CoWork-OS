@@ -6,6 +6,9 @@
 
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { MemoryFeaturesSettings, MemoryRepoTeamRepoSetting } from "../../shared/types";
+import { createLogger } from "../utils/logger";
+
+const logger = createLogger("MemoryFeaturesManager");
 
 const DEFAULT_SETTINGS: MemoryFeaturesSettings = {
   contextPackInjectionEnabled: true,
@@ -166,7 +169,7 @@ export class MemoryFeaturesManager {
 
   static initialize(): void {
     // No migration required currently; kept for parity with other managers.
-    console.log("[MemoryFeaturesManager] Initialized");
+    logger.info("Initialized");
   }
 
   static loadSettings(): MemoryFeaturesSettings {
@@ -185,7 +188,7 @@ export class MemoryFeaturesManager {
         }
       }
     } catch (error) {
-      console.error("[MemoryFeaturesManager] Failed to load settings:", error);
+      logger.error("Failed to load settings:", error);
     }
 
     // Normalize defensively against corrupted stored values.
@@ -208,12 +211,12 @@ export class MemoryFeaturesManager {
     const repository = SecureSettingsRepository.getInstance();
     repository.save("memory", normalized);
     this.cachedSettings = normalized;
-    console.log("[MemoryFeaturesManager] Settings saved");
+    logger.info("Settings saved");
     for (const listener of this.listeners) {
       try {
         listener(normalized);
       } catch (error) {
-        console.error("[MemoryFeaturesManager] Settings listener failed:", error);
+        logger.error("Settings listener failed:", error);
       }
     }
   }

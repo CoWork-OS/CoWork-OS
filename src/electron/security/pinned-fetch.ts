@@ -139,7 +139,7 @@ export async function pinnedFetch(
  * after cancel() destroys the stream; its enqueue into the closed controller
  * then throws ERR_INVALID_STATE as an uncaught exception.
  */
-function toCancelSafeWebStream(body: Readable): ReadableStream<Uint8Array> {
+export function toCancelSafeWebStream(body: Readable): ReadableStream<Uint8Array> {
   let settled = false;
   return new ReadableStream<Uint8Array>(
     {

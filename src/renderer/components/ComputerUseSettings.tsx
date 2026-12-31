@@ -51,7 +51,7 @@ export function ComputerUseSettings() {
       <DesktopOnlyCard
         icon={<MousePointer2 size={18} strokeWidth={1.5} />}
         title="Computer use"
-        description="Computer use controls the desktop running CoWork. Grant its permissions and manage sessions in the desktop app."
+        description="Computer use controls the desktop running CoWork OS. Grant its permissions and manage sessions in the desktop app."
       />
     );
   }
@@ -68,6 +68,7 @@ function ComputerUseSettingsPanel() {
 
   const isMac = platform === "darwin";
   const isWindows = platform === "win32";
+  const hasLocalControl = isMac || isWindows;
 
   const refresh = useCallback(async () => {
     try {
@@ -149,18 +150,19 @@ function ComputerUseSettingsPanel() {
       <div className="computer-use-platform-note">
         {cuaSpaceEnabled
           ? "Computer use runs in the Cua Space below. The permissions on this computer are not used while it is on."
-          : "Computer use runs on this computer with its local permissions unless you turn on a Cua Space below."}
+          : hasLocalControl
+            ? "Computer use runs on this computer with its local permissions unless you turn on a Cua Space below."
+            : "Computer use is off on this computer unless you turn on a Cua Space below."}
       </div>
 
       <CuaSpaceSettings onEnabledChange={setCuaSpaceEnabled} />
 
       {error ? <div className="settings-error">{error}</div> : null}
 
-      {!isMac && !isWindows ? (
+      {!hasLocalControl ? (
         <div className="computer-use-platform-note">
-          Computer use is available on <strong>macOS</strong> and <strong>Windows</strong> desktop
-          builds only. On this platform the controls below reflect limited or unavailable permission
-          APIs.
+          CoWork OS can control apps on this computer only on macOS and Windows. Browser tasks work
+          here, and a Cua Space gives the agent a separate desktop to control.
         </div>
       ) : null}
 
@@ -171,60 +173,62 @@ function ComputerUseSettingsPanel() {
         </div>
       ) : null}
 
-      <div className="computer-use-status-grid">
-        <div className="computer-use-status-card">
-          <div className="computer-use-status-title">Helper</div>
-          <div className={`computer-use-status-value ${status?.installed ? "ok" : "bad"}`}>
-            {status?.installed ? "Installed" : "Not installed yet"}
+      {hasLocalControl ? (
+        <div className="computer-use-status-grid">
+          <div className="computer-use-status-card">
+            <div className="computer-use-status-title">Helper</div>
+            <div className={`computer-use-status-value ${status?.installed ? "ok" : "bad"}`}>
+              {status?.installed ? "Installed" : "Not installed yet"}
+            </div>
+            <div className="computer-use-session-id">
+              <code>{status?.helperPath}</code>
+            </div>
           </div>
-          <div className="computer-use-session-id">
-            <code>{status?.helperPath}</code>
-          </div>
-        </div>
 
-        <div className="computer-use-status-card">
-          <div className="computer-use-status-title">
-            {isWindows ? "Input control" : "Accessibility"}
-          </div>
-          <div
-            className={`computer-use-status-value ${status?.accessibilityTrusted ? "ok" : "bad"}`}
-          >
-            {statusLabel(Boolean(status?.accessibilityTrusted))}
-          </div>
-          {isMac ? (
-            <button
-              type="button"
-              className="button-secondary"
-              onClick={() => void openAccessibility()}
+          <div className="computer-use-status-card">
+            <div className="computer-use-status-title">
+              {isWindows ? "Input control" : "Accessibility"}
+            </div>
+            <div
+              className={`computer-use-status-value ${status?.accessibilityTrusted ? "ok" : "bad"}`}
             >
-              Open Accessibility settings
-            </button>
-          ) : null}
-        </div>
+              {statusLabel(Boolean(status?.accessibilityTrusted))}
+            </div>
+            {isMac ? (
+              <button
+                type="button"
+                className="button-secondary"
+                onClick={() => void openAccessibility()}
+              >
+                Open Accessibility settings
+              </button>
+            ) : null}
+          </div>
 
-        <div className="computer-use-status-card">
-          <div className="computer-use-status-title">
-            {isWindows ? "Window capture" : "Screen Recording"}
+          <div className="computer-use-status-card">
+            <div className="computer-use-status-title">
+              {isWindows ? "Window capture" : "Screen Recording"}
+            </div>
+            <div
+              className={`computer-use-status-value ${
+                status?.screenCaptureStatus === "granted" ? "ok" : "bad"
+              }`}
+            >
+              {screenStatusLabel(status?.screenCaptureStatus ?? "unknown")}
+            </div>
+            {isMac ? (
+              <button type="button" className="button-secondary" onClick={() => void openScreen()}>
+                Open Screen Recording settings
+              </button>
+            ) : null}
           </div>
-          <div
-            className={`computer-use-status-value ${
-              status?.screenCaptureStatus === "granted" ? "ok" : "bad"
-            }`}
-          >
-            {screenStatusLabel(status?.screenCaptureStatus ?? "unknown")}
-          </div>
-          {isMac ? (
-            <button type="button" className="button-secondary" onClick={() => void openScreen()}>
-              Open Screen Recording settings
-            </button>
-          ) : null}
         </div>
-      </div>
+      ) : null}
 
       {isMac ? (
         <p className="computer-use-restart-hint">
           Inline bootstrap will prompt for missing helper permissions at first use. After changing
-          Screen Recording, macOS may still require <strong>restarting CoWork</strong> before
+          Screen Recording, macOS may still require <strong>restarting CoWork OS</strong> before
           capture works reliably.
         </p>
       ) : null}

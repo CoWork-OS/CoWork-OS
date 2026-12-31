@@ -15,12 +15,11 @@ function render(overrides: Partial<CommandMenuProps> = {}): string {
       actions: [
         { id: "new", title: "New session", shortcut: "⌘N", action: { type: "new-session" } },
       ],
-      settingsIndex: [{ tab: "voice", label: "Voice Mode", group: "General", terms: [] }],
       onClose: noop,
       onRunAction: noop,
       onOpenSession: noop,
       onOpenMessageHit: noop,
-      onOpenSettingsTab: noop,
+      onOpenSetting: noop,
       ...overrides,
     }),
   );

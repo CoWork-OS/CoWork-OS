@@ -30,7 +30,7 @@ const MANUAL_CALLBACK_HELPER_HTML = `data:text/html;charset=utf-8,${encodeURICom
   <main>
     <h1>Finish ChatGPT Sign-In</h1>
     <p>Continue signing in with passkey in your normal browser. After OpenAI redirects to a page starting with <code>http://localhost:1455/auth/callback</code>, copy the full URL from the browser address bar and paste it here.</p>
-    <div class="hint">This fallback is needed because another app is already using localhost port 1455, so CoWork cannot receive the callback directly.</div>
+    <div class="hint">This fallback is needed because another app is already using localhost port 1455, so CoWork OS cannot receive the callback directly.</div>
     <textarea id="callbackUrl" autofocus placeholder="http://localhost:1455/auth/callback?code=...&state=..."></textarea>
     <div class="error" id="error"></div>
     <div class="actions">

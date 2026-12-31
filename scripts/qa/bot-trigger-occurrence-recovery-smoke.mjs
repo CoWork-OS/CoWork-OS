@@ -14,6 +14,9 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const require = createRequire(import.meta.url);
 const scriptPath = fileURLToPath(import.meta.url);
@@ -35,6 +38,7 @@ function cleanEnvironment(profile) {
     COWORK_PROFILE: "default",
     COWORK_HEADLESS: "1",
     COWORK_IMPORT_ENV_SETTINGS: "0",
+    COWORK_SKIP_ENV_FILE: "1",
     COWORK_DISABLE_OS_KEYCHAIN: "1",
     COWORK_LOG_LEVEL: "error",
     COWORK_DB_WORKER: "1",

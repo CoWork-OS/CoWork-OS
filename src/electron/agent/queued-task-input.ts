@@ -4,6 +4,7 @@ import {
   type DeleteQueuedTaskInput,
   type EditQueuedTaskInput,
   type QueuedTaskInput,
+  type SendQueuedNowInput,
 } from "../../shared/queued-task-input";
 import type { SessionRuntime } from "./runtime/SessionRuntime";
 
@@ -51,7 +52,7 @@ export function listQueuedTaskInputs(
 
 /** Queue mutations must stay synchronous through the receipt write and runtime change. */
 function waitingFollowUp(
-  input: EditQueuedTaskInput | DeleteQueuedTaskInput,
+  input: EditQueuedTaskInput | DeleteQueuedTaskInput | SendQueuedNowInput,
   events: TaskEvent[],
   runtime: SessionRuntime | undefined,
 ) {
@@ -62,7 +63,10 @@ function waitingFollowUp(
     throw new Error("This message has already started or was removed.");
   const p = event.payload;
   const revision = p.queuedEditRevision ?? 0;
-  if (p.message !== input.expectedMessage || revision !== input.expectedRevision)
+  if (
+    ("expectedMessage" in input && p.message !== input.expectedMessage) ||
+    revision !== input.expectedRevision
+  )
     throw new Error(
       "This queued message changed in another window. Check the updated message and try again.",
     );
@@ -70,6 +74,48 @@ function waitingFollowUp(
   // A live queue without this item may already have handed it to the executor.
   if (runtime && !pending) throw new Error("This message is no longer waiting in the queue.");
   return { event, pending, revision };
+}
+
+/** Match the click to a durable receipt. Never use text supplied by a window for dispatch. */
+export function queuedFollowUpForSend(
+  input: SendQueuedNowInput,
+  events: TaskEvent[],
+  runtime: SessionRuntime | undefined,
+): string {
+  const { event, pending } = waitingFollowUp(input, events, runtime);
+  if (pending && pending.message !== event.payload.message)
+    throw new Error("This queued message changed. Check the updated message and try again.");
+  return event.payload.message;
+}
+
+/** Reuse the one existing receipt and snapshot. Never create a second submission. */
+export function steerQueuedFollowUp(
+  input: SendQueuedNowInput,
+  events: TaskEvent[],
+  runtime: SessionRuntime | undefined,
+  persist: (event: TaskEvent) => void,
+): void {
+  const { event, pending, revision } = waitingFollowUp(input, events, runtime);
+  if (
+    !runtime ||
+    !pending ||
+    input.delivery !== "next_step" ||
+    !pending.waitForTurn ||
+    !event.payload.waitForTurn ||
+    pending.deliveryMode !== "follow_up" ||
+    pending.messageSource === "agent" ||
+    pending.senderTaskId ||
+    pending.surfaceOrigin ||
+    pending.message !== event.payload.message ||
+    runtime.changesInteractionMode(pending)
+  )
+    throw new Error("This message cannot steer the current step. Check the queue and try again.");
+  persist({
+    ...event,
+    payload: { ...event.payload, waitForTurn: false, queuedEditRevision: revision + 1 },
+  });
+  pending.waitForTurn = false;
+  runtime.saveSnapshot();
 }
 
 export function deleteQueuedFollowUp(

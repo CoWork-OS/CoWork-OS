@@ -8,6 +8,9 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import WebSocket from "ws";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const repoRoot = process.cwd();
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
@@ -788,6 +791,7 @@ async function launchApp(options, logs) {
   if (options.profileMode === "fixture") {
     fixtureProfile = createFixtureUserDataDir(options);
     env.COWORK_USER_DATA_DIR = fixtureProfile.userDataDir;
+    env.COWORK_SKIP_ENV_FILE = "1";
     delete env.COWORK_PROFILE;
     delete env.COWORK_PROFILE_ID;
   }

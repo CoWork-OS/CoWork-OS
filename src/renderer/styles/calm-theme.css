@@ -2,7 +2,7 @@
    Calm visual theme
    --------------------------------------------------------------------------
    Opt-in theme (Settings → Appearance → Calm). It layers on top of the modern
-   (".visual-oblivion") styles, so every selector here is prefixed with
+   (".visual-oblivion") styles, so theme overrides are prefixed with
    `html.visual-calm` to win over both index.css and lazily loaded component
    stylesheets without resorting to !important.
    ========================================================================== */
@@ -10,7 +10,7 @@
 /* ---------- Tokens ---------- */
 
 html.visual-calm {
-  --calm-font-display: ui-serif, "New York", "Iowan Old Style", "Charter", Georgia, serif;
+  --calm-page-title: 600 28px/1.2 var(--font-ui);
   --calm-radius-pill: 999px;
   --calm-radius-card: 20px;
   --calm-radius-item: 10px;
@@ -223,7 +223,7 @@ html.visual-calm .calm-icon-button.open {
   color: var(--calm-text);
 }
 
-html.visual-calm .calm-send-button {
+:is(html.visual-calm, html .calm-view) .calm-send-button {
   appearance: none;
   flex-shrink: 0;
   display: inline-flex;
@@ -241,32 +241,20 @@ html.visual-calm .calm-send-button {
     transform 0.15s var(--ease-out);
 }
 
-html.visual-calm .calm-send-button:disabled {
+:is(html.visual-calm, html .calm-view) .calm-send-button:disabled {
   opacity: 0.25;
   cursor: default;
 }
 
-html.visual-calm .calm-send-button:not(:disabled):hover {
+:is(html.visual-calm, html .calm-view) .calm-send-button:not(:disabled):hover {
   transform: translateY(-1px);
 }
 
-html.visual-calm .calm-send-button:not(:disabled):active {
+:is(html.visual-calm, html .calm-view) .calm-send-button:not(:disabled):active {
   transform: scale(0.97);
 }
 
-html.visual-calm .calm-greeting {
-  font-family: var(--calm-font-display);
-  font-weight: 400;
-  font-size: clamp(30px, 3vw, 38px);
-  line-height: 1.15;
-  letter-spacing: -0.018em;
-  text-wrap: balance;
-  color: var(--calm-text);
-  text-align: center;
-  margin: 0;
-}
-
-html.visual-calm .calm-card {
+:is(html.visual-calm, html .calm-view) .calm-card {
   background: var(--calm-surface);
   border: 1px solid var(--calm-border);
   border-radius: var(--calm-radius-card);
@@ -293,6 +281,10 @@ html.visual-calm .calm-popover {
   box-shadow: var(--calm-shadow-pop);
   animation: calm-pop-in 0.16s var(--calm-ease);
   transform-origin: top left;
+}
+
+html.visual-calm .toast {
+  box-shadow: var(--calm-shadow-pop);
 }
 
 html.visual-calm .calm-popover-right {
@@ -440,7 +432,7 @@ html.visual-calm .calm-topbar {
   z-index: 20;
 }
 
-html.visual-calm .calm-topbar-button {
+:is(html.visual-calm, html .calm-view) .calm-topbar-button {
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -457,17 +449,17 @@ html.visual-calm .calm-topbar-button {
   transition: background 0.15s ease;
 }
 
-html.visual-calm .calm-topbar-button:hover,
-html.visual-calm .calm-topbar-button.open {
+:is(html.visual-calm, html .calm-view) .calm-topbar-button:hover,
+:is(html.visual-calm, html .calm-view) .calm-topbar-button.open {
   background: var(--calm-surface-hover);
 }
 
-html.visual-calm .calm-topbar-button > svg {
+:is(html.visual-calm, html .calm-view) .calm-topbar-button > svg {
   flex-shrink: 0;
   color: var(--calm-text-muted);
 }
 
-html.visual-calm .calm-topbar-button-label {
+:is(html.visual-calm, html .calm-view) .calm-topbar-button-label {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -549,7 +541,7 @@ html.visual-calm .calm-welcome .welcome-input-container {
    placeholder and the caret all sit on the first line rather than the
    bottom-anchored single-line layout the other composers use. */
 html.visual-calm .calm-welcome .cli-input-wrapper {
-  min-height: 84px;
+  min-height: 64px;
   padding: 8px 10px 0;
   align-items: stretch;
 }
@@ -562,27 +554,7 @@ html.visual-calm .calm-welcome .cli-input-wrapper .prompt-composer-input {
   align-self: flex-start;
 }
 
-html.visual-calm .calm-welcome .cli-rotating-placeholder {
-  top: 0;
-  transform: none;
-}
-
-/* The rotating placeholder stays while the empty composer has focus: the native caret
-   marks where typing starts, so the placeholder drops its own trailing caret. */
-html.visual-calm .calm-welcome .cli-input.input-textarea-empty-placeholder {
-  caret-color: auto;
-}
-
-html.visual-calm
-  .calm-welcome
-  .mention-autocomplete-wrapper:has(.prompt-composer-input:focus)
-  > .cli-rotating-placeholder {
-  border-right-color: transparent;
-  animation: none;
-}
-
 html.visual-calm .calm-main.calm-welcome .cli-input,
-html.visual-calm .calm-main.calm-welcome .cli-rotating-placeholder,
 html.visual-calm .calm-main.calm-welcome .welcome-input {
   font-size: 16px;
   line-height: 1.5;
@@ -599,56 +571,6 @@ html.visual-calm .calm-welcome .input-right-actions {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-/* Folder pill: the project the task works in, in a row under the composer. */
-html.visual-calm .calm-below-composer {
-  display: flex;
-  align-items: center;
-  margin-top: 10px;
-}
-
-html.visual-calm .workspace-dropdown-container.calm-below-folder {
-  display: block;
-  position: relative;
-}
-
-html.visual-calm .calm-folder-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  max-width: 220px;
-  padding: 0 10px 0 9px;
-  border: 1px solid var(--calm-border);
-  border-radius: var(--calm-radius-pill);
-  background: transparent;
-  color: var(--calm-text-secondary);
-  font: 500 13px/1 var(--font-ui);
-  cursor: pointer;
-  transition:
-    background 0.15s ease,
-    color 0.15s ease,
-    border-color 0.15s ease;
-}
-
-html.visual-calm .calm-folder-button:hover,
-html.visual-calm .calm-folder-button[aria-expanded="true"] {
-  color: var(--calm-text);
-  background: var(--calm-surface-muted);
-  border-color: var(--calm-border-strong);
-}
-
-html.visual-calm .calm-folder-button > svg {
-  flex-shrink: 0;
-  color: var(--calm-text-muted);
-}
-
-html.visual-calm .calm-folder-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Composer: one calm pill. The model, access and folder controls live in the
@@ -1291,146 +1213,168 @@ html.visual-calm
   color: var(--calm-warning-text);
 }
 
+/* Work, Library, Build and Project plan share layout in every desktop appearance.
+   Scope the aliases to these views so the rest of the selected theme is unchanged. */
+html:not(.visual-calm) .calm-view {
+  --calm-page-title: 600 26px/1.2 var(--font-ui);
+  --calm-radius-pill: var(--radius-md);
+  --calm-radius-card: var(--radius-lg);
+  --calm-radius-item: var(--radius-sm);
+  --calm-ease: var(--ease-out);
+  --calm-page: var(--color-bg-primary);
+  --calm-surface: var(--color-bg-primary);
+  --calm-surface-raised: var(--color-bg-elevated);
+  --calm-surface-muted: var(--color-bg-glass);
+  --calm-surface-hover: var(--color-bg-hover);
+  --calm-border: var(--color-border);
+  --calm-border-strong: var(--color-border-light);
+  --calm-text: var(--color-text-primary);
+  --calm-text-secondary: var(--color-text-secondary);
+  --calm-text-muted: var(--color-text-secondary);
+  --calm-ink: var(--color-text-primary);
+  --calm-ink-contrast: var(--color-bg-primary);
+  --calm-shadow-soft: var(--shadow-sm);
+  --calm-shadow-pop: var(--shadow-lg);
+  --calm-success: color-mix(in srgb, var(--color-success) 70%, var(--color-text-primary));
+  --calm-warning-bg: color-mix(in srgb, var(--color-attention) 15%, transparent);
+  --calm-warning-text: color-mix(in srgb, var(--color-attention) 62%, var(--color-text-primary));
+  --calm-agent: var(--color-purple);
+  --calm-accent: color-mix(in srgb, var(--color-accent) 70%, var(--color-text-primary));
+  --calm-accent-hover: var(--color-accent-hover);
+  --calm-accent-subtle: var(--color-accent-subtle);
+  --calm-accent-contrast: var(--color-bg-primary);
+  --calm-sky: color-mix(in srgb, var(--color-accent) 8%, transparent);
+  --calm-sky-2: color-mix(in srgb, var(--color-accent) 4%, transparent);
+}
+
 /* ---------- Library / Build views ---------- */
 
 /* The main-content card rule (`.app .app-layout > .main-content`) sets
    overflow: hidden and outranks a bare `.calm-view`, so match its weight. */
-html.visual-calm .calm-view,
-html.visual-calm .app .app-layout > .main-content.calm-view {
+html:root .calm-view,
+html:root .app .app-layout > .main-content.calm-view {
   overflow-y: auto;
 }
 
-html.visual-calm .calm-view-inner {
+html:root .calm-view-inner {
   width: 100%;
   max-width: 980px;
   margin: 0 auto;
   padding: 36px 32px 48px;
 }
 
-html.visual-calm .calm-view-header {
+html:root .calm-view-header {
   margin-bottom: 22px;
 }
 
-html.visual-calm .calm-view-title {
-  font-family: var(--calm-font-display);
-  font-size: 32px;
-  font-weight: 400;
-  letter-spacing: -0.01em;
+html:root .calm-view-title {
+  font: var(--calm-page-title);
+  letter-spacing: -0.02em;
   color: var(--calm-text);
   margin: 0 0 6px;
 }
 
-html.visual-calm .calm-view-subtitle {
+html:root .calm-view-subtitle {
   font-size: 15px;
   color: var(--calm-text-secondary);
   margin: 0;
   max-width: 620px;
 }
 
-html.visual-calm .calm-library-card {
-  height: calc(100vh - 220px);
-  min-height: 420px;
-  overflow: hidden;
-  /* FileHub uses its own inline tokens; point them at the calm palette. */
-  --border-color: var(--calm-border);
-  --surface-secondary: var(--calm-surface-muted);
-  --text-primary: var(--calm-text);
-  --text-secondary: var(--calm-text-secondary);
-  --text-tertiary: var(--calm-text-muted);
-  --accent-bg: var(--calm-surface-muted);
-  --accent-color: var(--calm-text);
+/* The toolbar brings its own space, and stays at the top while the page scrolls. */
+html:root .calm-library .calm-view-header {
+  margin-bottom: 8px;
 }
 
-/* Build follows the light/dark setting like the rest of calm, with a soft
-   sky glow and a code-flavoured kicker to set it apart from Home. */
-html.visual-calm .main-content.calm-build {
-  --calm-view-bg:
-    radial-gradient(55% 45% at 50% -5%, var(--calm-sky-2), transparent 70%),
-    radial-gradient(45% 35% at 85% 105%, var(--calm-sky), transparent 70%), var(--calm-page);
-}
-
-html.visual-calm .calm-build-inner {
+html:root .calm-build-inner {
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  max-width: 760px;
-  padding-top: 14vh;
+  /* 736px of content, the width of Home's message box, which Build sits level with: the spacer
+     above it is in work-home.css. */
+  flex: none;
+  max-width: 800px;
 }
 
-html.visual-calm .calm-build-kicker {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 14px;
-  padding: 5px 12px;
-  border-radius: var(--calm-radius-pill);
-  border: 1px solid var(--calm-border);
-  background: var(--calm-surface);
-  color: var(--calm-text-secondary);
-  font: 600 12.5px var(--font-mono);
+html:root .calm-build .calm-view-subtitle {
+  margin: -14px auto 24px;
 }
 
-html.visual-calm .calm-build-title {
-  margin-bottom: 10px;
-}
-
-html.visual-calm .calm-build .calm-view-subtitle {
-  margin: 0 auto;
-}
-
-html.visual-calm .calm-build-composer {
+/* The same box as on Home: a roomy field on top, one row of controls below. */
+html:root .calm-build-composer {
   display: flex;
-  align-items: flex-end;
-  gap: 10px;
+  flex-direction: column;
   width: 100%;
-  margin-top: 28px;
-  padding: 10px 10px 10px 20px;
-  border-radius: 26px;
-  border: 1px solid var(--calm-border);
+  padding: 10px;
+  border-radius: 24px;
+  border: 1px solid var(--calm-border-strong);
   background: var(--calm-surface);
-  box-shadow: var(--calm-shadow-pop);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 12px 32px -12px rgba(15, 23, 42, 0.1);
   text-align: left;
-  transition: border-color 0.15s ease;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
-html.visual-calm .calm-build-composer:focus-within {
-  border-color: var(--calm-border-strong);
+html:root .calm-build-composer:focus-within {
+  border-color: color-mix(in srgb, var(--calm-text) 22%, transparent);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 16px 40px -14px rgba(15, 23, 42, 0.16);
 }
 
-/* One line is exactly the buttons' 32px (24px line + 4px padding each side),
-   so the text centers on the +, model picker and send button. */
-html.visual-calm .calm-build-composer textarea {
-  flex: 1;
-  min-height: 32px;
+html:root:not(.theme-light) .calm-build-composer {
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.03) inset,
+    0 16px 40px -16px rgba(0, 0, 0, 0.6);
+}
+
+html:root:not(.visual-calm) .calm-build-composer {
+  border-radius: 20px;
+}
+
+html:root .calm-build-composer textarea {
+  width: 100%;
+  min-height: 64px;
   max-height: 200px;
   resize: none;
   border: none;
   outline: none;
   background: transparent;
   color: var(--calm-text);
-  font: 400 16px/1.5 var(--font-ui);
-  padding: 4px 0;
+  font: 400 15px/1.5 var(--font-ui);
+  padding: 8px 10px 0;
 }
 
-/* Attachment chips take the composer's first row; the + button, textarea,
-   model picker and send button share the row below. */
-html.visual-calm .calm-build-composer {
+html:root .calm-build-attachments {
+  padding: 4px 0 4px 8px;
+}
+
+html:root .calm-build-controls {
+  display: flex;
   flex-wrap: wrap;
-  padding-left: 10px;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0 0;
 }
 
-html.visual-calm .calm-build-attachments {
-  flex-basis: 100%;
-  padding: 4px 0 0 8px;
+html:root .calm-build-send {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-left: auto;
 }
 
-html.visual-calm .calm-build-composer .calm-send-button {
+html:root .calm-build-composer .calm-send-button {
   width: 32px;
   height: 32px;
 }
 
-html.visual-calm .calm-build-composer .calm-build-attach {
+html:root .calm-build-composer .calm-build-attach {
   width: 32px;
   height: 32px;
   min-width: 32px;
@@ -1441,62 +1385,19 @@ html.visual-calm .calm-build-composer .calm-build-attach {
   color: var(--calm-text-secondary);
 }
 
-html.visual-calm .calm-build-composer .calm-build-attach:hover:not(:disabled) {
+html:root .calm-build-composer .calm-build-attach:hover:not(:disabled) {
   background: var(--calm-surface-hover);
   color: var(--calm-text);
 }
 
-html.visual-calm .calm-build-composer textarea::placeholder {
+html:root .calm-build-composer textarea::placeholder {
   color: var(--calm-text-muted);
 }
 
-html.visual-calm .calm-build-composer .calm-send-button:disabled {
+html:root .calm-build-composer .calm-send-button:disabled {
   opacity: 1;
   background: var(--calm-surface-muted);
   color: var(--calm-text-muted);
-}
-
-html.visual-calm .calm-build-starters {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  width: 100%;
-  margin-top: 18px;
-}
-
-html.visual-calm .calm-build-starter {
-  appearance: none;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 16px;
-  border-radius: 16px;
-  border: 1px solid var(--calm-border);
-  background: var(--calm-surface);
-  box-shadow: var(--calm-shadow-soft);
-  color: var(--calm-text);
-  font: 500 14px var(--font-ui);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color 0.15s var(--ease-out),
-    transform 0.15s var(--ease-out),
-    box-shadow 0.15s var(--ease-out);
-}
-
-html.visual-calm .calm-build-starter > svg {
-  box-sizing: content-box;
-  padding: 7px;
-  border-radius: 10px;
-  background: var(--calm-surface-muted);
-  color: var(--calm-text-secondary);
-}
-
-html.visual-calm .calm-build-starter:hover {
-  border-color: var(--calm-border-strong);
-  transform: translateY(-1px);
-  box-shadow: var(--calm-shadow-pop);
 }
 
 /* ---------- Working view ---------- */
@@ -1677,6 +1578,69 @@ html.visual-calm .calm-today-card-idea {
   border-style: dashed;
   border-color: var(--calm-border-strong);
   box-shadow: none;
+}
+
+html.visual-calm .calm-today-card-idea:has(.calm-today-idea-head) {
+  padding: 0 14px 16px;
+  border-radius: 14px;
+}
+
+html.visual-calm .calm-today-card-idea.is-folded {
+  padding-bottom: 0;
+}
+
+html.visual-calm .calm-today-idea-head {
+  margin: 0;
+}
+
+html.visual-calm .calm-today-idea-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: calc(100% + 28px);
+  min-width: 0;
+  margin-inline: -14px;
+  padding: 9px 14px;
+  border: none;
+  border-radius: 13px;
+  background: none;
+  color: var(--calm-text);
+  font: 500 14px/1.4 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+html.visual-calm .calm-today-idea-toggle:focus-visible {
+  outline-offset: -2px;
+}
+
+html.visual-calm .calm-today-idea-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html.visual-calm .calm-today-idea-toggle[aria-expanded="true"] .calm-today-idea-title {
+  overflow: visible;
+  white-space: normal;
+}
+
+html.visual-calm .calm-today-idea-source {
+  flex-shrink: 0;
+  color: var(--calm-text-muted);
+  font: 400 12.5px/1.4 var(--font-ui);
+}
+
+html.visual-calm .calm-today-idea-toggle > svg {
+  flex-shrink: 0;
+  color: var(--calm-text-muted);
+  transition: transform 0.15s var(--calm-ease);
+}
+
+html.visual-calm .calm-today-idea-toggle[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
 }
 
 html.visual-calm .calm-today-card-head {
@@ -2236,20 +2200,18 @@ html.visual-calm:not(.theme-light) .calm-today-card-idea {
 /* A global button rule adds padding; calm's fixed-size icon buttons need none
    or their icons collapse to zero width. */
 html.visual-calm .calm-icon-button,
-html.visual-calm .calm-send-button {
+:is(html.visual-calm, html .calm-view) .calm-send-button {
   padding: 0;
 }
 
 /* Menu rows (including footer actions) read left to right. */
-html.visual-calm .calm-popover-item,
-html.visual-calm .calm-build-starter {
+html.visual-calm .calm-popover-item {
   justify-content: flex-start;
 }
 
-/* The composer input and its rotating placeholder use the UI font in calm;
+/* The composer input uses the UI font in calm;
    the base styles force monospace with !important. */
 html.visual-calm .calm-main .cli-input,
-html.visual-calm .calm-main .cli-rotating-placeholder,
 html.visual-calm .calm-main .welcome-input {
   font-family: var(--font-ui) !important;
   font-size: 15.5px;
@@ -2294,8 +2256,7 @@ html.visual-calm .agents-showcase-eyebrow {
 html.visual-calm .agents-showcase-copy h2,
 html.visual-calm .agents-section-head h2,
 html.visual-calm .agents-library-header .agents-section-head h2 {
-  font-family: var(--calm-font-display);
-  font-weight: 400;
+  font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--calm-text);
 }
@@ -2371,7 +2332,6 @@ html.visual-calm .btn-primary,
 html.visual-calm .button-primary,
 html.visual-calm .dp-primary-btn,
 html.visual-calm .dp-filter-chip.active,
-html.visual-calm .toast-action-btn,
 html.visual-calm .quick-task-submit,
 html.visual-calm .quick-task-fab,
 html.visual-calm .slider-value,
@@ -2418,7 +2378,7 @@ html.visual-calm .studio-primary:hover:not(:disabled) {
    main column actually has (sidebar and right panel included). */
 
 /* The task title reads in the UI font at every density (Full density's base
-   rule is monospace, from the terminal theme). */
+   rule is monospace). */
 html.visual-calm .calm-task .main-header-title {
   font-family: var(--font-ui);
   font-size: 14px;
@@ -2442,16 +2402,7 @@ html.visual-calm .calm-task .main-header > .calm-topbar {
     display: none;
   }
 
-  html.visual-calm .calm-build-starters {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  html.visual-calm .calm-build-starter {
-    flex-direction: row;
-    align-items: center;
-  }
-
-  html.visual-calm .calm-view-inner {
+  html:root .calm-view-inner {
     padding: 24px 18px 36px;
   }
 }
@@ -2485,9 +2436,8 @@ html.visual-calm .calm-task .main-header > .calm-topbar {
   }
 }
 
-/* Build now has a header bar, so the hero needs less top padding. */
-html.visual-calm .calm-build-inner {
-  padding-top: 9vh;
+html:root .calm-build-inner {
+  padding-top: 0;
 }
 
 /* ---------- Automations (Automation Studio) ---------- */
@@ -2504,11 +2454,8 @@ html.visual-calm .automation-studio {
 }
 
 html.visual-calm .studio-topbar h2 {
-  font-family: var(--calm-font-display);
-  font-size: clamp(28px, 3vw, 36px);
-  font-weight: 400;
-  letter-spacing: -0.01em;
-  line-height: 1.15;
+  font: var(--calm-page-title);
+  letter-spacing: -0.02em;
 }
 
 html.visual-calm .studio-eyebrow,
@@ -2519,14 +2466,6 @@ html.visual-calm .studio-section-index {
   letter-spacing: 0;
   text-transform: none;
   color: var(--calm-text-muted);
-}
-
-html.visual-calm .studio-prompt-block h3,
-html.visual-calm .studio-template-heading h3 {
-  font-family: var(--calm-font-display);
-  font-size: 24px;
-  font-weight: 400;
-  letter-spacing: -0.01em;
 }
 
 html.visual-calm .studio-view-tabs {
@@ -2584,17 +2523,8 @@ html.visual-calm .studio-template:hover {
 /* ---------- Devices ---------- */
 
 html.visual-calm .dp-title {
-  font-family: var(--calm-font-display);
-  font-size: 32px;
-  font-weight: 400;
-  letter-spacing: -0.01em;
-}
-
-html.visual-calm .dp-section-label {
-  font-family: var(--calm-font-display);
-  font-size: 22px;
-  font-weight: 400;
-  letter-spacing: -0.005em;
+  font: var(--calm-page-title);
+  letter-spacing: -0.02em;
 }
 
 html.visual-calm .dp-task-card,
@@ -2607,17 +2537,6 @@ html.visual-calm .dp-device-card {
 html.visual-calm .dp-task-card:hover,
 html.visual-calm .dp-device-card:hover {
   border-color: var(--calm-border-strong);
-}
-
-/* Build's composer bottom-aligns its children; keep the model picker on the
-   send button's row (same 32px height, vertically centered) rather than
-   centering it against the taller textarea. */
-html.visual-calm .calm-build-composer .model-dropdown-container {
-  align-self: flex-end;
-  display: flex;
-  align-items: center;
-  height: 32px;
-  flex-shrink: 0;
 }
 
 /* ---------- Reasoning slider (model picker) ----------
@@ -2757,14 +2676,6 @@ html.visual-calm .calm-sidebar .cli-task-item.active,
 html.visual-calm .calm-sidebar .cli-task-item.selected {
   background: var(--calm-sidebar-active);
   box-shadow: var(--calm-sidebar-active-shadow);
-}
-
-html.visual-calm .calm-sidebar .calm-segmented {
-  background: var(--calm-surface-muted);
-}
-
-html.visual-calm .calm-sidebar .calm-segmented > button.active {
-  background: var(--calm-sidebar-active);
 }
 
 /* Keep the primary action and search on the same grid as the list. */
@@ -3432,115 +3343,21 @@ html.visual-calm .model-quick-effort-markers {
   inset: 0 11px;
 }
 
-/* Build: folder picker sits under the composer, like the status row on Home. */
-html.visual-calm .calm-build-status {
-  display: flex;
-  justify-content: flex-start;
-  width: 100%;
-  margin-top: 8px;
-  padding: 0 12px;
-}
-
-html.visual-calm .calm-build-status .calm-topbar-button {
-  padding: 4px 8px;
-  font-size: 12.5px;
+/* Build's folder button matches the other choices on its line. */
+html:root .launch-line .calm-topbar-button {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
   color: var(--calm-text-secondary);
+  font: 500 13px/1 var(--font-ui);
 }
 
-/* Build reads like a code tool: monospace prompt, shell-style hints, file
-   stacks on the starters and a terminal-style list of recent builds. */
-html.visual-calm .calm-build-status {
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-html.visual-calm .calm-build-hints {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--calm-text-muted);
-  font: 400 12px var(--font-ui);
-}
-
-html.visual-calm .calm-build-status {
-  flex-wrap: wrap;
-}
-
-html.visual-calm .calm-build-location {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 2px;
-  min-width: 0;
-}
-
-/* Location, computer and branch pickers: native selects drawn like the row's
-   quiet folder and access buttons (icon, value, chevron; tint on hover). */
-html.visual-calm .calm-build-select {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 240px;
-  padding: 4px 8px;
-  border-radius: var(--calm-radius-item);
-  color: var(--calm-text-secondary);
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-
-html.visual-calm .calm-build-select:hover:not(:has(select:disabled)) {
-  background: var(--calm-surface-hover);
-}
-
-html.visual-calm .calm-build-select:has(select:focus-visible) {
-  outline: 2px solid var(--calm-accent);
-  outline-offset: 1px;
-}
-
-html.visual-calm .calm-build-select:has(select:disabled) {
-  opacity: 0.55;
-  cursor: default;
-}
-
-html.visual-calm .calm-build-select > svg {
-  flex-shrink: 0;
-  color: var(--calm-text-muted);
-  pointer-events: none;
-}
-
-html.visual-calm .calm-build-select select {
-  appearance: none;
-  field-sizing: content;
-  min-width: 0;
-  max-width: 100%;
-  margin: 0;
-  padding: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: inherit;
-  font: 500 12.5px var(--font-ui);
-  text-overflow: ellipsis;
-  cursor: inherit;
-}
-
-/* The app-wide field font (index.css, specificity 0,4,2) would draw the value in
-   Google Sans; match the row's folder and access buttons instead. */
-html.visual-calm .calm-build-status .calm-build-select > select:not([multiple]):not([size]) {
-  font-family: var(--font-ui);
-  font-variation-settings: normal;
-}
-
-html.visual-calm .calm-build-select select option {
-  background: var(--calm-surface);
+html:root .launch-line .calm-topbar-button:is(:hover, .open) {
   color: var(--calm-text);
 }
 
 /* Blocks Start: reads as a warning, not as help text. */
-html.visual-calm .calm-build-notice {
+html:root .calm-build-notice {
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -3554,12 +3371,12 @@ html.visual-calm .calm-build-notice {
   text-align: left;
 }
 
-html.visual-calm .calm-build-notice > svg {
+html:root .calm-build-notice > svg {
   flex-shrink: 0;
   margin-top: 2px;
 }
 
-html.visual-calm .calm-build-transfers {
+html:root .calm-build-transfers {
   width: 100%;
   margin-top: 10px;
   border: 1px solid var(--calm-border);
@@ -3570,7 +3387,7 @@ html.visual-calm .calm-build-transfers {
   font: 400 12.5px/1.5 var(--font-ui);
 }
 
-html.visual-calm .calm-build-transfers summary {
+html:root .calm-build-transfers summary {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -3582,70 +3399,70 @@ html.visual-calm .calm-build-transfers summary {
   cursor: pointer;
 }
 
-html.visual-calm .calm-build-transfers summary::-webkit-details-marker {
+html:root .calm-build-transfers summary::-webkit-details-marker {
   display: none;
 }
 
-html.visual-calm .calm-build-transfers summary:focus {
+html:root .calm-build-transfers summary:focus {
   outline: none;
 }
 
-html.visual-calm .calm-build-transfers summary:focus-visible {
+html:root .calm-build-transfers summary:focus-visible {
   outline: 2px solid var(--calm-accent);
   outline-offset: -2px;
 }
 
-html.visual-calm .calm-build-transfers summary:hover {
+html:root .calm-build-transfers summary:hover {
   background: var(--calm-surface-hover);
 }
 
-html.visual-calm .calm-build-transfers[open] summary {
+html:root .calm-build-transfers[open] summary {
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }
 
-html.visual-calm .calm-build-transfers-chevron {
+html:root .calm-build-transfers-chevron {
   flex-shrink: 0;
   color: var(--calm-text-muted);
   transition: transform 0.15s var(--ease-out);
 }
 
-html.visual-calm .calm-build-transfers[open] .calm-build-transfers-chevron {
+html:root .calm-build-transfers[open] .calm-build-transfers-chevron {
   transform: rotate(90deg);
 }
 
-html.visual-calm .calm-build-transfers-count {
+html:root .calm-build-transfers-count {
   margin-left: auto;
   color: var(--calm-text-muted);
   font: 400 11.5px var(--font-mono);
 }
 
-html.visual-calm .calm-build-transfer-fields {
+html:root .calm-build-transfer-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: 12px;
   padding: 4px 12px 0;
 }
 
-html.visual-calm .calm-build-transfer-fields label {
+html:root .calm-build-transfer-fields label {
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
 }
 
-html.visual-calm .calm-build-transfer-label {
+html:root .calm-build-transfer-label {
   color: var(--calm-text);
   font-weight: 500;
 }
 
-html.visual-calm .calm-build-transfer-hint {
+html:root .calm-build-transfer-hint {
   margin-bottom: 4px;
   color: var(--calm-text-muted);
   font-size: 12px;
 }
 
-html.visual-calm .calm-build-transfer-fields textarea {
+html:root .calm-build-transfer-fields textarea {
   width: 100%;
   min-height: 64px;
   padding: 8px 10px;
@@ -3660,63 +3477,22 @@ html.visual-calm .calm-build-transfer-fields textarea {
   transition: border-color 0.15s ease;
 }
 
-html.visual-calm .calm-build-transfer-fields textarea::placeholder {
+html:root .calm-build-transfer-fields textarea::placeholder {
   color: var(--calm-text-muted);
 }
 
-html.visual-calm .calm-build-transfer-fields textarea:focus {
+html:root .calm-build-transfer-fields textarea:focus {
   border-color: var(--calm-border-strong);
 }
 
-html.visual-calm .calm-build-transfer-note {
+html:root .calm-build-transfer-note {
   margin: 0;
   padding: 10px 12px 12px;
   color: var(--calm-text-muted);
   font-size: 12px;
 }
 
-/* Help text on the left, key hints on the right: one quiet line under the row. */
-html.visual-calm .calm-build-footnote {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  width: 100%;
-  margin-top: 8px;
-  padding: 0 12px;
-  text-align: left;
-}
-
-html.visual-calm .calm-build-location-help {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  padding: 2px 0 0 8px;
-  color: var(--calm-text-muted);
-  font: 400 12px/1.5 var(--font-ui);
-}
-
-html.visual-calm .calm-build-footnote .calm-build-hints {
-  flex-shrink: 0;
-  padding-right: 8px;
-}
-
-html.visual-calm .calm-build-hints kbd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border: 1px solid var(--calm-border-strong);
-  border-bottom-width: 2px;
-  border-radius: 5px;
-  background: var(--calm-surface);
-  color: var(--calm-text-secondary);
-  font: 500 10.5px var(--font-mono);
-}
-
-html.visual-calm .calm-build-recent {
+html:root .calm-build-recent {
   width: 100%;
   margin-top: 22px;
   border: 1px solid var(--calm-border);
@@ -3726,7 +3502,7 @@ html.visual-calm .calm-build-recent {
   text-align: left;
 }
 
-html.visual-calm .calm-build-recent-head {
+html:root .calm-build-recent-head {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -3738,18 +3514,18 @@ html.visual-calm .calm-build-recent-head {
   text-transform: lowercase;
 }
 
-html.visual-calm .calm-build-recent-head::before {
+html:root .calm-build-recent-head::before {
   content: "$";
   color: var(--calm-accent);
 }
 
-html.visual-calm .calm-build-recent ul {
+html:root .calm-build-recent ul {
   margin: 0;
   padding: 4px;
   list-style: none;
 }
 
-html.visual-calm .calm-build-recent-row {
+html:root .calm-build-recent-row {
   appearance: none;
   display: grid;
   grid-template-columns: 8px minmax(0, 1fr) auto 32px;
@@ -3766,59 +3542,48 @@ html.visual-calm .calm-build-recent-row {
   cursor: pointer;
 }
 
-html.visual-calm .calm-build-recent-row:hover {
+html:root .calm-build-recent-row:hover {
   background: var(--calm-surface-hover);
 }
 
-html.visual-calm .calm-build-recent-title {
+html:root .calm-build-recent-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-html.visual-calm .calm-build-recent-dot {
+html:root .calm-build-recent-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--calm-text-muted);
 }
 
-html.visual-calm .calm-build-recent-state,
-html.visual-calm .calm-build-recent-time {
+html:root .calm-build-recent-state,
+html:root .calm-build-recent-time {
   color: var(--calm-text-muted);
   font: 400 11px var(--font-mono);
 }
 
-html.visual-calm .calm-build-recent-time {
+html:root .calm-build-recent-time {
   text-align: right;
 }
 
-html.visual-calm .calm-build-recent-dot.tone-running {
+html:root .calm-build-recent-dot.tone-running {
   background: var(--calm-accent);
   box-shadow: 0 0 0 3px var(--calm-accent-subtle);
 }
 
-html.visual-calm .calm-build-recent-dot.tone-done {
+html:root .calm-build-recent-dot.tone-done {
   background: var(--calm-success);
 }
 
-html.visual-calm .calm-build-recent-dot.tone-error {
+html:root .calm-build-recent-dot.tone-error {
   background: var(--color-error, #ef4444);
 }
 
-/* Build Compare check input and Merge review (shared-change coordination). */
-html.visual-calm .calm-build-compare-check {
-  width: 100%;
-  margin-top: 8px;
-  padding: 7px 10px;
-  border: 1px solid var(--calm-border);
-  border-radius: 9px;
-  background: var(--calm-surface);
-  color: var(--calm-text);
-  font: 400 12.5px var(--font-mono);
-}
-
-html.visual-calm .calm-build-review-refresh {
+/* Merge review (shared-change coordination). */
+html:root .calm-build-review-refresh {
   margin-left: auto;
   border: none;
   background: transparent;
@@ -3827,29 +3592,29 @@ html.visual-calm .calm-build-review-refresh {
   cursor: pointer;
 }
 
-html.visual-calm .calm-build-review-body {
+html:root .calm-build-review-body {
   padding: 6px 12px 10px;
 }
 
-html.visual-calm .calm-build-review-group + .calm-build-review-group {
+html:root .calm-build-review-group + .calm-build-review-group {
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--calm-border);
 }
 
-html.visual-calm .calm-build-review-intent {
+html:root .calm-build-review-intent {
   color: var(--calm-text-secondary);
   font: 500 12px var(--font-ui);
   margin-bottom: 4px;
 }
 
-html.visual-calm .calm-build-review-group ul {
+html:root .calm-build-review-group ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-html.visual-calm .calm-build-review-task {
+html:root .calm-build-review-task {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -3857,7 +3622,7 @@ html.visual-calm .calm-build-review-task {
   padding: 5px 0;
 }
 
-html.visual-calm .calm-build-review-title {
+html:root .calm-build-review-title {
   border: none;
   background: transparent;
   padding: 0;
@@ -3866,24 +3631,24 @@ html.visual-calm .calm-build-review-title {
   cursor: pointer;
 }
 
-html.visual-calm .calm-build-review-meta,
-html.visual-calm .calm-build-review-check,
-html.visual-calm .calm-build-review-note,
-html.visual-calm .calm-build-review-checks p {
+html:root .calm-build-review-meta,
+html:root .calm-build-review-check,
+html:root .calm-build-review-note,
+html:root .calm-build-review-checks p {
   color: var(--calm-text-muted);
   font: 400 11.5px var(--font-mono);
 }
 
-html.visual-calm .calm-build-review-check.tone-done {
+html:root .calm-build-review-check.tone-done {
   color: var(--calm-success);
 }
 
-html.visual-calm .calm-build-review-check.tone-error,
-html.visual-calm .calm-build-review-checks p.tone-error {
+html:root .calm-build-review-check.tone-error,
+html:root .calm-build-review-checks p.tone-error {
   color: var(--color-error, #ef4444);
 }
 
-html.visual-calm .calm-build-review-action {
+html:root .calm-build-review-action {
   padding: 3px 8px;
   border: 1px solid var(--calm-border);
   border-radius: 7px;
@@ -3893,20 +3658,20 @@ html.visual-calm .calm-build-review-action {
   cursor: pointer;
 }
 
-html.visual-calm .calm-build-review-action:disabled {
+html:root .calm-build-review-action:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-html.visual-calm .calm-build-review-checks,
-html.visual-calm .calm-build-review-note {
+html:root .calm-build-review-checks,
+html:root .calm-build-review-note {
   margin: 8px 0 0;
 }
 
-html.visual-calm .calm-build-review-checks p {
+html:root .calm-build-review-checks p {
   margin: 2px 0;
 }
 
-html.visual-calm .calm-build-recent-state.tone-running {
+html:root .calm-build-recent-state.tone-running {
   color: var(--calm-accent);
 }

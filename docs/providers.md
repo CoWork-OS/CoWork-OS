@@ -85,7 +85,10 @@ To use a Claude subscription, CoWork can run a session in the Claude Code you in
 sign-in. CoWork never handles the subscription's credentials. For everything else use an API key. See
 [Running a session in your own Claude Code](claude-code-runtime.md).
 
-OpenCode, Hermes Agent and Factory Droid can run a session with their own sign-in and models too. See
+Codex ACP, Antigravity, Muse Code (experimental), OpenCode, Hermes Agent, Factory Droid, GitHub
+Copilot, Cursor, Grok Build, Kiro, Pi and other agents from a public registry can run a session with
+their own sign-in and models. Direct Codex sessions need the separate
+`codex-acp` adapter. See
 [Running a session in another agent](connected-agents.md).
 
 ### APIs, gateways, and cloud credentials
@@ -119,7 +122,7 @@ settings; settings keep only the reference.
 For `bw://`, `<item>` is the item's id or its exact name, and `<field>` is `password`,
 `username`, `notes`, `totp` or the name of a custom field. `bw://<item>` alone reads the password.
 
-Set the vaults up in **Settings > System & Security > Password Managers**:
+Set the vaults up in **Settings > Security > Secrets > Password Managers**:
 
 - **1Password**: install the 1Password CLI. With the 1Password app's CLI integration on, the app
   asks you to approve access. For runs nobody watches (`cowork run`, scheduled tasks), save a
@@ -193,6 +196,7 @@ keys and messaging channel tokens, still need the key itself.
 | Cheaper Inference             | API key in Settings                            | Provider billing                                                        |
 | Scrokroad                     | API key in Settings                            | Provider billing                                                        |
 | TrustedRouter                 | API key in Settings                            | Provider billing                                                        |
+| Nodecode                      | API key in Settings                            | Provider billing                                                        |
 | Kimi Code                     | API key in Settings                            | Provider billing                                                        |
 | Kimi Coding                   | API key in Settings                            | Provider billing                                                        |
 | OpenAI-Compatible (Custom)    | API key + base URL in Settings                 | Provider billing                                                        |
@@ -222,6 +226,20 @@ You can control when the primary route is tried again in **Settings > AI & Model
 - leave it blank to use the default 60-second cooldown
 - set it to `0` to retry the primary on the next route refresh
 - set a value up to `3600` seconds to keep the active fallback route longer before probing the primary again
+
+When the primary refuses because its plan is used up and says when the limit resets, the fallback stays in use until then, however short the cooldown is.
+
+### When a plan's usage limit is reached
+
+Without a fallback, a session that reaches its plan's usage limit stops at once instead of retrying. A card above the message box says so, with the time the limit resets when the provider states one:
+
+- **Continue when it resets** sends the session on with the same model one minute after that time. It works while the desktop app is open, and the wait survives a restart.
+- **Continue later…** appears when the provider doesn't state a time. You pick one; CoWork never guesses it.
+- **Choose another model** opens the session's model menu. Once you pick a model, **Continue now** goes on with it.
+
+It is off until you ask for it in a session. To do it for all of them, turn on **Settings > AI & Models > Continue sessions after a usage limit resets**; it applies when the provider states a time. The session waits its turn when several are due, stops trying after three refusals in a row, and isn't started if CoWork opens more than 12 hours after the chosen time: you get a notification instead. Access settings and approvals stay as they are, so a request for your approval still waits for you.
+
+A session in Claude Code, or in an agent you added, runs only on messages you send yourself. There the card offers **Remind me when it resets** instead, and **Continue with…**. That opens a review where you choose another agent or model, see what goes along and approve it. It creates a new session, keeps the original, and sends nothing until you send a message. CoWork never switches by itself. For an added agent the card appears only when the agent's error says that a usage limit was reached. An account that is out of credits has no reset to wait for, and CoWork says to check billing.
 
 ---
 
@@ -312,7 +330,7 @@ Cost estimates, cost budgets and context-window sizes come from a price list gen
 - **Optional daily refresh (off by default).** Enable **Refresh model prices and context limits daily** in **Settings > AI & Models > Model Access** to download the models.dev catalogue once a day between releases. It is one anonymous `GET https://models.dev/api.json` with no prompts, usage data or identifiers; set `COWORK_DISABLE_MODEL_METADATA_REFRESH=1` to block it entirely.
 - **Unknown models are not free.** A model without a price shows cost as **Unknown** (or `$x+` when some usage was priced). Usage Insights counts these calls separately, and cost budgets cannot account for them. A task with its own cost budget refuses such a model. A bot responsibility runs on it, limited only by its token budget; if the provider reports no token use, CoWork counts an estimate.
 - **Local models** (Ollama, MLX, oMLX, Rapid-MLX, Atomic Chat) and OpenRouter `:free` routes are counted as $0.
-- **Per-task cost:** the task panel's **Cost** section shows spend so far, the cap that applies (the task's own budget or **Settings > System & Security > Safety Limits**), and token counts; on a finished task it is the receipt. Before any usage it shows the typical cost of a task on the selected model, from your own last 30 tasks (computed locally).
+- **Per-task cost:** the task panel's **Cost** section shows spend so far, the cap that applies (the task's own budget or **Settings > Security > Safety Limits**), and token counts; on a finished task it is the receipt. Before any usage it shows the typical cost of a task on the selected model, from your own last 30 tasks (computed locally).
 - **Newer Claude tokenizer:** Opus 4.7 and later (including Opus 5.x and Fable) produce up to ~1.35x as many tokens for the same text. Costs use the provider's reported token counts, so they are unaffected; CoWork's own context estimate is scaled so compaction runs early enough.
 
 Retired models and deliberate exceptions live in `src/electron/agent/llm/pricing-overrides.ts`. `pricing-coverage.test.ts` fails when a model CoWork offers has no price.
@@ -833,11 +851,11 @@ Multi-provider web search for research tasks with automatic retry and fallback. 
 
 Searches go to DuckDuckGo automatically only when you select it as primary or when no other provider is configured. When another provider is primary, a failed search goes only to the fallback you selected in Settings; with no fallback selected, the search fails instead of moving to DuckDuckGo. DuckDuckGo can't be chosen as a fallback, and as primary it has no fallback of its own. If the agent names a provider for one search, only that provider is tried. SearXNG searches never go to another provider. A provider that hits a quota or rate limit is skipped for a while when another selected provider is available.
 
-Configure paid providers in **Settings** > **Web Search**.
+Configure paid providers in **Settings** > **AI & Models** > **Web Search**.
 
 Google Custom Search was removed after Google shut the API down on 1 January 2027 ([Google's notice](https://developers.google.com/custom-search/v1/overview), #914). Settings saved with Google move on the next load: a Google primary moves to your fallback, or to the next configured provider, or to DuckDuckGo; a Google fallback is cleared; the saved Google key is deleted. A one-time sidebar notice says search moved. `GOOGLE_API_KEY` and `GOOGLE_SEARCH_ENGINE_ID` are no longer imported from `.env`.
 
-Keenable is off until you turn it on in **Settings** > **Web Search** > **Keenable**. It then works as a primary or fallback provider without an account: keyless calls go to `POST https://api.keenable.ai/v1/search/public` with an `X-Keenable-Title: CoWork OS` header and are limited to 1,000 requests an hour per IP. An optional API key switches to `/v1/search` and removes that cap. Keenable logs and stores queries for keyless use and on its default data policy ([data privacy](https://docs.keenable.ai/data-privacy)).
+Keenable is off until you turn it on in **Settings** > **AI & Models** > **Web Search** > **Keenable**. It then works as a primary or fallback provider without an account: keyless calls go to `POST https://api.keenable.ai/v1/search/public` with an `X-Keenable-Title: CoWork OS` header and are limited to 1,000 requests an hour per IP. An optional API key switches to `/v1/search` and removes that cap. Keenable logs and stores queries for keyless use and on its default data policy ([data privacy](https://docs.keenable.ai/data-privacy)).
 
 ## Setup in Settings
 
@@ -893,6 +911,7 @@ Configure these in **Settings** > **AI & Models** > **Model Access** by entering
 | Cheaper Inference             | API key in Settings                 |
 | Scrokroad                     | API key in Settings                 |
 | TrustedRouter                 | API key in Settings                 |
+| Nodecode                      | API key in Settings                 |
 | Kimi Code                     | API key in Settings                 |
 | OpenAI-Compatible (Custom)    | API key + base URL in Settings      |
 | Anthropic-Compatible (Custom) | API key + base URL in Settings      |

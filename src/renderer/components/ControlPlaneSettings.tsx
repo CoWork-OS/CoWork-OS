@@ -12,6 +12,7 @@ import type {
   SSHHostKeyIssue,
   SSHHostKeyScanResult,
 } from "../../shared/types";
+import { REMOTE_OFFLINE_LABEL } from "../../shared/remote-connection";
 
 /** OpenSSH-style fingerprint of a "<keytype> <base64>" key, or null if it cannot be computed. */
 async function hostKeyFingerprint(publicKey: string): Promise<string | null> {
@@ -61,7 +62,7 @@ export function ControlPlaneSettings() {
   // Remote config form state
   const [remoteUrl, setRemoteUrl] = useState("ws://127.0.0.1:18789");
   const [remoteToken, setRemoteToken] = useState("");
-  const [remoteDeviceName, setRemoteDeviceName] = useState("CoWork Remote Client");
+  const [remoteDeviceName, setRemoteDeviceName] = useState("CoWork OS Remote Client");
 
   // SSH Tunnel state
   const [sshTunnelStatus, setSshTunnelStatus] = useState<SSHTunnelStatus | null>(null);
@@ -101,7 +102,6 @@ export function ControlPlaneSettings() {
       remotePort: sshRemotePort,
       autoReconnect: true,
       reconnectDelayMs: 5000,
-      maxReconnectAttempts: 10,
       hostKey: sshHostKey || undefined,
     }),
     [
@@ -213,7 +213,7 @@ export function ControlPlaneSettings() {
         if (!remoteConfigDirtyRef.current) {
           setRemoteUrl(settingsData.remote.url || "ws://127.0.0.1:18789");
           setRemoteToken(settingsData.remote.token || "");
-          setRemoteDeviceName(settingsData.remote.deviceName || "CoWork Remote Client");
+          setRemoteDeviceName(settingsData.remote.deviceName || "CoWork OS Remote Client");
         }
 
         // Set SSH tunnel config from settings
@@ -648,7 +648,7 @@ export function ControlPlaneSettings() {
                   Allow LAN Connections
                 </label>
                 <p className="hint" style={{ marginLeft: "1.5rem", marginTop: "0.25rem" }}>
-                  Enable this to allow other CoWork devices on your local network to connect
+                  Enable this to allow other CoWork OS devices on your local network to connect
                 </p>
               </div>
             )}
@@ -877,7 +877,7 @@ export function ControlPlaneSettings() {
                   remoteConfigDirtyRef.current = true;
                   setRemoteDeviceName(e.target.value);
                 }}
-                placeholder="CoWork Remote Client"
+                placeholder="CoWork OS Remote Client"
                 className="settings-input"
               />
             </div>
@@ -918,8 +918,7 @@ export function ControlPlaneSettings() {
                   {remoteStatus?.state === "connected" && "Connected"}
                   {remoteStatus?.state === "connecting" && "Connecting..."}
                   {remoteStatus?.state === "authenticating" && "Authenticating..."}
-                  {remoteStatus?.state === "reconnecting" &&
-                    `Reconnecting (attempt ${remoteStatus.reconnectAttempts})...`}
+                  {remoteStatus?.state === "reconnecting" && REMOTE_OFFLINE_LABEL}
                   {remoteStatus?.state === "error" && `Error: ${remoteStatus.error}`}
                   {remoteStatus?.state === "disconnected" && "Disconnected"}
                 </span>
@@ -943,13 +942,13 @@ export function ControlPlaneSettings() {
             </div>
 
             <div className="button-row" style={{ marginTop: "0.5rem", marginBottom: "1.5rem" }}>
-              {remoteStatus?.state === "connected" ? (
+              {remoteStatus?.state === "connected" || remoteStatus?.state === "reconnecting" ? (
                 <button
                   onClick={handleDisconnectRemote}
                   disabled={saving}
                   className="btn-secondary"
                 >
-                  Disconnect
+                  {remoteStatus.state === "connected" ? "Disconnect" : "Stop trying"}
                 </button>
               ) : (
                 <button
@@ -980,8 +979,7 @@ export function ControlPlaneSettings() {
                   <span className="status-text">
                     {sshTunnelStatus.state === "connected" && "Tunnel Connected"}
                     {sshTunnelStatus.state === "connecting" && "Creating Tunnel..."}
-                    {sshTunnelStatus.state === "reconnecting" &&
-                      `Reconnecting (attempt ${sshTunnelStatus.reconnectAttempts})...`}
+                    {sshTunnelStatus.state === "reconnecting" && REMOTE_OFFLINE_LABEL}
                     {sshTunnelStatus.state === "error" && `Error: ${sshTunnelStatus.error}`}
                   </span>
                 </div>
@@ -1169,13 +1167,14 @@ export function ControlPlaneSettings() {
             )}
 
             <div className="button-row">
-              {sshTunnelStatus?.state === "connected" ? (
+              {sshTunnelStatus?.state === "connected" ||
+              sshTunnelStatus?.state === "reconnecting" ? (
                 <button
                   onClick={handleDisconnectSshTunnel}
                   disabled={saving}
                   className="btn-secondary"
                 >
-                  Disconnect Tunnel
+                  {sshTunnelStatus.state === "connected" ? "Disconnect Tunnel" : "Stop trying"}
                 </button>
               ) : (
                 <>

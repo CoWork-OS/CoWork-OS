@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { _electron as electron } from "playwright";
 import { launchCoworkDesktop } from "./electron-launch.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 // Real Electron + native Browser Workbench, disposable encrypted profile, synthetic accounts.
 // The op/bw executables below are fixture CLIs; no personal password manager is read.
@@ -127,6 +130,7 @@ const env = {
   COWORK_USER_DATA_DIR: path.join(output, "profile"),
   COWORK_DISABLE_OS_KEYCHAIN: "0",
   COWORK_IMPORT_ENV_SETTINGS: "0",
+  COWORK_SKIP_ENV_FILE: "1",
   PATH: `${bin}${path.delimiter}${process.env.PATH}`,
 };
 delete env.ELECTRON_RUN_AS_NODE;

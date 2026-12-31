@@ -1,7 +1,7 @@
 """Storage helpers (stdlib only): atomic JSON, append-only JSONL, strict perms.
 
 Default backend is local-json. The optional google-sheets tracker is handled in
-report.py by emitting rows for CoWork's Google Sheets/Workspace capability; this module stays
+report.py by emitting rows for CoWork OS's Google Sheets/Workspace capability; this module stays
 dependency-free so the hermetic tests never touch the network.
 """
 from __future__ import annotations

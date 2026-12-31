@@ -278,9 +278,11 @@ export const MessageForkButton = memo(function MessageForkButton({
   return (
     <button
       type="button"
-      className="message-action-btn message-fork-btn"
-      onClick={onFork}
-      title="Fork from this message"
+      className="message-action-btn message-fork-btn message-steering-action"
+      onClick={(event) => {
+        if (event.detail <= 1) onFork();
+      }}
+      title="Start a new session from this message and keep this one"
       aria-label="Fork from this message"
     >
       <GitFork size={15} strokeWidth={1.75} aria-hidden="true" />
@@ -558,28 +560,6 @@ export const MessageSpeakButton = memo(function MessageSpeakButton({
     </button>
   );
 });
-
-export const normalizeCommitmentText = (value: unknown): string | null => {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed.length > 0 ? trimmed : null;
-  }
-
-  if (!value || typeof value !== "object") return null;
-  const entry = value as { text?: unknown; title?: unknown; name?: unknown };
-  const textValue =
-    typeof entry.text === "string"
-      ? entry.text
-      : typeof entry.title === "string"
-        ? entry.title
-        : typeof entry.name === "string"
-          ? entry.name
-          : null;
-
-  if (!textValue) return null;
-  const trimmed = textValue.trim();
-  return trimmed.length > 0 ? trimmed : null;
-};
 
 export function UserMessageText({
   text,

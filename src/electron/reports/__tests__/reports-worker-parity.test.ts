@@ -129,6 +129,38 @@ describe("reports on the host and in the database worker", () => {
       tasks.create({ title, prompt: title, status, workspaceId: workspace.id });
     }
 
+    const [task, later] = tasks.findAll();
+    const addEvent = db.prepare(
+      "INSERT INTO task_events (id, task_id, timestamp, type, payload, legacy_type) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    const session = (field: string, id: unknown, more = {}) =>
+      JSON.stringify({ [field]: { id, ...more } });
+    const outside = { outside: true };
+    for (const [index, [type, payload, legacy]] of [
+      ["log", session("claudeCodeSession", "claude-1")],
+      ["log", session("claudeCodeSession", "claude-1")],
+      ["timeline_step_updated", session("connectedAgentSession", "agent-1"), "log"],
+      ["log", session("acpxAgentSession", "codex-1")],
+      ["log", session("claudeCodeSession", 5)],
+      ["log", JSON.stringify({ message: '"claudeCodeSession" is only mentioned' })],
+      ["log", 'not JSON: "claudeCodeSession"'],
+      ["user_message", session("claudeCodeSession", "said-1")],
+      // A chat from outside, saved again by its first turn here and by the switch of a model.
+      ["log", session("claudeCodeSession", "terminal-1", outside)],
+      ["log", session("claudeCodeSession", "terminal-1")],
+    ].entries()) {
+      addEvent.run(`event-${index}`, task.id, start + index, type, payload, legacy ?? null);
+    }
+    // Its session was deleted, and the person went on with the chat once more.
+    addEvent.run(
+      "event-later",
+      later.id,
+      start + 100,
+      "log",
+      session("claudeCodeSession", "terminal-1", outside),
+      null,
+    );
+
     const reports = reportsStatements(db);
     return {
       calls,
@@ -142,6 +174,12 @@ describe("reports on the host and in the database worker", () => {
             start - 60_000,
           ]),
           scheduled: await reports.unit("briefing_countScheduledTasks", [workspace.id]),
+          ownSessions: (await reports.unit("usage_ownAgentSessions", []))
+            .map(
+              ({ id, taskId, since }) =>
+                `${id} ${since ? `outside +${since - start}` : "own"} ${taskId === later.id ? "later" : "first"}`,
+            )
+            .sort(),
           earliest: (await reports.unit("usage_getEarliestActivityMs", [workspace.id])) !== null,
         },
         start,
@@ -168,5 +206,11 @@ describe("reports on the host and in the database worker", () => {
     expect(result.recentFailed).toBe(1);
     expect(result.scheduled).toBe(0);
     expect(result.earliest).toBe(true);
+    expect(result.ownSessions).toEqual([
+      "agent-1 own first",
+      "claude-1 own first",
+      "codex-1 own first",
+      "terminal-1 outside +8 later",
+    ]);
   });
 });

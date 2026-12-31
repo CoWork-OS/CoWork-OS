@@ -378,7 +378,7 @@ export class NativeAppTools {
           this.taskId,
           "computer_use",
           liveConsent
-            ? `Control ${label} during this live session. CoWork may act in this app while it is in front, only when your keyboard and mouse have been still, and pauses when you use it.`
+            ? `Control ${label} during this live session. CoWork OS may act in this app while it is in front, only when your keyboard and mouse have been still, and pauses when you use it.`
             : `Control ${label} in the background for this task.`,
           // The name is left out of `details`: it can differ between calls (it is unknown until
           // the app runs), and a consent bound to it would ask again for the same app.
@@ -586,7 +586,7 @@ export class NativeAppTools {
         approved = await this.daemon.requestApproval(
           this.taskId,
           "computer_use",
-          "Let CoWork use your mouse and keyboard for this live session? It moves your pointer, stops the moment you touch the mouse or keyboard, and carries on once you are still. It never works in password managers, System Settings or apps that run commands.",
+          "Let CoWork OS use your mouse and keyboard for this live session? It moves your pointer, stops the moment you touch the mouse or keyboard, and carries on once you are still. It never works in password managers, System Settings or apps that run commands.",
           {
             tool: "native_app",
             kind: "live_takeover",
@@ -602,7 +602,7 @@ export class NativeAppTools {
       assertPrivateCaptureAllowed();
       if (!approved)
         throw new HelperCommandError(
-          "The person did not let CoWork use their mouse and keyboard",
+          "The person did not let CoWork OS use their mouse and keyboard",
           "takeover_declined",
         );
       LiveTaskRegistry.grantTakeover(this.taskId, this.liveCapability);

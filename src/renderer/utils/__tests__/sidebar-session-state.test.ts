@@ -5,6 +5,7 @@ import {
   filterSidebarSessionsByState,
   getSidebarSessionActivity,
   getSidebarSessionRowHeight,
+  sidebarSessionIdentity,
   withAttentionOverlay,
 } from "../sidebar-session-state";
 
@@ -25,6 +26,31 @@ interface Node {
   synthetic?: boolean;
 }
 const node = (value: Task, children: Node[] = []): Node => ({ task: value, children });
+
+describe("sessions of a paired computer", () => {
+  const there = (online: boolean, overrides: Partial<Task> = {}) =>
+    task("there", {
+      targetNodeId: "node",
+      pairedComputer: { id: "studio", name: "Studio", online },
+      ...overrides,
+    });
+
+  it("name their computer, and say when it is offline", () => {
+    expect(sidebarSessionIdentity(there(true))).toBe("Studio");
+    expect(sidebarSessionIdentity(there(false))).toBe("Studio · Offline");
+    expect(sidebarSessionIdentity(task("here"))).toBe("");
+  });
+
+  it("are never shown as running or waiting while it is offline", () => {
+    const waiting = { status: "blocked", terminalStatus: "awaiting_approval" } as const;
+    for (const state of [{ status: "executing" } as const, waiting]) {
+      expect(getSidebarSessionActivity(there(true, state))).not.toBeNull();
+      expect(getSidebarSessionActivity(there(false, state))).toBeNull();
+    }
+    const overlay = withAttentionOverlay(new Map([["there", "Approval needed"]]));
+    expect(overlay(there(false, waiting))).toBeNull();
+  });
+});
 
 describe("sidebar session activity", () => {
   it("uses explicit lifecycle markers instead of displaying a stale executing status", () => {

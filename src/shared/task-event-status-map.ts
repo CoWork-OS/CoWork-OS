@@ -69,7 +69,15 @@ export const TASK_EVENT_STATUS_MAP: Readonly<Partial<Record<string, Task["status
  * Events that never change their task's status: a suggested task can be started or dismissed
  * long after the proposing task finished its turn.
  */
-const STATUS_NEUTRAL_EVENT_TYPES = new Set(["task_proposal_created", "task_proposal_updated"]);
+const STATUS_NEUTRAL_EVENT_TYPES = new Set([
+  "task_proposal_created",
+  "task_proposal_updated",
+  "skill_draft_created",
+  "skill_draft_updated",
+  "child_session_started",
+  "connector_screen_created",
+  "connector_screen_call",
+]);
 
 export function getTaskEventStatus(
   type: string,

@@ -57,7 +57,7 @@ function answer(requestId: string, selection: string): TaskEvent {
 }
 
 const commandQuestion = {
-  question: "CoWork wants to run a shell command. Do you want CoWork to continue?",
+  question: "CoWork OS wants to run a shell command. Do you want CoWork OS to continue?",
   preview: { label: "Command", text: "git push origin main" },
 };
 
@@ -81,7 +81,7 @@ describe("deriveApprovalReceipts", () => {
       label: "Approved",
       subject: "git push origin main",
       subjectKind: "command",
-      detail: "CoWork wants to run a shell command.",
+      detail: "CoWork OS wants to run a shell command.",
       preview: { label: "Command", text: "git push origin main" },
     });
     // The receipt stands in for everything else the card left behind.
@@ -174,7 +174,7 @@ describe("deriveApprovalReceipts", () => {
     const text = [
       ...openCard("req-7", {
         question:
-          "Allow network access to api.github.com. Scope: this task. Do you want CoWork to continue?",
+          "Allow network access to api.github.com. Scope: this task. Do you want CoWork OS to continue?",
       }),
       answer("req-7", "Allow once"),
     ];
@@ -186,7 +186,7 @@ describe("deriveApprovalReceipts", () => {
 
     const script = [
       ...openCard("req-8", {
-        question: "Run this script? Do you want CoWork to continue?",
+        question: "Run this script? Do you want CoWork OS to continue?",
         preview: { label: "Command", text: "set -e\nnpm ci\nnpm test" },
       }),
       answer("req-8", "Allow once"),
@@ -196,7 +196,7 @@ describe("deriveApprovalReceipts", () => {
     expect(receipt?.preview?.text).toBe("set -e\nnpm ci\nnpm test");
   });
 
-  it("leaves other cards and unanswered approvals alone", () => {
+  it("leaves other cards and approvals that closed without an answer alone", () => {
     const events = [
       // An ordinary question card.
       makeEvent("q-card", "input_request_created", {
@@ -221,8 +221,11 @@ describe("deriveApprovalReceipts", () => {
         source: "structured_input_selection",
         actionCard: { kind: "calendar_event" },
       }),
-      // Still waiting for an answer: the prompt must stay.
-      ...openCard("req-open", commandQuestion),
+      // An app card is announced by its prompt, also while it waits.
+      ...openCard("req-app", { ...commandQuestion, appCard: { name: "TextEdit" } }),
+      // Closed without an answer: the prompt is what is left of it.
+      ...openCard("req-closed", commandQuestion),
+      makeEvent("closed", "input_request_dismissed", { requestId: "req-closed" }),
       // Timed out with no answer: the outcome row stays as the only record.
       makeEvent("timeout", "approval_denied", { assistantInput: true, reason: "timeout" }),
     ];
@@ -277,7 +280,7 @@ describe("deriveApprovalReceipts", () => {
       ...openCard("req-a", commandQuestion),
       answer("req-a", "Allow once"),
       ...openCard("req-b", {
-        question: "Run it again? Do you want CoWork to continue?",
+        question: "Run it again? Do you want CoWork OS to continue?",
         preview: { label: "Command", text: "npm test" },
       }),
       answer("req-b", "Deny"),
@@ -311,8 +314,12 @@ describe("deriveApprovalReceipts", () => {
       }),
       ...openCard("req-c", commandQuestion),
     ];
-    // Until the card is answered there is no receipt, so nothing folds.
-    expect(deriveApprovalReceipts(events).foldedEventIds.size).toBe(0);
+    // Until the card is answered there is no receipt. The open card says what its rows would.
+    expect(deriveApprovalReceipts(events).receiptByEventId.size).toBe(0);
+    expect([...deriveApprovalReceipts(events).foldedEventIds].sort()).toEqual([
+      "req-c-card",
+      "req-c-prompt",
+    ]);
 
     const { foldedEventIds, askedToolUseIds } = deriveApprovalReceipts([
       ...events,
@@ -340,7 +347,7 @@ describe("APPROVAL_CARD_QUESTION_IDS", () => {
     const events = [
       ...openCard("req-review", {
         id: RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
-        question: "Write the reviewed summary to notes.md. Do you want CoWork to continue?",
+        question: "Write the reviewed summary to notes.md. Do you want CoWork OS to continue?",
       }),
       answer("req-review", "Allow once"),
     ];

@@ -6,6 +6,8 @@ export interface AcpPromptEvidence {
   /** Files the agent reported changing that CoWork confirmed exist in the workspace. */
   verifiedArtifactPaths: readonly string[];
   missingOutputs?: readonly string[];
+  /** The last thing the agent asked for was refused, by the person or by CoWork. */
+  lastRequestRefused?: boolean;
 }
 
 export type AcpPromptOutcome =
@@ -54,8 +56,9 @@ export function classifyAcpPromptResult(evidence: AcpPromptEvidence): AcpPromptO
       if (hasOutput) return { kind: "completed" };
       return {
         kind: "needs_user_action",
-        reason:
-          "The external agent ended its turn without a final response or a verifiable output. Inspect the timeline and resume if more work is needed.",
+        reason: evidence.lastRequestRefused
+          ? "The agent stopped because its last request wasn't approved. Write what it should do instead."
+          : "The external agent ended its turn without a final response or a verifiable output. Inspect the timeline and resume if more work is needed.",
       };
     case "max_tokens":
     case "max_turn_requests": {

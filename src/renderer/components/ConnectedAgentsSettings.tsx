@@ -1,9 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   agentVariableProblem,
+  allowsAgentVariables,
+  CONNECTED_AGENT_LINKS,
+  CONNECTED_AGENT_NEEDS,
   CONNECTED_AGENT_NOTICE,
   CONNECTED_AGENT_PROGRAM_LABELS,
+  INSTALLED_AGENT_SETUP,
   MAX_CONNECTED_AGENT_NAME,
+  type ConnectedAgentAddition,
+  type ConnectedAgentProgram,
   type ConnectedAgentsState,
   type ConnectedAgentStatus,
   type ConnectedAgentView,
@@ -14,7 +20,9 @@ import {
 } from "../connected-agents/use-connected-agents";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { AgentIcon } from "./AgentIcon";
+import { AgentRegistry } from "./AgentRegistry";
 import { TerminalCommand } from "./ClaudeCodeSettings";
+import { SharedToolsSwitch } from "./SharedToolsSwitch";
 import "./claude-code.css";
 import "./connected-agents.css";
 
@@ -126,6 +134,8 @@ function AgentVariables({ agent, act }: { agent: ConnectedAgentView; act: Act })
   );
 }
 
+const cardId = (agentId: string) => `connected-agent-${agentId}`;
+
 export function AgentCard({
   agent,
   busy,
@@ -140,11 +150,12 @@ export function AgentCard({
   const [removing, setRemoving] = useState(false);
   useEffect(() => setName(agent.name), [agent.name]);
   const { status } = agent;
+  const setup = INSTALLED_AGENT_SETUP[agent.program];
   const checking = busy === "check" || busy === "signIn";
   const run = (kind: string, action: () => Promise<ConnectedAgentsState> | undefined) =>
     void act(`${agent.id}:${kind}`, action);
   return (
-    <section className="connected-agent" aria-label={agent.name}>
+    <section id={cardId(agent.id)} className="connected-agent" aria-label={agent.name}>
       <div className="claude-code-row">
         <span className="connected-agent-title">
           <AgentIcon program={agent.program} size={18} />
@@ -202,8 +213,8 @@ export function AgentCard({
       {removing && (
         <div className="claude-code-row" role="alert">
           <span>
-            Remove {agent.name} and its variables from CoWork? Its program and account stay as they
-            are.
+            Remove {agent.name} and its variables from CoWork OS? Its program and account stay as
+            they are.
           </span>
           <span className="connected-agent-actions">
             <button
@@ -238,7 +249,20 @@ export function AgentCard({
           : `${agent.enabled ? "" : "Turned off. "}${describeAgentStatus(status)}`}
         {!checking && status.message ? ` It said: ${status.message}` : ""}
       </p>
-      {status.state === "sign_in" && !checking && (
+      {setup && (
+        <p className="settings-description">
+          {setup.description} {status.state === "sign_in" && !checking ? setup.signIn : ""}
+        </p>
+      )}
+      {CONNECTED_AGENT_NEEDS[agent.program] && (
+        <p className="settings-description">{CONNECTED_AGENT_NEEDS[agent.program]}</p>
+      )}
+      {agent.command && (
+        <p className="settings-description">
+          From the agent registry. Starts <code>{agent.command}</code>
+        </p>
+      )}
+      {!setup && status.state === "sign_in" && !checking && (
         <ul className="connected-agent-sign-in">
           {status.signIn.map((method) => (
             <li key={method.id}>
@@ -267,8 +291,43 @@ export function AgentCard({
           ))}
         </ul>
       )}
-      <AgentVariables agent={agent} act={act} />
+      <SharedToolsSwitch
+        agent={agent.name}
+        checked={agent.sharesTools === true}
+        asksBeforeChanges
+        disabled={busy !== undefined}
+        onChange={(sharesTools) =>
+          run("shares", () =>
+            window.electronAPI.updateConnectedAgent?.({ id: agent.id, sharesTools }),
+          )
+        }
+      />
+      {allowsAgentVariables(agent.program) && <AgentVariables agent={agent} act={act} />}
     </section>
+  );
+}
+
+/** One program CoWork knows, with what it needs and how to get it. */
+function ProgramRow({
+  program,
+  installed,
+  children,
+}: {
+  program: ConnectedAgentProgram;
+  installed: boolean;
+  children?: ReactNode;
+}) {
+  const needs = INSTALLED_AGENT_SETUP[program]?.description ?? CONNECTED_AGENT_NEEDS[program];
+  const found = installed ? "Found on this computer" : "";
+  return (
+    <li>
+      <AgentIcon program={program} size={18} />
+      <span>
+        <strong>{CONNECTED_AGENT_PROGRAM_LABELS[program]}</strong>
+        <span className="settings-description">{[found, needs].filter(Boolean).join(" · ")}</span>
+      </span>
+      {children}
+    </li>
   );
 }
 
@@ -281,6 +340,7 @@ export function ConnectedAgentsSettings() {
   const [state, setState] = useState<ConnectedAgentsState | null>(null);
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
+  const problem = useRef<HTMLParagraphElement>(null);
 
   const take = useCallback((next: ConnectedAgentsState) => {
     setState(next);
@@ -314,29 +374,41 @@ export function ConnectedAgentsSettings() {
     return (
       <div className="settings-section">
         <h3>Agents</h3>
-        <p className="settings-description">Agents are set up in the CoWork desktop app.</p>
+        <p className="settings-description">Agents are set up in the CoWork OS desktop app.</p>
       </div>
     );
   }
 
-  const add = async (program: ConnectedAgentsState["programs"][number]["program"]) => {
+  const add = async (addition: ConnectedAgentAddition) => {
     const known = new Set(state?.agents.map((agent) => agent.id));
     let added: string | undefined;
-    await act(program, async () => {
-      const next = await window.electronAPI.addConnectedAgent!({ program });
+    await act("add", async () => {
+      const next = await window.electronAPI.addConnectedAgent!(addition);
       added = next.agents.find((agent) => !known.has(agent.id))?.id;
       return next;
     });
     const id = added;
-    if (id) await act(`${id}:check`, () => window.electronAPI.checkConnectedAgent?.({ id }));
+    if (!id) {
+      requestAnimationFrame(() => problem.current?.scrollIntoView({ block: "center" }));
+      return;
+    }
+    // It appears above the row that was pressed, which may be far down the registry.
+    requestAnimationFrame(() =>
+      document.getElementById(cardId(id))?.scrollIntoView({ block: "nearest" }),
+    );
+    await act(`${id}:check`, () => window.electronAPI.checkConnectedAgent?.({ id }));
   };
 
+  const isAdded = (program: ConnectedAgentProgram) =>
+    state?.agents.some((agent) => agent.program === program) ?? false;
+  const programs = state?.programs.filter(({ installed }) => installed);
+  const missing = state?.programs.filter(({ installed }) => !installed) ?? [];
   return (
     <div className="settings-section claude-code-settings">
       <h3>Agents</h3>
       <p className="settings-description">
-        Run a session in another agent you already have on this computer. CoWork talks to it over
-        the Agent Client Protocol and shows its work, files and questions in the conversation.
+        Use installed programs in New session or Build comparisons. Adding one starts it in an empty
+        folder to check its account and models. No task is sent.
       </p>
       <ul className="claude-code-notice">
         {CONNECTED_AGENT_NOTICE.map((line) => (
@@ -345,40 +417,74 @@ export function ConnectedAgentsSettings() {
       </ul>
       <p className="settings-description">
         <a href={DOCS_URL} target="_blank" rel="noreferrer">
-          What CoWork starts, asks and refuses
+          What CoWork OS starts, asks and refuses
         </a>
       </p>
       {error && (
-        <p className="claude-code-warning" role="alert">
+        <p ref={problem} className="claude-code-warning" role="alert">
           {error}
         </p>
       )}
       {state?.agents.map((agent) => (
         <AgentCard key={agent.id} agent={agent} busy={busy[agent.id]} act={act} />
       ))}
-      <h4>Add an agent</h4>
+      <div className="claude-code-row">
+        <h4>Add an agent</h4>
+        <button
+          type="button"
+          className="button-secondary button-small"
+          disabled={Boolean(busy.list)}
+          onClick={() => void act("list", () => window.electronAPI.getConnectedAgents?.())}
+        >
+          {busy.list ? "Refreshing…" : "Refresh programs"}
+        </button>
+      </div>
+      {programs?.length === 0 && (
+        <p className="settings-description">
+          None of the programs below was found on this computer. Install one, then choose{" "}
+          <strong>Refresh programs</strong>.
+        </p>
+      )}
       <ul className="connected-agent-programs">
-        {state?.programs.map(({ program, installed }) => (
-          <li key={program}>
-            <AgentIcon program={program} size={18} />
-            <span>
-              <strong>{CONNECTED_AGENT_PROGRAM_LABELS[program]}</strong>
-              <span className="settings-description">
-                {installed ? "Found on this computer" : "Not found on this computer"}
-              </span>
-            </span>
+        {programs?.map(({ program }) => (
+          <ProgramRow key={program} program={program} installed>
             <button
               type="button"
               className="button-secondary"
-              disabled={!installed || busy[program] !== undefined}
+              disabled={Object.keys(busy).length > 0}
               aria-label={`Add ${CONNECTED_AGENT_PROGRAM_LABELS[program]}`}
-              onClick={() => void add(program)}
+              onClick={() => void add({ program })}
             >
-              {state.agents.some((agent) => agent.program === program) ? "Add another" : "Add"}
+              {isAdded(program) ? "Add another" : "Add"}
             </button>
-          </li>
+          </ProgramRow>
         ))}
       </ul>
+      {missing.length > 0 && (
+        <details className="connected-agent-missing" open={programs?.length === 0}>
+          <summary>Not found on this computer ({missing.length})</summary>
+          <ul className="connected-agent-programs">
+            {missing.map(({ program }) => (
+              <ProgramRow key={program} program={program} installed={false}>
+                <a
+                  href={CONNECTED_AGENT_LINKS[program]}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`How to install ${CONNECTED_AGENT_PROGRAM_LABELS[program]}`}
+                >
+                  How to install
+                </a>
+              </ProgramRow>
+            ))}
+          </ul>
+        </details>
+      )}
+      {state && (
+        <AgentRegistry
+          busy={Object.keys(busy).length > 0}
+          onAdd={(registryId, starts) => void add({ registryId, starts })}
+        />
+      )}
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { botMemoryCount } from "../memory-repo-bots";
 
 const FILE = [
-  "- CoWork bot [bot: bot-1; by: user]",
+  "- CoWork OS bot [bot: bot-1; by: user]",
   "- Sends the weekly report every Friday [by: agent]",
   "- Prefers short summaries [by: user]",
   "- Covers for Sam this week [by: agent; until: 2026-10-01]",

@@ -1,3 +1,4 @@
+import { CommandSandboxNotice } from "./CommandSandboxNotice";
 import { useFullAccessConfirmation } from "./FullAccessConfirmationDialog";
 import { RecurringApprovalsSettings } from "./RecurringApprovalsSettings";
 import {
@@ -69,7 +70,7 @@ const DEFAULT_RULE_DRAFT: RuleDraft = {
 const DEFAULT_CUSTOM_PROFILE: AccessProfileDefinition = {
   id: "custom_workspace",
   label: "Custom workspace",
-  description: "A named CoWork access profile.",
+  description: "A named CoWork OS access profile.",
   sandbox: "workspace-write",
   approval: "on-request",
   reviewer: "user",
@@ -726,6 +727,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
           legacy approval queue for a diagnostic run. Custom profiles can narrow the command-tool
           surface further.
         </p>
+        <CommandSandboxNotice />
       </div>
 
       <div className="settings-subsection">
@@ -1234,7 +1236,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
         {!workspaceId ? (
           <p className="settings-hint">Open a workspace to manage its local rules.</p>
         ) : !workspaceListing || workspaceListing.state === "loading" ? (
-          <p className="settings-hint" role="status">
+          <p className="settings-hint loading-note" role="status">
             {deletingRuleId ? "Removing workspace rule..." : "Loading workspace rules..."}
           </p>
         ) : workspaceListing.state === "error" ? (

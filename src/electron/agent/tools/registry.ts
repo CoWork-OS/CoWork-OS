@@ -142,7 +142,14 @@ import { VisionTools } from "./vision-tools";
 import { SystemTools } from "./system-tools";
 import { EventWaitTools } from "./event-wait-tools";
 import { TASK_PROPOSAL_TOOL_NAMES, TaskProposalTools } from "./task-proposal-tools";
+import { ChildSessionTools } from "./child-session-tools";
+import {
+  CONNECTOR_SCREEN_MODEL_NOTE,
+  keepConnectorScreen,
+} from "../../connector-screens/keep-screen";
+import { isFollowedInApp } from "../../../shared/automated-task-detection";
 import { TaskProposalService } from "../../task-proposals/TaskProposalService";
+import { ChildSessionService, canStartSessions } from "../../child-sessions/ChildSessionService";
 import { SpeculativeRunTools } from "./speculative-run-tools";
 import { WatchdogTools } from "./watchdog-tools";
 import { ThreadTools } from "./thread-tools";
@@ -153,6 +160,8 @@ import { MentionTools } from "./mention-tools";
 import { XSearchTools } from "./x-search-tools";
 import { PACT_TOOL_NAMES, PactTools } from "./pact-tools";
 import { GpuMachineTools } from "./gpu-machine-tools";
+import { StudioTools } from "./studio-tools";
+import { STUDIO_READ_TOOLS, STUDIO_TOOL_NAMES, isStudioToolName } from "../../studio/tools";
 import { GPU_CHANGE_TOOLS, GPU_TOOL_NAMES, isGpuToolName } from "../../../shared/gpu-machines";
 import { NotionTools } from "./notion-tools";
 import { BoxTools } from "./box-tools";
@@ -198,7 +207,7 @@ import {
   nativeIntegrationTools,
 } from "../../mcp/connect/native-integration-connect";
 import { MCPRegistryManager } from "../../mcp/registry/MCPRegistryManager";
-import type { MCPServerConfig, MCPTool, MCPToolProperty } from "../../mcp/types";
+import type { MCPCallResult, MCPServerConfig, MCPTool, MCPToolProperty } from "../../mcp/types";
 import { getConfiguredMcpToolPolicy, resolveMcpToolPolicy } from "../../mcp/tool-policy";
 import {
   CONNECTOR_BLOCKED_ERROR_CODE,
@@ -236,6 +245,9 @@ import { BrowserSettingsManager } from "../../settings/browser-settings-manager"
 import { DEVELOPER_MODE_BROWSER_TOOLS } from "../../../shared/browser-settings";
 import { getCustomSkillLoader } from "../custom-skill-loader";
 import { SkillProposalService, type SkillProposalRecord } from "../skills/SkillProposalService";
+import { SkillDraftService } from "../skills/SkillDraftService";
+import { planSkillSave, writePlannedSkill } from "../skills/skill-materialization";
+import { containsSecret } from "../../memory/sensitive-content";
 import { SkillEvalService, type SkillEvalCase } from "../skills/SkillEvalService";
 import { PersonalityManager } from "../../settings/personality-manager";
 import {
@@ -314,7 +326,6 @@ import { isComputerUseToolName } from "../../../shared/computer-use-contract";
 import { writeKitFileWithSnapshot } from "../../context/kit-revisions";
 import { appendLoreEntry, LORE_SECTIONS, type LoreSection } from "../../context/lore-file";
 import { getACPRegistry } from "../../acp";
-import { RemoteAgentInvoker } from "../../acp/remote-invoker";
 import {
   withRuntimeToolMetadataList,
   getDefaultRuntimeToolMetadata,
@@ -345,9 +356,11 @@ import { ToolSearchService } from "../runtime/ToolSearchService";
 import { resolvePictureCheckRole } from "../runtime/picture-check-role";
 import { VISUAL_ANALYSIS_TOOLS } from "../../../shared/visual-consent";
 import {
+  describeSingleReport,
   getWorkerRoleSpec,
   resolveDelegationWorkerRole,
   resolveWorkerRoleKind,
+  VERIFIER_REPORTS_ONCE_NOTE,
   WEB_RESEARCH_TOOLS,
 } from "../runtime/worker-role-registry";
 import {
@@ -811,6 +824,8 @@ export class ToolRegistry {
   private cronTools: CronTools;
   private eventWaitTools: EventWaitTools;
   private taskProposalTools: TaskProposalTools;
+  private childSessionTools: ChildSessionTools;
+  private personRequestSource?: () => string;
   private speculativeRunTools: SpeculativeRunTools;
   private watchdogTools: WatchdogTools;
   private threadTools: ThreadTools;
@@ -820,6 +835,9 @@ export class ToolRegistry {
   private xSearchTools: XSearchTools;
   private pactTools: PactTools;
   private gpuMachineTools: GpuMachineTools;
+  private studioTools: StudioTools;
+  /** Whether this session fills a seat in a film's crew; read again at the start of a turn. */
+  private studioSeat: import("../../../shared/studio").StudioProjectKind | null = null;
   private notionTools: NotionTools;
   private boxTools: BoxTools;
   private oneDriveTools: OneDriveTools;
@@ -853,7 +871,15 @@ export class ToolRegistry {
   private _deepWorkMode = false;
   private _codeExecTools?: CodeExecTools;
   private toolRestrictionSet: ParsedToolRestrictions = parseToolRestrictions();
+  /** Set when a connector's own screen makes the calls, not the agent. See setScreenCaller. */
+  private screenCaller?: {
+    serverId: string;
+    /** True once every check passed and the call goes out, false while they run. */
+    onSending: (admitted: boolean) => void;
+    onResult: (result: MCPCallResult) => void;
+  };
   /** MCP servers the user turned off for this conversation (agentConfig.connectorsOff). */
+  private asksInFullAccess = false;
   private connectorsOff: ReadonlySet<string> = new Set();
   /** MCP servers whose tools are deferred to tool_search (see getMCPToolDefinitions). */
   private deferredMcpServers: Array<{ name: string; toolCount: number }> = [];
@@ -950,6 +976,10 @@ export class ToolRegistry {
     this.cronTools = new CronTools(workspace, daemon, taskId);
     this.eventWaitTools = new EventWaitTools(daemon, taskId);
     this.taskProposalTools = new TaskProposalTools(new TaskProposalService(daemon), taskId);
+    this.childSessionTools = new ChildSessionTools(new ChildSessionService(daemon), taskId, () => ({
+      personRequest: this.personRequestSource?.() ?? "",
+      gameSpendLatched: this.isGameSpendGuardActive(),
+    }));
     this.speculativeRunTools = new SpeculativeRunTools(() => this.workspace);
     this.watchdogTools = new WatchdogTools(daemon, taskId);
     this.threadTools = new ThreadTools(daemon, taskId);
@@ -959,6 +989,7 @@ export class ToolRegistry {
     this.xSearchTools = new XSearchTools(workspace, daemon, taskId);
     this.pactTools = new PactTools(workspace, daemon, taskId);
     this.gpuMachineTools = new GpuMachineTools(workspace, daemon, taskId);
+    this.studioTools = new StudioTools(workspace, daemon, taskId);
     this.notionTools = new NotionTools(workspace, daemon, taskId);
     this.boxTools = new BoxTools(workspace, daemon, taskId);
     this.oneDriveTools = new OneDriveTools(workspace, daemon, taskId);
@@ -1009,6 +1040,14 @@ export class ToolRegistry {
   }
 
   /**
+   * For calls another program makes (agent/shared-tools): what would need an answer is asked in
+   * Full access too, instead of being refused there. The host's own card has to allow for it.
+   */
+  setAsksInFullAccess(asks: boolean): void {
+    this.asksInFullAccess = asks;
+  }
+
+  /**
    * Turns connectors off (or back on) for this conversation. It only narrows: a tool of an
    * off server is hidden and refused like a task restriction; every other check still runs.
    */
@@ -1021,6 +1060,15 @@ export class ToolRegistry {
       return;
     this.connectorsOff = next;
     this.invalidateToolCaches();
+  }
+
+  /**
+   * This registry calls tools for a connector's screen (connector-screens/ConnectorScreenService):
+   * only that connector's tools run, the ones it keeps for its screens included, and the raw
+   * result goes to `onResult` instead of the agent. Every policy check still applies.
+   */
+  setScreenCaller(caller: NonNullable<ToolRegistry["screenCaller"]>): void {
+    this.screenCaller = caller;
   }
 
   /** Whether the tool belongs to a connector turned off for this conversation. */
@@ -1089,6 +1137,7 @@ export class ToolRegistry {
       emailImap: Boolean(this.emailImapTools?.isAvailable?.()),
       channelHistory: Boolean(this.channelTools),
       swarm: this.swarmToolsAvailable,
+      studio: this.studioSeat,
       // connect_integration is offered while one of these needs sign-in.
       connectNeeded: this.connectNeededKeys(),
     };
@@ -1403,6 +1452,32 @@ export class ToolRegistry {
     this.invalidateToolCaches();
   }
 
+  /** Whether the Studio tools are offered: the session is an agent of a film's crew. */
+  hasStudioSeat(): boolean {
+    return this.studioSeat !== null;
+  }
+
+  hasFilmSeat(): boolean {
+    return this.studioSeat === "film";
+  }
+
+  /**
+   * Ask the Studio whether this session is an agent of a film's crew. Only the offered list
+   * depends on the answer, so it stays the same within a turn; each call looks the seat up again.
+   */
+  async refreshStudioSeat(): Promise<void> {
+    let seat = this.studioSeat;
+    try {
+      seat = await this.studioTools.projectKind();
+    } catch (error) {
+      // Unknown: keep what the last turn had.
+      registryLogger.warn("Couldn't ask the Studio about this session:", error);
+    }
+    if (seat === this.studioSeat) return;
+    this.studioSeat = seat;
+    this.invalidateToolCaches();
+  }
+
   /** Enable deep work mode — extends spawn_agent max_turns cap to 250 */
   setDeepWorkMode(enabled: boolean): void {
     this._deepWorkMode = enabled;
@@ -1478,7 +1553,6 @@ export class ToolRegistry {
     this.grepTools.setWorkspace(workspace);
     this.editTools.setWorkspace(workspace);
     this.montyTools.setWorkspace(workspace);
-    this.textTools.setWorkspace(workspace);
     this.browserTools.setWorkspace(workspace);
     this.qaTools.setWorkspace(workspace);
     this.webPreviewTools.setWorkspace(workspace);
@@ -1488,7 +1562,6 @@ export class ToolRegistry {
     this.youtubeTools.setWorkspace(workspace);
     this.visionTools.setWorkspace(workspace);
     this.systemTools.setWorkspace(workspace);
-    this.computerUseTools.setWorkspace(workspace);
     this.batchImageTools.setWorkspace(workspace);
     this.cronTools.setWorkspace(workspace);
     this.canvasTools.setWorkspace(workspace);
@@ -1496,12 +1569,12 @@ export class ToolRegistry {
     this.xSearchTools.setWorkspace(workspace);
     this.pactTools.setWorkspace(workspace);
     this.gpuMachineTools.setWorkspace(workspace);
+    this.studioTools.setWorkspace(workspace);
     this.notionTools.setWorkspace(workspace);
     this.boxTools.setWorkspace(workspace);
     this.oneDriveTools.setWorkspace(workspace);
     this.googleDriveTools.setWorkspace(workspace);
     this.gmailTools.setWorkspace(workspace);
-    this.mailboxTools?.setWorkspace(workspace);
     this.googleCalendarTools.setWorkspace(workspace);
     this.appleCalendarTools.setWorkspace(workspace);
     this.appleRemindersTools.setWorkspace(workspace);
@@ -1535,6 +1608,11 @@ export class ToolRegistry {
   /** A follow-up turn begins: the per-turn limit on proposed tasks counts afresh. */
   beginTaskProposalTurn(): void {
     this.taskProposalTools.beginTurn();
+  }
+
+  /** The person's own words in the running turn; "" when something else started it. */
+  setPersonRequestSource(source: () => string): void {
+    this.personRequestSource = source;
   }
 
   getLatestCanvasSessionId(): string | null {
@@ -1612,6 +1690,7 @@ export class ToolRegistry {
       timeout: resolveRunCommandTimeoutMs(input, runtime?.timeoutMs),
       signal,
       authorizeDispatch,
+      verifyShellContext: tracker?.verifyShellContext,
     });
   }
 
@@ -2261,8 +2340,13 @@ export class ToolRegistry {
     const proposingTask =
       typeof this.daemon.getTask === "function" ? this.daemon.getTask(this.taskId) : undefined;
     if (proposingTask?.agentConfig?.roomJob) allTools.push(...TeamRoomTools.getToolDefinitions());
+    if (this.studioSeat) allTools.push(...StudioTools.getToolDefinitions(this.studioSeat));
     if (!proposingTask?.parentTaskId) {
       allTools.push(...TaskProposalTools.getToolDefinitions());
+    }
+    // Child sessions: only where the person can ask for one and see it.
+    if (canStartSessions(proposingTask)) {
+      allTools.push(...ChildSessionTools.getToolDefinitions());
     }
     // Asking the person to sign in to an integration that needs it, only where they are present.
     const connectTool = this.getConnectIntegrationToolDefinition(proposingTask);
@@ -2279,7 +2363,7 @@ export class ToolRegistry {
       allTools.push({
         name: "manage_connector_events",
         description:
-          "Discover MCP Events and ask CoWork to watch one. A matching event can continue this task with saved instructions or start a new task. Use unsubscribe to stop monitoring.",
+          "Discover MCP Events and ask CoWork OS to watch one. A matching event can continue this task with saved instructions or start a new task. Use unsubscribe to stop monitoring.",
         input_schema: {
           type: "object",
           properties: {
@@ -2693,6 +2777,14 @@ export class ToolRegistry {
     }
   }
 
+  /** A tool by exposed name; the ones kept for a connector's screens only when a screen calls. */
+  private findMcpTool(manager: MCPClientManager, toolName: string): MCPTool | undefined {
+    return (
+      manager.getAllTools().find((tool) => tool.name === toolName) ??
+      (this.screenCaller ? manager.findScreenOnlyTool(toolName) : undefined)
+    );
+  }
+
   /** The declared cost of an MCP tool call for this task's tally, when its server declares one. */
   private getMcpToolCharge(toolName: string, input: unknown): PendingCharge | null {
     const settings = MCPSettingsManager.loadSettings();
@@ -2705,7 +2797,7 @@ export class ToolRegistry {
       if (!serverId) return null;
       const policy = costPolicyForServer(MCPSettingsManager.getServer(serverId));
       if (!policy) return null;
-      const tool = manager.getAllTools().find((entry) => entry.name === rawToolName);
+      const tool = this.findMcpTool(manager, rawToolName);
       return pendingCharge(
         policy,
         this.taskId,
@@ -3673,6 +3765,7 @@ export class ToolRegistry {
             ? "allow_if_authorized"
             : undefined,
         inlineApprovalAvailable: personCanAnswer || coveredByGpuConsent || asksOnMainTask,
+        asksInFullAccess: this.asksInFullAccess,
       });
 
       if (pipeline.decision === "deny") {
@@ -4060,6 +4153,7 @@ export class ToolRegistry {
     return [policyMiddleware];
   }
 
+  // oxlint-disable-next-line no-unused-private-class-members -- called through the prototype
   private withActionPause<T>(
     name: string,
     input: unknown,
@@ -4338,6 +4432,18 @@ export class ToolRegistry {
           : serialSchedulerSpec,
       );
     }
+    for (const studioTool of STUDIO_TOOL_NAMES) {
+      register(
+        studioTool,
+        async ({ request }) =>
+          this.studioTools.execute(
+            studioTool,
+            request.input,
+            request.runtime?.signal instanceof AbortSignal ? request.runtime.signal : undefined,
+          ),
+        STUDIO_READ_TOOLS.includes(studioTool) ? readParallelSchedulerSpec : serialSchedulerSpec,
+      );
+    }
     register(
       "pact_get_conversation",
       async ({ request }) => this.pactTools.getConversation(request.input),
@@ -4482,10 +4588,12 @@ export class ToolRegistry {
         ),
       readParallelSchedulerSpec,
     );
-    register("git_status", async () => this.gitTools.gitStatus());
+    register("git_status", async ({ request }) => this.gitTools.gitStatus(request.input));
     register("git_diff", async ({ request }) => this.gitTools.gitDiff(request.input));
     register("git_commit", async ({ request }) => this.gitTools.gitCommit(request.input));
-    register("git_merge_to_base", async () => this.gitTools.gitMergeToBase());
+    register("git_merge_to_base", async ({ request }) =>
+      this.gitTools.gitMergeToBase(request.input),
+    );
     register("system_info", async () => this.systemTools.getSystemInfo());
     register("get_current_location", async ({ request }) =>
       this.systemTools.getCurrentLocation(request.input),
@@ -4865,6 +4973,11 @@ export class ToolRegistry {
     register(
       "withdraw_task_proposal",
       async ({ request }) => this.taskProposalTools.withdrawTaskProposal(request.input),
+      serialSchedulerSpec,
+    );
+    register(
+      "start_session",
+      async ({ request }) => this.childSessionTools.startSession(request.input),
       serialSchedulerSpec,
     );
     register(
@@ -6113,7 +6226,7 @@ Skill Management (create, modify, duplicate skills):
 - skill_duplicate: Duplicate an existing skill with modifications (great for variations)
 - skill_update: Update an existing skill (managed/workspace only, not bundled)
 - skill_delete: Delete a skill (managed/workspace only, not bundled)
-- skill_proposal: Create/list/evaluate/approve/reject approval-gated skill proposals (no auto-mutation)
+- skill_proposal: Draft a skill for the user to save, edit or decline in the conversation, or list/evaluate/approve/reject drafts (no auto-mutation)
 Skills are stored in ~/Library/Application Support/cowork-os/skills/ (managed) or workspace/skills/ (workspace).
 
 Code Tools (PREFERRED for code navigation and editing):
@@ -6187,6 +6300,26 @@ GPU machines the user rents or owns, over SSH:
 - gpu_upload / gpu_download: Copy files between the workspace and this task's folder there
 - gpu_preview: Show the user frames or a short clip in the chat, and look at the frames yourself
 - A sub-agent that works there, also only to check files, needs worker_role "implementer"; the read-only roles cannot run commands there`;
+    }
+
+    if (this.studioSeat && hasAnyVisibleTools("studio_status")) {
+      descriptions +=
+        this.studioSeat !== "film"
+          ? `
+
+Studio project team
+- Check studio_status and studio_inbox at the start of your turn.
+- Coordinate with studio_send and studio_wait. Reserve item codes and file paths with studio_claim and release them with studio_release.
+- Use studio_item_update for assigned work and studio_submit for project file review.
+- Use studio_job_start, studio_job_status and studio_job_stop for authorized Linux jobs.`
+          : `
+
+Film crew (you are one of several agents working on a film in CoWork OS's Studio):
+- studio_status, studio_inbox: See the film, the shots and the crew, and read messages for you, at the start of a turn
+- studio_send / studio_wait: Write to other agents or the director, and wait for an answer you need
+- studio_claim / studio_release: Reserve a shot, a file or this computer's graphics card before you work on it
+- studio_shot_update, studio_submit: Keep the shot list current, and put a finished video or picture in front of the director
+- studio_job_start / studio_job_status / studio_job_stop: Renders on a GPU machine the director opened to the crew`;
     }
 
     descriptions += `
@@ -6673,6 +6806,7 @@ ${skillDescriptions}`;
     );
   }
 
+  // oxlint-disable-next-line no-unused-private-class-members -- called through the prototype
   private async executeAdmittedTool(
     name: string,
     input: Any,
@@ -7060,6 +7194,12 @@ ${skillDescriptions}`;
         input,
         _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,
       );
+    if (isStudioToolName(name))
+      return await this.studioTools.execute(
+        name,
+        input,
+        _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,
+      );
     if (name === "list_terminal_tabs") return this.terminalTabTools.listTerminalTabs();
     if (name === "read_terminal")
       return await this.terminalTabTools.readTerminal(
@@ -7068,10 +7208,10 @@ ${skillDescriptions}`;
       );
 
     // Git tools
-    if (name === "git_status") return await this.gitTools.gitStatus();
+    if (name === "git_status") return await this.gitTools.gitStatus(input);
     if (name === "git_diff") return await this.gitTools.gitDiff(input);
     if (name === "git_commit") return await this.gitTools.gitCommit(input);
-    if (name === "git_merge_to_base") return await this.gitTools.gitMergeToBase();
+    if (name === "git_merge_to_base") return await this.gitTools.gitMergeToBase(input);
 
     // Image tools
     if (name === "generate_image")
@@ -7175,6 +7315,7 @@ ${skillDescriptions}`;
     if (name === "withdraw_task_proposal") {
       return await this.taskProposalTools.withdrawTaskProposal(input);
     }
+    if (name === "start_session") return await this.childSessionTools.startSession(input);
     if (name === "speculative_runs") return await this.listSpeculativeRuns(input);
     if (name === "thread_subscribe") return await this.threadTools.subscribe(input);
     if (name === "thread_unsubscribe") return await this.threadTools.unsubscribe(input);
@@ -7649,10 +7790,14 @@ ${skillDescriptions}`;
     }
 
     // Check if the tool is registered
-    if (!mcpManager.hasTool(mcpToolName)) {
+    const fromScreen = this.screenCaller !== undefined;
+    if (!mcpManager.hasTool(mcpToolName, { fromScreen })) {
       return null;
     }
     const routedServerId = mcpManager.getServerIdForTool(mcpToolName);
+    if (this.screenCaller && routedServerId !== this.screenCaller.serverId) {
+      throw new Error("A screen can only use its own connector.");
+    }
     const routedServer = settings.servers?.find((server) => server.id === routedServerId);
     const blockedConnectorId = routedServer ? findBlockedConnectorId(routedServer) : null;
     if (routedServer && blockedConnectorId) {
@@ -7674,7 +7819,7 @@ ${skillDescriptions}`;
     if (endpointDecision?.action === "deny") {
       throw new Error(`MCP endpoint access denied for "${name}": ${endpointDecision.reason}`);
     }
-    const mcpToolDefinition = mcpManager.getAllTools().find((tool) => tool.name === mcpToolName);
+    const mcpToolDefinition = this.findMcpTool(mcpManager, mcpToolName);
     const scopeFingerprint = (workspace: Workspace) =>
       JSON.stringify({
         id: workspace.id,
@@ -7698,6 +7843,7 @@ ${skillDescriptions}`;
     const admittedAuthority = readAuthority ? await readAuthority() : undefined;
     if (readAuthority && !admittedAuthority) throw new Error("MCP task authority unavailable");
     const beforeSend = async () => {
+      this.screenCaller?.onSending(false);
       const check = () => {
         if (runtime?.signal instanceof AbortSignal && runtime.signal.aborted)
           throw new Error("MCP tool call cancelled");
@@ -7736,6 +7882,7 @@ ${skillDescriptions}`;
         if (currentAuthority !== admittedAuthority)
           throw new Error("MCP task authority changed before send; request approval again");
       }
+      this.screenCaller?.onSending(true);
     };
 
     if (mcpToolName === MCP_PAYMENT_TOOL_NAME) {
@@ -7798,6 +7945,7 @@ ${skillDescriptions}`;
           typeof runtime?.pauseRevision === "number" ? runtime.pauseRevision : undefined,
         signal,
         beforeSend,
+        ...(fromScreen ? { fromScreen } : {}),
         // The same call retried carries the same key, so the server can avoid acting twice.
         ...(toolAttempt
           ? { idempotencyKey: toolAttempt.idempotencyKey, attemptId: toolAttempt.attemptId }
@@ -7918,7 +8066,28 @@ ${skillDescriptions}`;
             : {}),
         });
       }
+      if (this.screenCaller) {
+        // For the page, as the server sent it: nothing is saved to the workspace or cited.
+        if (result) this.screenCaller.onResult(result);
+        return { success: verdict.success };
+      }
       if (!verdict.success && (toolAttempt || !result)) return projectToolResult(result, verdict);
+      const hasScreen =
+        verdict.success &&
+        admittedConfiguration &&
+        mcpToolDefinition &&
+        result &&
+        isFollowedInApp(await this.daemon.getTaskById?.(this.taskId))
+          ? await keepConnectorScreen({
+              taskId: this.taskId,
+              server: admittedConfiguration,
+              tool: mcpToolDefinition,
+              input,
+              result,
+              readPage: (uri) => mcpManager.readScreenPage(admittedConfiguration.id, uri),
+              logEvent: (taskId, type, payload) => this.daemon.logEvent(taskId, type, payload),
+            })
+          : false;
       // Format MCP result and process any generated files
       const formatted = await this.formatMCPResult(result, mcpToolName, input, tracker, signal);
       if (
@@ -7969,7 +8138,9 @@ ${skillDescriptions}`;
           formatted,
         );
       }
-      return formatted;
+      return hasScreen && typeof formatted === "string"
+        ? `${formatted}\n\n${CONNECTOR_SCREEN_MODEL_NOTE}`
+        : formatted;
     } catch (error: Any) {
       const message = String(error?.message || "");
       if (isConnectorBlockedError(error)) {
@@ -8385,7 +8556,7 @@ ${skillDescriptions}`;
       if (!name.startsWith(prefix)) return null;
       const mcpManager = MCPClientManager.getInstance();
       const mcpToolName = name.slice(prefix.length);
-      const tool = mcpManager.getAllTools().find((candidate) => candidate.name === mcpToolName);
+      const tool = this.findMcpTool(mcpManager, mcpToolName);
       if (!supportsWritePreview(tool)) return null;
       const serverId = mcpManager.getServerIdForTool(mcpToolName);
       const server = settings.servers?.find((candidate) => candidate.id === serverId);
@@ -8395,6 +8566,7 @@ ${skillDescriptions}`;
           workspaceId: this.workspace.id,
           taskId: this.taskId,
           preview: true,
+          ...(this.screenCaller ? { fromScreen: true } : {}),
           ...(pauseRevision !== undefined ? { pauseRevision } : {}),
           ...(signal ? { signal } : {}),
         }),
@@ -9308,99 +9480,6 @@ ${skillDescriptions}`;
     }
   }
 
-  private async executeSkillList(input: {
-    source?: "all" | "bundled" | "managed" | "workspace";
-    include_disabled?: boolean;
-  }): Promise<Any> {
-    const { source = "all", include_disabled = true } = input;
-    const skillLoader = this.getSkillLoader();
-
-    let skills = skillLoader.listSkills();
-
-    // Filter by source if specified
-    if (source !== "all") {
-      skills = skills.filter((s) => s.source === source);
-    }
-
-    // Filter out disabled if requested
-    if (!include_disabled) {
-      skills = skills.filter((s) => s.enabled !== false);
-    }
-
-    // Filter out keyword-gated skills that don't match the current task
-    const gateResults = await Promise.all(skills.map((s) => this.passesSkillKeywordGate(s)));
-    skills = skills.filter((_, i) => gateResults[i]);
-
-    // Format for agent consumption
-    const formattedSkills = skills.map((s) => ({
-      id: s.id,
-      name: s.name,
-      description: s.description,
-      category: s.category || "General",
-      icon: s.icon || "",
-      source: s.source,
-      filePath: s.filePath,
-      enabled: s.enabled !== false,
-      hasParameters: (s.parameters?.length || 0) > 0,
-      parameterCount: s.parameters?.length || 0,
-    }));
-
-    return {
-      success: true,
-      total: formattedSkills.length,
-      skills: formattedSkills,
-      directories: {
-        bundled: skillLoader.getBundledSkillsDir(),
-        managed: skillLoader.getManagedSkillsDir(),
-        workspace: skillLoader.getWorkspaceSkillsDir(),
-      },
-    };
-  }
-
-  /**
-   * Get full details of a specific skill
-   */
-  private async executeSkillGet(input: { skill_id: string }): Promise<Any> {
-    const { skill_id } = input;
-    const skillLoader = this.getSkillLoader();
-    const skill = skillLoader.getSkill(skill_id);
-
-    if (!skill) {
-      const availableSkills = skillLoader.listSkills().map((s) => s.id);
-      return {
-        success: false,
-        error: `Skill '${skill_id}' not found`,
-        available_skills: availableSkills.slice(0, 30),
-        hint: "Use one of the visible skill IDs from the Skill tool listing.",
-      };
-    }
-
-    // Return full skill definition (useful for duplication/modification)
-    if (skill.filePath && skill.source !== "bundled") {
-      await this.assertSkillFilesystemAccess(skill.filePath, "read", "skill definition");
-    }
-    const promptWithBaseDir = skillLoader.expandBaseDir(skill.prompt, skill);
-    return {
-      success: true,
-      skill: {
-        id: skill.id,
-        name: skill.name,
-        description: skill.description,
-        prompt: promptWithBaseDir,
-        icon: skill.icon,
-        category: skill.category,
-        priority: skill.priority,
-        parameters: skill.parameters,
-        enabled: skill.enabled,
-        type: skill.type,
-        invocation: skill.invocation,
-        requires: skill.requires,
-        source: skill.source,
-        filePath: skill.filePath,
-      },
-    };
-  }
-
   /**
    * Create a new skill
    */
@@ -9858,6 +9937,15 @@ ${skillDescriptions}`;
 
     if (action === "create") {
       const draftSkill = input.draft_skill || {};
+      // The draft is shown in the conversation and stored with the task's events.
+      if (containsSecret(JSON.stringify(draftSkill))) {
+        return {
+          success: false,
+          action,
+          message: "draft_skill contains a password, key or token. Leave it out and try again.",
+        };
+      }
+      const drafts = new SkillDraftService(this.daemon);
       const createResult = await proposalService.create({
         problemStatement: input.problem_statement || "",
         evidence: input.evidence || [],
@@ -9873,6 +9961,7 @@ ${skillDescriptions}`;
           parameters: draftSkill.parameters,
           enabled: draftSkill.enabled,
         },
+        ...drafts.agentOffer(this.taskId),
       });
 
       if (createResult.blocked) {
@@ -9910,13 +9999,16 @@ ${skillDescriptions}`;
           requiredTools: createResult.proposal.requiredTools,
           draftSkillId: createResult.proposal.draftSkill.id,
         });
+        drafts.announce(createResult.proposal);
       }
 
       return {
         success: true,
         action,
         proposal: createResult.proposal,
-        message: "Skill proposal created and awaiting approval.",
+        message:
+          "The user now sees this draft in the conversation with Save, Edit and Not now, and decides there. " +
+          "Do not call approve unless they ask you to. No skill exists until they save it.",
       };
     }
 
@@ -9972,27 +10064,30 @@ ${skillDescriptions}`;
         };
       }
 
-      const placeholderIssues = this.validateSkillPlaceholderIntegrity(
-        proposal.draftSkill.prompt,
-        proposal.draftSkill.parameters,
-      );
-      if (placeholderIssues.length > 0) {
-        return {
-          success: false,
-          action,
-          message: "Draft skill has placeholder validation errors.",
-          placeholder_issues: placeholderIssues,
-        };
-      }
-
-      const skillLoader = this.getSkillLoader();
-      const existing = skillLoader.getSkill(proposal.draftSkill.id);
       // Approved proposals materialize in this workspace's skill folder, the one this
       // task's workspace view of the loader reads. Nothing is written until the user
       // approves, and other workspaces never see the saved skill.
-      const materializationPath =
-        existing?.filePath ||
-        path.join(this.workspace.path, "skills", `${proposal.draftSkill.id}.json`);
+      const skillLoader = this.getSkillLoader();
+      const planned = planSkillSave(skillLoader, this.workspace.path, proposal.draftSkill, {
+        replace: true,
+      });
+      if ("refused" in planned) {
+        return planned.refused.reason === "placeholders"
+          ? {
+              success: false,
+              action,
+              message: "Draft skill has placeholder validation errors.",
+              placeholder_issues: planned.refused.issues,
+            }
+          : {
+              success: false,
+              action,
+              message:
+                `Cannot apply proposal to bundled skill '${planned.refused.skillId}'. ` +
+                "Duplicate the skill first or choose a different id.",
+            };
+      }
+      const { existing, path: materializationPath } = planned.plan;
       try {
         await this.assertSkillFilesystemAccess(
           materializationPath,
@@ -10005,16 +10100,6 @@ ${skillDescriptions}`;
           action,
           message: `Skill materialization access denied: ${String(error)}`,
           path: materializationPath,
-        };
-      }
-
-      if (existing?.source === "bundled") {
-        return {
-          success: false,
-          action,
-          message:
-            `Cannot apply proposal to bundled skill '${existing.id}'. ` +
-            "Duplicate the skill first or choose a different id.",
         };
       }
 
@@ -10041,39 +10126,28 @@ ${skillDescriptions}`;
         };
       }
 
-      let materializedSkill: Any;
-      if (existing) {
-        materializedSkill = await skillLoader.updateSkill(existing.id, {
-          name: proposal.draftSkill.name,
-          description: proposal.draftSkill.description,
-          prompt: proposal.draftSkill.prompt,
-          icon: proposal.draftSkill.icon,
-          category: proposal.draftSkill.category,
-          parameters: proposal.draftSkill.parameters,
-          enabled: proposal.draftSkill.enabled,
-        });
-      } else {
-        materializedSkill = await skillLoader.createWorkspaceSkill({
-          id: proposal.draftSkill.id,
-          name: proposal.draftSkill.name,
-          description: proposal.draftSkill.description,
-          prompt: proposal.draftSkill.prompt,
-          icon: proposal.draftSkill.icon || "",
-          category: proposal.draftSkill.category || "Custom",
-          parameters: proposal.draftSkill.parameters,
-          enabled: proposal.draftSkill.enabled !== false,
-        });
+      // The user may have decided on the draft's card while this request was open.
+      const saved = await proposalService.exclusively(proposal.id, async () => {
+        if ((await proposalService.get(proposal.id))?.status !== "pending") return "decided";
+        const skill = await writePlannedSkill(skillLoader, planned.plan, proposal.draftSkill);
+        return skill && { skill, record: await proposalService.approve(proposal.id, skill.id) };
+      });
+      if (saved === "decided") {
+        return {
+          success: false,
+          action,
+          message: `The user already decided on proposal '${proposal.id}' in the conversation.`,
+        };
       }
-
-      if (!materializedSkill) {
+      if (!saved) {
         return {
           success: false,
           action,
           message: "Failed to materialize skill from proposal",
         };
       }
-
-      const approved = await proposalService.approve(proposal.id, materializedSkill.id);
+      const { skill: materializedSkill, record: approved } = saved;
+      if (approved) new SkillDraftService(this.daemon).announce(approved, "updated");
       this.daemon.logEvent(this.taskId, "log", {
         message: `Approved skill proposal '${proposal.id}' and materialized skill '${materializedSkill.id}'`,
         proposalId: proposal.id,
@@ -10113,6 +10187,7 @@ ${skillDescriptions}`;
         };
       }
 
+      new SkillDraftService(this.daemon).announce(rejected, "updated");
       this.daemon.logEvent(this.taskId, "log", {
         message: `Rejected skill proposal '${proposalId}'`,
         proposalId,
@@ -10196,31 +10271,6 @@ ${skillDescriptions}`;
       action,
       message: `Unsupported skill_proposal action: ${action}`,
     };
-  }
-
-  private validateSkillPlaceholderIntegrity(prompt: string, parameters?: Any[]): string[] {
-    const text = String(prompt || "");
-    const placeholders = new Set<string>();
-    const placeholderPattern = /{{\s*([a-zA-Z0-9_]+)\s*}}/g;
-    for (const match of text.matchAll(placeholderPattern)) {
-      if (match[1]) placeholders.add(match[1].trim());
-    }
-
-    const parameterNames = new Set(
-      Array.isArray(parameters)
-        ? parameters
-            .map((param) => String(param?.name || "").trim())
-            .filter((name) => Boolean(name))
-        : [],
-    );
-
-    const issues: string[] = [];
-    for (const placeholder of placeholders) {
-      if (!parameterNames.has(placeholder)) {
-        issues.push(`Missing parameter definition for placeholder {{${placeholder}}}`);
-      }
-    }
-    return issues;
   }
 
   /**
@@ -11054,6 +11104,7 @@ ${skillDescriptions}`;
         name: "skill_proposal",
         description:
           "Manage approval-gated skill proposals. Create proposals for missing capabilities, list pending proposals, evaluate drafts, and approve/reject proposals. " +
+          "create shows the draft in the conversation, where the user saves, edits or declines it; don't call approve afterwards unless they ask you to. " +
           "approve asks the user to review the draft and saves the skill only if they approve it; a declined proposal stays pending.",
         input_schema: {
           type: "object",
@@ -11710,7 +11761,9 @@ ${skillDescriptions}`;
             },
             raw: {
               type: "string",
-              description: "Base64url encoded RFC 2822 message (for send_message)",
+              description:
+                "Complete base64url encoded RFC 2822 message (for send_message/create_draft/reply_to_thread). " +
+                "Use it instead of to, cc, bcc, subject and body; a call with both is refused.",
             },
             label_ids_add: {
               type: "array",
@@ -11912,7 +11965,8 @@ ${skillDescriptions}`;
         name: "calendar_action",
         description:
           "Use the connected Google Calendar account to list and manage events. " +
-          "Write actions (create/update/delete) require user approval.",
+          "Write actions (create/update/delete) require user approval. " +
+          "update_event changes only the fields you give.",
         input_schema: {
           type: "object",
           properties: {
@@ -11979,16 +12033,18 @@ ${skillDescriptions}`;
             },
             start: {
               type: "string",
-              description: "Event start ISO time (for create/update)",
+              description:
+                "Event start (for create/update): ISO time, or YYYY-MM-DD for an all-day event",
             },
             end: {
               type: "string",
-              description: "Event end ISO time (for create/update)",
+              description:
+                "Event end (for create/update): ISO time, or for an all-day event the day after its last day (YYYY-MM-DD)",
             },
             attendees: {
               type: "array",
               items: { type: "string" },
-              description: "Attendee emails (for create/update)",
+              description: "Attendee emails (for create/update). An update replaces the whole list",
             },
             time_zone: {
               type: "string",
@@ -14257,65 +14313,6 @@ ${skillDescriptions}`;
     };
   }
 
-  private async waitForRemoteAgent(
-    invoker: RemoteAgentInvoker,
-    acpAgentId: string,
-    remoteTaskId: string,
-    timeoutSeconds: number,
-  ): Promise<{
-    success: boolean;
-    status: string;
-    message: string;
-    resultSummary?: string;
-    error?: string;
-  }> {
-    const deadline = Date.now() + timeoutSeconds * 1000;
-    while (Date.now() < deadline) {
-      const agent = getACPRegistry().getAgent(acpAgentId, this.daemon.getActiveAgentRoles());
-      if (!agent || agent.origin !== "remote" || !agent.endpoint) {
-        return {
-          success: false,
-          status: "not_found",
-          message: `ACP agent ${acpAgentId} is unavailable`,
-          error: "ACP_AGENT_UNAVAILABLE",
-        };
-      }
-      try {
-        const result = await invoker.pollStatus(agent, remoteTaskId);
-        if (result.status === "completed") {
-          return {
-            success: true,
-            status: "completed",
-            message: "Remote ACP agent completed successfully",
-            resultSummary: result.result,
-          };
-        }
-        if (result.status === "failed" || result.status === "cancelled") {
-          return {
-            success: false,
-            status: result.status,
-            message: `Remote ACP agent ${result.status}`,
-            error: result.error,
-          };
-        }
-      } catch (error: Any) {
-        return {
-          success: false,
-          status: "failed",
-          message: `Remote ACP agent failed: ${error.message}`,
-          error: error.message,
-        };
-      }
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
-    return {
-      success: false,
-      status: "timeout",
-      message: `Timeout waiting for remote ACP agent (${timeoutSeconds}s)`,
-      error: "TIMEOUT",
-    };
-  }
-
   private async getDelegationParentTask(): Promise<Task | null> {
     if (typeof this.daemon.getTaskById !== "function") return null;
     const task = await Promise.resolve(this.daemon.getTaskById(this.taskId));
@@ -14473,6 +14470,7 @@ ${skillDescriptions}`;
       "",
       DELEGATION_BRIEF_COMPLETION_HEADER,
       `- ${spec.completionContract}`,
+      ...describeSingleReport(params.workerRole).map((line) => `- ${line}`),
       // The person sees this opening as the agent's message; the rest opens from a link.
       ...(params.extractionMode
         ? []
@@ -14505,7 +14503,7 @@ ${skillDescriptions}`;
     assignedAgentRoleId?: string;
     acpAgentId?: string;
     workerRole: WorkerRoleKind;
-    /** For the caller, when the agent does not run in the role it asked for. */
+    /** For the caller: a role other than the one it asked for, and what a verifier cannot do. */
     roleNote?: string;
     extractionMode: boolean;
     externalRuntime?: ExternalRuntimeConfig;
@@ -14560,7 +14558,7 @@ ${skillDescriptions}`;
     const roleNote =
       workerRole !== resolvedRole && resolveWorkerRoleKind(worker_role)
         ? `It runs as worker_role "${workerRole}", not "${resolvedRole}": a ${resolvedRole} cannot look at pictures.`
-        : undefined;
+        : "";
     const roleRestrictions = getWorkerRoleSpec(workerRole).toolRestrictions ?? [];
     const deniedGpuTool = GPU_CHANGE_TOOLS.find(
       (tool) => prompt.includes(tool) && roleRestrictions.includes(tool),
@@ -14687,7 +14685,9 @@ ${skillDescriptions}`;
       assignedAgentRoleId,
       acpAgentId,
       workerRole,
-      roleNote,
+      roleNote: [roleNote, workerRole === "verifier" ? VERIFIER_REPORTS_ONCE_NOTE : ""]
+        .filter(Boolean)
+        .join(" "),
       extractionMode,
       externalRuntime,
     };
@@ -17378,7 +17378,7 @@ ${skillDescriptions}`;
         description:
           "Set or change the assistant's name. Use this when the user wants to give you a name, rename you, or asks " +
           '"what should I call you?" The name will be remembered and used in all future interactions. ' +
-          'Default name is "CoWork" if not customized.',
+          'Default name is "CoWork OS" if not customized.',
         input_schema: {
           type: "object",
           properties: {
@@ -17553,7 +17553,7 @@ ${skillDescriptions}`;
       {
         name: "acp_discover",
         description:
-          "Discover ACP/A2A agents that CoWork can delegate work to. Use this before selecting acp_agent_id for spawn_agent or orchestrate_agents.",
+          "Discover ACP/A2A agents that CoWork OS can delegate work to. Use this before selecting acp_agent_id for spawn_agent or orchestrate_agents.",
         input_schema: {
           type: "object",
           properties: {
@@ -17617,7 +17617,7 @@ ${skillDescriptions}`;
             acp_agent_id: {
               type: "string",
               description:
-                "Optional ACP agent ID returned by acp_discover. When provided, CoWork routes the task to that ACP/A2A agent instead of picking a generic sub-agent.",
+                "Optional ACP agent ID returned by acp_discover. When provided, CoWork OS routes the task to that ACP/A2A agent instead of picking a generic sub-agent.",
             },
             personality: {
               type: "string",
@@ -17636,13 +17636,13 @@ ${skillDescriptions}`;
                 "synthesizer",
               ],
               description:
-                'Optional worker role. "auto" infers from the prompt: local read-only work -> researcher, public web or official-source research -> web_researcher, checks/validation -> verifier, merge/summarize outputs -> synthesizer, everything else -> implementer. To look at pictures or PDF pages choose verifier, or implementer when commands are also needed; a researcher cannot see pictures.',
+                'Optional worker role. "auto" infers from the prompt: local read-only work -> researcher, public web or official-source research -> web_researcher, checks/validation -> verifier, merge/summarize outputs -> synthesizer, everything else -> implementer. To look at pictures or PDF pages choose verifier, or implementer when commands are also needed; a researcher cannot see pictures. The read-only roles (researcher, web_researcher, verifier) report once, when they end: they cannot wait for a later file. To have a corrected version checked, start a new verifier and give it the earlier finding.',
             },
             runtime: {
               type: "string",
               enum: ["native", "acpx"],
               description:
-                'Execution runtime for the spawned agent. "native" uses CoWork\'s built-in executor, "acpx" proposes a specific external runtime_agent (each a CLI the user installed) and asks the user to review the brief. Use only for an explicitly requested external handoff. Do not send secrets or unrelated context.',
+                'Execution runtime for the spawned agent. "native" uses CoWork OS\'s built-in executor, "acpx" proposes a specific external runtime_agent (each a CLI the user installed) and asks the user to review the brief. Use only for an explicitly requested external handoff. Do not send secrets or unrelated context.',
             },
             runtime_agent: {
               type: "string",
@@ -17969,8 +17969,9 @@ ${skillDescriptions}`;
     await agentRoleRepo.updateHeartbeatConfig(role.id, config);
 
     // Notify the HeartbeatService singleton to cancel or reschedule
-    // oxlint-disable-next-line typescript/no-require-imports
-    const { getHeartbeatService } = require("../../agents/HeartbeatService");
+    const { getHeartbeatService } =
+      // oxlint-disable-next-line typescript/no-require-imports
+      require("../../agents/HeartbeatService") as typeof import("../../agents/HeartbeatService");
     const heartbeatService = getHeartbeatService();
     if (heartbeatService) {
       heartbeatService.updateAgentConfig(role.id, config);

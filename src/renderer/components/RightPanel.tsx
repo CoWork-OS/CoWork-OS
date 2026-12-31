@@ -23,6 +23,13 @@ import {
 } from "../../shared/types";
 import { DocumentAwareFileModal } from "./DocumentAwareFileModal";
 import { GpuJobsSection } from "./GpuJobsSection";
+import { repeatsFinalTurnFiles } from "./MainContent/turn-outputs";
+import {
+  navigationModalOpen,
+  rememberPaneValue,
+  type FileDisclosure,
+  type PaneNavigation,
+} from "../hooks/usePaneNavigation";
 import { ClickableFilePath } from "./RightPanelFileLink";
 import { RightPanelContextSection } from "./RightPanelContextSection";
 import { RightPanelSectionHeader } from "./RightPanelSectionHeader";
@@ -442,7 +449,6 @@ const CostSection = memo(function CostSection({
     <div className="right-panel-section cli-section">
       <RightPanelSectionHeader
         title={finished ? "Cost receipt" : "Cost"}
-        terminalTitle="COST"
         expanded={expanded}
         onToggle={toggleSection}
       >
@@ -709,6 +715,7 @@ function getTaskEventActivityText(event: TaskEvent | null): string | null {
 }
 
 interface RightPanelProps {
+  paneNavigation?: PaneNavigation;
   task: Task | undefined;
   workspace: Workspace | null;
   events: TaskEvent[];
@@ -735,6 +742,8 @@ interface RightPanelProps {
   subAgentStatsEnabled?: boolean;
   /** Bumped to expand the Subagents section, open its list and scroll it into view. */
   subAgentsFocusRequest?: number;
+  filesFocusRequest?: number;
+  onFilesFocusConsumed?: () => void;
   onSubAgentsFocusConsumed?: () => void;
   highlightOutputPath?: string | null;
   onHighlightConsumed?: () => void;
@@ -832,7 +841,6 @@ const ProgressSectionContent = memo(
     taskOutcomeLabel,
     taskOutcomeTone,
     hasActiveChildren,
-    emptyHintText,
     fallbackActivityText,
     rendererPerfLoggingEnabled,
     getStatusIndicator,
@@ -843,7 +851,6 @@ const ProgressSectionContent = memo(
     taskOutcomeLabel?: string;
     taskOutcomeTone?: string;
     hasActiveChildren: boolean;
-    emptyHintText: string;
     fallbackActivityText: string | null;
     rendererPerfLoggingEnabled: boolean;
     getStatusIndicator: (status: string) => React.ReactNode;
@@ -880,17 +887,13 @@ const ProgressSectionContent = memo(
         ) : (
           <div className="cli-empty-state">
             <div className={`cli-status-badge ${taskOutcomeTone || ""}`}>
-              <span className="terminal-only">{(taskOutcomeLabel || "Ready").toUpperCase()}</span>
-              <span className="modern-only">{taskOutcomeLabel || "Ready"}</span>
+              {taskOutcomeLabel || "Ready"}
             </div>
             <p className="cli-hint">
-              <span className="terminal-only">{fallbackActivityText || emptyHintText}</span>
-              <span className="modern-only">
-                {fallbackActivityText ||
-                  (hasActiveChildren
-                    ? "Sub-task is still working..."
-                    : "Standing by when you are ready.")}
-              </span>
+              {fallbackActivityText ||
+                (hasActiveChildren
+                  ? "Sub-task is still working..."
+                  : "Standing by when you are ready.")}
             </p>
           </div>
         )}
@@ -904,7 +907,6 @@ const ProgressSectionContent = memo(
     prev.taskOutcomeLabel === next.taskOutcomeLabel &&
     prev.taskOutcomeTone === next.taskOutcomeTone &&
     prev.hasActiveChildren === next.hasActiveChildren &&
-    prev.emptyHintText === next.emptyHintText &&
     prev.fallbackActivityText === next.fallbackActivityText &&
     prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled,
 );
@@ -917,8 +919,6 @@ const ProgressSection = memo(
     taskOutcomeLabel,
     taskOutcomeTone,
     hasActiveChildren,
-    progressTitleText,
-    emptyHintText,
     fallbackActivityText,
     toggleSection,
     rendererPerfLoggingEnabled,
@@ -930,8 +930,6 @@ const ProgressSection = memo(
     taskOutcomeLabel?: string;
     taskOutcomeTone?: string;
     hasActiveChildren: boolean;
-    progressTitleText: string;
-    emptyHintText: string;
     fallbackActivityText: string | null;
     toggleSection: () => void;
     rendererPerfLoggingEnabled: boolean;
@@ -939,12 +937,7 @@ const ProgressSection = memo(
   }) {
     return (
       <div className="right-panel-section cli-section">
-        <RightPanelSectionHeader
-          title="Progress"
-          terminalTitle={progressTitleText}
-          expanded={expanded}
-          onToggle={toggleSection}
-        />
+        <RightPanelSectionHeader title="Progress" expanded={expanded} onToggle={toggleSection} />
         <ProgressSectionContent
           expanded={expanded}
           planSteps={planSteps}
@@ -952,7 +945,6 @@ const ProgressSection = memo(
           taskOutcomeLabel={taskOutcomeLabel}
           taskOutcomeTone={taskOutcomeTone}
           hasActiveChildren={hasActiveChildren}
-          emptyHintText={emptyHintText}
           fallbackActivityText={fallbackActivityText}
           rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
           getStatusIndicator={getStatusIndicator}
@@ -968,7 +960,6 @@ const ProgressSection = memo(
       taskOutcomeLabel: prev.taskOutcomeLabel,
       taskOutcomeTone: prev.taskOutcomeTone,
       hasActiveChildren: prev.hasActiveChildren,
-      emptyHintText: prev.emptyHintText,
     }) ===
       getProgressSectionMaterialSignature({
         expanded: next.expanded,
@@ -977,10 +968,8 @@ const ProgressSection = memo(
         taskOutcomeLabel: next.taskOutcomeLabel,
         taskOutcomeTone: next.taskOutcomeTone,
         hasActiveChildren: next.hasActiveChildren,
-        emptyHintText: next.emptyHintText,
       }) &&
     prev.fallbackActivityText === next.fallbackActivityText &&
-    prev.progressTitleText === next.progressTitleText &&
     prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled,
 );
 
@@ -1006,12 +995,7 @@ const ChecklistSection = memo(
     recordRendererRender("RightPanel.section", "checklist", rendererPerfLoggingEnabled);
     return (
       <div className="right-panel-section cli-section">
-        <RightPanelSectionHeader
-          title="Checklist"
-          terminalTitle="CHECKLIST"
-          expanded={expanded}
-          onToggle={toggleSection}
-        />
+        <RightPanelSectionHeader title="Checklist" expanded={expanded} onToggle={toggleSection} />
         {expanded && (
           <div className="cli-section-content">
             <div className="cli-progress-list">
@@ -1035,14 +1019,8 @@ const ChecklistSection = memo(
             </div>
             {checklistState.verificationNudgeNeeded && (
               <p className="cli-hint">
-                <span className="terminal-only">
-                  {checklistState.nudgeReason ||
-                    "Add and run a verification checklist item before finishing."}
-                </span>
-                <span className="modern-only">
-                  {checklistState.nudgeReason ||
-                    "Add and run a verification checklist item before finishing."}
-                </span>
+                {checklistState.nudgeReason ||
+                  "Add and run a verification checklist item before finishing."}
               </p>
             )}
           </div>
@@ -1068,14 +1046,13 @@ const FolderSection = memo(
     outputSummary,
     highlightedOutputPath,
     workspace,
-    filesTitleText,
+    sectionRef,
     showAll,
     onToggleShowAll,
     toggleSection,
     fileItemRefs,
     onOpenFile,
     rendererPerfLoggingEnabled,
-    getFileActionSymbol,
   }: {
     visible: boolean;
     expanded: boolean;
@@ -1083,14 +1060,13 @@ const FolderSection = memo(
     outputSummary: ReturnType<typeof deriveTaskOutputSummaryFromEvents> | null;
     highlightedOutputPath: string | null;
     workspace: Workspace | null;
-    filesTitleText: string;
+    sectionRef: React.RefObject<HTMLDivElement | null>;
     showAll: boolean;
     onToggleShowAll: () => void;
     toggleSection: () => void;
     fileItemRefs: React.MutableRefObject<Map<string, HTMLDivElement | null>>;
     onOpenFile: (path: string) => void;
     rendererPerfLoggingEnabled: boolean;
-    getFileActionSymbol: (action: FileInfo["action"]) => string;
   }) {
     const { openFileActionMenuAt, menu: fileActionMenu } = useFileActionMenu({
       workspacePath: workspace?.path,
@@ -1103,13 +1079,8 @@ const FolderSection = memo(
     const fileCount = files.length || outputSummary?.outputCount || 0;
     const fileCountLabel = `${fileCount} file${fileCount === 1 ? "" : "s"}`;
     return (
-      <div className="right-panel-section cli-section">
-        <RightPanelSectionHeader
-          title="Files"
-          terminalTitle={filesTitleText}
-          expanded={expanded}
-          onToggle={toggleSection}
-        >
+      <div ref={sectionRef} className="right-panel-section cli-section">
+        <RightPanelSectionHeader title="Files" expanded={expanded} onToggle={toggleSection}>
           {fileCount > 0 && (
             <span className="cli-section-meta" aria-label={fileCountLabel} title={fileCountLabel}>
               {fileCount}
@@ -1119,6 +1090,9 @@ const FolderSection = memo(
         {expanded && (
           <div className="cli-section-content">
             <div className="cli-file-list">
+              {!files.length && (
+                <span className="cli-section-meta">No files changed in this task yet.</span>
+              )}
               {shownFiles.map((file, index) => {
                 const { Icon, label } = getFileTypeIcon(file.path);
                 return (
@@ -1130,12 +1104,7 @@ const FolderSection = memo(
                     className={`cli-file-item ${file.action} ${highlightedOutputPath === file.path ? "highlight-output" : ""}`}
                   >
                     <span className={`cli-file-action ${file.action}`}>
-                      <span className="terminal-only">{getFileActionSymbol(file.action)}</span>
-                      <span
-                        className="modern-only cli-file-type-icon"
-                        aria-label={label}
-                        title={label}
-                      >
+                      <span className="inline-icon" aria-label={label} title={label}>
                         <Icon size={16} strokeWidth={2.15} aria-hidden="true" />
                       </span>
                     </span>
@@ -1150,7 +1119,7 @@ const FolderSection = memo(
                       type="button"
                       className="cli-file-more"
                       aria-label={`More actions for ${fileLabels.get(file.path) ?? file.path}`}
-                      title="Open with another app, show in Finder…"
+                      title="Open with another app, show in its folder…"
                       onClick={(event) => {
                         event.stopPropagation();
                         openFileActionMenuAt(event.currentTarget, file.path);
@@ -1180,7 +1149,7 @@ const FolderSection = memo(
     prev.highlightedOutputPath === next.highlightedOutputPath &&
     prev.workspace?.path === next.workspace?.path &&
     prev.workspace?.name === next.workspace?.name &&
-    prev.filesTitleText === next.filesTitleText &&
+    prev.toggleSection === next.toggleSection &&
     prev.outputSummary?.outputCount === next.outputSummary?.outputCount &&
     getFilesSignature(prev.files) === getFilesSignature(next.files) &&
     prev.onOpenFile === next.onOpenFile &&
@@ -1257,12 +1226,7 @@ const CollaborativeAgentsSection = memo(
         ref={sectionRef}
         className="right-panel-section cli-section collaborative-agents-section"
       >
-        <RightPanelSectionHeader
-          title="Subagents"
-          terminalTitle="SUBAGENTS"
-          expanded={expanded}
-          onToggle={toggleSection}
-        >
+        <RightPanelSectionHeader title="Subagents" expanded={expanded} onToggle={toggleSection}>
           <span className="cli-section-meta collab-agents-roster">
             <span className="collab-agents-roster-glyphs" aria-hidden="true">
               {totals.rows.slice(0, MAX_ROSTER_GLYPHS).map((row) => (
@@ -1395,6 +1359,7 @@ const CollaborativeAgentsSection = memo(
 );
 
 function RightPanelComponent({
+  paneNavigation,
   task,
   workspace,
   events: rawEvents,
@@ -1415,6 +1380,8 @@ function RightPanelComponent({
   costReceiptEnabled = false,
   subAgentStatsEnabled = false,
   subAgentsFocusRequest = 0,
+  filesFocusRequest = 0,
+  onFilesFocusConsumed,
   onSubAgentsFocusConsumed,
   highlightOutputPath = null,
   onHighlightConsumed,
@@ -1453,13 +1420,29 @@ function RightPanelComponent({
     collaborativeAgents: subAgentsFocusRequest > 0,
     gpuJobs: true,
     cost: true,
-    folder: true,
     context: true,
   });
   const [viewerFilePath, setViewerFilePath] = useState<string | null>(null);
   const [highlightedOutputPath, setHighlightedOutputPath] = useState<string | null>(null);
-  const [showAllFiles, setShowAllFiles] = useState(false);
-  useEffect(() => setShowAllFiles(false), [task?.id]);
+  // An artifact preview temporarily unmounts this panel at compact widths.
+  // Save only explicit disclosure choices, never filenames or default expansion.
+  const localChoices = useRef(new Map<string, FileDisclosure>()).current;
+  const choices = paneNavigation?.files ?? localChoices;
+  const [, refreshChoice] = useState(0);
+  const folderChoice = task?.id ? choices.get(task.id) : undefined;
+  const chooseFiles = useCallback(
+    (open: boolean, all?: boolean) => {
+      if (!task?.id) return;
+      const previous = choices.get(task.id);
+      const showAll = all ?? previous?.all ?? false;
+      if (previous?.open === open && previous.all === showAll) return;
+      rememberPaneValue(choices, task.id, { open, all: showAll });
+      refreshChoice((revision) => revision + 1);
+    },
+    [choices, task?.id],
+  );
+  const filesOpener = useRef<HTMLButtonElement | null>(null);
+  const showAllFiles = folderChoice?.all ?? false;
   const [highlightRequestCount, setHighlightRequestCount] = useState(0);
   const fileItemRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
   const agentContext = useAgentContext();
@@ -1518,11 +1501,6 @@ function RightPanelComponent({
     };
   }, []);
 
-  const progressTitleText = agentContext.getUiCopy("rightProgressTitle");
-  const progressEmptyHintText = agentContext.getUiCopy("rightProgressEmptyHint");
-  const filesTitleText = agentContext.getUiCopy("rightFilesTitle");
-  const contextTitleText = agentContext.getUiCopy("rightContextTitle");
-
   const toggleSection = useCallback((section: keyof typeof expandedSections) => {
     setExpandedSections((prev) => ({
       ...prev,
@@ -1564,7 +1542,6 @@ function RightPanelComponent({
         taskOutcomeLabel,
         taskOutcomeTone,
         hasActiveChildren,
-        emptyHintText: progressEmptyHintText,
       }),
     [
       expandedSections.progress,
@@ -1573,7 +1550,6 @@ function RightPanelComponent({
       taskOutcomeLabel,
       taskOutcomeTone,
       hasActiveChildren,
-      progressEmptyHintText,
     ],
   );
   // Not deferred again (the panel's input already is): a second lag showed the finished plan
@@ -1758,31 +1734,60 @@ function RightPanelComponent({
     );
   }, [events, sharedTaskEventUi, task]);
 
+  const duplicateList = useMemo(
+    () =>
+      task?.status === "completed" &&
+      !hasActiveChildren &&
+      repeatsFinalTurnFiles(events, files, workspace?.path),
+    [events, files, task?.status, workspace?.path, hasActiveChildren],
+  );
+  const folderExpanded =
+    Boolean(highlightOutputPath || filesFocusRequest) || (folderChoice?.open ?? !duplicateList);
+  const toggleFolder = useCallback(() => {
+    chooseFiles(!folderExpanded);
+  }, [chooseFiles, folderExpanded]);
+
   useEffect(() => {
     if (!highlightOutputPath) return;
 
-    setExpandedSections((prev) => (prev.folder ? prev : { ...prev, folder: true }));
+    chooseFiles(true);
     // File rows are keyed workspace-relative, while output paths may be absolute.
     const requested = highlightOutputPath.replace(/\\/g, "/");
     const base = workspace?.path?.replace(/\\/g, "/").replace(/\/$/, "");
     const targetPath =
       base && requested.startsWith(base + "/") ? requested.slice(base.length + 1) : requested;
+    const trigger = document.activeElement;
+    if (trigger instanceof HTMLButtonElement && trigger.matches(".turn-outputs-view-all"))
+      filesOpener.current = trigger;
     const targetEl = fileItemRefs.current.get(targetPath);
     if (!targetEl) {
       // Drop a request for a path the loaded file list doesn't contain so it can't
       // fire later; with no files yet, keep waiting for them to arrive.
-      const listed = files.some((file) => file.path === targetPath);
-      if (listed) setShowAllFiles(true);
-      else if (files.length > 0) onHighlightConsumed?.();
+      const listed = files.findIndex((file) => file.path === targetPath);
+      if (listed >= FILES_SHOWN) chooseFiles(true, true);
+      else if (listed < 0 && files.length > 0) onHighlightConsumed?.();
       return;
     }
 
+    if (!navigationModalOpen() && (trigger === filesOpener.current || trigger === document.body)) {
+      targetEl
+        .querySelector<HTMLButtonElement>("button.cli-file-name")
+        ?.focus({ preventScroll: true });
+    }
     targetEl.scrollIntoView({ block: "nearest", behavior: scrollBehavior() });
     setHighlightedOutputPath(targetPath);
     setHighlightRequestCount((count) => count + 1);
     onHighlightConsumed?.();
     // Re-run once the Files section or its full list opens so the row exists to be found.
-  }, [highlightOutputPath, files, expandedSections.folder, showAllFiles, workspace?.path]);
+  }, [
+    highlightOutputPath,
+    files,
+    folderExpanded,
+    showAllFiles,
+    workspace?.path,
+    task?.id,
+    chooseFiles,
+  ]);
 
   // Clear the highlight independently of the request, which is consumed (nulled)
   // immediately and would otherwise cancel this timer. The request count restarts
@@ -2007,12 +2012,15 @@ function RightPanelComponent({
   const [taskCostEstimate, setTaskCostEstimate] = useState<TaskCostEstimate | null>(null);
   const taskIdForCost = task?.id;
   const taskModelKeyForCost = task?.agentConfig?.modelKey;
+  const taskProviderForCost = task?.agentConfig?.providerType;
+  const usesOwnProgram = Boolean(task?.agentConfig?.externalRuntime);
   useEffect(() => {
     let cancelled = false;
     setTaskCostEstimate(null);
     if (
       !costReceiptEnabled ||
       !taskIdForCost ||
+      usesOwnProgram ||
       typeof window === "undefined" ||
       !hasHostMethod("getTaskCostEstimate")
     ) {
@@ -2020,10 +2028,19 @@ function RightPanelComponent({
     }
     void (async () => {
       try {
-        const modelKey =
-          taskModelKeyForCost || (await window.electronAPI.getLLMConfigStatus())?.currentModel;
-        if (!modelKey) return;
-        const estimate = await window.electronAPI.getTaskCostEstimate(modelKey);
+        const defaults =
+          !taskModelKeyForCost || !taskProviderForCost
+            ? await window.electronAPI.getLLMConfigStatus()
+            : undefined;
+        const modelKey = taskModelKeyForCost || defaults?.currentModel;
+        const provider = taskProviderForCost || defaults?.currentProvider;
+        if (
+          !modelKey ||
+          !provider ||
+          (defaults && taskProviderForCost && provider !== defaults.currentProvider)
+        )
+          return;
+        const estimate = await window.electronAPI.getTaskCostEstimate(modelKey, provider);
         if (!cancelled) setTaskCostEstimate(estimate);
       } catch {
         // No estimate is fine; the section still shows actual spend.
@@ -2032,10 +2049,45 @@ function RightPanelComponent({
     return () => {
       cancelled = true;
     };
-  }, [costReceiptEnabled, taskIdForCost, taskModelKeyForCost]);
+  }, [costReceiptEnabled, taskIdForCost, taskModelKeyForCost, taskProviderForCost, usesOwnProgram]);
   const showCostSection =
     costReceiptEnabled && Boolean(task) && (taskCostSummary.hasUsage || taskCostEstimate !== null);
-  const showFolderSection = stableFiles.length > 0;
+  const filesSectionRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const section = filesSectionRef.current;
+    if (!section || !folderExpanded) return;
+    const returnToOutputs = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        !filesOpener.current?.isConnected ||
+        navigationModalOpen()
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      filesOpener.current.focus();
+      filesOpener.current = null;
+    };
+    section.addEventListener("keydown", returnToOutputs);
+    return () => section.removeEventListener("keydown", returnToOutputs);
+  }, [folderExpanded, task?.id, stableFiles.length]);
+  const [requestedFilesTask, setRequestedFilesTask] = useState<string | null>(null);
+  const showFolderSection =
+    stableFiles.length > 0 || Boolean(task && requestedFilesTask === task.id);
+  useEffect(() => {
+    if (!filesFocusRequest || !task?.id) return;
+    setRequestedFilesTask(task.id);
+    chooseFiles(true);
+    requestAnimationFrame(() => {
+      if (!navigationModalOpen() && document.activeElement === document.body)
+        filesSectionRef.current
+          ?.querySelector<HTMLButtonElement>(".cli-section-header")
+          ?.focus({ preventScroll: true });
+      filesSectionRef.current?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+    });
+    onFilesFocusConsumed?.();
+  }, [filesFocusRequest, onFilesFocusConsumed, task?.id, chooseFiles]);
   const fallbackProgressText = useMemo(() => {
     const activeChecklistItem = stableChecklistState?.items.find(
       (item) => item.status === "in_progress",
@@ -2055,122 +2107,86 @@ function RightPanelComponent({
     return null;
   }, [sharedTaskEventUi?.latestVisibleTaskEvent, stableChecklistState]);
 
-  // Get status indicator (terminal vs modern)
+  // Get status indicator
   const getStatusIndicator = (status: string) => {
     switch (status) {
       case "completed":
         return (
-          <>
-            <span className="terminal-only">[✓]</span>
-            <span className="modern-only">
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <polyline points="20 6 9 17 4 12" />
-              </svg>
-            </span>
-          </>
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <polyline points="20 6 9 17 4 12" />
+          </svg>
         );
       case "in_progress":
         return (
-          <>
-            <span className="terminal-only">[~]</span>
-            <span className="modern-only">
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <circle cx="12" cy="12" r="10" />
-              </svg>
-            </span>
-          </>
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <circle cx="12" cy="12" r="10" />
+          </svg>
         );
       case "failed":
         return (
-          <>
-            <span className="terminal-only">[✗]</span>
-            <span className="modern-only">
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <line x1="18" y1="6" x2="6" y2="18" />
-                <line x1="6" y1="6" x2="18" y2="18" />
-              </svg>
-            </span>
-          </>
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
         );
       case "skipped":
         return (
-          <>
-            <span className="terminal-only">[→]</span>
-            <span className="modern-only">
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <polyline points="5 4 15 12 5 20" />
-                <line x1="19" y1="4" x2="19" y2="20" />
-              </svg>
-            </span>
-          </>
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <polyline points="5 4 15 12 5 20" />
+            <line x1="19" y1="4" x2="19" y2="20" />
+          </svg>
         );
       default:
         return (
-          <>
-            <span className="terminal-only">[ ]</span>
-            <span className="modern-only">
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <circle cx="12" cy="12" r="10" opacity="0.3" />
-              </svg>
-            </span>
-          </>
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <circle cx="12" cy="12" r="10" opacity="0.3" />
+          </svg>
         );
-    }
-  };
-
-  const getFileActionSymbol = (action: FileInfo["action"]) => {
-    switch (action) {
-      case "created":
-        return "+";
-      case "modified":
-        return "~";
-      case "deleted":
-        return "-";
     }
   };
 
@@ -2198,6 +2214,7 @@ function RightPanelComponent({
         />
       ) : null}
       <SessionDashboardCard
+        key={task?.id}
         task={task}
         events={events}
         refreshKey={sessionCardsRefreshKey}
@@ -2214,8 +2231,6 @@ function RightPanelComponent({
           taskOutcomeLabel={taskOutcomeLabel}
           taskOutcomeTone={taskOutcomeTone}
           hasActiveChildren={hasActiveChildren}
-          progressTitleText={progressTitleText}
-          emptyHintText={progressEmptyHintText}
           fallbackActivityText={guidance || fallbackProgressText}
           toggleSection={() => toggleSection("progress")}
           rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
@@ -2233,22 +2248,21 @@ function RightPanelComponent({
         getChecklistStatusLabel={getChecklistStatusLabel}
       />
 
-      {/* Working Folder Section — only shown when files were touched */}
+      {/* Keep the empty Files section tucked away until explicitly requested. */}
       <FolderSection
+        sectionRef={filesSectionRef}
         visible={showFolderSection}
-        expanded={expandedSections.folder}
+        expanded={folderExpanded}
         files={stableFiles}
         outputSummary={outputSummary}
         highlightedOutputPath={highlightedOutputPath}
         workspace={workspace}
-        filesTitleText={filesTitleText}
         showAll={showAllFiles}
-        onToggleShowAll={() => setShowAllFiles((all) => !all)}
-        toggleSection={() => toggleSection("folder")}
+        onToggleShowAll={() => chooseFiles(true, !showAllFiles)}
+        toggleSection={toggleFolder}
         fileItemRefs={fileItemRefs}
         onOpenFile={openFileFromFilesSection}
         rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
-        getFileActionSymbol={getFileActionSymbol}
       />
 
       <CollaborativeAgentsSection
@@ -2288,7 +2302,6 @@ function RightPanelComponent({
         toolUsage={stableToolUsage}
         referencedFiles={stableReferencedFiles}
         workspace={workspace}
-        contextTitleText={contextTitleText}
         toggleSection={() => toggleSection("context")}
         onOpenFile={setViewerFilePath}
         onToggleConnector={canToggleConnectors ? toggleConnector : undefined}
@@ -2307,19 +2320,13 @@ function RightPanelComponent({
 
       {/* Below the other sections, in the panel's free space. */}
       {task ? (
-        <ComputerUseLiveCard taskId={task.id} agentName={agentContext.agentName || "CoWork"} />
+        <ComputerUseLiveCard taskId={task.id} agentName={agentContext.agentName || "CoWork OS"} />
       ) : null}
 
       {/* Footer note */}
       <div className="cli-panel-footer">
-        <span className="cli-footer-prompt">
-          <span className="terminal-only">$</span>
-          <span className="modern-only">•</span>
-        </span>
-        <span className="cli-footer-text">
-          <span className="terminal-only">{agentContext.getUiCopy("rightFooterText")}</span>
-          <span className="modern-only">Local work only</span>
-        </span>
+        <span className="cli-footer-prompt">•</span>
+        <span className="cli-footer-text">Local work only</span>
       </div>
 
       {/* File Viewer Modal */}
@@ -2359,6 +2366,9 @@ function areRightPanelPropsEqual(prev: RightPanelProps, next: RightPanelProps): 
     prev.costReceiptEnabled === next.costReceiptEnabled &&
     prev.subAgentStatsEnabled === next.subAgentStatsEnabled &&
     prev.subAgentsFocusRequest === next.subAgentsFocusRequest &&
+    prev.paneNavigation === next.paneNavigation &&
+    prev.filesFocusRequest === next.filesFocusRequest &&
+    prev.onFilesFocusConsumed === next.onFilesFocusConsumed &&
     prev.onSubAgentsFocusConsumed === next.onSubAgentsFocusConsumed &&
     prev.highlightOutputPath === next.highlightOutputPath &&
     prev.onSelectTask === next.onSelectTask &&

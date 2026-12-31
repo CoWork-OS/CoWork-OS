@@ -3,6 +3,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
+
+require("./qa-temp.mjs").useQaTemp();
 const root = process.cwd();
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-task-computer-cua-live-"));
 process.env.COWORK_USER_DATA_DIR = path.join(folder, "profile");

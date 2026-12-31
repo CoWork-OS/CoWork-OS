@@ -57,7 +57,9 @@ export interface ResizableSidebarWidthConstraints {
 
 /**
  * `reservedRightWidth` is room taken by a column to the sidebar's right (the docked task
- * panel), so the sidebar can never push it or the chat below their minimums.
+ * panel), so the sidebar can never push it or the chat below their minimums. Where the two
+ * minimums don't fit, both columns shrink in the same proportion. Keep in step with
+ * `.spreadsheet-resizable-sidebar` in styles/index.css.
  */
 export function getResizableSidebarWidthConstraints(
   containerWidth: number,
@@ -67,7 +69,10 @@ export function getResizableSidebarWidthConstraints(
   const availableWidth = Number.isFinite(containerWidth)
     ? Math.max(0, containerWidth - reserved)
     : 0;
-  const maxWidth = Math.max(0, availableWidth - RESIZABLE_MAIN_MIN_WIDTH - RESIZABLE_DIVIDER_WIDTH);
+  const columns = Math.max(0, availableWidth - RESIZABLE_DIVIDER_WIDTH);
+  const mainShare =
+    RESIZABLE_MAIN_MIN_WIDTH / (RESIZABLE_MAIN_MIN_WIDTH + RESIZABLE_SIDEBAR_MIN_WIDTH);
+  const maxWidth = columns - Math.min(RESIZABLE_MAIN_MIN_WIDTH, Math.round(columns * mainShare));
 
   return {
     minWidth: Math.min(RESIZABLE_SIDEBAR_MIN_WIDTH, maxWidth),
@@ -86,4 +91,13 @@ export function clampResizableSidebarWidth(
   );
   const requestedWidth = Number.isFinite(width) ? width : minWidth;
   return Math.min(Math.max(requestedWidth, minWidth), maxWidth);
+}
+
+/** False where both columns are at or below their minimums, so the divider cannot move. */
+export function canResizeSidebar(containerWidth: number, reservedRightWidth = 0): boolean {
+  const { minWidth, maxWidth } = getResizableSidebarWidthConstraints(
+    containerWidth,
+    reservedRightWidth,
+  );
+  return maxWidth > minWidth;
 }

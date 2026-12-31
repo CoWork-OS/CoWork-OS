@@ -5,6 +5,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+
+require("./qa-temp.mjs").useQaTemp();
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-task-computer-live-"));
 process.env.COWORK_USER_DATA_DIR = path.join(folder, "profile");
 process.env.COWORK_HEADLESS = "1";

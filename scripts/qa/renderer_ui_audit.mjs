@@ -6,6 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { createServer } from "vite";
 import { _electron } from "playwright";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = process.cwd();
 const results = [];
@@ -410,7 +413,11 @@ try {
   );
 
   await page.getByRole("button", { name: "Show files", exact: true }).click();
-  const fileSearch = page.getByRole("searchbox", { name: "Search files across all sources" });
+  // The Library opens on what sessions made; the project folder is one step away.
+  const createdFile = page.getByRole("button", { name: /^Preview report\.txt from Draft findings/ });
+  await createdFile.waitFor();
+  await page.getByRole("button", { name: "Project files", exact: true }).click();
+  const fileSearch = page.getByRole("searchbox", { name: "Search all files" });
   await page.getByRole("button", { name: "Open file local-notes.txt" }).waitFor();
   await page.getByRole("button", { name: "Open file overview.md" }).click();
   const previewUrl = page.url();
@@ -436,7 +443,7 @@ try {
   results.push(
     "Markdown preview: links focus the requested headings in the same file or another file without navigating the app",
   );
-  await page.getByRole("button", { name: "Recent", exact: true }).click();
+  await page.getByRole("button", { name: "Recently opened", exact: true }).click();
   await page.waitForFunction(() => window.qa.resolveHubRecent);
   await page.evaluate(() => window.qa.resolveHubRecent());
   await page.getByRole("button", { name: "Open file previous.txt" }).waitFor();
@@ -449,20 +456,23 @@ try {
   results.push(
     "Desktop Library: late Recent data preserves the just-opened file and viewer actions report failure",
   );
-  await page.getByRole("button", { name: "Local", exact: true }).click();
+  await page.getByRole("button", { name: "Project files", exact: true }).click();
   await fileSearch.fill("old-search-hit");
   await page.waitForFunction(() => window.qa.resolveHubSearch);
   await page.getByText("Loading files…", { exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Open file local-notes.txt" }).count(), 0);
-  await page.getByRole("button", { name: "Artifacts", exact: true }).click();
-  await page.getByRole("button", { name: "Open file report.txt" }).waitFor();
-  assert.equal(await fileSearch.inputValue(), "");
+  await page.getByRole("button", { name: "Created", exact: true }).click();
+  // The words stay, so what was not among all files can be looked for among the created ones.
+  const createdSearch = page.getByRole("searchbox", { name: "Search created files" });
+  assert.equal(await createdSearch.inputValue(), "old-search-hit");
+  await createdSearch.fill("");
+  await createdFile.waitFor();
   await page.evaluate(() => window.qa.resolveHubSearch());
   assert.equal(await page.getByRole("button", { name: "Open file old-search-hit.txt" }).count(), 0);
   await page.evaluate(() => {
     window.qa.failHubListing = true;
   });
-  await page.getByRole("button", { name: "Local", exact: true }).click();
+  await page.getByRole("button", { name: "Project files", exact: true }).click();
   await page.getByText("Files could not be loaded.", { exact: true }).waitFor();
   results.push(
     "Desktop Library: source switch exits search, ignores stale results, and reports a failed listing",
@@ -672,14 +682,14 @@ try {
   results.push("Artifact follow-up: rejected submissions keep the draft for a successful retry");
 
   await page.getByRole("button", { name: "Show skills", exact: true }).click();
-  await page.getByRole("button", { name: "CoWork Registry", exact: true }).click();
-  const skillSearch = page.getByRole("textbox", { name: "Search CoWork registry" });
+  await page.getByRole("button", { name: "CoWork OS Registry", exact: true }).click();
+  const skillSearch = page.getByRole("textbox", { name: "Search CoWork OS registry" });
   await skillSearch.fill("old");
   await skillSearch.press("Enter");
   await skillSearch.press("Enter");
   await page.waitForFunction(() => window.qa.pendingSkillSearches.has("old"));
   await skillSearch.fill("new");
-  assert.equal(await page.getByText(/No results were returned/).count(), 0);
+  assert.equal(await page.getByText(/Nothing found for/).count(), 0);
   await skillSearch.press("Enter");
   await page.waitForFunction(() => window.qa.pendingSkillSearches.has("new"));
   const resolveSkillSearch = (query, name) =>
@@ -1083,7 +1093,7 @@ try {
   await folderPicker.focus();
   await page.keyboard.press("Enter");
   const currentFolder = page.getByRole("button", { name: /^Alpha folder/ });
-  const removeFolder = page.getByRole("button", { name: "Remove Beta folder from CoWork" });
+  const removeFolder = page.getByRole("button", { name: "Remove Beta folder from CoWork OS" });
   await currentFolder.waitFor();
   const menuFocused = await currentFolder.evaluate((button) => button.matches(":focus"));
   await removeFolder.focus();
@@ -1133,6 +1143,7 @@ try {
         ...env,
         NODE_ENV: "development",
         COWORK_USER_DATA_DIR: profile,
+        COWORK_SKIP_ENV_FILE: "1",
         COWORK_DEV_SERVER_URL: `http://127.0.0.1:${port}`,
         COWORK_PROFILE_RUN: "1",
         COWORK_PROFILE_QUIET: "1",
@@ -1188,7 +1199,7 @@ try {
     results.push(
       "Actual app: Calm homepage loads with desktop preload in a disposable profile; narrow-window content stays within viewport",
     );
-    const composerFolder = actualPage.locator(".welcome-view .calm-folder-button");
+    const composerFolder = actualPage.locator(".welcome-view .launch-folder .launch-menu-button");
     await composerFolder.press("Enter");
     const composerFolderPicker = actualPage.getByRole("dialog", {
       name: "Choose a folder",

@@ -77,12 +77,20 @@ vi.mock("../client/MCPServerConnection", () => {
         };
       }
 
+      isRecovering() {
+        return false;
+      }
+
       getStatus() {
         return { id: this.cfg.id, name: this.cfg.name, status: this.st, tools: this.tls };
       }
 
       getTools() {
         return this.tls;
+      }
+
+      getScreenOnlyTools() {
+        return [];
       }
 
       setTools(tools: Any[]) {
@@ -297,6 +305,38 @@ describe("MCPClientManager startup optimizations", () => {
         enabled: false,
       });
       expect(MCPSettingsManager.updateServer).toHaveBeenCalledWith("jira-1", { enabled: false });
+    });
+
+    it("leaves a service nobody has signed in to on, without contacting it", async () => {
+      const service = (id: string, auth: Record<string, unknown>) => ({
+        id,
+        // Linear is also the name of a bundled connector, which is turned off without its key.
+        name: `Linear ${id}`,
+        enabled: true,
+        transport: "streamable-http",
+        url: "https://mcp.example.test/mcp",
+        auth: { type: "bearer", ...auth },
+      });
+      const signsIn = { grant: "authorization_code", dynamicClientRegistration: true };
+      mockServers = [
+        service("new", { oauth: signsIn }),
+        service("registered", { clientId: "client", oauth: signsIn }),
+        { ...service("signed-in", { token: "fixture", oauth: signsIn }), name: "Depot" },
+        { ...service("sign-in-lost", { oauth: signsIn }), name: "Mint", lastConnectedAt: 1 },
+        { ...service("agent-key", { oauth: { grant: "jwt_bearer" } }), name: "Payroll" },
+      ];
+
+      await manager.initialize();
+
+      expect(manager.getStatus().map(({ id, status }) => [id, status])).toEqual([
+        ["new", "disconnected"],
+        ["registered", "disconnected"],
+        ["signed-in", "connected"],
+        // Tried again: the real connection then reports that it needs a new sign-in.
+        ["sign-in-lost", "connected"],
+        ["agent-key", "connected"],
+      ]);
+      expect(MCPSettingsManager.updateServer).not.toHaveBeenCalled();
     });
 
     it("should auto-connect configured enterprise connectors", async () => {

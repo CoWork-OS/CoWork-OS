@@ -3,6 +3,9 @@
  *
  * Stores OneDrive integration settings in encrypted database.
  */
+import { createLogger } from "../utils/logger";
+
+const logger = createLogger("OneDriveSettingsManager");
 
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { OneDriveSettingsData } from "../../shared/types";
@@ -31,7 +34,7 @@ export class OneDriveSettingsManager {
         }
       }
     } catch (error) {
-      console.error("[OneDriveSettingsManager] Failed to load settings:", error);
+      logger.error("Failed to load settings:", error);
     }
 
     this.cachedSettings = settings;
@@ -46,9 +49,9 @@ export class OneDriveSettingsManager {
       const repository = SecureSettingsRepository.getInstance();
       repository.save("onedrive", settings);
       this.cachedSettings = settings;
-      console.log("[OneDriveSettingsManager] Settings saved");
+      logger.info("Settings saved");
     } catch (error) {
-      console.error("[OneDriveSettingsManager] Failed to save settings:", error);
+      logger.error("Failed to save settings:", error);
     }
   }
 

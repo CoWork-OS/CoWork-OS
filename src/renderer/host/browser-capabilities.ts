@@ -1,3 +1,4 @@
+import { ownSessionId } from "../state/session-windows-store";
 import type { HostCapabilityName } from "../../shared/host-api/contracts";
 
 export const BROWSER_HOST_UNSUPPORTED_ACTION_EVENT = "cowork-browser-unsupported-action";
@@ -22,6 +23,8 @@ export function hasHostMethods(...methods: string[]): boolean {
 
 /** Host capabilities describe whole workflows whose APIs may span several methods. */
 export function hasHostCapability(capability: HostCapabilityName): boolean {
+  // Browser tabs are drawn in the main window, so a session's own window has none.
+  if (capability === "browser.interactive" && ownSessionId) return false;
   if (typeof window === "undefined" || window.coworkBrowserHost !== true) return true;
   return window.coworkBrowserHostInfo?.capabilities?.[capability]?.available === true;
 }

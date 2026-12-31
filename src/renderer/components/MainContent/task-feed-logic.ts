@@ -17,6 +17,7 @@ import {
   isReadableAssistantMessage,
   type GeneratedImageCard,
 } from "./artifact-logic";
+import type { ShownConnectorScreen } from "./connector-screens";
 import type { StepRun } from "./step-run-fold";
 import type { TurnOutputFile } from "./turn-outputs";
 import type { BaseTimelineItem, CommandOutputSession } from "../../utils/task-event-derived";
@@ -81,6 +82,25 @@ export type TaskFeedRow =
       visiblePerfEventId: null;
     }
   | {
+      /** An interactive screen a connector showed for a tool call. */
+      kind: "connector-screen";
+      key: string;
+      estimatedHeight: number;
+      screen: ShownConnectorScreen;
+      revision: string;
+      visiblePerfEventId: null;
+    }
+  | {
+      /** A session started from this conversation (start_session). */
+      kind: "child-session";
+      key: string;
+      estimatedHeight: number;
+      sessionTaskId: string;
+      title: string;
+      revision: string;
+      visiblePerfEventId: null;
+    }
+  | {
       /** The one "Created N files" line at the end of a finished turn. */
       kind: "turn-outputs";
       key: string;
@@ -97,6 +117,15 @@ export type TaskFeedRow =
       key: string;
       estimatedHeight: number;
       proposalIds: string[];
+      revision: string;
+      visiblePerfEventId: null;
+    }
+  | {
+      /** The "Save this as a skill?" card under the turn a skill draft was written from. */
+      kind: "skill-draft";
+      key: string;
+      estimatedHeight: number;
+      draftId: string;
       revision: string;
       visiblePerfEventId: null;
     }
@@ -675,8 +704,11 @@ export function selectVisibleTaskFeedRows(
       if (row.kind === "history-control" || row.kind === "turn-header") continue;
       if (
         row.kind === "image-stack" ||
+        (row.kind === "connector-screen" && !row.screen.superseded) ||
+        row.kind === "child-session" ||
         row.kind === "turn-outputs" ||
-        row.kind === "suggested-tasks"
+        row.kind === "suggested-tasks" ||
+        row.kind === "skill-draft"
       ) {
         pushCandidate(rowIndex, row);
         continue;
@@ -933,6 +965,76 @@ export function mergeAdjacentActivityBlockRows(feedRows: TaskFeedRow[]): TaskFee
   return merged;
 }
 
+/** A row about a file the agent wrote. It sits between two blocks of the same work. */
+function isWrittenFileRow(row: TaskFeedRow): boolean {
+  if (row.kind !== "timeline" || row.item.kind !== "event") return false;
+  const type = getEffectiveTaskEventType(row.item.event as TaskEvent);
+  return type === "file_created" || type === "file_modified" || type === "artifact_created";
+}
+
+/**
+ * A block's line sums up all the work between two messages. A file row between two blocks made
+ * the transcript say "Created 1 file, Explored 3 files" twice, so finished work joins into the
+ * first block and the file rows follow it. The turn still running keeps its order.
+ */
+export function joinActivityAroundFileRows(
+  feedRows: TaskFeedRow[],
+  options: { isTaskWorking: boolean },
+): TaskFeedRow[] {
+  const liveFrom = options.isTaskWorking
+    ? feedRows.map(getTaskFeedRowEventType).lastIndexOf("user_message")
+    : feedRows.length;
+  const joined: TaskFeedRow[] = [];
+  let blockAt = -1;
+  let filesSinceBlock = 0;
+  feedRows.forEach((row, index) => {
+    if (row.kind === "timeline" && row.item.kind === "action_block") {
+      const block = joined[blockAt];
+      if (
+        index < liveFrom &&
+        filesSinceBlock > 0 &&
+        block?.kind === "timeline" &&
+        block.item.kind === "action_block"
+      ) {
+        joined[blockAt] = {
+          ...block,
+          item: {
+            ...block.item,
+            events: [...block.item.events, ...row.item.events],
+            eventIndices: [...block.item.eventIndices, ...row.item.eventIndices],
+          },
+          estimatedHeight: Math.max(block.estimatedHeight, row.estimatedHeight),
+          revision: `${block.revision}+${row.revision}`,
+          visiblePerfEventId: row.visiblePerfEventId ?? block.visiblePerfEventId,
+        };
+        return;
+      }
+      blockAt = joined.length;
+      filesSinceBlock = 0;
+    } else if (blockAt >= 0 && isWrittenFileRow(row)) {
+      filesSinceBlock += 1;
+    } else {
+      blockAt = -1;
+    }
+    joined.push(row);
+  });
+  return joined;
+}
+
+/** Every reply's event id, with the ids of all replies in the same turn. */
+export function collectTurnReplyIds(events: readonly TaskEvent[]): Map<string, readonly string[]> {
+  const turns = new Map<string, readonly string[]>();
+  let turn: string[] = [];
+  for (const event of events) {
+    const type = getEffectiveTaskEventType(event);
+    if (type === "user_message") turn = [];
+    if ((type !== "assistant_message" && type !== "task_completed") || !event.id) continue;
+    turn.push(event.id);
+    turns.set(event.id, turn);
+  }
+  return turns;
+}
+
 /**
  * Plan-step start/finish markers ("Step complete: …"). Compact activity rows leave them out
  * when the block has real actions to show; the plan's progress lives in the Progress panel.
@@ -1039,6 +1141,23 @@ function isTurnAnswerRow(row: TaskFeedRow): boolean {
   return event.payload?.internal !== true;
 }
 
+/** What stays in view of a folded row: failures and requests for action. */
+function criticalRowsOf(row: TaskFeedRow): TaskFeedRow[] {
+  const isActivityBlock = row.kind === "timeline" && row.item.kind === "action_block";
+  return getTaskFeedRowEvents(row)
+    .filter(({ event }) => isDeliveryCriticalEvent(event))
+    .map(({ event, eventIndex, eventOrder }) =>
+      isActivityBlock ? createDeliveryEventRow(row, event, eventIndex, eventOrder) : row,
+    );
+}
+
+/** Work a finished turn did after its answer, such as the check command that runs last. */
+function isActivityRow(row: TaskFeedRow): boolean {
+  return (
+    row.kind === "command-outputs" || (row.kind === "timeline" && row.item.kind === "action_block")
+  );
+}
+
 /** The names of the videos a row plays, when it is the message the app adds for a new video. */
 function getNewVideoNames(row: TaskFeedRow): string[] {
   const event = getTaskFeedRowEvent(row);
@@ -1049,8 +1168,9 @@ function getNewVideoNames(row: TaskFeedRow): string[] {
 /**
  * Splits the feed into conversation turns — each user message opens one, and the task prompt
  * opens the first — and gives every turn a "Working for / Worked for" header. A finished turn
- * folds its work (commentary and activity rows) behind that header unless the user expanded
- * it, leaving the user message, any critical events, the final answer and what follows it.
+ * folds its work (commentary and activity rows, also those after the answer) behind that
+ * header unless the user expanded it, leaving the user message, any critical events, the final
+ * answer and what it delivered.
  */
 export function applyTurnDisclosures(
   feedRows: TaskFeedRow[],
@@ -1161,7 +1281,10 @@ export function applyTurnDisclosures(
       expanded:
         !collapsible ||
         options.isTurnExpanded(segment.id) ||
-        (Boolean(options.revealRowKey) && work.some((row) => row.key === options.revealRowKey)),
+        (Boolean(options.revealRowKey) &&
+          [...work, ...delivered.filter(isActivityRow)].some(
+            (row) => row.key === options.revealRowKey,
+          )),
       collapsible,
     };
     const stats = options.statsByTurnId?.get(segment.id);
@@ -1215,21 +1338,31 @@ export function applyTurnDisclosures(
           });
           continue;
         }
+        if (row.kind === "connector-screen") {
+          // Something to use, not a step: it stays, but only the newest of each page.
+          if (!row.screen.superseded) rows.push(row);
+          continue;
+        }
+        if (row.kind === "child-session") {
+          // Its session goes on after this turn, so the way to it stays.
+          rows.push(row);
+          continue;
+        }
         const keptEventId = getTaskFeedRowEvent(row)?.id;
         if (row === lastCanvasRow || (keptEventId && options.keptEventIds?.has(keptEventId))) {
           rows.push(row);
           continue;
         }
-        const isActivityBlock = row.kind === "timeline" && row.item.kind === "action_block";
-        for (const { event, eventIndex, eventOrder } of getTaskFeedRowEvents(row)) {
-          if (!isDeliveryCriticalEvent(event)) continue;
-          rows.push(
-            isActivityBlock ? createDeliveryEventRow(row, event, eventIndex, eventOrder) : row,
-          );
-        }
+        rows.push(...criticalRowsOf(row));
       }
     }
-    rows.push(...delivered.slice(0, 1), ...(videoRow ? [videoRow] : []), ...delivered.slice(1));
+    rows.push(
+      ...delivered.slice(0, 1),
+      ...(videoRow ? [videoRow] : []),
+      ...delivered
+        .slice(1)
+        .flatMap((row) => (turn.expanded || !isActivityRow(row) ? [row] : criticalRowsOf(row))),
+    );
   });
   return { rows, turns };
 }
@@ -1378,6 +1511,37 @@ export function getMidTurnReplyEventIds(
   return ids;
 }
 
+/**
+ * The reply that carries each finished turn's "Memory used" line: its last one, whatever follows it.
+ * An added picture or video message carries it only when the turn has no other reply.
+ */
+export function getMemoryReplyEventIds(
+  timelineItems: ReadonlyArray<{ kind: string; event?: TaskEvent }>,
+  isTaskWorking: boolean,
+): Set<string> {
+  const ids = new Set<string>();
+  let reply: TaskEvent | null = null;
+  for (const { event } of timelineItems) {
+    if (!event) continue;
+    const type = getEffectiveTaskEventType(event);
+    if (type === "user_message") {
+      if (reply) ids.add(reply.id);
+      reply = null;
+      continue;
+    }
+    const isReply =
+      type === "assistant_message"
+        ? isReadableAssistantMessage(event) &&
+          event.payload?.source !== "structured_input_selection"
+        : getCompletionSummaryText(event).length > 0;
+    if (!isReply || !event.id) continue;
+    if (reply && event.payload?.generatedBy === "media_preview") continue;
+    reply = event;
+  }
+  if (reply && !isTaskWorking) ids.add(reply.id);
+  return ids;
+}
+
 /** Space below a user message, around cards and between two replies. */
 const FEED_SECTION_SPACING = 16;
 /** Space between a strip of images and the steps next to it. Step rows add 8px of their own padding. */
@@ -1427,6 +1591,26 @@ function getFeedRowGap(above: FeedRowRole | null, row: FeedRowRole): number {
   const pair = [above, row];
   if (pair.includes("step") && pair.includes("images")) return FEED_IMAGES_STEP_SPACING;
   return FEED_SECTION_SPACING;
+}
+
+/**
+ * Whether the last row already says what happens now: a run of steps or a command that still
+ * goes on, or the current group of steps. A command left in the background goes on as well, but
+ * the agent has moved on from it.
+ */
+export function endsWithLiveRow(
+  rows: readonly TaskFeedRow[],
+  isLiveBlock: (row: Extract<TaskFeedRow, { kind: "timeline" }>) => boolean,
+  waitsForCommand: boolean,
+): boolean {
+  const last = rows.at(-1);
+  if (last?.kind === "step-run") {
+    return last.run.isRunning && (last.run.icon !== "command" || waitsForCommand);
+  }
+  if (last?.kind === "command-outputs") {
+    return waitsForCommand && last.sessions.some((session) => session.isRunning);
+  }
+  return last?.kind === "timeline" && isLiveBlock(last);
 }
 
 /** The space above what is drawn after the last row, as if it were a row of that kind itself. */

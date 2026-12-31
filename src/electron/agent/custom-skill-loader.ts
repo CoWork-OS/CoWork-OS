@@ -28,6 +28,7 @@ import {
   SkillStatusReport,
   SkillsConfig,
 } from "../../shared/types";
+import { installedClawHubRef } from "../../shared/clawhub-skill-ref";
 import { SkillEligibilityChecker, getSkillEligibilityChecker } from "./skill-eligibility";
 import { getSkillRegistry as _getSkillRegistry } from "./skill-registry";
 import { InputSanitizer } from "./security";
@@ -151,6 +152,8 @@ export class CustomSkillLoader {
   private externalSkillDirs: string[] = [];
   private workspaceSkillsDir: string | null = null;
   private skills: Map<string, CustomSkill> = new Map();
+  /** Skills of feature packs. A pack registers them once, so every reload puts them back. */
+  private packSkills: Map<string, CustomSkill> = new Map();
   private initialized: boolean = false;
   private initializationPromise: Promise<void> | null = null;
   private skillsConfig?: SkillsConfig;
@@ -158,12 +161,14 @@ export class CustomSkillLoader {
   private securityReports: Map<string, CapabilitySecurityReport> = new Map();
   private shadowedSkillCopies: ShadowedSkillCopy[] = [];
   /** Bumped whenever the shared skill set changes, so workspace views rebuild their merge. */
+  // oxlint-disable-next-line no-unused-private-class-members -- workspace views read it through `root`
   private skillsGeneration = 0;
 
   /** Set on workspace views only: the shared loader the view reads through. */
   private scopeRoot: CustomSkillLoader | null = null;
   private workspaceSkillCache: Map<string, { signature: string; skills: CustomSkill[] }> =
     new Map();
+  // oxlint-disable-next-line no-unused-private-class-members -- read through `root`
   private workspaceViews: Map<string, CustomSkillLoader> = new Map();
   private scopedMergeCache: {
     generation: number;
@@ -174,6 +179,9 @@ export class CustomSkillLoader {
   // Debounce state for reloadSkills
   private reloadDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private reloadPromise: Promise<CustomSkill[]> | null = null;
+  /** Edits run one after another, because an installed skill's edit waits for a security scan. */
+  // oxlint-disable-next-line no-unused-private-class-members -- read through `root`
+  private lastSkillUpdate: Promise<unknown> = Promise.resolve();
   private lastLoadStats: {
     bundled: number;
     external: number;
@@ -317,6 +325,7 @@ export class CustomSkillLoader {
   /**
    * Load a workspace skill folder, reusing the last read while no manifest in it changed.
    */
+  // oxlint-disable-next-line no-unused-private-class-members -- workspace views call it through `root`
   private loadWorkspaceSkills(dir: string): { signature: string; skills: CustomSkill[] } {
     const signature = this.getSkillDirSignature(dir);
     const cached = this.workspaceSkillCache.get(dir);
@@ -553,6 +562,11 @@ export class CustomSkillLoader {
       `Loaded ${counts.total} skills (bundled: ${counts.bundled}, external: ${counts.external}, managed: ${counts.managed}, workspace: ${counts.workspace}, overridden: ${overridden})`,
     );
 
+    // The same precedence as in registerPluginSkill.
+    for (const skill of this.packSkills.values()) {
+      if (this.skills.get(skill.id)?.source !== "workspace") this.skills.set(skill.id, skill);
+    }
+
     await this.populateSecurityReports(
       externalSkills,
       managedSkills.filter((skill) => !setAsideManagedIds.has(skill.id)),
@@ -660,6 +674,7 @@ export class CustomSkillLoader {
       return;
     }
     this.skills.set(skill.id, skill);
+    this.packSkills.set(skill.id, skill);
     this.skillsGeneration += 1;
     logger.debug(`Plugin skill registered: ${skill.id}`);
   }
@@ -683,6 +698,9 @@ export class CustomSkillLoader {
    */
   unregisterPluginSkills(pluginName: string): number {
     if (this.scopeRoot) return this.scopeRoot.unregisterPluginSkills(pluginName);
+    for (const [skillId, skill] of this.packSkills) {
+      if (skill.metadata?.pluginSource === pluginName) this.packSkills.delete(skillId);
+    }
     let removed = 0;
     for (const [skillId, skill] of this.skills) {
       if (skill.source === "workspace") continue;
@@ -1169,11 +1187,8 @@ export class CustomSkillLoader {
    */
   async getSkillStatus(): Promise<SkillStatusReport> {
     const skills = this.listSkills();
-    const statusEntries = (await this.eligibilityChecker.buildStatusEntries(skills)).map(
-      (entry) => ({
-        ...entry,
-        securityReport: this.securityReports.get(entry.id),
-      }),
+    const statusEntries = (await this.eligibilityChecker.buildStatusEntries(skills)).map((entry) =>
+      this.withRecordedOrigin(entry),
     );
 
     const summary = {
@@ -1203,10 +1218,18 @@ export class CustomSkillLoader {
     const skill = this.getSkill(skillId);
     if (!skill) return null;
 
-    const entry = await this.eligibilityChecker.buildStatusEntry(skill);
+    return this.withRecordedOrigin(await this.eligibilityChecker.buildStatusEntry(skill));
+  }
+
+  /** Always sets both fields, so a manifest that brings its own can't pass them off as CoWork's. */
+  private withRecordedOrigin(entry: SkillStatusEntry): SkillStatusEntry {
+    const securityReport = this.securityReports.get(entry.id);
     return {
       ...entry,
-      securityReport: this.securityReports.get(skillId),
+      securityReport,
+      clawHub:
+        (entry.source === "managed" && installedClawHubRef(entry, securityReport?.source)) ||
+        undefined,
     };
   }
 
@@ -1218,6 +1241,14 @@ export class CustomSkillLoader {
     this.skillsConfig = config;
     this.externalSkillDirs = normalizeExternalSkillDirectories(config.externalSkillDirectories);
     this.eligibilityChecker.updateConfig(config);
+  }
+
+  /**
+   * Settings > Skills > "Suggest skills from my work". The desktop app loads the setting, which is
+   * on by default; without loaded settings (daemon, CLI) it is off.
+   */
+  suggestsSkillsFromWork(): boolean {
+    return (this.scopeRoot ?? this).skillsConfig?.suggestSkillsFromWork === true;
   }
 
   setExternalSkillDirs(directories: string[]): string[] {
@@ -1245,6 +1276,8 @@ export class CustomSkillLoader {
    */
   async createWorkspaceSkill(
     skill: Omit<CustomSkill, "filePath" | "source">,
+    /** `exclusive` fails instead of replacing a file that already has this id. */
+    options: { exclusive?: boolean } = {},
   ): Promise<CustomSkill> {
     if (!this.workspaceSkillsDir) {
       throw new Error("Workspace skills directory not set");
@@ -1264,7 +1297,10 @@ export class CustomSkillLoader {
       filePath,
     };
 
-    fs.writeFileSync(filePath, JSON.stringify(fullSkill, null, 2), "utf-8");
+    fs.writeFileSync(filePath, JSON.stringify(fullSkill, null, 2), {
+      encoding: "utf-8",
+      flag: options.exclusive ? "wx" : "w",
+    });
 
     // Reload skills to pick up the new one
     await this.reloadSkills();
@@ -1300,8 +1336,20 @@ export class CustomSkillLoader {
     skillId: string,
     updates: Partial<Omit<CustomSkill, "id" | "filePath" | "source">>,
   ): Promise<CustomSkill | null> {
+    const root = this.scopeRoot ?? this;
+    const update = root.lastSkillUpdate.then(() => this.saveSkillUpdate(skillId, updates));
+    root.lastSkillUpdate = update.catch(() => undefined);
+    return update;
+  }
+
+  private async saveSkillUpdate(
+    skillId: string,
+    updates: Partial<Omit<CustomSkill, "id" | "filePath" | "source">>,
+  ): Promise<CustomSkill | null> {
     const skill = this.getSkill(skillId);
-    if (!skill || !skill.filePath) {
+    if (!skill) return null;
+    this.assertNotPackSkill(skill);
+    if (!skill.filePath) {
       return null;
     }
 
@@ -1316,14 +1364,43 @@ export class CustomSkillLoader {
     const updatedSkill: CustomSkill = {
       ...skill,
       ...updates,
+      id: skill.id,
+      source: skill.source,
+      filePath: skill.filePath,
     };
 
-    fs.writeFileSync(skill.filePath, JSON.stringify(updatedSkill, null, 2), "utf-8");
-
-    // Reload skills to pick up the update
-    await this.reloadSkills();
+    try {
+      if (this.isInstalledSkill(skill)) {
+        await _getSkillRegistry().applyManagedSkillEdit(updatedSkill);
+      } else {
+        fs.writeFileSync(skill.filePath, JSON.stringify(updatedSkill, null, 2), "utf-8");
+      }
+    } finally {
+      // Reload skills to pick up the update, or that the skill went to quarantine
+      await this.reloadSkills();
+    }
 
     return updatedSkill;
+  }
+
+  /** True for a managed skill kept under its id, the ones that have a security report. */
+  private isInstalledSkill(skill: CustomSkill): boolean {
+    return (
+      skill.source === "managed" &&
+      SAFE_SKILL_ID.test(skill.id) &&
+      !skill.id.includes("..") &&
+      path.resolve(skill.filePath || "") ===
+        path.join(path.resolve(this.managedSkillsDir), `${skill.id}.json`)
+    );
+  }
+
+  /** A feature pack's skill counts as managed too, but its file, if it has one, is the pack's. */
+  private assertNotPackSkill(skill: CustomSkill): void {
+    if (skill.source !== "managed") return;
+    const folder = skill.filePath && path.dirname(path.resolve(skill.filePath));
+    if (folder !== path.resolve(this.managedSkillsDir)) {
+      throw new Error(`"${skill.name}" belongs to a feature pack and can't be changed here.`);
+    }
   }
 
   /**
@@ -1349,12 +1426,17 @@ export class CustomSkillLoader {
    */
   async deleteManagedSkill(skillId: string): Promise<boolean> {
     const skill = this.getSkill(skillId);
-    if (!skill || !skill.filePath || skill.source !== "managed") {
+    if (!skill || skill.source !== "managed") {
       return false;
     }
+    this.assertNotPackSkill(skill);
 
     try {
-      fs.unlinkSync(skill.filePath);
+      if (this.isInstalledSkill(skill)) {
+        _getSkillRegistry().removeManagedSkillArtifacts(skill.id);
+      } else {
+        fs.unlinkSync(skill.filePath!);
+      }
       await this.reloadSkills();
       return true;
     } catch {
@@ -1403,6 +1485,11 @@ export class CustomSkillLoader {
         source: "managed",
         filePath,
       };
+      // Earlier versions deleted only the manifest. The report left behind would quarantine this one.
+      const isLeftover =
+        !fs.existsSync(filePath) &&
+        _getSkillRegistry().getImportSecurityReport({ bundleKind: "skill", bundleId: id });
+      if (isLeftover) _getSkillRegistry().removeManagedSkillArtifacts(id);
       fs.writeFileSync(filePath, JSON.stringify(fullSkill, null, 2), "utf-8");
       await this.reloadSkills();
       return fullSkill;

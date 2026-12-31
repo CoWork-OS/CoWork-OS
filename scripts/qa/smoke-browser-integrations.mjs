@@ -10,6 +10,9 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -165,6 +168,7 @@ function startHost({ runtime: hostRuntime, daemonPath, profile, workspace, port,
     COWORK_BOOTSTRAP_WORKSPACE_PATH: workspace,
     COWORK_BOOTSTRAP_WORKSPACE_NAME: "Browser integration acceptance workspace",
     COWORK_IMPORT_ENV_SETTINGS: "0",
+    COWORK_SKIP_ENV_FILE: "1",
     COWORK_DISABLE_OS_KEYCHAIN: "1",
   };
   const args = [

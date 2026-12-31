@@ -111,7 +111,7 @@ const CATEGORY_INFO: Record<
     description: "Passive local screen-context disambiguation and recall",
   },
   computer_use: {
-    name: "Computer Use (macOS)",
+    name: "Computer Use",
     icon: <MousePointer2 {...IC} />,
     description:
       "Native desktop control — mouse, keyboard, screenshots (last resort vs browser/shell)",
@@ -534,7 +534,7 @@ export function BuiltinToolsSettings() {
                     <div className="builtin-tool-advanced-text">
                       <div className="builtin-tool-advanced-label">Codex runtime</div>
                       <div className="builtin-tool-advanced-hint">
-                        Native uses CoWork&apos;s current shell path. ACP routes explicit Codex
+                        Native uses CoWork OS&apos;s current shell path. ACP routes explicit Codex
                         child tasks through acpx with structured session output.
                       </div>
                     </div>

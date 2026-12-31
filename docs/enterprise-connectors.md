@@ -18,7 +18,7 @@ This document describes the current shipped MCP connector surface in CoWork OS. 
 
 Shipped connectors run as MCP servers and expose tools over MCP (stdio, SSE, or WebSocket). Service connectors still use direct APIs under the hood (OAuth, REST, GraphQL), while local creative connectors drive localhost-only app bridges or APIs such as Rhino, Blender, and ComfyUI. The app consumes both styles consistently through MCP.
 
-Remote MCP servers that require an OAuth 2.1 sign-in, such as Workday Agent-Ready Tools, connect over streamable HTTP from **Settings > MCP Servers > + Add Server > Remote (OAuth)** instead of a bundled connector. See [Remote MCP servers with OAuth](remote-mcp-oauth.md).
+Remote MCP servers that require an OAuth 2.1 sign-in, such as Workday Agent-Ready Tools, connect over streamable HTTP from **Settings > Tools & Integrations > MCP Servers > + Add Server > Remote (OAuth)** instead of a bundled connector. See [Remote MCP servers with OAuth](remote-mcp-oauth.md).
 
 For some integrations with strong native CoWork paths, the runtime now prefers direct APIs first and only falls back to MCP when needed. Today that applies to GitHub and Notion.
 
@@ -33,7 +33,7 @@ Benefits:
 
 ## Emergency pause for external writes
 
-Select the affected workspace in the desktop app. Open **Settings → MCP Servers** or **Settings → Integrations → Connectors**. Check the workspace name, leave **All external writes** selected, choose a reason and click **Pause writes**. The panel shows the actor, time and revision. Selecting one MCP server limits the pause to that server.
+Select the affected workspace in the desktop app. Open **Settings → Tools & Integrations → MCP Servers** or **Settings → Tools & Integrations → Connectors**. Check the workspace name, leave **All external writes** selected, choose a reason and click **Pause writes**. The panel shows the actor, time and revision. Selecting one MCP server limits the pause to that server.
 
 The workspace pause applies to active and future agent tasks using the same profile. It survives restart. A call missing workspace identity is held if any matching pause exists. Known unrelated workspaces continue.
 
@@ -70,7 +70,7 @@ This behavior is on by default for the receipt-required updates in Salesforce, J
 
 The workspace pause applies to all five paths in the table above. Shell, browser, native and direct API actions can initiate containment through [signed comparisons](#signed-comparisons-for-automatic-containment). A change receipt alone establishes no contradiction. Previews, pre-dispatch refusals, missing or unavailable evidence, replies without a workspace, and duplicate checks that report `already_exists` do not start an automatic pause. Investigate uncertain results and use **Pause writes** whenever immediate containment is needed.
 
-1. In **Settings → MCP Servers** or **Settings → Integrations → Connectors**, check the workspace, trigger, tool and call number beside **Automatic pause**.
+1. In **Settings → Tools & Integrations → MCP Servers** or **Settings → Tools & Integrations → Connectors**, check the workspace, trigger, tool and call number beside **Automatic pause**.
 2. Open **Review incidents**. The first call is marked **Triggered this pause**. Inspect the source task, destination and other outstanding calls. A later contradiction from an already dispatched write creates a new revision. **Earlier pause** retains the preceding incident.
 3. Choose **Resume writes** only when ready to allow new work across that workspace. The confirmation shows the trigger and defaults to keeping the pause active. An older confirmation cannot clear a newer pause. Server-specific holds stay in effect. Any correction requires fresh authority.
 
@@ -80,7 +80,7 @@ See the [trigger tests](../src/electron/mcp/__tests__/incident-trigger.test.ts),
 
 ### Incident detection coverage
 
-Select a workspace in **Settings → MCP Servers** or **Settings → Integrations → Connectors**. Open **Detection coverage** under the emergency pause. Search by integration, tool or route. Select **Needs review** to see gaps, partial coverage and untested operations. Use **Review incident** to open the latest linked automatic pause for that operation. Checking coverage reads local state. It never makes a test write or connects to a destination.
+Select a workspace in **Settings → Tools & Integrations → MCP Servers** or **Settings → Tools & Integrations → Connectors**. Open **Detection coverage** under the emergency pause. Search by integration, tool or route. Select **Needs review** to see gaps, partial coverage and untested operations. Use **Review incident** to open the latest linked automatic pause for that operation. Checking coverage reads local state. It never makes a test write or connects to a destination.
 
 | Status | What the desktop observed in the last 24 hours | Operator action |
 | --- | --- | --- |
@@ -101,7 +101,7 @@ See the [coverage tests](../src/electron/mcp/__tests__/incident-coverage.test.ts
 
 ### Incident recovery
 
-In **Settings → MCP Servers** or **Settings → Integrations → Connectors**, select **Review incidents** beside the workspace pause controls. The desktop shows the most recent pause, who initiated it, and whether the same scope was resumed or replaced. **Earlier pause** opens another captured incident. **Refresh incident** checks current evidence for the selected pause. Use **Latest pause** after a new incident.
+In **Settings → Tools & Integrations → MCP Servers** or **Settings → Tools & Integrations → Connectors**, select **Review incidents** beside the workspace pause controls. The desktop shows the most recent pause, who initiated it, and whether the same scope was resumed or replaced. **Earlier pause** opens another captured incident. **Refresh incident** checks current evidence for the selected pause. Use **Latest pause** after a new incident.
 
 1. Filter by current agent role, source task, local case reference or pending review. Each row represents a dispatched call or one confirmed record within a multi-record call. Multiple calls can concern a single record. The linked case count includes attempted and blocked updates, so it cannot establish how many customers experienced a change. Counts and filters other than total calls apply to the current page of up to 200 calls.
 2. Compare the state at pause with the reply, matched receipt and task outcome. **Open task** takes you to the source for target details and outstanding change reconciliation. Check the destination independently. Calls from native integrations, direct requests, shell and browser actions may lack a case link.
@@ -289,7 +289,7 @@ Secure MCP Tunnels enforce relay-side and local policy, including tool allowlist
 
 ## Shipped Connector Allowlist
 
-The shipped connector catalog spans CRM, productivity, devtools, communication, legal, finance, smart home, and creative categories. Install from **Settings > Connectors > Browse Registry**. The generated [Connector Inventory](connector-inventory.md) is the authoritative list, with actions, requirements and provenance for each entry.
+The shipped connector catalog spans CRM, productivity, devtools, communication, legal, finance, smart home, and creative categories. Install from **Settings > Tools & Integrations > Connectors > Browse Registry**. The generated [Connector Inventory](connector-inventory.md) is the authoritative list, with actions, requirements and provenance for each entry.
 
 ### Enterprise & CRM
 
@@ -686,7 +686,7 @@ Optional but strongly recommended:
 
 ## Salesforce CRM
 
-Open **Settings → Integrations → Connectors → Salesforce**. Install the bundled connector and choose **Salesforce setup** to change its access later. Use a Salesforce identity with the permissions intended for this connection. Everyone using that connection queries as that identity. CoWork retrieves live records on demand and does not build a shared Salesforce index.
+Open **Settings → Tools & Integrations → Connectors → Salesforce**. Install the bundled connector and choose **Salesforce setup** to change its access later. Use a Salesforce identity with the permissions intended for this connection. Everyone using that connection queries as that identity. CoWork retrieves live records on demand and does not build a shared Salesforce index.
 
 | Access | What the agent can do |
 | --- | --- |
@@ -841,7 +841,7 @@ Use it to bootstrap new connectors quickly. It includes:
 
 ## Built-in Connectors (Local Registry)
 
-These connectors are included in the local MCP registry and appear in **Settings → Connectors → Browse Registry**. Most are npm-installable MCP servers (stdio transport); CoWork-built connectors are bundled and marked `first-party-api` in the generated [Connector Inventory](connector-inventory.md), which also holds the current counts.
+These connectors are included in the local MCP registry and appear in **Settings → Tools & Integrations → Connectors → Browse Registry**. Most are npm-installable MCP servers (stdio transport); CoWork-built connectors are bundled and marked `first-party-api` in the generated [Connector Inventory](connector-inventory.md), which also holds the current counts.
 
 | Category                    | Connectors                                                                                                                                                                      |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

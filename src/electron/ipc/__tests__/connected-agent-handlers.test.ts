@@ -16,6 +16,7 @@ vi.mock("electron", () => ({
 vi.mock("../../agent/connected-agents/connection", () => ({ closeAgentConnections: closed }));
 
 import type { checkAgent } from "../../agent/connected-agents/check";
+import * as registry from "../../agent/connected-agents/registry";
 import { connectedAgentRuntime } from "../../agent/connected-agents/settings";
 import { SecureSettingsRepository } from "../../database/SecureSettingsRepository";
 import { rateLimiter } from "../../utils/rate-limiter";
@@ -81,8 +82,17 @@ describe("the IPC of added agents", () => {
     await expect(add("droid")).rejects.toThrow("isn't installed");
     for (const raw of [
       { program: "sh" },
+      { program: "codex" },
+      { program: "muse", args: ["--trust-workspace"] },
+      { program: "agy", command: "agy" },
+      { program: "codex-acp", env: {} },
       { program: "opencode", command: "/tmp/evil" },
       { program: "opencode", args: ["--yolo"] },
+      { program: "registry" },
+      { registryId: "../goose", starts: "goose" },
+      { registryId: "goose" },
+      { registryId: "goose", starts: "goose", command: "/tmp/evil" },
+      { registryId: "goose", starts: "goose", program: "opencode" },
       {},
     ]) {
       await expect(call(CHANNELS.ADD, raw)).rejects.toThrow();
@@ -92,6 +102,42 @@ describe("the IPC of added agents", () => {
     const state = (await call(CHANNELS.GET_STATE)) as ConnectedAgentsState;
     expect(state.agents.map((agent) => agent.id)).toEqual([id]);
     expect(state.programs).toContainEqual({ program: "droid", installed: false });
+  });
+
+  it.each(["codex-acp", "agy", "muse"])(
+    "adds %s only by ID with no per-program overrides",
+    async (program) => {
+      const id = await add(program);
+      expect(locate).toHaveBeenCalledWith(program);
+      await expect(
+        call(CHANNELS.UPDATE, { id, setVariable: { name: "CODEX_PATH", value: "other" } }),
+      ).rejects.toThrow("Custom variables");
+      await expect(
+        call(CHANNELS.UPDATE, { id, setVariable: { name: "CONFIG", value: "other" } }),
+      ).rejects.toThrow("Custom variables");
+      const result = await call(CHANNELS.CHECK, { id });
+      expect(result.agents[0]).toMatchObject({
+        id,
+        program,
+        status: { state: "ready" },
+        variables: [],
+      });
+    },
+  );
+
+  it("adds a registry entry by its id, with the start the main process looked up", async () => {
+    const launch = { id: "goose", command: "goose", args: ["acp"], env: {} };
+    const lookUp = vi
+      .spyOn(registry, "registryAgentToAdd")
+      .mockRejectedValueOnce(new Error("This agent isn't installed on this computer."))
+      .mockResolvedValue({ name: "goose", launch });
+    await expect(call(CHANNELS.ADD, { registryId: "goose", starts: "goose acp" })).rejects.toThrow(
+      "isn't installed",
+    );
+    const state = await call(CHANNELS.ADD, { registryId: "goose", starts: "goose acp" });
+    expect(lookUp).toHaveBeenLastCalledWith("goose", "goose acp", expect.anything());
+    expect(state.agents).toMatchObject([{ program: "registry", command: "goose acp" }]);
+    expect(state.agents[0]).not.toHaveProperty("launch");
   });
 
   it("returns the names of variables, not their values", async () => {

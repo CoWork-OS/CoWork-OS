@@ -14,6 +14,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { spawn, spawnSync } from "node:child_process";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const require = createRequire(import.meta.url);
 const WebSocket = require("ws");
@@ -46,6 +49,7 @@ Object.assign(environment, {
   COWORK_HEADLESS: "0",
   COWORK_TEST_HIDE_MAIN_WINDOW: "1",
   COWORK_IMPORT_ENV_SETTINGS: "0",
+  COWORK_SKIP_ENV_FILE: "1",
   COWORK_DISABLE_OS_KEYCHAIN: "1",
   COWORK_WEB_ENABLED: "1",
   COWORK_WEB_PUBLIC_ORIGIN: "",

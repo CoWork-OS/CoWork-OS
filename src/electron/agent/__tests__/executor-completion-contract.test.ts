@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import ExcelJS from "exceljs";
 import { PDFDocument } from "pdf-lib";
+import { titleFromRequest } from "../../../shared/session-title";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
 import { FileMutationVerifier } from "../file-mutation-verifier";
@@ -52,8 +53,8 @@ describe("a sample command's redirect", () => {
     ["Write a script. It is run as `uv run convert.py data.json > out.txt`.", [".py"]],
     ["Write a minifier. Example: `cat app.js | python3 -u minify.py > app.txt`.", [".js", ".py"]],
   ])("asks only for the script in: %s", (prompt, extensions) => {
-    // The app names a task after the first 50 characters of the request.
-    for (const title of ["Task", `${prompt.slice(0, 50)}...`]) {
+    // The app names a task after the start of the request; earlier versions after 50 characters.
+    for (const title of ["Task", `${prompt.slice(0, 50)}...`, titleFromRequest(prompt, 50)]) {
       expect(extractExplicitOutputRequirements(title, prompt).paths).toEqual([]);
       expect(extractExplicitOutputExtensions(title, prompt)).toEqual([]);
       expect(inferRequiredArtifactExtensions(title, prompt)).toEqual(extensions);
@@ -175,7 +176,6 @@ function createExecuteHarness(options: HarnessOptions) {
   executor.sandboxRunner = { cleanup: vi.fn() };
   executor.killShellProcess = vi.fn().mockReturnValue(true);
   executor.maybeHandleScheduleSlashCommand = vi.fn(async () => false);
-  executor.isCompanionPrompt = vi.fn().mockReturnValue(false);
   executor.analyzeTask = vi.fn(async () => ({}));
   executor.dispatchMentionedAgentsAfterPlanning = vi.fn(async () => undefined);
   executor.verifySuccessCriteria = vi.fn(async () => ({ success: true, message: "ok" }));
@@ -987,6 +987,20 @@ Use concise engineering judgment. Include exact evidence: file paths, command re
 
     expect(contract.requiresArtifactEvidence).toBe(false);
     expect(contract.artifactKind).toBe("none");
+  });
+
+  it("asks no review step of an agent in a film's crew, whose work others check", () => {
+    const executor = createExecuteHarness({
+      title: "@scenes · First light",
+      prompt: "Review the gap in s3 and render it, then ask @light to check s4.",
+      lastOutput: "s3 is complete.",
+    });
+    const contract = () => (executor as Any).buildCompletionContract();
+    expect(contract().requiresVerificationEvidence).toBe(true);
+    (executor as Any).toolRegistry = { hasStudioSeat: () => true, hasFilmSeat: () => false };
+    expect(contract().requiresVerificationEvidence).toBe(true);
+    (executor as Any).toolRegistry = { hasStudioSeat: () => true, hasFilmSeat: () => true };
+    expect(contract().requiresVerificationEvidence).toBe(false);
   });
 
   it("treats explicit markdown file output without a dot extension as an artifact request", () => {
@@ -3223,7 +3237,6 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
     executor.pendingLoopStrategySwitchMessage = "";
     executor.appendConversationHistory = vi.fn();
     executor.executePlan = vi.fn(async () => undefined);
-    executor.maybeCompactBeforeContinuation = vi.fn(async () => undefined);
     executor.assessContinuationWindow = vi.fn(() => ({
       progressScore: 0.6,
       loopRiskIndex: 0.2,

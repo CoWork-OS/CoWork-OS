@@ -4,7 +4,7 @@ CoWork can save meeting transcripts as local Markdown notes, then let the agent 
 
 ## Recording a meeting on this computer
 
-**Settings > Integrations > Meeting recorder** records a meeting on this computer, whatever app it's in, or a meeting in the room. **Start recording** there, or choose **Record a meeting** in the command menu (**Cmd/Ctrl+K**). Let everyone know you're recording.
+**Settings > Tools & Integrations > Connectors > Meeting recorder** records a meeting on this computer, whatever app it's in, or a meeting in the room. **Start recording** there, or choose **Record a meeting** in the command menu (**Cmd/Ctrl+K**). Let everyone know you're recording.
 
 - **What is recorded:** the microphone picked under **Microphone** there (the same setting as **Settings > Voice > Microphone**; **System default** follows the one the system uses) and, with **Record the computer's sound too** on (the default), the computer's sound, which is how the other people on a call are heard. The computer's sound comes with a screen capture, the way the system offers it, so the first time the system asks for screen and audio recording permission. CoWork asks for the smallest picture and never records or reads it. If the computer's sound isn't available, CoWork records the microphone only and says so. Turn the option off to record the microphone only and never be asked.
 - **While recording:** a pill in the bottom right corner of the screen shows the time and what is being recorded, with **Stop** and **×**. It never takes the focus from your meeting app, and it doesn't appear in screen shares. **×** asks once more, then throws the recording away. Settings shows the same, with **Stop and save**. The command menu offers **Stop recording the meeting and save it**. Recording stops by itself after 3 hours.
@@ -18,7 +18,7 @@ Recorded meetings live under the CoWork user-data folder in `meeting-artifacts/a
 
 ## Microsoft Teams
 
-**Settings > Integrations > Teams meeting transcripts** saves transcripts of Teams meetings **you organize**. Microsoft only lets delegated access read transcripts for the organizer, so meetings you only attended are skipped.
+**Settings > Tools & Integrations > Connectors > Teams meeting transcripts** saves transcripts of Teams meetings **you organize**. Microsoft only lets delegated access read transcripts for the organizer, so meetings you only attended are skipped.
 
 ### Requirements
 

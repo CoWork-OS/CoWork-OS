@@ -361,7 +361,7 @@ export function createDefaultImportTargets(deps: DefaultImportTargetDeps): Agent
             return {
               ok: false,
               reason:
-                "CoWork is open; import from Settings > Import, or quit CoWork and run this again.",
+                "CoWork OS is open; import from Settings > Import, or quit CoWork OS and run this again.",
             };
           }
           return addScheduledTaskToStore(cron.storePath, task, workspace);
@@ -436,7 +436,7 @@ export function createDefaultImportTargets(deps: DefaultImportTargetDeps): Agent
           return {
             ok: false,
             reason:
-              "CoWork is open; import from Settings > Import, or quit CoWork and run this again.",
+              "CoWork OS is open; import from Settings > Import, or quit CoWork OS and run this again.",
           };
         }
         // Encrypted with the rest of the MCP settings. Switched off: the user checks the

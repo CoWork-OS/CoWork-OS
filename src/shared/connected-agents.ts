@@ -5,7 +5,7 @@
  */
 import type { AccessProfileDefinition } from "./access-profiles";
 import { hasAccessProfileScope } from "./access-profiles";
-import { isClaudeCodeRuntime } from "./claude-code-runtime";
+import { claudeCodeAccessFor, isClaudeCodeRuntime } from "./claude-code-runtime";
 import type { AgentConfig, ConnectedAgentRuntimeConfig } from "./types";
 
 export const CONNECTED_AGENT_IPC_CHANNELS = {
@@ -17,17 +17,90 @@ export const CONNECTED_AGENT_IPC_CHANNELS = {
   SIGN_IN: "connectedAgents:signIn",
   SET_NEW_SESSION: "connectedAgents:setNewSession",
   SET_TASK_AGENT: "connectedAgents:setTaskAgent",
+  SEARCH_REGISTRY: "connectedAgents:searchRegistry",
 } as const;
 
 /** The programs CoWork knows how to start. The main process alone knows their commands. */
-export const CONNECTED_AGENT_PROGRAMS = ["opencode", "hermes", "droid"] as const;
+export const CONNECTED_AGENT_PROGRAMS = [
+  "codex-acp",
+  "agy",
+  "muse",
+  "opencode",
+  "hermes",
+  "droid",
+  "copilot",
+  "cursor",
+  "grok",
+  "kiro",
+  "pi",
+] as const;
 export type ConnectedAgentProgram = (typeof CONNECTED_AGENT_PROGRAMS)[number];
+/** "registry": found in the public agent registry, started as it was listed when it was added. */
+export type ConnectedAgentKind = ConnectedAgentProgram | "registry";
 
 export const CONNECTED_AGENT_PROGRAM_LABELS: Record<ConnectedAgentProgram, string> = {
+  "codex-acp": "Codex ACP",
+  agy: "Antigravity",
+  muse: "Muse Code",
   opencode: "OpenCode",
   hermes: "Hermes Agent",
   droid: "Factory Droid",
+  copilot: "GitHub Copilot",
+  cursor: "Cursor",
+  grok: "Grok Build",
+  kiro: "Kiro",
+  pi: "Pi",
 };
+
+/** Where each program's maker says how to install it. */
+export const CONNECTED_AGENT_LINKS: Record<ConnectedAgentProgram, string> = {
+  "codex-acp": "https://github.com/agentclientprotocol/codex-acp",
+  agy: "https://antigravity.google/docs/ide/extensions/acp/",
+  muse: "https://meta-models.github.io/muse-code-sdk/next/guides/editors-acp/",
+  opencode: "https://opencode.ai/docs/",
+  hermes: "https://github.com/NousResearch/hermes-agent",
+  droid: "https://docs.factory.ai/",
+  copilot: "https://github.com/github/copilot-cli",
+  cursor: "https://cursor.com/cli",
+  grok: "https://x.ai/cli",
+  kiro: "https://kiro.dev/docs/cli/",
+  pi: "https://github.com/svkozak/pi-acp",
+};
+
+/** These programs use their own installed sign-in. CoWork does not offer a
+ * custom environment or an alternate executable for them. */
+export const INSTALLED_AGENT_SETUP: Partial<
+  Record<
+    ConnectedAgentKind,
+    {
+      description: string;
+      signIn: string;
+    }
+  >
+> = {
+  "codex-acp": {
+    description:
+      "Requires the separate codex-acp adapter. The Codex CLI alone supports delegation.",
+    signIn: "Sign in with Codex in your terminal, then check the adapter again.",
+  },
+  agy: {
+    description: "Requires an Antigravity CLI release with agy acp.",
+    signIn: "Sign in with the Antigravity CLI in your terminal, then check again.",
+  },
+  muse: {
+    description: "Experimental. Requires a Muse Code release with muse acp enabled.",
+    signIn: "Sign in with Muse Code in your terminal, then check again.",
+  },
+};
+
+/** What else a program needs, said beside its name. */
+export const CONNECTED_AGENT_NEEDS: Partial<Record<ConnectedAgentKind, string>> = {
+  pi: "Requires Pi 0.99 or later and the separate pi-acp adapter, which is not made by Pi's authors.",
+};
+
+export function allowsAgentVariables(program: ConnectedAgentKind): boolean {
+  return INSTALLED_AGENT_SETUP[program] === undefined;
+}
 
 export const MAX_CONNECTED_AGENTS = 20;
 export const MAX_CONNECTED_AGENT_NAME = 40;
@@ -36,8 +109,8 @@ export const MAX_AGENT_VARIABLE_VALUE = 8_192;
 
 /** What to say before an agent is added. */
 export const CONNECTED_AGENT_NOTICE: readonly string[] = [
-  "The agent runs outside CoWork's sandbox, with its own sign-in, settings and tools. Usage counts against its own account.",
-  "The agent decides itself what it asks about. CoWork answers those questions by your permission rules, but it can't see or stop what the agent doesn't ask about.",
+  "The agent runs outside CoWork OS's sandbox, with its own sign-in, settings and tools. Usage counts against its own account.",
+  "The agent decides itself what it asks about. CoWork OS answers those questions by your permission rules, but it can't see or stop what the agent doesn't ask about.",
   "So an agent works only in sessions with Full access, and only on messages you send yourself in this app.",
 ];
 
@@ -91,9 +164,13 @@ export interface ConnectedAgentStatus {
 /** One added agent, as the window sees it: never the value of a variable. */
 export interface ConnectedAgentView {
   id: string;
-  program: ConnectedAgentProgram;
+  program: ConnectedAgentKind;
+  /** For an agent from the registry: what CoWork starts, for example "goose acp". */
+  command?: string;
   name: string;
   enabled: boolean;
+  /** It may use the person's connectors and skills. */
+  sharesTools?: boolean;
   variables: string[];
   status: ConnectedAgentStatus;
   options: ConnectedAgentOption[];
@@ -110,10 +187,34 @@ export interface ConnectedAgentsState {
   chosen: string | null;
 }
 
+/**
+ * What to add: a program CoWork knows, or a registry entry. `starts` is what its row showed; the
+ * entry is refused when it would start differently now. It is never run.
+ */
+export type ConnectedAgentAddition =
+  | { program: ConnectedAgentProgram }
+  | { registryId: string; starts: string };
+
+/** One agent of the public registry, as the window sees it. */
+export interface RegistryAgentView {
+  id: string;
+  name: string;
+  description: string;
+  authors: string;
+  license: string;
+  /** An https address, when the entry has one. */
+  website?: string;
+  /** The variables, installed program and arguments; undefined when it wasn't found. */
+  starts?: string;
+  /** When it wasn't found: for the person's own terminal, if it comes from a package manager. */
+  install?: string;
+}
+
 export interface ConnectedAgentUpdate {
   id: string;
   name?: string;
   enabled?: boolean;
+  sharesTools?: boolean;
   setVariable?: { name: string; value: string };
   removeVariable?: string;
 }
@@ -133,7 +234,7 @@ export interface ConnectedAgentForTask {
 const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
 /** They change which program or library is loaded, or belong to CoWork itself. */
 const REFUSED_VARIABLE =
-  /^(?:PATH|HOME|USERPROFILE|SHELL|IFS|ENV|BASH_ENV|PERL5.*|RUBYOPT|RUBYLIB|PYTHON.*|NODE_.*|NPM_CONFIG_.*|BUN_.*|DENO_.*|JAVA_TOOL_OPTIONS|LD_.*|DYLD_.*|COWORK_.*|ELECTRON_.*|VITE_.*)$/i;
+  /^(?:PATH|HOME|USERPROFILE|SHELL|IFS|ENV|BASH_ENV|PERL5.*|RUBYOPT|RUBYLIB|PYTHON.*|PI_ACP_PI_COMMAND|NODE_.*|NPM_CONFIG_.*|BUN_.*|DENO_.*|JAVA_TOOL_OPTIONS|LD_.*|DYLD_.*|COWORK_.*|ELECTRON_.*|VITE_.*)$/i;
 
 /** Why a variable can't be set for an agent, or null when it can. */
 export function agentVariableProblem(name: string): string | null {
@@ -168,15 +269,55 @@ export function personalRuntimeName(config: AgentConfig | null | undefined): str
   return getConnectedAgentRuntime(config)?.name || "The agent";
 }
 
-/** Whether a profile is Full access without any limit, the only one an added agent takes. */
-export function allowsConnectedAgent(profile: AccessProfileDefinition): boolean {
-  return (
-    profile.sandbox === "danger-full-access" &&
-    !hasAccessProfileScope(profile) &&
-    profile.network !== "disabled" &&
-    profile.shellAccess !== false
-  );
+/**
+ * "full": the agent decides itself what to ask. "ask": it was started so that it asks before every
+ * change, and the person answers each time.
+ */
+export type ConnectedAgentAccess = "full" | "ask";
+
+/**
+ * Programs that were seen to ask before every command, change, web page and server tool when CoWork
+ * starts them for it, also against settings that allow everything. How, and what was tried, is in
+ * ask-first.ts in the main process. A program that only usually asks doesn't belong here.
+ */
+const ASK_FIRST_PROGRAMS: readonly ConnectedAgentKind[] = ["opencode"];
+
+export const canAskFirst = (program: ConnectedAgentKind | undefined): boolean =>
+  program !== undefined && ASK_FIRST_PROGRAMS.includes(program);
+
+/**
+ * What a profile means for an added agent; null when the agent can't keep to it. Full access has
+ * to be without any limit, because nothing holds the program to one.
+ */
+export function connectedAgentAccessFor(
+  profile: AccessProfileDefinition,
+  program?: ConnectedAgentKind,
+): ConnectedAgentAccess | null {
+  if (
+    hasAccessProfileScope(profile) ||
+    profile.network === "disabled" ||
+    profile.shellAccess === false
+  ) {
+    return null;
+  }
+  if (canAskFirst(program) && claudeCodeAccessFor(profile) === "ask") return "ask";
+  return profile.sandbox === "danger-full-access" ? "full" : null;
 }
 
-export const connectedAgentAccessMessage = (name: string): string =>
-  `${name} runs outside CoWork's sandbox and decides itself what to ask, so it works only with Full access. Choose Full access, or pick another model.`;
+/** What to say before one program is turned on, with what is true for this one. */
+export const connectedAgentNotice = (program: ConnectedAgentKind): readonly string[] => [
+  "It runs outside CoWork OS's sandbox, with its own sign-in, settings and tools. Usage counts against its own account.",
+  ...(canAskFirst(program)
+    ? [
+        "With Ask for approval, it asks you before every change, command and web page. CoWork OS relies on it to ask.",
+      ]
+    : [
+        "It decides itself what it asks about, so it works only in sessions with Full access. CoWork OS can't see or stop what it doesn't ask about.",
+      ]),
+  "It works only on messages you send yourself in this app.",
+];
+
+export const connectedAgentAccessMessage = (name: string, program?: ConnectedAgentKind): string =>
+  canAskFirst(program)
+    ? `${name} runs outside CoWork OS's sandbox, so it works only with Ask for approval or Full access, without folder or site rules. Choose one of them, or pick another model.`
+    : `${name} runs outside CoWork OS's sandbox and decides itself what to ask, so it works only with Full access. Choose Full access, or pick another model.`;

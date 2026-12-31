@@ -81,7 +81,8 @@ export function registerLiveVoiceMethods(options: {
     try {
       const key = await (options.getKey ?? loadConfiguredVoiceKey)();
       check();
-      if (!key?.trim()) throw new Error("Configure your OpenAI API key on the CoWork host first");
+      if (!key?.trim())
+        throw new Error("Configure your OpenAI API key on the CoWork OS host first");
       const tasks = (await options.listTasks())
         .filter((t) =>
           [

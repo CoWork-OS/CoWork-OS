@@ -83,7 +83,7 @@ export function buildLocalMeetingMarkdown(input: {
   const lines = [
     `# ${input.title}`,
     "",
-    `- Recorded on this computer by CoWork, ${day(start)} from ${clock(start)} to ${clock(end)} (${durationLabel(input.endedAt - input.startedAt)})`,
+    `- Recorded on this computer by CoWork OS, ${day(start)} from ${clock(start)} to ${clock(end)} (${durationLabel(input.endedAt - input.startedAt)})`,
     `- Audio: ${callAudioLabel(input.callAudio)}`,
     "- Speakers aren't told apart. This is what people said, written down by speech-to-text, and it may contain mistakes.",
     "",

@@ -17,6 +17,38 @@ setting its `localStorage` value to `false`. When renderer performance logging i
 open/close telemetry records categorical counters only. It never includes labels, paths, arguments,
 filenames, or task content.
 
+### What happens now
+
+A running task says each thing in one place. The plan names the step, and the conversation ends with
+what happens now, such as "Running a command" or "Thinking". `deriveTaskStatusStrip` gives both the
+conversation and the strip that text as `nowLabel`, so they never disagree. The strip shows it only
+while the reader is scrolled away from the end of the conversation.
+
+A tool is named only while it runs. After it ends, fails or is refused, the model has the turn and the
+line says "Thinking". The start of a plan step and the executor's own notes don't count as something
+that happens. A task that waits, is paused or has ended has no `nowLabel`. While an approval card is open,
+the newest step says "Waiting for approval", because what it names hasn't run yet. When no row at the end of
+the conversation can carry the text, `TaskConversationFlow` adds a line for it.
+
+Tools are named in plain words (`src/renderer/utils/timeline-tool-labels.ts`), with the file they are
+about: "Reading total.js". Add a pair there for a tool whose name doesn't read as what it does.
+
+A step that failed says so. A finished run of steps counts failed commands ("Ran 3 commands, 1
+failed"); another failed step is named only when nothing else in the run worked, because agents often
+try again. Exit code 1 of `grep`, `diff` or `test` is an answer, not a failure (`commandFailed` in
+`step-run-fold.ts`).
+
+### Approval cards
+
+A plain approval card says who asks for what, so while it is open the strip, the prompt text and the
+"Waiting for input" row are left out (`isPlainApprovalCard`). The header, the sidebar and the
+announcement for screen readers stay.
+
+A file change is drawn as removed and added lines (`FileChangePreview`). Its data, `changes` in
+`RequestUserInputPreview`, is for display only: what is approved is the request's own details. A file
+written whole is compared with the copy captured for the request. The file is named in the title or
+above its lines. A change that can't be compared shows as plain text.
+
 ### Notices
 
 Anything the app has to tell the person around a task is one kind of card, `TaskNotice` in
@@ -30,20 +62,27 @@ description in full.
 
 When a task is paused, blocked, cancelled, interrupted, partly done, needs attention or has failed,
 the card replaces the status strip, so the state is told once. **Details** on the card opens what
-the strip's overview shows, and is left out when there is nothing more to show. A running or completed task keeps the one-line strip.
+the strip's overview shows, and is left out when there is nothing more to show. A running task keeps
+the one-line strip. A task that ended well keeps it only for something the conversation doesn't say,
+such as a plan, a check or a next step (`saidByConversation`); the turn's files line is the result.
 
 For a failed task the card also names the unfinished steps, and **Details** starts with the original
 error message. `src/shared/error-diagnosis.ts` picks the wording. A provider's own message stays
 visible on the card; the agent's internal wording, such as "mutation-required contract unmet",
 appears only under **Details**.
 
+A time limit that CoWork set itself is never blamed on the model provider. `OWN_ERROR_TEXT` in that
+file lists how these errors start, so an error with a new time limit needs an entry there. When the
+final check of a task ran out of time, the card offers **Check again**: one more turn that looks at
+the finished files. **Retry verification**, when it is available, takes its place.
+
 ## Activity icons
 
 `src/renderer/components/timeline/activity-icons.ts` holds the one icon set for activity rows and
 their line weight. Their size is `--cw-transcript-icon-size` in `main-content.css`, just under the text
 size all these rows share (`--cw-transcript-activity-size`), so an icon doesn't stand out above its
-words. A row's tools pick its icon; a plan step without tools is matched on its
-leading verb. Only the running row's icon moves, and it stays still in replay and with reduced motion.
+words. A row's tools pick its icon; a plan step without tools, and the row that says what happens now,
+are matched on their leading verb. Only the running row's icon moves, and it stays still in replay and with reduced motion.
 
 ## Spacing and repeated rows
 

@@ -391,7 +391,7 @@ describe("cookies.txt import IPC", () => {
     expect(setCookie).not.toHaveBeenCalled();
     const [prompt] = confirm.mock.calls[0];
     expect(prompt.message).toBe("Import 4 cookies from my-cookies.txt?");
-    expect(prompt.detail).toContain("Cookies can sign CoWork in to these sites.");
+    expect(prompt.detail).toContain("Cookies can sign CoWork OS in to these sites.");
     expect(prompt.detail).toContain("Camofox");
     expect(prompt.detail).not.toContain("in-app browser");
     expect(vault.listCookieJars("ws")).toEqual([

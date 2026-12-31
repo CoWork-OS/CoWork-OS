@@ -55,7 +55,7 @@ function HookRow({
 }
 
 /**
- * Settings > System > Lifecycle hooks: the commands a workspace's `.cowork/policy/hooks.json`
+ * Settings > Security > Permissions > Lifecycle hooks: the commands a workspace's `.cowork/policy/hooks.json`
  * defines, each shown exactly as it would run. Only hooks approved here run; a hook whose file
  * entry changes needs approval again.
  */

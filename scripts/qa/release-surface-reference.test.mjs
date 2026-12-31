@@ -16,6 +16,9 @@ import {
   renderReleaseSurfaceReference,
   validateReleaseSurfaceManifests,
 } from "../generate-release-surface-reference.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = resolve(import.meta.dirname, "../..");
 const manifests = ["v0.5.54.json", "unreleased.json"].map((name) =>

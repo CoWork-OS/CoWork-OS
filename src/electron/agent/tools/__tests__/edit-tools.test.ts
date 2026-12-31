@@ -956,7 +956,7 @@ describe("edit review regressions", () => {
         new_string: "beta=2",
       });
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/another live CoWork process|edit conflict/i);
+      expect(result.error).toMatch(/another live CoWork OS process|edit conflict/i);
     } finally {
       fs.writeFileSync(release, "release");
       const code = await exited;
@@ -1130,7 +1130,7 @@ describe("edit recovery and conflict handling", () => {
         new_string: "alpha=3",
       });
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/another live CoWork process owns this edit transaction/i);
+      expect(result.error).toMatch(/another live CoWork OS process owns this edit transaction/i);
       expect(result.error).toMatch(
         /no changes were made by this request; retry after the other edit finishes/i,
       );
@@ -1268,7 +1268,7 @@ describe("edit recovery and conflict handling", () => {
         new_string: "alpha=3",
       });
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/another live CoWork process owns this edit transaction/i);
+      expect(result.error).toMatch(/another live CoWork OS process owns this edit transaction/i);
       expect(fs.readFileSync(target, "utf8")).toBe("alpha=2\n");
       expect(fs.existsSync(recordPath)).toBe(true);
     } finally {
@@ -1330,7 +1330,7 @@ describe("edit recovery and conflict handling", () => {
         new_string: "alpha=3",
       });
       expect(blocked.success).toBe(false);
-      expect(blocked.error).toMatch(/another live CoWork process owns this edit transaction/i);
+      expect(blocked.error).toMatch(/another live CoWork OS process owns this edit transaction/i);
       expect(fs.existsSync(sameBoot)).toBe(true);
       fs.unlinkSync(sameBoot);
 

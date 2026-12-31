@@ -37,6 +37,13 @@
       "owner": "database platform"
     },
     {
+      "pattern": "^src/electron/database/work-session-retention-sql\\.ts$",
+      "domain": "shared SQL",
+      "access": "How long work-session content lives. deleteWorkSessionsOfTask runs inside TaskStore.delete, a storage-domain unit behind the async TaskRepository facade. The orphan clean-up, snapshot and retention batches are maintenance commands of the database worker, on the host only as the no-worker fallback.",
+      "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
+      "owner": "database platform"
+    },
+    {
       "pattern": "^src/electron/database/temporary-session-sql\\.ts$",
       "domain": "shared SQL",
       "access": "Deleting a temporary session with the tasks it started: reads whether a task is in a temporary session and which tasks it started. Called only from TaskStore methods (isInTemporarySession, findStartedTaskIds), which run as storage-domain units behind the async TaskRepository facade in repository-facades.ts; nothing calls it on the host outside a unit.",
@@ -47,6 +54,13 @@
       "pattern": "^src/electron/database/orchestration-records-sql\\.ts$",
       "domain": "shared SQL",
       "access": "Orchestration records of a deleted task: deletes the orchestration runs rooted at the task with their nodes, edges and node events inside the task's delete transaction, and reads whether a run rooted at a session's tasks is still running so session retention skips it. Called only from TaskStore methods: delete, a storage-domain unit behind the async TaskRepository facade in repository-facades.ts, and deleteIfSessionPrunable, which session retention runs on the synchronous TaskStore it is given, in that method's own immediate transaction.",
+      "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
+      "owner": "database platform"
+    },
+    {
+      "pattern": "^src/electron/database/github-sessions-sql\\.ts$",
+      "domain": "shared SQL",
+      "access": "GitHub list in Work: one read of the sessions that name a pull request or issue or have a branch of their own, so a row can lead to its session. Called only from TaskStore.findGitHubSessions, which runs as a storage-domain read unit behind the async TaskRepository facade; nothing calls it on the host outside a unit.",
       "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
       "owner": "database platform"
     },
@@ -127,6 +141,14 @@
       "access": "Lifecycle metadata of generated software (owner, use count, dependencies, retired and kept marks): a use recorded when a skill is applied or a playbook entry is recalled, and reads and edits from the Mission Control Hygiene tab. Storage-domain units behind the async LifecycleMetaRepository facade in repository-facades.ts; nothing calls the store on the host outside a unit.",
       "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
       "owner": "agent runtime"
+    },
+    {
+      "pattern": "^src/electron/control-plane/remote-session(s|-sync)\\.ts$",
+      "domain": "runtime wiring",
+      "access": "Sessions of paired computers: the database handle is passed only to the control plane's statement port and the TaskRepository and WorkspaceRepository facades.",
+      "plan": "stays: handles only; SQL runs through the worker-backed units and facades",
+      "owner": "control plane",
+      "ratchetExemptKeys": ["getDatabase"]
     },
     {
       "pattern": "^src/electron/ipc/worktree-handlers\\.ts$",
@@ -267,7 +289,7 @@
     {
       "pattern": "^src/electron/database/workspace-removal-sql\\.ts$",
       "domain": "shared SQL",
-      "access": "Removing a workspace from CoWork: the workspace_removeWithHistory store unit (WorkspaceStore.removeWithHistory) checks what still binds the workspace and deletes its history rows and record in one transaction.",
+      "access": "Removing a workspace from CoWork: the workspace_removalBlockers store unit (WorkspaceStore.removalBlockers) reads what binds the workspace before its sessions are deleted, and workspace_removeWithHistory (WorkspaceStore.removeWithHistory) checks what still binds the workspace and deletes its history rows and record in one transaction.",
       "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
       "owner": "database platform"
     },
@@ -275,6 +297,20 @@
       "pattern": "^src/electron/task-proposals/task-proposal-sql\\.ts$",
       "domain": "shared SQL",
       "access": "Tasks an agent proposed (suggested tasks): services-domain units behind the static TaskProposalStore, which creates the schema on the host first, plus the delete that runs inside the task-delete transaction.",
+      "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
+      "owner": "database platform"
+    },
+    {
+      "pattern": "^src/electron/connector-screens/screen-sql\\.ts$",
+      "domain": "shared SQL",
+      "access": "Interactive screens connectors showed in a conversation: services-domain units behind the static ConnectorScreenStore, which creates the schema on the host first, plus the delete that runs inside the task-delete transaction.",
+      "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
+      "owner": "database platform"
+    },
+    {
+      "pattern": "^src/electron/studio/store/studio-(sql|schema)\\.ts$",
+      "domain": "shared SQL",
+      "access": "Films made with code and their shots, crew, messages, claims, render jobs, server turns, cuts, rentals and sign-ins: services-domain units behind createStudioStore, plus the statements that run inside the task-delete and workspace-removal transactions.",
       "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
       "owner": "database platform"
     },
@@ -406,7 +442,7 @@
       "owner": "database platform"
     },
     {
-      "pattern": "^src/electron/(agents/AgentTeamOrchestrator|chronicle/ChronicleObservationRepository|hooks/agent-ingress|tray/TrayManager|youtube/YouTubeTranscriptStore|answer-surfaces/AnswerSurfaceStateStore|answer-surfaces/AnswerToolDataStore|task-proposals/TaskProposalStore|agent/decisions/decision-usage-telemetry|agent/llm/usage-telemetry|agent/tools/(mention-tools|registry|system-tools)|ipc/handlers|control-plane/handlers|main)\\.ts$|^src/daemon/(main|control-plane-methods)\\.ts$",
+      "pattern": "^src/electron/(agents/AgentTeamOrchestrator|chronicle/ChronicleObservationRepository|hooks/agent-ingress|tray/TrayManager|youtube/YouTubeTranscriptStore|answer-surfaces/AnswerSurfaceStateStore|answer-surfaces/AnswerToolDataStore|connector-screens/ConnectorScreenStore|task-proposals/TaskProposalStore|agent/decisions/decision-usage-telemetry|agent/llm/usage-telemetry|agent/tools/(mention-tools|registry|system-tools)|ipc/handlers|control-plane/handlers|main)\\.ts$|^src/daemon/(main|control-plane-methods)\\.ts$",
       "domain": "runtime wiring",
       "access": "Connection handles passed to worker-backed facades and statement ports, which key their routing by connection. No SQL runs here.",
       "plan": "stays: handles only; the host backend behind them is the rollback path",

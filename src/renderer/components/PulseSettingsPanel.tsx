@@ -46,7 +46,7 @@ function describeError(code: string | undefined): string {
     return "Remote deletion is still pending. Retry deletion before opting in or rotating the ID.";
   }
   if (code === "settings_write_refused") {
-    return "CoWork can't save settings right now because the system keychain key changed. Nothing was changed; resolve the keychain warning and try again.";
+    return "CoWork OS can't save settings right now because the system keychain key changed. Nothing was changed; resolve the keychain warning and try again.";
   }
   return code || "Pulse operation failed";
 }
@@ -99,7 +99,7 @@ export function PulseSettingsPanel() {
     }
   };
 
-  if (!settings) return <div className="settings-loading">Loading CoWork Pulse…</div>;
+  if (!settings) return <div className="settings-loading">Loading CoWork OS Pulse…</div>;
 
   const deletionPending = settings.deletion.state === "pending";
   const preview = settings.preview;
@@ -110,7 +110,7 @@ export function PulseSettingsPanel() {
   return (
     <div className="pulse-settings">
       <div className="settings-section">
-        <h3>CoWork Pulse</h3>
+        <h3>CoWork OS Pulse</h3>
         <p className="settings-description">
           Help us understand whether installations reach value and return to useful work. Pulse is
           off by default and keeps one content-free daily aggregate record per fully consented UTC
@@ -122,8 +122,8 @@ export function PulseSettingsPanel() {
           errors.
         </p>
         <p className="settings-description">
-          Separately, automatic update checks may ask CoWork's update endpoint first, sending only
-          your version, operating-system family, CPU family, and app surface, with no Pulse ID.
+          Separately, automatic update checks may ask CoWork OS's update endpoint first, sending
+          only your version, operating-system family, CPU family, and app surface, with no Pulse ID.
           Checking manually goes directly to GitHub.
         </p>
         <div className="update-actions">

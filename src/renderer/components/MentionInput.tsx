@@ -162,7 +162,7 @@ export function MentionInput({
           <div className="selected-agent">
             {renderAgentIcon(selectedAgent)}
             <span className="agent-name">{selectedAgent.displayName}</span>
-            <button className="btn-clear" onClick={handleCancel}>
+            <button className="btn-clear" onClick={handleCancel} aria-label="Clear selected agent">
               &times;
             </button>
           </div>

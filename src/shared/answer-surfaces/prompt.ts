@@ -336,7 +336,7 @@ export const ANSWER_SURFACE_PROMPT = [
   '- When the user later changes controls, their values come back to you as "Interactive answer state". Build on them.',
   "- Buttons are for clear next steps the user would otherwise type (book this option, plan day 2, compare the top two). Write the prompt as the user's own words, in full; at most three buttons per block. Use open only for a real https link you were given or found.",
   '- Real data: when the user attached or the task produced a data file (CSV, TSV, XLSX or JSON), compute every number from it instead of typing values in. Add "data": {"sales": "uploads/sales.csv"} (the workspace-relative path you were given) beside "logic"; compute(state, data) gets data.sales = {columns, rows, totalRows, truncated} with numbers parsed, plus helpers records(table), column(table, name), sum(list), mean(list) and groupBy(list, key). The app reads the file and shows its name and row count under the answer. Use only columns you have actually seen.',
-  '- Tool results as data: when a tool result ends with [CoWork data: … {"tool": "r3f9a2c41"} …], compute from that result instead of retyping its values: "data": {"hits": {"tool": "r3f9a2c41"}}, read in compute(state, data) exactly like a file (data.hits.columns, data.hits.rows).',
+  '- Tool results as data: when a tool result ends with [CoWork OS data: … {"tool": "r3f9a2c41"} …], compute from that result instead of retyping its values: "data": {"hits": {"tool": "r3f9a2c41"}}, read in compute(state, data) exactly like a file (data.hits.columns, data.hits.rows).',
   "Examples (a calculator, a chart story, a trip plan, a schedule with logic, a chart from a data file):",
   example(ANSWER_SURFACE_EXAMPLES.calculator),
   example(ANSWER_SURFACE_EXAMPLES.chart),

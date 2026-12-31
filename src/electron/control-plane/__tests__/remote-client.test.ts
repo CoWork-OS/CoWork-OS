@@ -147,7 +147,7 @@ describe("RemoteGatewayClient", () => {
         onStateChange,
       });
 
-      client.connect();
+      client.connect().catch(() => undefined);
 
       // Should immediately be in connecting state
       expect(onStateChange).toHaveBeenCalledWith("connecting", undefined);
@@ -160,13 +160,13 @@ describe("RemoteGatewayClient", () => {
       });
 
       // Start first connection
-      client.connect();
+      client.connect().catch(() => undefined);
 
       // Clear mock to see if second call triggers state change
       onStateChange.mockClear();
 
       // Try to connect again
-      client.connect();
+      client.connect().catch(() => undefined);
 
       // Should not trigger another state change
       expect(onStateChange).not.toHaveBeenCalled();
@@ -192,7 +192,7 @@ describe("RemoteGatewayClient", () => {
       });
 
       // Should transition to connecting (not rejected for URL mismatch)
-      client.connect();
+      client.connect().catch(() => undefined);
       expect(onStateChange).toHaveBeenCalledWith("connecting", undefined);
     });
 
@@ -205,7 +205,7 @@ describe("RemoteGatewayClient", () => {
       });
 
       // Should not throw - fingerprint format is normalized internally
-      client.connect();
+      client.connect().catch(() => undefined);
       expect(onStateChange).toHaveBeenCalledWith("connecting", undefined);
     });
 
@@ -216,7 +216,7 @@ describe("RemoteGatewayClient", () => {
         onStateChange,
       });
 
-      client.connect();
+      client.connect().catch(() => undefined);
       expect(onStateChange).toHaveBeenCalledWith("connecting", undefined);
     });
   });
@@ -458,7 +458,7 @@ describe("Connection state callbacks", () => {
     });
 
     // Start connection
-    client.connect();
+    client.connect().catch(() => undefined);
 
     // Should have triggered 'connecting' state
     expect(onStateChange).toHaveBeenCalledWith("connecting", undefined);
@@ -497,18 +497,6 @@ describe("Auto-reconnect configuration", () => {
       url: "ws://localhost:18789",
       token: "token",
       maxReconnectAttempts: 20,
-    });
-
-    expect(client.getStatus().state).toBe("disconnected");
-    client.disconnect();
-  });
-
-  it("should allow unlimited reconnects with maxReconnectAttempts = 0", () => {
-    const client = new RemoteGatewayClient({
-      url: "ws://localhost:18789",
-      token: "token",
-      autoReconnect: true,
-      maxReconnectAttempts: 0, // unlimited
     });
 
     expect(client.getStatus().state).toBe("disconnected");

@@ -6,21 +6,16 @@
   color: var(--color-text-primary);
 }
 
-.add-tools-header,
-.add-tools-results-heading {
+.add-tools-bar {
   display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
+  align-items: center;
+  gap: 14px;
 }
 
-.add-tools-header h2,
-.add-tools-results-heading h3 {
-  margin: 0 0 6px;
+.add-tools-group h3 {
+  margin: 0 0 10px;
 }
 
-.add-tools-header p,
-.add-tools-results-heading p,
 .add-tools-more,
 .add-tools-empty {
   margin: 0;
@@ -39,11 +34,18 @@
   white-space: nowrap;
 }
 
+.add-tools-refresh:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* The input is the field and the icon sits in its left padding. A bordered wrapper around a
    bare input drew two boxes, because Settings' field rule (settings.css) re-borders the input. */
 .add-tools-search {
   position: relative;
   display: flex;
+  flex: 1;
+  min-width: 0;
   align-items: center;
 }
 
@@ -59,6 +61,7 @@
   width: 100%;
   min-width: 0;
   padding: 0 13px 0 40px;
+  text-overflow: ellipsis;
 }
 
 .add-tools-paths,
@@ -74,6 +77,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  justify-content: flex-start;
   gap: 7px;
   min-width: 0;
   padding: 16px;
@@ -85,9 +89,28 @@
   cursor: pointer;
 }
 
-.add-tools-path:hover,
-.add-tools-result:hover {
+.add-tools-path:hover:enabled,
+.add-tools-result:hover:enabled {
   border-color: var(--color-accent);
+}
+
+.add-tools-path:disabled,
+.add-tools-result:disabled {
+  cursor: default;
+}
+
+/* Descriptions come from many authors and can run to a paragraph of instructions. */
+.add-tools-result-description,
+.add-tools-result small {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.add-tools-result small {
+  -webkit-line-clamp: 2;
 }
 
 .add-tools-path > svg {
@@ -106,14 +129,14 @@
   color: var(--color-text-secondary);
 }
 
-.add-tools-path small,
 .add-tools-result small,
 .add-tools-result-top > span {
-  color: var(--color-text-tertiary);
+  color: var(--color-text-muted);
 }
 
 .add-tools-notice {
-  padding: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--color-border);
   border-radius: 8px;
   background: var(--color-surface);
   color: var(--color-text-secondary);
@@ -126,20 +149,34 @@
   gap: 6px 10px;
 }
 
+.add-tools-result-foot {
+  display: flex;
+  align-items: center;
+  gap: 5px 10px;
+  width: 100%;
+  margin-top: auto;
+}
+
 .add-tools-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 12px;
   color: var(--color-text-secondary);
 }
 
 .add-tools-state-attention {
-  color: var(--color-warning);
+  color: color-mix(in srgb, var(--color-warning) 55%, var(--color-text-primary));
 }
 
 .add-tools-result-action {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-top: auto;
+  flex-shrink: 0;
+  margin-left: auto;
   color: var(--color-accent);
   font-size: 12px;
 }
@@ -147,6 +184,7 @@
 .add-tools-permissions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
   padding-top: 15px;
   border-top: 1px solid var(--color-border);

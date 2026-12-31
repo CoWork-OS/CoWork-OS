@@ -17,6 +17,8 @@ export async function launchCoworkDesktop(
   const require = createRequire(path.join(root, "package.json"));
   return electron.launch({
     ...options,
+    // The app imports and renames a .env file in the checkout, so a check must never read it.
+    env: { ...(options.env ?? process.env), COWORK_SKIP_ENV_FILE: "1" },
     args: [root, ...args],
     cwd: options.cwd ?? root,
     ...(realKeychain ? { executablePath: require("electron") } : {}),

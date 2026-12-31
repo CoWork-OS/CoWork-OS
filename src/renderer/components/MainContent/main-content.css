@@ -126,6 +126,9 @@
   left: 0;
   z-index: var(--layer-popover);
   min-width: 220px;
+  /* The title bar is above it. The list scrolls in a low window. */
+  max-height: calc(100vh - 60px);
+  overflow-y: auto;
   padding: 4px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: var(--radius-md, 8px);
@@ -138,6 +141,13 @@
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   -webkit-app-region: no-drag;
+}
+
+@media (max-width: 899px) {
+  .main-header-task-menu {
+    right: 0;
+    left: auto;
+  }
 }
 
 .main-header-task-menu-item {
@@ -2814,8 +2824,7 @@
   margin: 4px 0;
 }
 
-/* Message actions: one row of quiet, icon-only buttons (copy, read aloud,
-   fork, feedback). Labels live in title/aria-label. */
+/* Icons only; the labelled actions of the latest answer are in the group "…" opens. */
 .message-actions {
   display: flex;
   align-items: center;
@@ -3235,6 +3244,14 @@ button.user-quote:focus-visible {
   line-height: 20px;
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+/* Placed like a row of steps, so nothing moves when one takes over from it. */
+.agent-live-activity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
 }
 
 .agent-reasoning-toggle {
@@ -5737,6 +5754,20 @@ button.collab-timeline-thought-agent:hover {
   font: inherit;
 }
 
+.turn-outputs-options {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.turn-outputs-options:hover,
+.turn-outputs-options:focus-visible,
+.turn-outputs-options[aria-expanded="true"],
 .turn-outputs-undo:hover,
 .turn-outputs-undo:focus-visible,
 .turn-outputs-review:hover,
@@ -9084,34 +9115,6 @@ button.collab-timeline-thought-agent:hover {
   color: var(--color-accent);
 }
 
-.input-status-skills {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0;
-  background: none;
-  border: none;
-  color: var(--color-text-muted);
-  font-size: 11px;
-  font-family: inherit;
-  cursor: pointer;
-  transition: color 0.15s ease;
-}
-
-.input-status-skills:hover {
-  color: var(--color-text);
-}
-
-.input-status-skills.active {
-  color: var(--color-accent);
-}
-
-/* Welcome input toolbar - below message box */
-.welcome-input-status {
-  margin-top: 8px;
-  padding-top: 0;
-}
-
 .input-field {
   flex: 1;
   background: transparent;
@@ -10302,20 +10305,6 @@ button.collab-timeline-thought-agent:hover {
   color: var(--color-accent-hover);
 }
 
-/* AI Disclosure Styling */
-.cli-line-disclosure {
-  margin: 4px 0;
-  padding: 4px 8px;
-  background: rgba(251, 191, 36, 0.08);
-  border-left: 2px solid var(--color-warning);
-  border-radius: 2px;
-}
-
-.cli-text-muted {
-  color: var(--color-text-muted);
-  font-size: 12px;
-}
-
 /* ==================== TASK SURFACE MODALS AND COMPOSER ==================== */
 /* ==================== REMOTE FILE PICKER ==================== */
 .remote-file-picker-overlay {
@@ -10661,94 +10650,6 @@ button.collab-timeline-thought-agent:hover {
   font-family: var(--font-mono);
 }
 
-/* Welcome Logo */
-.welcome-logo {
-  display: flex;
-  justify-content: center;
-  margin-bottom: 16px;
-}
-
-.welcome-logo-img {
-  width: 80px;
-  height: auto;
-  filter: drop-shadow(0 4px 16px rgba(0, 0, 0, 0.4));
-}
-
-.welcome-logo-img.welcome-brand-wordmark {
-  width: auto;
-  max-width: min(94vw, 700px);
-  height: auto;
-  max-height: 118px;
-  object-fit: contain;
-}
-
-.cli-header {
-  text-align: center;
-  margin-bottom: 20px;
-}
-
-.ascii-art {
-  font-size: 10px;
-  line-height: 1.2;
-  color: var(--color-accent);
-  margin: 0;
-  white-space: pre;
-  text-shadow: 0 0 10px var(--color-accent-subtle);
-}
-
-.cli-version {
-  margin-top: 12px;
-  font-size: 12px;
-  color: var(--color-text-muted);
-}
-
-.cli-info {
-  margin-bottom: 16px;
-  padding: 0 16px;
-}
-
-.cli-line {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 8px;
-  font-size: 13px;
-}
-
-.cli-line:last-child {
-  margin-bottom: 0;
-}
-
-.cli-prompt {
-  color: var(--color-accent);
-  font-weight: 600;
-  flex-shrink: 0;
-}
-
-.cli-text {
-  color: var(--color-text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cli-commands {
-  margin-bottom: 24px;
-}
-
-.cli-commands-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--color-text-muted);
-  text-transform: uppercase;
-  letter-spacing: 1px;
-  margin-bottom: 12px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--color-border-subtle);
-}
-
 .cli-command {
   display: flex;
   align-items: center;
@@ -10769,76 +10670,6 @@ button.collab-timeline-thought-agent:hover {
   background: rgba(0, 0, 0, 0.35);
   border-color: var(--color-accent);
   transform: translateY(-1px);
-}
-
-/* Quick Start Grid */
-.quick-start-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
-}
-
-@media (max-width: 900px) {
-  .quick-start-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-@media (max-width: 600px) {
-  .quick-start-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.quick-start-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 16px;
-  background: rgba(0, 0, 0, 0.25);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition:
-    background-color 0.15s var(--ease-out),
-    border-color 0.15s var(--ease-out),
-    transform 0.15s var(--ease-out);
-  text-align: left;
-}
-
-.quick-start-card:hover {
-  background: rgba(0, 0, 0, 0.4);
-  border-color: var(--color-border);
-  transform: translateY(-2px);
-}
-
-.quick-start-icon {
-  font-size: 28px;
-  line-height: 1;
-  margin-bottom: 4px;
-  color: var(--color-text-secondary);
-}
-
-.quick-start-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 100%;
-}
-
-.quick-start-desc {
-  font-size: 12px;
-  color: var(--color-text-muted);
-  line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
 }
 
 .vault-browser-panel {
@@ -11083,44 +10914,6 @@ button.collab-timeline-thought-agent:hover {
   }
 }
 
-/* Typewriter placeholder inside the CLI input */
-.cli-rotating-placeholder {
-  position: absolute;
-  left: 0;
-  top: 50%;
-  display: inline-flex;
-  align-items: center;
-  pointer-events: none;
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  font-size: 14px;
-  /* overflow is hidden for the ellipsis; the line box must be tall enough for descenders
-     (g, p, y) or they are clipped. */
-  line-height: 1.35;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: calc(100% - 8px);
-  padding-right: 4px;
-  border-right: 1px solid currentColor;
-  transform: translateY(-50%);
-  animation: placeholder-caret-blink 1s step-end infinite;
-}
-
-/* Native paste can briefly populate the contentEditable before React receives
- * the corresponding state update. Never let the rotating copy sit over real
- * editor content during that handoff. */
-.mention-autocomplete-wrapper:has(.prompt-composer-input:not(:empty, .input-whitespace-only))
-  > .cli-rotating-placeholder {
-  display: none;
-}
-
-.mention-autocomplete-wrapper:has(.prompt-composer-input:not(:empty, .input-whitespace-only))
-  ~ .cli-cursor {
-  display: none;
-  animation: none;
-}
-
 /* CLI Input Styles */
 .cli-input-container {
   background: var(--color-bg-primary);
@@ -11142,18 +10935,6 @@ button.collab-timeline-thought-agent:hover {
   min-width: 0;
   display: flex;
   align-items: center;
-}
-
-.mention-autocomplete-wrapper:focus-within ~ .cli-cursor {
-  opacity: 1;
-}
-
-.cli-input-prompt {
-  color: var(--color-accent);
-  font-family: var(--font-mono);
-  font-weight: 600;
-  font-size: 14px;
-  flex-shrink: 0;
 }
 
 .cli-input {
@@ -11382,36 +11163,6 @@ button.collab-timeline-thought-agent:hover {
   color: var(--color-text) !important;
 }
 
-.cli-cursor {
-  width: 8px;
-  height: 18px;
-  background: var(--color-accent);
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  opacity: 0;
-  pointer-events: none;
-}
-
-.cli-cursor.active {
-  animation: blink 1s step-end infinite;
-}
-
-.visual-warm .cli-cursor,
-.visual-oblivion .cli-cursor {
-  width: 1px;
-  height: 1.55em;
-  background: var(--color-text);
-}
-
-.cli-input:focus ~ .cli-cursor {
-  opacity: 1;
-}
-
-.cli-input.input-textarea-empty-placeholder {
-  caret-color: transparent;
-}
-
 @keyframes blink {
   0%,
   50% {
@@ -11421,25 +11172,6 @@ button.collab-timeline-thought-agent:hover {
   51%,
   100% {
     opacity: 0;
-  }
-}
-
-@keyframes placeholder-caret-blink {
-  0%,
-  50% {
-    border-color: currentColor;
-  }
-
-  51%,
-  100% {
-    border-color: transparent;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cli-rotating-placeholder {
-    animation: none;
-    border-right-color: transparent;
   }
 }
 
@@ -11849,6 +11581,10 @@ button.collab-timeline-thought-agent:hover {
   }
 }
 
+.session-source-detail {
+  display: none;
+}
+
 @container (max-width: 700px) {
   .density-focused .input-actions .model-dropdown-container-label .model-dropdown {
     right: -48px;
@@ -11870,6 +11606,53 @@ button.collab-timeline-thought-agent:hover {
   .density-focused .input-actions .model-label-subtle .model-selector-effort,
   .density-focused .input-actions .model-label-subtle .model-dropdown-chevron {
     display: none;
+  }
+
+  .density-focused
+    .input-actions
+    .model-label-subtle[data-session-source]:not(:has(.picker-limit)) {
+    flex: 0 1 auto;
+    width: auto;
+    max-width: clamp(76px, 24cqw, 146px);
+    padding-inline: 5px;
+  }
+
+  .density-focused
+    .input-actions
+    .model-label-subtle[data-session-source]:not(:has(.picker-limit))
+    .model-label-text {
+    display: block;
+  }
+
+  .model-dropdown-container > button[data-session-source]:focus-visible + .session-source-detail {
+    display: grid;
+    gap: 2px;
+    position: absolute;
+    z-index: 20;
+    bottom: calc(100% + 6px);
+    right: 0;
+    width: max-content;
+    max-width: min(250px, 58cqw);
+    padding: 8px 10px;
+    background: var(--color-bg-primary);
+    color: var(--color-text-secondary);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-md);
+    font: 12px/1.4 var(--font-ui);
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
+
+  .model-dropdown-container:not(.align-right)
+    > button[data-session-source]:focus-visible
+    + .session-source-detail {
+    left: 0;
+    right: auto;
+  }
+
+  .session-source-detail strong {
+    color: var(--color-text);
   }
 }
 
@@ -12439,7 +12222,11 @@ button.collab-timeline-thought-agent:hover {
   margin: 0 0 14px;
 }
 
-/* Action buttons stay out of the way until the turn is hovered. */
+/* Older turns stay quiet until focused. Keep the buttons in the keyboard tab order. */
+.density-focused .chat-message .message-actions {
+  visibility: visible;
+}
+
 .chat-message.assistant-message .message-actions {
   margin-top: 8px;
   opacity: 0;
@@ -12447,8 +12234,142 @@ button.collab-timeline-thought-agent:hover {
 }
 
 .chat-message.assistant-message:hover .message-actions,
-.chat-message.assistant-message:focus-within .message-actions {
+.chat-message.assistant-message:focus-within .message-actions,
+.chat-message.assistant-message .message-actions:has(.message-steering-action, .memory-used-panel) {
   opacity: 1;
+}
+
+.chat-message.assistant-message .message-actions:not(.floating) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+/* An open "…" group needs the column's width, also in a row that floats after a stopped run. */
+.chat-message.assistant-message
+  .message-actions.floating:has(.message-tools-toggle[aria-expanded="true"]) {
+  left: 0;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.message-answer-tools .message-action-btn {
+  display: inline-flex;
+  gap: 5px;
+  width: auto;
+  min-height: 28px;
+  height: auto;
+  padding: 5px 7px;
+  color: var(--color-text-secondary);
+  font: 500 13px/1.35 var(--font-ui);
+}
+
+.message-tools-toggle[aria-expanded="true"] {
+  color: var(--color-text);
+  background: var(--color-bg-hover);
+}
+
+.message-answer-tools:not([hidden]) {
+  display: flex;
+  order: 1;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+  scroll-margin-block: 8px;
+}
+
+.message-answer-tools .message-feedback-menu {
+  top: auto;
+  bottom: calc(100% + 6px);
+  right: 0;
+  left: auto;
+}
+
+.message-actions .message-action-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+@container (max-width: 420px) {
+  .message-answer-tools .message-feedback-menu {
+    right: auto;
+    left: 0;
+  }
+}
+
+.message-passage {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  padding: 20px;
+  margin: auto;
+  color: var(--color-text);
+  background: var(--color-bg-primary);
+}
+
+.message-passage::backdrop {
+  background: rgb(0 0 0 / 30%);
+}
+
+.message-passage h3 {
+  margin: 0 0 6px;
+  font: 600 18px/1.4 var(--font-ui);
+}
+
+.message-passage p {
+  color: var(--color-text-secondary);
+  font: 14px/1.45 var(--font-ui);
+}
+
+.message-passage textarea {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  background: var(--color-bg-input);
+  font: 15px/1.55 var(--font-ui);
+  resize: vertical;
+  user-select: text;
+}
+
+.message-passage > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.message-passage button {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 7px 12px;
+  font: 500 14px/1.35 var(--font-ui);
+  color: var(--color-text);
+  background: transparent;
+  cursor: pointer;
+}
+
+.message-passage button:last-child {
+  color: var(--color-bg-primary);
+  background: var(--color-text);
+}
+
+.message-passage button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.running-send-hint {
+  min-width: 0;
+  color: var(--color-text-secondary);
+  font: 12px/1.45 var(--font-ui);
+  padding: 2px 6px;
 }
 
 /* --- Turn header: "Worked for 13m 37s" ---------------------------------- */
@@ -12501,7 +12422,8 @@ button.collab-timeline-thought-agent:hover {
 }
 
 /* While a row is running its icon moves the way its work does. */
-.action-block.active:not(.replay) .action-block-kind-icon svg {
+.action-block.active:not(.replay) .action-block-kind-icon svg,
+.agent-live-activity .action-block-kind-icon svg {
   animation: activity-icon-breathe 1.8s ease-in-out infinite;
 }
 
@@ -12567,7 +12489,8 @@ button.collab-timeline-thought-agent:hover {
 
 @media (prefers-reduced-motion: reduce) {
   .action-block.active:not(.replay) .action-block-kind-icon svg,
-  .action-block.active:not(.replay) .action-block-kind-icon svg > * {
+  .action-block.active:not(.replay) .action-block-kind-icon svg > *,
+  .agent-live-activity .action-block-kind-icon svg {
     animation: none;
   }
 }
@@ -12814,6 +12737,11 @@ button.collab-timeline-thought-agent:hover {
   color: var(--color-text-secondary);
 }
 
+/* Without this, a link in a step's title has the browser's blue, unreadable in dark mode. */
+.step-feed-card .event-title a {
+  color: var(--color-accent);
+}
+
 .step-feed-card .event-expand-icon {
   opacity: 0.7;
 }
@@ -12993,6 +12921,13 @@ button.collab-timeline-thought-agent:hover {
   font-family: var(--font-ui);
 }
 
+/* Nothing to show: the conversation, or the card below, says it already. */
+.composer-status-strip:not(:has(> .task-status-strip-shell)) {
+  margin-bottom: 0;
+  padding: 0;
+}
+
+.composer-status-strip > .sr-only,
 .task-status-strip-shell .sr-only {
   position: absolute;
   width: 1px;
@@ -14714,15 +14649,8 @@ button.live-plan-subagents:focus-visible {
   font-size: 13px;
 }
 
-/* Build's access picker sits in the status row under the composer, so its menu opens downward. */
 .calm-build-access {
   position: relative;
-  margin-right: auto;
-}
-
-.calm-build-access .permission-access-dropdown {
-  top: calc(100% + 8px);
-  bottom: auto;
 }
 
 /* Prediction text remains a placeholder until explicitly accepted. */
@@ -15319,29 +15247,6 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
   background: var(--color-warning);
 }
 
-/* The new session's Temporary switch, beside Skills under the message box. */
-.input-status-temporary {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--color-text-muted);
-  font-family: inherit;
-  font-size: 11px;
-  cursor: pointer;
-  transition: color 0.15s ease;
-}
-
-.input-status-temporary:hover {
-  color: var(--color-text);
-}
-
-.input-status-temporary.active {
-  color: var(--color-warning);
-}
-
 .main-content .main-body [data-transcript-search-hit] {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
@@ -15381,6 +15286,20 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
   padding: 0 14px 10px;
   color: var(--color-text-secondary);
   font: 450 13px/1.45 var(--font-ui);
+}
+.composer-follow-up-hold .checkout-fork {
+  border: none;
+  background: transparent;
+  padding: 3px 4px;
+  color: var(--color-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-underline-offset: 3px;
+}
+.checkout-fork:hover,
+.checkout-fork:focus-visible {
+  text-decoration: underline;
 }
 .artifact-follow-up-hold {
   display: flex;

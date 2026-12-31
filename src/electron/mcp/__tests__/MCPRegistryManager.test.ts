@@ -178,7 +178,8 @@ describe("MCPRegistryManager install defaults", () => {
 
     expect(config).toMatchObject({
       name: "Sentry",
-      enabled: false,
+      // On, because Sign in is unavailable while a server is off.
+      enabled: true,
       transport: "streamable-http",
       url: "https://mcp.sentry.dev/mcp",
       registryId: "sentry",
@@ -211,8 +212,8 @@ describe("MCPRegistryManager install defaults", () => {
     const registry = await MCPRegistryManager.fetchRegistry();
     const hosted = registry.servers.filter((server) => server.remoteAuth);
 
-    expect(hosted).toHaveLength(46);
-    expect(new Set(hosted.map((server) => server.id)).size).toBe(46);
+    expect(hosted).toHaveLength(48);
+    expect(new Set(hosted.map((server) => server.id)).size).toBe(48);
     for (const server of hosted) {
       expect(server.transport).toBe("streamable-http");
       expect(server[REGISTRY_ENTRY_PROVENANCE as keyof typeof server]).toBe("bundled");
@@ -221,7 +222,7 @@ describe("MCPRegistryManager install defaults", () => {
       if (server.id === "unreal-engine") expect(url.hostname).toBe("127.0.0.1");
       else expect(url.protocol).toBe("https:");
     }
-    expect(hosted.filter((server) => server.remoteAuth === "oauth")).toHaveLength(36);
+    expect(hosted.filter((server) => server.remoteAuth === "oauth")).toHaveLength(38);
   });
 
   it("curates overlapping official MCP servers out of the built-in registry", async () => {
@@ -283,7 +284,7 @@ describe("MCPRegistryManager install defaults", () => {
       name: "QA Remote Echo",
       description: "Disposable fixture",
       version: "1.0.0",
-      author: "CoWork QA",
+      author: "CoWork OS QA",
       installMethod: "manual" as const,
       transport: "stdio" as const,
       defaultCommand: "node",
@@ -327,7 +328,7 @@ describe("MCPRegistryManager install defaults", () => {
       name: "QA Bundled Echo",
       description: "Disposable fixture",
       version: "1.0.0",
-      author: "CoWork QA",
+      author: "CoWork OS QA",
       installMethod: "manual" as const,
       transport: "stdio" as const,
       defaultCommand: "node",
@@ -366,7 +367,7 @@ describe("MCPRegistryManager install defaults", () => {
       name: "QA Remote Echo",
       description: "Disposable fixture",
       version: "2.0.0",
-      author: "CoWork QA",
+      author: "CoWork OS QA",
       installMethod: "manual" as const,
       transport: "stdio" as const,
       defaultCommand: "node",

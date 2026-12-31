@@ -19,10 +19,6 @@ import { ApprovalRepository } from "../database/repository-facades";
 
 import { AgentRoleRepository } from "../agents/agent-repository-facades";
 import {
-  GEMINI_DEFAULT_MODEL,
-  OPENROUTER_DEFAULT_MODEL_ID,
-} from "../../shared/llm-provider-catalog";
-import {
   TaskEventReplayRepository,
   TaskRepository,
   WorkspaceRepository,
@@ -170,6 +166,7 @@ import {
 import { writeKitFileWithSnapshot } from "../context/kit-revisions";
 import { approvalRequestRevisionHash, approvalRevisionMatches } from "../agent/approval-revision";
 import { formatApprovalWindow } from "../agent/approval-timeouts";
+import { titleFromRequest } from "../../shared/session-title";
 export type { RouterConfig } from "./router-helpers";
 
 function quoteSkillSlashValue(value: string): string {
@@ -464,7 +461,7 @@ export class MessageRouter {
       if (PersonalityManager.isInitialized()) {
         const settings = PersonalityManager.loadSettings();
         return {
-          agentName: settings.agentName || "CoWork",
+          agentName: settings.agentName || "CoWork OS",
           userName: settings.relationship?.userName,
           personality: settings.activePersonality || "professional",
           persona: settings.activePersona,
@@ -3684,7 +3681,7 @@ export class MessageRouter {
     const normalized = value
       .trim()
       .toLowerCase()
-      .replace(/[\\s\\-_]/g, "");
+      .replace(/[\s\-_]/g, "");
     if (!normalized) return undefined;
 
     if (
@@ -4968,7 +4965,7 @@ export class MessageRouter {
       return;
     }
 
-    const title = prompt.length > 50 ? `${prompt.slice(0, 50)}...` : prompt;
+    const title = titleFromRequest(prompt);
     await this.startBackgroundTask(adapter, message, sessionId, { title, prompt }, securityContext);
   }
 
@@ -5018,7 +5015,7 @@ export class MessageRouter {
 
     if (args.length > 0) {
       const token = (args[0] || "").trim().toLowerCase();
-      if (/^\\d+$/.test(token)) {
+      if (/^\d+$/.test(token)) {
         const n = Math.max(5, Math.min(200, parseInt(token, 10)));
         sinceMs = undefined;
         maxMessages = n;
@@ -5091,7 +5088,7 @@ export class MessageRouter {
       "",
       "Messages (chronological):",
       rendered.transcript,
-    ].join("\\n");
+    ].join("\n");
 
     const synthetic: IncomingMessage = { ...message, text: prompt };
     await this.startIsolatedOneShotTask(
@@ -5149,7 +5146,7 @@ export class MessageRouter {
 
     if (args.length > 0) {
       const token = (args[0] || "").trim().toLowerCase();
-      if (/^\\d+$/.test(token)) {
+      if (/^\d+$/.test(token)) {
         const n = Math.max(10, Math.min(250, parseInt(token, 10)));
         sinceMs = undefined;
         maxMessages = n;
@@ -5221,7 +5218,7 @@ export class MessageRouter {
       "",
       "Messages (chronological):",
       rendered.transcript,
-    ].join("\\n");
+    ].join("\n");
 
     const synthetic: IncomingMessage = { ...message, text: prompt };
     await this.startIsolatedOneShotTask(
@@ -6337,17 +6334,6 @@ export class MessageRouter {
 
     // Get models based on current provider
     switch (providerType) {
-      case "anthropic":
-      case "bedrock":
-        models = status.models;
-        break;
-
-      case "openai": {
-        currentModel = status.currentModel;
-        models = status.models;
-        break;
-      }
-
       case "azure": {
         const deployments = (settings.azure?.deployments || []).filter(Boolean);
         currentModel = settings.azure?.deployment || deployments[0] || "deployment-name";
@@ -6361,38 +6347,9 @@ export class MessageRouter {
         break;
       }
 
-      case "gemini": {
-        currentModel = settings.gemini?.model || GEMINI_DEFAULT_MODEL;
-        const cachedGemini = LLMProviderFactory.getCachedModels("gemini");
-        if (cachedGemini && cachedGemini.length > 0) {
-          models = cachedGemini;
-        } else {
-          models = [
-            { key: GEMINI_DEFAULT_MODEL, displayName: "Gemini 2.5 Flash" },
-            { key: "gemini-1.5-pro", displayName: "Gemini 1.5 Pro" },
-            { key: "gemini-1.5-flash", displayName: "Gemini 1.5 Flash" },
-          ];
-        }
+      case "openrouter":
+        models = status.models.slice(0, 10); // Limit to 10 for readability
         break;
-      }
-
-      case "openrouter": {
-        currentModel = settings.openrouter?.model || OPENROUTER_DEFAULT_MODEL_ID;
-        const cachedOpenRouter = LLMProviderFactory.getCachedModels("openrouter");
-        if (cachedOpenRouter && cachedOpenRouter.length > 0) {
-          models = cachedOpenRouter.slice(0, 10); // Limit to 10 for readability
-        } else {
-          models = [
-            {
-              key: OPENROUTER_DEFAULT_MODEL_ID,
-              displayName: "Claude Sonnet 4.6",
-            },
-            { key: "openai/gpt-4o", displayName: "GPT-4o" },
-            { key: "google/gemini-pro", displayName: "Gemini Pro" },
-          ];
-        }
-        break;
-      }
 
       case "ollama": {
         // Ollama handled separately below
@@ -6496,49 +6453,9 @@ export class MessageRouter {
 
     // Get models based on current provider
     switch (providerType) {
-      case "anthropic":
-      case "bedrock":
-        models = status.models;
+      case "openrouter":
+        models = status.models.slice(0, 10); // Limit to 10 for readability
         break;
-
-      case "openai": {
-        currentModel = status.currentModel;
-        models = status.models;
-        break;
-      }
-
-      case "gemini": {
-        currentModel = settings.gemini?.model || GEMINI_DEFAULT_MODEL;
-        const cachedGemini = LLMProviderFactory.getCachedModels("gemini");
-        if (cachedGemini && cachedGemini.length > 0) {
-          models = cachedGemini;
-        } else {
-          models = [
-            { key: GEMINI_DEFAULT_MODEL, displayName: "Gemini 2.5 Flash" },
-            { key: "gemini-1.5-pro", displayName: "Gemini 1.5 Pro" },
-            { key: "gemini-1.5-flash", displayName: "Gemini 1.5 Flash" },
-          ];
-        }
-        break;
-      }
-
-      case "openrouter": {
-        currentModel = settings.openrouter?.model || OPENROUTER_DEFAULT_MODEL_ID;
-        const cachedOpenRouter = LLMProviderFactory.getCachedModels("openrouter");
-        if (cachedOpenRouter && cachedOpenRouter.length > 0) {
-          models = cachedOpenRouter.slice(0, 10);
-        } else {
-          models = [
-            {
-              key: OPENROUTER_DEFAULT_MODEL_ID,
-              displayName: "Claude Sonnet 4.6",
-            },
-            { key: "openai/gpt-4o", displayName: "GPT-4o" },
-            { key: "google/gemini-pro", displayName: "Gemini Pro" },
-          ];
-        }
-        break;
-      }
 
       case "ollama":
         // Handled separately
@@ -7116,7 +7033,7 @@ export class MessageRouter {
       textBeforeAttachedFiles(message.text).trim() ||
       savedAttachments.map((att) => path.basename(att.relPath)).join(", ") ||
       message.text;
-    const taskTitle = titleText.length > 50 ? titleText.substring(0, 50) + "..." : titleText;
+    const taskTitle = titleFromRequest(titleText);
 
     const gatewayContext = contextType === "group" ? "group" : "private";
     const toolRestrictions = this.buildTaskToolRestrictions(
@@ -8148,7 +8065,7 @@ export class MessageRouter {
         } catch {
           await route.adapter.sendMessage({
             chatId: route.chatId,
-            text: "An approval needs your review in CoWork. Channel decision buttons are unavailable for this request.",
+            text: "An approval needs your review in CoWork OS. Channel decision buttons are unavailable for this request.",
             parseMode: "text",
           });
         }
@@ -9120,7 +9037,9 @@ ${status.queuedCount > 0 ? `Queued task IDs: ${status.queuedTaskIds.join(", ")}`
     }
 
     // Find the last task for this session's workspace that failed or was cancelled
-    const tasks = await this.taskRepo.findByWorkspace(session!.workspaceId!);
+    const tasks = await this.taskRepo.findByWorkspace(session!.workspaceId!, undefined, undefined, {
+      localOnly: true,
+    });
     const lastFailedTask = tasks
       .filter((t: Task) => t.status === "failed" || t.status === "cancelled")
       .sort(
@@ -9168,7 +9087,9 @@ ${status.queuedCount > 0 ? `Queued task IDs: ${status.queuedTaskIds.join(", ")}`
       session = await this.sessionRepo.findById(sessionId);
     }
 
-    const tasks = await this.taskRepo.findByWorkspace(session!.workspaceId!);
+    const tasks = await this.taskRepo.findByWorkspace(session!.workspaceId!, undefined, undefined, {
+      localOnly: true,
+    });
     const recentTasks = tasks
       .sort((a: Task, b: Task) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
       .slice(0, 10);

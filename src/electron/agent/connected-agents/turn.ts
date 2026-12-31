@@ -4,7 +4,9 @@ import { CommandOutputs } from "../claude-code/command-outputs";
 import { redactForHistory } from "../claude-code/process";
 import { ClaudeCodeProgress } from "../claude-code/progress";
 import { resolveInWorkspace, TurnFiles } from "../claude-code/turn-files";
+import { sharedCallForHistory } from "../shared-tools/history";
 import { isRecord, text } from "./rpc";
+import { sharedInputOf, sharedToolCallOf } from "./shared-tools";
 import {
   changesFiles,
   describeToolCall,
@@ -40,6 +42,8 @@ export class AgentTurn {
   constructor(
     private readonly cwd: string,
     private readonly emit: (type: string, payload: Record<string, unknown>) => void,
+    /** Name of the server with the person's connectors and skills, when it was offered. */
+    private readonly sharedServer?: string,
   ) {
     this.files = new TurnFiles(cwd, emit);
     this.commands = new CommandOutputs((payload) => {
@@ -120,7 +124,10 @@ export class AgentTurn {
     if (changesFiles(call) && call.status !== "completed") {
       for (const file of call.paths) if (!this.files.exists(file)) known.fresh.add(file);
     }
-    known.announced = describeToolCall(call, this.cwd, known.fresh.has(call.paths[0]));
+    const shared = this.sharedServer && sharedToolCallOf(call, this.sharedServer);
+    known.announced = shared
+      ? sharedCallForHistory(shared, sharedInputOf(call))
+      : describeToolCall(call, this.cwd, known.fresh.has(call.paths[0]));
     this.emit("tool_call", {
       ...known.announced,
       toolUseId: call.id,

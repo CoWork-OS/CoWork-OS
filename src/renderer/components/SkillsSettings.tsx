@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { FolderOpen, RefreshCw, Plus } from "lucide-react";
 import { CustomSkill, SkillParameter } from "../../shared/types";
 import { getEmojiIcon } from "../utils/emoji-icon-map";
+import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { announceMessageShortcutsChanged } from "../utils/message-slash-options";
 
 interface SkillsSettingsProps {
@@ -12,6 +13,7 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
   const [skills, setSkills] = useState<CustomSkill[]>([]);
   const [externalSkillDirectories, setExternalSkillDirectories] = useState<string[]>([]);
   const [externalSkillDirectoryInput, setExternalSkillDirectoryInput] = useState("");
+  const [suggestSkills, setSuggestSkills] = useState(true);
   const [loading, setLoading] = useState(true);
   const [editingSkill, setEditingSkill] = useState<CustomSkill | null>(null);
   const [isCreating, setIsCreating] = useState(false);
@@ -30,6 +32,7 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
         window.electronAPI.getCustomSkillSettings(),
       ]);
       setSkills(loadedSkills);
+      setSuggestSkills(settings.suggestSkillsFromWork !== false);
       setExternalSkillDirectories(settings.externalSkillDirectories || []);
       setError(null);
     } catch (err) {
@@ -92,6 +95,18 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
     }
   };
 
+  const handleSuggestSkills = async (enabled: boolean) => {
+    setSuggestSkills(enabled);
+    try {
+      const settings = await window.electronAPI.setSkillSuggestions(enabled);
+      setSuggestSkills(settings.suggestSkillsFromWork !== false);
+      setError(null);
+    } catch (err) {
+      setSuggestSkills(!enabled);
+      setError(ipcErrorMessage(err) || "Failed to save this setting");
+    }
+  };
+
   const handleDelete = async (id: string) => {
     if (!confirm("Are you sure you want to delete this skill?")) return;
 
@@ -99,8 +114,8 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
       await window.electronAPI.deleteCustomSkill(id);
       setSkills((prev) => prev.filter((s) => s.id !== id));
       announceMessageShortcutsChanged();
-    } catch {
-      setError("Failed to delete skill");
+    } catch (err) {
+      setError(ipcErrorMessage(err) || "Failed to delete skill");
     }
   };
 
@@ -139,7 +154,7 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
       setIsCreating(false);
       setError(null);
     } catch (err: Any) {
-      setError(err.message || "Failed to save skill");
+      setError(ipcErrorMessage(err) || "Failed to save skill");
     }
   };
 
@@ -201,6 +216,25 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
           Create custom prompt templates for things we do often. Skills are stored as JSON files and
           can be shared or version controlled.
         </p>
+        <div className="form-group skill-suggestions-setting">
+          <div>
+            <label htmlFor="suggest-skills-from-work">Suggest skills from my work</label>
+            <p className="form-hint" id="suggest-skills-from-work-hint">
+              After a repeated task or a correction, CoWork OS offers a draft in the conversation.
+              It uses one extra model call and saves nothing until you press Save.
+            </p>
+          </div>
+          <label className="settings-toggle">
+            <input
+              id="suggest-skills-from-work"
+              type="checkbox"
+              checked={suggestSkills}
+              aria-describedby="suggest-skills-from-work-hint"
+              onChange={(e) => void handleSuggestSkills(e.target.checked)}
+            />
+            <span className="toggle-slider"></span>
+          </label>
+        </div>
         <div className="form-group">
           <label>External Skill Directories</label>
           <div className="settings-section-actions">
@@ -216,7 +250,7 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
           </div>
           <p className="form-hint">
             External directories are loaded read-only. Managed installs still go to the main CoWork
-            skills folder and take precedence over these shared paths.
+            OS skills folder and take precedence over these shared paths.
           </p>
           {externalSkillDirectories.length > 0 && (
             <div className="parameters-list">
@@ -303,8 +337,11 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
                                     prev.map((s) => (s.id === updated.id ? updated : s)),
                                   );
                                   announceMessageShortcutsChanged();
+                                  setError(null);
                                 } catch (err) {
-                                  console.error("Failed to toggle skill:", err);
+                                  // The skill may be in quarantine now, so read the list again.
+                                  await loadSkills();
+                                  setError(ipcErrorMessage(err) || "Failed to change skill");
                                 }
                               }}
                             />

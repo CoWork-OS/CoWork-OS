@@ -1,8 +1,16 @@
 import { loadDocumentArchive, readDocumentArchiveBuffer } from "../security/document-archive";
 import * as fs from "fs/promises";
 import type { Paragraph, Table, TextRun } from "docx";
+import type JSZip from "jszip";
 import type { EditableDocumentBlock, EditableDocumentRun } from "../../shared/document-preview";
-import { parseDocxBlocksFromXml } from "../documents/docx-blocks";
+import {
+  DOCX_CELL_TAGS,
+  DOCX_ROW_TAGS,
+  DOCX_TEXT_NODE,
+  findTopLevelElements,
+  parseDocxBlocksFromXml,
+  type ParsedDocxBlock,
+} from "../documents/docx-blocks";
 
 function textFromRuns(runs: EditableDocumentRun[] | undefined, fallback = ""): string {
   const text = runs?.map((run) => run.text).join("") ?? "";
@@ -123,52 +131,115 @@ function blockToParagraphs(docx: Docx, block: EditableDocumentBlock): Array<Para
   ];
 }
 
+/** Put text into a paragraph or cell that holds no text node yet. */
+function insertTextRunInXml(xml: string, text: string): string {
+  const run = `<w:r><w:t xml:space="preserve">${escapeXmlText(text)}</w:t></w:r>`;
+  return xml.replace(/<w:p(\s[^>]*?)?\/>|<\/w:p>/, (tag, attrs: string | undefined) =>
+    tag === "</w:p>" ? `${run}</w:p>` : `<w:p${attrs ?? ""}>${run}</w:p>`,
+  );
+}
+
+/**
+ * Change the text of a paragraph or cell. The editor shows it trimmed and with single spaces, so
+ * only the part that differs from what was shown is rewritten; every other text node, with its
+ * formatting and spacing, stays as it is.
+ */
 function replaceTextRunsInXml(xml: string, text: string): string {
-  const textMatches = Array.from(xml.matchAll(/<w:t\b([^>]*)>([\s\S]*?)<\/w:t>/g));
-  if (textMatches.length === 0) return xml;
+  const nodes = Array.from(xml.matchAll(DOCX_TEXT_NODE), (match) => decodeXmlText(match[2]));
+  const raw = nodes.join("");
 
-  const originalLengths = textMatches.map((match) => decodeXmlText(match[2] || "").length);
-  const totalOriginalLength = originalLengths.reduce((sum, length) => sum + length, 0);
-  let offset = 0;
+  // Whole characters, so that an emoji is never cut in half.
+  const shown: string[] = [];
+  const wanted = Array.from(text);
+  const rawOffsets: number[] = [];
+  for (const match of raw.trim().matchAll(/\s+|\S/gu)) {
+    shown.push(/\s/.test(match[0]) ? " " : match[0]);
+    rawOffsets.push(raw.length - raw.trimStart().length + match.index);
+  }
+  rawOffsets.push(raw.trimEnd().length);
+  if (text === shown.join("")) return xml;
+  if (nodes.length === 0) return insertTextRunInXml(xml, text);
+
+  let prefix = 0;
+  while (prefix < Math.min(shown.length, wanted.length) && shown[prefix] === wanted[prefix]) {
+    prefix += 1;
+  }
+  let suffix = 0;
+  while (
+    suffix < Math.min(shown.length, wanted.length) - prefix &&
+    shown[shown.length - 1 - suffix] === wanted[wanted.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const from = rawOffsets[prefix];
+  const to = rawOffsets[shown.length - suffix];
+  const inserted = wanted.slice(prefix, wanted.length - suffix).join("");
+
+  let start = 0;
+  let placed = false;
   let index = 0;
-
-  return xml.replace(/<w:t\b([^>]*)>[\s\S]*?<\/w:t>/g, (_match, attrs: string) => {
-    const isLast = index === textMatches.length - 1;
-    const length =
-      totalOriginalLength > 0
-        ? originalLengths[index] + (isLast ? Math.max(0, text.length - totalOriginalLength) : 0)
-        : isLast
-          ? text.length
-          : 0;
-    const nextText = text.slice(offset, offset + length);
-    offset += length;
-    index += 1;
-    const needsPreserve = /^\s|\s$/.test(nextText);
-    const normalizedAttrs =
-      needsPreserve && !/\bxml:space=/.test(attrs) ? `${attrs} xml:space="preserve"` : attrs;
-    return `<w:t${normalizedAttrs}>${escapeXmlText(nextText)}</w:t>`;
+  return xml.replace(DOCX_TEXT_NODE, (nodeXml, attrs: string) => {
+    const node = nodes[index++];
+    const end = start + node.length;
+    // Replaced text goes where the old text began, added text after the character before it.
+    const takesInserted =
+      !placed && (from < to ? from < end : from <= end || index === nodes.length);
+    const next =
+      node.slice(0, Math.max(0, from - start)) +
+      (takesInserted ? inserted : "") +
+      node.slice(Math.max(0, to - start));
+    placed ||= takesInserted;
+    start = end;
+    if (next === node) return nodeXml;
+    const nextAttrs =
+      /^\s|\s$/.test(next) && !/\bxml:space=/.test(attrs) ? `${attrs} xml:space="preserve"` : attrs;
+    return `<w:t${nextAttrs}>${escapeXmlText(next)}</w:t>`;
   });
+}
+
+function replaceTopLevelElements(
+  xml: string,
+  tags: RegExp,
+  replace: (elementXml: string, index: number) => string,
+): string {
+  let next = "";
+  let cursor = 0;
+  findTopLevelElements(xml, tags).forEach((element, index) => {
+    next += xml.slice(cursor, element.start) + replace(element.xml, index);
+    cursor = element.end;
+  });
+  return next + xml.slice(cursor);
 }
 
 function replaceTableCellsInXml(xml: string, rows: string[][]): string {
-  let rowIndex = 0;
-  return xml.replace(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/g, (rowXml) => {
-    const row = rows[rowIndex++] || [];
-    let cellIndex = 0;
-    return rowXml.replace(/<w:tc\b[^>]*>[\s\S]*?<\/w:tc>/g, (cellXml) => {
-      const text = row[cellIndex++] || "";
-      return replaceTextRunsInXml(cellXml, text);
-    });
-  });
+  return replaceTopLevelElements(xml, DOCX_ROW_TAGS, (rowXml, rowIndex) =>
+    replaceTopLevelElements(rowXml, DOCX_CELL_TAGS, (cellXml, cellIndex) =>
+      replaceTextRunsInXml(cellXml, rows[rowIndex]?.[cellIndex] || ""),
+    ),
+  );
 }
 
-function createParagraphXml(block: EditableDocumentBlock): string {
-  const text = escapeXmlText(blockPlainText(block));
-  const heading =
-    block.type === "heading" && block.level
-      ? `<w:pPr><w:pStyle w:val="Heading${Math.min(Math.max(block.level, 1), 6)}"/></w:pPr>`
-      : "";
-  return `<w:p>${heading}<w:r><w:t>${text}</w:t></w:r></w:p>`;
+function createRunXml(run: EditableDocumentRun): string {
+  const formatting =
+    (run.bold ? "<w:b/>" : "") +
+    (run.italic ? "<w:i/>" : "") +
+    (run.underline ? '<w:u w:val="single"/>' : "");
+  const content = run.text
+    .split("\n")
+    .map((line) => (line ? `<w:t xml:space="preserve">${escapeXmlText(line)}</w:t>` : ""))
+    .join("<w:br/>");
+  return `<w:r>${formatting ? `<w:rPr>${formatting}</w:rPr>` : ""}${content}</w:r>`;
+}
+
+function createParagraphXml(block: EditableDocumentBlock, listIds: ListIds): string {
+  const runs = block.runs?.some((run) => run.text) ? block.runs : [{ text: block.text || "" }];
+  let properties = "";
+  if (block.type === "heading" && block.level) {
+    properties = `<w:pStyle w:val="Heading${Math.min(Math.max(block.level, 1), 6)}"/>`;
+  } else if (block.type === "bullet" || block.type === "numbered") {
+    properties = `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${listIds[block.type]}"/></w:numPr>`;
+  }
+  return `<w:p>${properties ? `<w:pPr>${properties}</w:pPr>` : ""}${runs.map(createRunXml).join("")}</w:p>`;
 }
 
 function createTableXml(block: EditableDocumentBlock): string {
@@ -183,9 +254,84 @@ function createTableXml(block: EditableDocumentBlock): string {
     .join("")}</w:tbl>`;
 }
 
-function createBlockXml(block: EditableDocumentBlock): string {
+function createBlockXml(block: EditableDocumentBlock, listIds: ListIds): string {
   if (block.type === "table") return createTableXml(block);
-  return createParagraphXml(block);
+  return createParagraphXml(block, listIds);
+}
+
+type ListIds = Partial<Record<EditableDocumentBlock["type"], number>>;
+
+const WORD_NAMESPACE = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const NUMBERING_TYPE =
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml";
+const RELATIONSHIPS = "http://schemas.openxmlformats.org/package/2006/relationships";
+const NUMBERING_RELATIONSHIP =
+  "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
+
+function nextId(xml: string, pattern: RegExp): number {
+  return Math.max(0, ...Array.from(xml.matchAll(pattern), (match) => Number(match[1]))) + 1;
+}
+
+/** Add a list definition to the document for each kind of list among the new blocks. */
+async function addListDefinitions(zip: JSZip, blocks: EditableDocumentBlock[]): Promise<ListIds> {
+  const kinds = (["bullet", "numbered"] as const).filter((kind) =>
+    blocks.some((block) => block.type === kind),
+  );
+  if (kinds.length === 0) return {};
+
+  const numberingPath = "word/numbering.xml";
+  const existing = await zip.file(numberingPath)?.async("text");
+  let numberingXml = (
+    existing ?? `<w:numbering xmlns:w="${WORD_NAMESPACE}"></w:numbering>`
+  ).replace(/<w:numbering((?:\s[^>]*)?)\/>/, "<w:numbering$1></w:numbering>");
+  const listIds: ListIds = {};
+  for (const kind of kinds) {
+    const abstractId = nextId(numberingXml, /<w:abstractNum\s[^>]*w:abstractNumId="(\d+)"/g);
+    const numId = nextId(numberingXml, /<w:num\s[^>]*w:numId="(\d+)"/g);
+    const [format, label] = kind === "bullet" ? ["bullet", "\u2022"] : ["decimal", "%1."];
+    const abstractXml =
+      `<w:abstractNum w:abstractNumId="${abstractId}"><w:multiLevelType w:val="hybridMultilevel"/>` +
+      `<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="${format}"/><w:lvlText w:val="${label}"/>` +
+      `<w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum>`;
+    const numXml = `<w:num w:numId="${numId}"><w:abstractNumId w:val="${abstractId}"/></w:num>`;
+    // Word wants every abstractNum before the first num, and the clean-up mark last.
+    numberingXml = numberingXml
+      .replace(/<w:num\s|<w:numIdMacAtCleanup|<\/w:numbering>/, (tag) => abstractXml + tag)
+      .replace(/<w:numIdMacAtCleanup|<\/w:numbering>/, (tag) => numXml + tag);
+    listIds[kind] = numId;
+  }
+  zip.file(numberingPath, numberingXml);
+  if (existing !== undefined) return listIds;
+
+  const relsPath = "word/_rels/document.xml.rels";
+  const relsXml =
+    (await zip.file(relsPath)?.async("text")) ??
+    `<Relationships xmlns="${RELATIONSHIPS}"></Relationships>`;
+  const relationship = `<Relationship Id="rId${nextId(relsXml, /\bId="rId(\d+)"/g)}" Type="${NUMBERING_RELATIONSHIP}" Target="numbering.xml"/>`;
+  zip.file(
+    relsPath,
+    relsXml
+      .replace(/<Relationships((?:\s[^>]*)?)\/>/, "<Relationships$1></Relationships>")
+      .replace("</Relationships>", `${relationship}</Relationships>`),
+  );
+  const typesPath = "[Content_Types].xml";
+  const typesXml = await zip.file(typesPath)?.async("text");
+  if (typesXml) {
+    const override = `<Override PartName="/word/numbering.xml" ContentType="${NUMBERING_TYPE}"/>`;
+    zip.file(typesPath, typesXml.replace("</Types>", `${override}</Types>`));
+  }
+  return listIds;
+}
+
+/**
+ * What stays of a paragraph whose text is gone from the editor. The editor does not show pictures
+ * and section settings, so a paragraph that holds them only loses its text.
+ */
+function removedBlockXml(original: ParsedDocxBlock): string {
+  if (original.type === "table") return "";
+  return /<w:(?:drawing|pict|object|sectPr)[\s/>]/.test(original.xml)
+    ? replaceTextRunsInXml(original.xml, "")
+    : "";
 }
 
 function updateExistingBlockXml(originalXml: string, block: EditableDocumentBlock): string {
@@ -195,13 +341,22 @@ function updateExistingBlockXml(originalXml: string, block: EditableDocumentBloc
   return replaceTextRunsInXml(originalXml, blockPlainText(block));
 }
 
+const SECTION_TAGS = /<(\/?)w:(sectPr)(?=[\s/>])[^>]*>/g;
+
+/** Where the body ends, before the settings of its last section. */
+function endOfBodyContent(documentXml: string): number {
+  const bodyEnd = documentXml.lastIndexOf("</w:body>");
+  const contentXml = documentXml.slice(0, bodyEnd).trimEnd();
+  const emptySection = /<w:sectPr(?:\s[^>]*)?\/>$/.exec(contentXml);
+  if (emptySection) return emptySection.index;
+  const section = findTopLevelElements(contentXml, SECTION_TAGS).at(-1);
+  return section?.end === contentXml.length ? section.start : bodyEnd;
+}
+
 async function patchExistingDocxBlocks(
   filePath: string,
   blocks: EditableDocumentBlock[],
 ): Promise<boolean> {
-  const blocksById = new Map(blocks.filter((block) => block.id).map((block) => [block.id!, block]));
-  if (blocksById.size === 0) return false;
-
   let buffer: Buffer;
   try {
     buffer = await readDocumentArchiveBuffer(filePath);
@@ -218,48 +373,39 @@ async function patchExistingDocxBlocks(
   const documentXml = await documentFile.async("text");
   const originalBlocks = parseDocxBlocksFromXml(documentXml);
   const originalIds = new Set(originalBlocks.map((block) => block.id));
-  const newBlocksBefore = new Map<string, EditableDocumentBlock[]>();
-  let pendingNewBlocks: EditableDocumentBlock[] = [];
+  const blocksById = new Map<string, EditableDocumentBlock>();
+  // New blocks by the id of the block they follow; "" is the start of the document.
+  const newBlocksAfter = new Map<string, EditableDocumentBlock[]>();
+  let previousId = "";
   for (const block of blocks) {
-    if (block.id && originalIds.has(block.id)) {
-      if (pendingNewBlocks.length > 0) {
-        newBlocksBefore.set(block.id, pendingNewBlocks);
-        pendingNewBlocks = [];
-      }
+    // Pressing Enter copies the id of the paragraph to the new one, so only the first block with
+    // an id is the original.
+    if (block.id && originalIds.has(block.id) && !blocksById.has(block.id)) {
+      blocksById.set(block.id, block);
+      previousId = block.id;
       continue;
     }
-    pendingNewBlocks.push(block);
+    newBlocksAfter.set(previousId, [...(newBlocksAfter.get(previousId) ?? []), block]);
   }
-
-  let nextXml = "";
-  let cursor = 0;
-  for (const original of [...originalBlocks].sort((a, b) => a.startIndex - b.startIndex)) {
-    nextXml += documentXml.slice(cursor, original.startIndex);
-    const insertedBefore = newBlocksBefore.get(original.id) || [];
-    nextXml += insertedBefore
+  const listIds = await addListDefinitions(zip, Array.from(newBlocksAfter.values()).flat());
+  const newBlocksXml = (id: string): string =>
+    (newBlocksAfter.get(id) ?? [])
       .filter((block) => block.type === "table" || blockPlainText(block).trim().length > 0)
-      .map(createBlockXml)
+      .map((block) => createBlockXml(block, listIds))
       .join("");
+
+  // A document without text gets its first text after the pictures and blank lines it has.
+  let cursor = originalBlocks[0]?.startIndex ?? endOfBodyContent(documentXml);
+  let nextXml = documentXml.slice(0, cursor) + newBlocksXml("");
+  for (const original of originalBlocks) {
+    nextXml += documentXml.slice(cursor, original.startIndex);
     const edited = blocksById.get(original.id);
-    if (edited) {
-      nextXml += updateExistingBlockXml(original.xml, edited);
-    }
+    nextXml += edited
+      ? updateExistingBlockXml(original.xml, edited) + newBlocksXml(original.id)
+      : removedBlockXml(original);
     cursor = original.endIndex;
   }
   nextXml += documentXml.slice(cursor);
-
-  const appendedXml = pendingNewBlocks
-    .filter((block) => block.type === "table" || blockPlainText(block).trim().length > 0)
-    .map(createBlockXml)
-    .join("");
-  if (appendedXml) {
-    const sectPrIndex = nextXml.search(/<w:sectPr\b/);
-    if (sectPrIndex >= 0) {
-      nextXml = `${nextXml.slice(0, sectPrIndex)}${appendedXml}${nextXml.slice(sectPrIndex)}`;
-    } else {
-      nextXml = nextXml.replace("</w:body>", `${appendedXml}</w:body>`);
-    }
-  }
 
   zip.file("word/document.xml", nextXml);
   const output = await zip.generateAsync({ type: "nodebuffer" });

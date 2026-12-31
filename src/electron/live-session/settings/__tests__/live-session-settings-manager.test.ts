@@ -279,7 +279,7 @@ describe("buildLiveSessionOptions", () => {
       expect(entry.sends.length).toBeGreaterThan(0);
     }
     const pipeline = options.realtime.find((entry) => entry.id === "voice-pipeline");
-    expect(pipeline?.label).toBe("Any CoWork model (voice pipeline)");
+    expect(pipeline?.label).toBe("Any CoWork OS model (voice pipeline)");
     expect(pipeline?.defaultModel).toBeNull();
     expect(options.realtime.find((entry) => entry.id === "xai")?.sight).toBe("on_request");
     expect(options.realtime.find((entry) => entry.id === "gemini")?.sight).toBe("video");

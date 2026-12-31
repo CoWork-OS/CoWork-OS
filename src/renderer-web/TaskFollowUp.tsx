@@ -124,7 +124,7 @@ export function TaskFollowUp({
       return true;
     }
     setDraft({ message: "", pending: null });
-    setNotice("Follow-up accepted by your CoWork host.");
+    setNotice("Follow-up accepted by your CoWork OS host.");
     setError("");
     return true;
   };

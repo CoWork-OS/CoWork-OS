@@ -1,6 +1,7 @@
 import type { RightPanelMode } from "../../shared/types";
 import {
   RESIZABLE_DIVIDER_WIDTH,
+  RESIZABLE_MAIN_MIN_WIDTH,
   CONVERSATION_READING_WIDTH,
   WORKBENCH_READING_WIDTH,
 } from "./resizable-sidebar-layout";
@@ -71,28 +72,35 @@ export function canDockBesideWorkbench(containerWidth: number, panelWidth: numbe
   );
 }
 
-/**
- * Where an open task panel is drawn right now. A floating panel always floats. A docked panel
- * keeps its column; next to an open file it needs room for three columns, and without it it
- * floats for the moment. The saved mode is never changed here.
- */
-export function resolveRightPanelPlacement(input: {
-  savedMode: RightPanelMode;
+interface PanelLayout {
   workbenchOpen: boolean;
   containerWidth: number;
   panelWidth: number;
-}): RightPanelMode {
-  if (input.savedMode === "floating") return "floating";
-  if (!input.workbenchOpen) return "docked";
-  return canDockBesideWorkbench(input.containerWidth, input.panelWidth) ? "docked" : "floating";
 }
 
-/** True when a docked panel has no room beside an open file and can only float. */
-export function isDockedPanelCrowdedOut(input: {
-  savedMode: RightPanelMode;
-  workbenchOpen: boolean;
-  containerWidth: number;
-  panelWidth: number;
-}): boolean {
+/** Room for the panel's column beside the conversation, and beside a file when one is open. */
+export function hasRoomForDockedPanel(input: PanelLayout): boolean {
+  if (input.workbenchOpen) return canDockBesideWorkbench(input.containerWidth, input.panelWidth);
+  return (
+    input.containerWidth >=
+    RESIZABLE_MAIN_MIN_WIDTH + getDockedRightPanelReservedWidth(input.panelWidth)
+  );
+}
+
+/**
+ * Where an open task panel is drawn right now. A floating panel always floats. A docked panel
+ * keeps its column while there is room for it, and otherwise floats for the moment. The saved
+ * mode is never changed here.
+ */
+export function resolveRightPanelPlacement(
+  input: PanelLayout & { savedMode: RightPanelMode },
+): RightPanelMode {
+  return input.savedMode === "docked" && hasRoomForDockedPanel(input) ? "docked" : "floating";
+}
+
+/** True when a docked panel has no room for its column and can only float. */
+export function isDockedPanelCrowdedOut(
+  input: PanelLayout & { savedMode: RightPanelMode },
+): boolean {
   return input.savedMode === "docked" && resolveRightPanelPlacement(input) === "floating";
 }

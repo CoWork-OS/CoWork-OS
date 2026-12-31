@@ -24,10 +24,10 @@ describe("rich embeds in plain text", () => {
     expect(richEmbedsToPlainText(message)).toBe(
       [
         "Here you go.",
-        "**Budget planner** (interactive; open this answer in CoWork to use it)",
-        "**Savings calculator** (interactive; open this answer in CoWork to use it)",
-        "**summary.html** (reports/summary.html; open this answer in CoWork to view it)",
-        "**Chart** (artifacts/chart.html; open this answer in CoWork to view it)",
+        "**Budget planner** (interactive; open this answer in CoWork OS to use it)",
+        "**Savings calculator** (interactive; open this answer in CoWork OS to use it)",
+        "**summary.html** (reports/summary.html; open this answer in CoWork OS to view it)",
+        "**Chart** (artifacts/chart.html; open this answer in CoWork OS to view it)",
         "Video: Demo (clips/demo.mp4)",
         "Done.",
       ].join("\n"),
@@ -52,14 +52,14 @@ describe("rich embeds in plain text", () => {
       withoutAnswerSurfaceBlocks(
         `Working on it.\n::frame{title="Plan"}\n\`\`\`html\n${page}\n\`\`\``,
       ),
-    ).toBe("Working on it.\n**Plan** (interactive; open this answer in CoWork to use it)");
+    ).toBe("Working on it.\n**Plan** (interactive; open this answer in CoWork OS to use it)");
   });
 
   it("runs through toPlainAnswerText with cowork-ui blocks", () => {
     const block = JSON.stringify({ type: "text", text: "Hello from a block" });
     const message = `Intro\n\n\`\`\`cowork-ui\n${block}\n\`\`\`\n\n::html{path="a/b.html" title="B"}`;
     expect(toPlainAnswerText(message)).toBe(
-      "Intro\n\nHello from a block\n\n**B** (a/b.html; open this answer in CoWork to view it)",
+      "Intro\n\nHello from a block\n\n**B** (a/b.html; open this answer in CoWork OS to view it)",
     );
   });
 });
@@ -96,7 +96,7 @@ describe("plain text for logic-backed answers", () => {
         "**Total revenue**",
         "- Regions: 4",
         "Prices are before tax.",
-        "_Some values in this answer are calculated from uploads/sales.csv, a tool result in the CoWork app._",
+        "_Some values in this answer are calculated from uploads/sales.csv, a tool result in the CoWork OS app._",
       ].join("\n"),
     );
     expect(text).not.toContain("—");
@@ -110,7 +110,7 @@ describe("3D model embeds in plain text", () => {
         '::model{path="/work/models/chest.glb" title="Chest"}\n::model{task="0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"}',
       ),
     ).toBe(
-      "3D model: Chest (/work/models/chest.glb)\n3D model: Meshy task 0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b (open this answer in CoWork to view it)",
+      "3D model: Chest (/work/models/chest.glb)\n3D model: Meshy task 0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b (open this answer in CoWork OS to view it)",
     );
   });
 });

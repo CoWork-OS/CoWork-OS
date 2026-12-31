@@ -23,6 +23,7 @@ import { WorkdayAgentSetupModal } from "./WorkdayAgentSetupModal";
 import type { WorkdayAdminDisplay } from "./workday-agent-setup-model";
 import { McpServerToolsList, nextDisabledTools } from "./McpServerTools/McpServerToolsList";
 import { ConnectorRulesField } from "./McpServerTools/ConnectorRulesField";
+import { ConnectorScreensToggle } from "./McpServerTools/ConnectorScreensToggle";
 
 // Types (matching preload types)
 type MCPTransportType = "stdio" | "sse" | "websocket" | "streamable-http";
@@ -77,6 +78,8 @@ interface MCPServerConfig {
   disabledTools?: string[];
   /** The person's own rules for this connector. */
   rules?: string;
+  /** False when the person turned its interactive screens off. */
+  showScreens?: boolean;
 }
 
 interface MCPTool {
@@ -87,6 +90,7 @@ interface MCPTool {
     properties?: Record<string, Any>;
     required?: string[];
   };
+  _meta?: Record<string, unknown>;
 }
 
 interface MCPServerStatus {
@@ -221,7 +225,7 @@ export function MCPSettings({
   const updateRemote = (patch: Partial<RemoteOAuthForm>) =>
     setRemote((prev) => ({ ...prev, ...patch }));
   const [showAddTunnelForm, setShowAddTunnelForm] = useState(false);
-  const [newTunnelName, setNewTunnelName] = useState("CoWork tools");
+  const [newTunnelName, setNewTunnelName] = useState("CoWork OS tools");
   const [newTunnelRelayUrl, setNewTunnelRelayUrl] = useState("http://127.0.0.1:8787");
   const [newTunnelTargetType, setNewTunnelTargetType] =
     useState<SecureMcpTunnelTargetType>("cowork-host");
@@ -673,6 +677,29 @@ export function MCPSettings({
     }
   };
 
+  const [screensBusy, setScreensBusy] = useState(false);
+  const handleShowScreens = async (serverId: string, showScreens: boolean) => {
+    setToolsNotice(null);
+    setScreensBusy(true);
+    try {
+      await invokeMcpApi("updateMCPServer", serverId, { showScreens });
+      setSettings((current) =>
+        current
+          ? {
+              ...current,
+              servers: current.servers.map((server) =>
+                server.id === serverId ? { ...server, showScreens } : server,
+              ),
+            }
+          : current,
+      );
+    } catch (error) {
+      setToolsNotice(mcpErrorMessage(error, "Could not change that."));
+    } finally {
+      setScreensBusy(false);
+    }
+  };
+
   const handleSaveRules = async (serverId: string, rules: string) => {
     setToolsNotice(null);
     try {
@@ -1052,7 +1079,7 @@ export function MCPSettings({
               </div>
             </div>
             <p className="settings-description">
-              Connect to MCP servers to extend CoWork with additional tools. Tools from connected
+              Connect to MCP servers to extend CoWork OS with additional tools. Tools from connected
               servers will be available to the AI agent.
             </p>
 
@@ -1712,8 +1739,8 @@ export function MCPSettings({
             </button>
           </div>
           <p className="settings-description">
-            Expose selected local MCP tools through an outbound-only CoWork relay. No public port is
-            opened on this machine.
+            Expose selected local MCP tools through an outbound-only CoWork OS relay. No public port
+            is opened on this machine.
           </p>
 
           {showAddTunnelForm && (
@@ -1745,7 +1772,7 @@ export function MCPSettings({
                     setNewTunnelTargetType(e.target.value as SecureMcpTunnelTargetType)
                   }
                 >
-                  <option value="cowork-host">CoWork MCP host</option>
+                  <option value="cowork-host">CoWork OS MCP host</option>
                   <option value="http">Private HTTP MCP URL</option>
                 </select>
               </div>
@@ -2035,6 +2062,18 @@ export function MCPSettings({
                 }
                 onSave={(rules) => void handleSaveRules(toolsDialog.server.id, rules)}
               />
+              {toolsDialog.status === "ready" && (
+                <ConnectorScreensToggle
+                  serverName={toolsDialog.server.name}
+                  tools={toolsDialog.tools}
+                  on={
+                    settings?.servers.find((server) => server.id === toolsDialog.server.id)
+                      ?.showScreens !== false
+                  }
+                  busy={screensBusy}
+                  onChange={(on) => void handleShowScreens(toolsDialog.server.id, on)}
+                />
+              )}
               {toolsDialog.status === "loading" ? (
                 <p className="mcp-no-tools" role="status">
                   Loading tools…
@@ -2101,7 +2140,11 @@ export function MCPSettings({
           >
             <div className="mcp-modal-header">
               <h3>Configure Server</h3>
-              <button className="mcp-modal-close" onClick={() => setEditingServer(null)}>
+              <button
+                className="mcp-modal-close"
+                aria-label="Close"
+                onClick={() => setEditingServer(null)}
+              >
                 <svg
                   width="20"
                   height="20"

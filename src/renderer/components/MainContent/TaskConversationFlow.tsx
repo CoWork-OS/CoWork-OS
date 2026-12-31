@@ -1,6 +1,8 @@
 import { messageMenuRef } from "./message-menu-source";
+import { FeedRowNodeCache } from "./feed-row-node-cache";
 import { getFollowUpHold } from "../../utils/task-working-state";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
+import { useUsageLimitWait } from "../../state/usage-limit-store";
 import { createPortal, flushSync } from "react-dom";
 import { supersededAnswerSurfaceEvents } from "../../utils/superseded-answer-surfaces";
 import { useTranscriptSearchJump } from "./useTranscriptSearchJump";
@@ -62,6 +64,7 @@ import { normalizeApprovalActionCard } from "../../../shared/approval-action-car
 import { ApprovalReceiptLine } from "./ApprovalReceiptLine";
 import {
   collectStrandedCommandOutputs,
+  commandFailed,
   commandStepLabel,
   foldStepRuns,
   type StepRunPart,
@@ -116,7 +119,13 @@ import { TurnOutputsRow } from "./TurnOutputsRow";
 import { useTurnChanges } from "../../hooks/useTurnChanges";
 import { FIRST_TURN_KEY } from "../../../shared/turn-changes";
 import { collectTurnProposalGroups } from "./turn-proposals";
+import { ConnectorScreenCard } from "./ConnectorScreenCard";
+import { collectConnectorScreens, type ShownConnectorScreen } from "./connector-screens";
+import { collectChildSessions, type StartedChildSession } from "./child-sessions";
+import { ChildSessionCard } from "./ChildSessionCard";
 import { ConnectedSuggestedTasksCard } from "./SuggestedTasksCard";
+import { ConnectedSkillDraftCard } from "./SkillDraftCard";
+import { groupsByLastTimelineItem, placeSkillDrafts } from "./turn-skill-drafts";
 import {
   getAssistantBubbleStatusLabel,
   isAssistantMessageInLatestTurn,
@@ -141,6 +150,9 @@ import {
   isLastAssistantMessageEvent,
 } from "./message-ui";
 import { SecondOpinionButton } from "../../second-opinion/SecondOpinionButton";
+import { MessageReplyButton, MessageSteering } from "./MessageSteering";
+import { EditableMessage, isEditableMessage, MessageEditButton } from "./MessageEdit";
+import { AnswerTools } from "./AnswerTools";
 import { SecondOpinionLines } from "../../second-opinion/SecondOpinionLines";
 import { BotMessageAvatar } from "./BotEarlierConversations";
 import { InboundAgentMessage } from "./InboundAgentMessage";
@@ -159,12 +171,17 @@ import {
   getAutoScrollTargetTop,
   getBootstrapProgressTitle,
   getCommandOutputSessionsRevision,
+  collectTurnReplyIds,
+  getMemoryReplyEventIds,
   getMidTurnReplyEventIds,
   getStepMessageEventIds,
   getTaskFeedRowVisiblePerfEventId,
+  endsWithLiveRow,
   hasAgentReasoningPanelContent,
+  type AgentReasoningPanelState,
   isPlanStepLifecycleEvent,
   isQuietActivityBlock,
+  joinActivityAroundFileRows,
   mergeAdjacentActivityBlockRows,
   selectVisibleTaskFeedRows,
   shouldShowBootstrapProgressRow,
@@ -192,7 +209,11 @@ import { TurnHeader } from "../timeline/TurnHeader";
 import { FileChangeTitle } from "../timeline/FileChangeTitle";
 import { summarizeFileChange } from "../timeline/file-change-row";
 import { buildActionBlockSummary } from "../timeline/ActionBlockSummary";
-import { truncateLabel } from "../../utils/timeline-tool-labels";
+import {
+  failedToolLabel,
+  friendlyToolRunningLabel,
+  truncateLabel,
+} from "../../utils/timeline-tool-labels";
 import { type ParallelGroupProjection } from "../timeline/parallel-group-projection";
 import {
   resolveTimelineIndicator,
@@ -1295,6 +1316,10 @@ interface TaskConversationFlowProps {
   eventTitleMarkdownComponents: Components;
   events: TaskEvent[];
   activityGroupsById: Map<string, SharedTaskEventUiState["activityGroups"][number]>;
+  /** What the task does now; absent while it doesn't work or waits for the person. */
+  nowLabel?: string;
+  /** An approval card is open, so the newest step has not run yet. */
+  waitsForApproval?: boolean;
   disclosureIntents: DisclosureIntentState;
   toggleDisclosureIntent: (scope: DisclosureScope, id: string, isCurrent?: boolean) => void;
   handleCanvasClose: (sessionId: string) => void;
@@ -1306,6 +1331,7 @@ interface TaskConversationFlowProps {
   handleStepFeedback: (action: StepFeedbackAction, message?: string) => Promise<void>;
   isChatTask: boolean;
   isTaskWorking: boolean;
+  queuedFollowUpIds?: ReadonlySet<string>;
   newActivityCount: number;
   onNewActivityCountChange: React.Dispatch<React.SetStateAction<number>>;
   isReplayMode: boolean;
@@ -1324,6 +1350,8 @@ interface TaskConversationFlowProps {
   mainBodyRef: React.RefObject<HTMLDivElement | null>;
   onOpenBrowserView?: ((url?: string) => void) | undefined;
   onForkTaskSessionFromEvent?: ((event: TaskEvent) => void) | undefined;
+  onReplyWithQuote?: (quote: QuotedAssistantMessage) => void;
+  onAskAside?: (quote: QuotedAssistantMessage) => void;
   onSelectChildTask?: ((taskId: string) => void) | undefined;
   onOpenChildAgentSidebar?: ((taskId: string) => void) | undefined;
   onViewTaskOutputs?: ((taskId: string, primaryOutputPath?: string) => void) | undefined;
@@ -1370,6 +1398,8 @@ interface TaskConversationFlowProps {
   botIcon?: string;
   /** Show the card for the tasks each finished turn suggested (propose_task, SuggestedTasksContext). */
   suggestedTasksEnabled?: boolean | undefined;
+  /** The skill drafts that have a card (SkillDraftsContext). */
+  shownSkillDraftIds?: ReadonlySet<string> | undefined;
 }
 
 export const TaskConversationFlow = memo(function TaskConversationFlow(
@@ -1386,6 +1416,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   const childEvents = props.childEvents;
   const childTasks = props.childTasks;
   const suggestedTasksEnabled = props.suggestedTasksEnabled === true;
+  const shownSkillDraftIds = props.shownSkillDraftIds;
   const agentGlyphs = useMemo(() => assignAgentGlyphs(childTasks), [childTasks]);
   const childTasksById = useMemo(
     () => new Map(childTasks.map((childTask) => [childTask.id, childTask])),
@@ -1398,6 +1429,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   const events = props.events;
   const supersededSurfaceEventIds = useMemo(() => supersededAnswerSurfaceEvents(events), [events]);
   const activityGroupsById = props.activityGroupsById;
+  const nowLabel = props.nowLabel;
   const disclosureIntents = props.disclosureIntents;
   const toggleDisclosureIntent = props.toggleDisclosureIntent;
   const handleCanvasClose = props.handleCanvasClose;
@@ -1414,6 +1446,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   const lastAssistantMessage = props.lastAssistantMessage;
   // Turns the person bookmarked, to jump back to from the session's "…" menu.
   const turnBookmarks = useTurnBookmarks(props.task?.id);
+  // Its card says how it goes on; calling the last answer "Failed" would contradict that.
+  const stoppedAtLimit =
+    useUsageLimitWait(props.task?.id) !== undefined && props.task?.status === "failed";
   // Replies redone from Retry: their versions, and which version each one shows.
   const replyVersions = useMemo(() => buildReplyVersions(events), [events]);
   const [shownReplyVersion, setShownReplyVersion] = useState<Record<string, number>>({});
@@ -1722,6 +1757,58 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       }
     };
 
+    const screensByAnchorEventId = new Map<string, ShownConnectorScreen[]>();
+    for (const screen of collectConnectorScreens(events)) {
+      const anchor = findShownAnchorEventId(events, screen.eventIndex, (id) =>
+        timelineEventIds.has(id),
+      );
+      if (!anchor) continue;
+      screensByAnchorEventId.set(anchor, [...(screensByAnchorEventId.get(anchor) ?? []), screen]);
+    }
+    const pushConnectorScreensForTimelineItem = (item: TaskTimelineItem) => {
+      for (const event of getTimelineItemEvents(item)) {
+        const screens = (event?.id && screensByAnchorEventId.get(event.id)) || [];
+        if (event?.id) screensByAnchorEventId.delete(event.id);
+        for (const screen of screens) {
+          rows.push({
+            kind: "connector-screen",
+            key: `connector-screen:${screen.screenId}`,
+            estimatedHeight: screen.superseded ? 32 : 350,
+            screen,
+            revision: screen.superseded ? "superseded" : "newest",
+            visiblePerfEventId: null,
+          });
+        }
+      }
+    };
+
+    const childSessionsByAnchorEventId = new Map<string, StartedChildSession[]>();
+    for (const session of collectChildSessions(events)) {
+      const anchor = findShownAnchorEventId(events, session.eventIndex, (id) =>
+        timelineEventIds.has(id),
+      );
+      if (!anchor) continue;
+      const others = childSessionsByAnchorEventId.get(anchor) ?? [];
+      childSessionsByAnchorEventId.set(anchor, [...others, session]);
+    }
+    const pushChildSessionsForTimelineItem = (item: TaskTimelineItem) => {
+      for (const event of getTimelineItemEvents(item)) {
+        const sessions = (event?.id && childSessionsByAnchorEventId.get(event.id)) || [];
+        if (event?.id) childSessionsByAnchorEventId.delete(event.id);
+        for (const { sessionTaskId, title } of sessions) {
+          rows.push({
+            kind: "child-session",
+            key: `child-session:${sessionTaskId}`,
+            estimatedHeight: 84,
+            sessionTaskId,
+            title,
+            revision: title,
+            visiblePerfEventId: null,
+          });
+        }
+      }
+    };
+
     // Each finished turn gets one file line, placed after the last row that shows any of
     // the turn's events, so it sits under the turn's answer and never moves mid-turn.
     const turnOutputs = collectTurnOutputSummaries(events, {
@@ -1776,6 +1863,15 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
         proposalGroupsByLastTimelineIndex.set(timelineIndex, existing);
       }
     }
+    // A skill draft goes last, under the turn it was written from.
+    const skillDrafts = shownSkillDraftIds
+      ? placeSkillDrafts(events, { isTaskWorking, shown: shownSkillDraftIds })
+      : [];
+    const skillDraftsByLastTimelineIndex = groupsByLastTimelineItem(
+      skillDrafts,
+      events,
+      skillDrafts.length > 0 ? timelineItems.map(getTimelineItemEvents) : [],
+    );
     const pushTurnOutputsAfterTimelineItem = (timelineIndex: number) => {
       for (const turnIndex of turnOutputsByLastTimelineIndex.get(timelineIndex) ?? []) {
         const summary = turnOutputs[turnIndex];
@@ -1802,6 +1898,17 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
           estimatedHeight: 96 + group.proposalIds.length * 120,
           proposalIds: group.proposalIds,
           revision: group.proposalIds.join("|"),
+          visiblePerfEventId: null,
+        });
+      }
+      for (const index of skillDraftsByLastTimelineIndex.get(timelineIndex) ?? []) {
+        const { draftId } = skillDrafts[index];
+        rows.push({
+          kind: "skill-draft",
+          key: `skill-draft:${draftId}`,
+          estimatedHeight: 340,
+          draftId,
+          revision: draftId,
           visiblePerfEventId: null,
         });
       }
@@ -1850,6 +1957,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
         if (actionBlockState.renderableCount === 0 && !actionBlockState.hasBlockCommandOutputs) {
           // Generated images and turn file lines anchored in a hidden block still surface.
           pushImageStacksForTimelineItem(item);
+          pushConnectorScreensForTimelineItem(item);
+          pushChildSessionsForTimelineItem(item);
           pushTurnOutputsAfterTimelineItem(timelineIndex);
           return;
         }
@@ -1929,6 +2038,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
         visiblePerfEventId,
       });
       pushImageStacksForTimelineItem(item);
+      pushConnectorScreensForTimelineItem(item);
+      pushChildSessionsForTimelineItem(item);
       pushTurnOutputsAfterTimelineItem(timelineIndex);
     });
 
@@ -1955,6 +2066,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     events,
     verboseSteps,
     suggestedTasksEnabled,
+    shownSkillDraftIds,
   ]);
   // Commands get rows of their own, apart from the event they ran after, so they can fold with
   // the steps around them.
@@ -2008,6 +2120,17 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       }
 
       if (isUserMessage) {
+        // The live queue already shows this correction and its actions. Preserve richer
+        // receipts, which also contain context that is absent from the compact queue.
+        if (
+          props.queuedFollowUpIds?.has(event.payload?.messageId) &&
+          isWaitingToBeRead(event.payload) &&
+          !event.payload?.images?.length &&
+          !event.payload?.quotedAssistantMessage &&
+          !event.payload?.surfaceOrigin &&
+          !hasCommandOutputs
+        )
+          return false;
         const suppressedInitialPrompt = shouldSuppressInitialPromptUserEvent({
           event,
           initialPromptEventId,
@@ -2060,6 +2183,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     isConversationOnlySurface,
     isTaskWorking,
     parallelGroupsByAnchorEventId,
+    props.queuedFollowUpIds,
     shouldRenderTimelineEventInStepFeed,
     suppressedParallelEventIds,
     task?.createdAt,
@@ -2110,10 +2234,17 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       ),
     [foldedDisplayFeedRows, searchEvent, trimmedPrompt, isBotConversation],
   );
+  const joinedFeedRows = useMemo(
+    () =>
+      isReplayMode
+        ? searchableFeedRows
+        : joinActivityAroundFileRows(searchableFeedRows, { isTaskWorking }),
+    [isReplayMode, isTaskWorking, searchableFeedRows],
+  );
   const turnProjectedFeedRows = useMemo(
     () =>
       turnDisclosuresEnabled
-        ? applyTurnDisclosures(mergeAdjacentActivityBlockRows(searchableFeedRows), {
+        ? applyTurnDisclosures(mergeAdjacentActivityBlockRows(joinedFeedRows), {
             revealRowKey: searchRowKey,
             isTaskWorking,
             taskStartedAt: task?.createdAt ?? 0,
@@ -2127,12 +2258,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 isCurrent: false,
               }),
           }).rows
-        : searchableFeedRows,
+        : joinedFeedRows,
     [
       disclosureIntents,
       expandedArtifactStacks,
+      joinedFeedRows,
       questionAnswers,
-      searchableFeedRows,
       searchRowKey,
       isTaskWorking,
       task?.createdAt,
@@ -2145,6 +2276,36 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     () => selectVisibleTaskFeedRows(turnProjectedFeedRows, feedTranscriptMode).visibleFeedRows,
     [feedTranscriptMode, turnProjectedFeedRows],
   );
+  const reasoningPanelState = useMemo(
+    () =>
+      deriveAgentReasoningPanelState({
+        events,
+        taskId: task?.id,
+        isTaskWorking,
+      }),
+    [events, isTaskWorking, task?.id],
+  );
+  const showReasoningPanel =
+    props.showLiveProgress &&
+    !isConversationOnlySurface &&
+    hasAgentReasoningPanelContent(reasoningPanelState);
+  // The line under the feed says what happens now while the model writes; a row does otherwise.
+  const rowNowLabel = isReplayMode || showReasoningPanel ? undefined : nowLabel;
+  const waitLabel = props.waitsForApproval && !isReplayMode ? "Waiting for approval" : undefined;
+  // The step that waits: the last row, apart from those that draw nothing or only a status.
+  const newestStepIndex = useMemo(() => {
+    for (const row of [...transcriptRows].reverse()) {
+      if (row.kind !== "timeline") return -1;
+      if (row.item.kind !== "event") return row.timelineIndex;
+      const event = row.item.event as TaskEvent;
+      const type = getEffectiveTaskEventType(event);
+      const drawsNoStep =
+        type === "progress_update" ||
+        (type === "assistant_message" && !isReadableAssistantMessage(event));
+      if (!drawsNoStep) return -1;
+    }
+    return -1;
+  }, [transcriptRows]);
   // The steps between two messages read as one line, the newest step, until the person opens it.
   const blockSummaryCacheRef = useRef(
     new Map<string, { signature: string; summary: ReturnType<typeof buildActionBlockSummary> }>(),
@@ -2192,12 +2353,17 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     };
     const isNotCommand = (call: { tool?: unknown; toolName?: unknown }) =>
       (call.toolName ?? call.tool) !== "run_command";
+    const commandAction = (session: CommandOutputSession): StepAction => ({
+      kind: "command",
+      failed: commandFailed(session),
+      label: commandStepLabel(session),
+    });
     const describeCommands = (sessions: CommandOutputSession[]): StepRunPart => {
       const newest = sessions.at(-1);
       return {
         lines: sessions.length,
         steps: sessions.length,
-        actions: sessions.map(() => ({ kind: "command" })),
+        actions: sessions.map(commandAction),
         label: newest ? commandStepLabel(newest) : "",
         icon: "command",
         isRunning: Boolean(newest?.isRunning),
@@ -2279,6 +2445,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
         ) {
           return { lines: 0, steps: 0, label: "", isRunning: false };
         }
+        const blockWaitLabel = row.timelineIndex === newestStepIndex ? waitLabel : undefined;
         const newestCommand = block.commandOutputsForBlock.at(-1);
         const newestCall = block.renderableEvents
           .filter((event) => getEffectiveTaskEventType(event) === "tool_call")
@@ -2309,23 +2476,31 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
           lines: 1,
           // A file that was not changed after all is not named as changed.
           actions: [
-            ...block.commandOutputsForBlock.map((): StepAction => ({ kind: "command" })),
+            ...block.commandOutputsForBlock.map(commandAction),
             ...calls
-              .filter(({ tool, failed }) => tool && !failed)
-              .map(({ tool, file }) =>
-                stepActionForTool(tool, typeof file === "string" ? file : undefined),
-              ),
+              .filter(({ tool }) => tool)
+              .map(({ tool, file, failed }): StepAction => {
+                const path = typeof file === "string" ? file : undefined;
+                const action = stepActionForTool(tool, path);
+                return failed
+                  ? { kind: "failed", label: failedToolLabel(tool, { path }), icon: action.icon }
+                  : action;
+              }),
           ],
           // The summary reaches to the next message, so its count can hold a command that is
           // listed after this block, such as one that waited for approval.
           steps: block.commandOutputsForBlock.length + calls.length || Math.max(1, toolCallCount),
           label: endsWithCommand
             ? commandStepLabel(newestCommand)
-            : namedActivityLabel(activityGroupsById.get(item.blockId)?.latestActivityLabel) ||
+            : blockWaitLabel ||
+              (isActive && rowNowLabel) ||
+              namedActivityLabel(activityGroupsById.get(item.blockId)?.latestActivityLabel) ||
               activityPhrase ||
               summary,
           icon: endsWithCommand ? "command" : undefined,
-          isRunning: endsWithCommand ? newestCommand.isRunning : isActive,
+          isRunning: endsWithCommand
+            ? newestCommand.isRunning
+            : isActive && !blockWaitLabel && !showReasoningPanel,
           isOpen:
             isOpen("group", item.blockId) ||
             block.commandOutputsForBlock.some((session) => isOpen("activity", session.id)),
@@ -2343,25 +2518,16 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     getActionBlockRenderState,
     isTaskWorking,
     parallelGroupsByAnchorEventId,
+    rowNowLabel,
+    waitLabel,
+    newestStepIndex,
     searchRowKey,
+    showReasoningPanel,
     timelineItems,
     toolCallPairing,
     transcriptRows,
     verboseSteps,
   ]);
-  const reasoningPanelState = useMemo(
-    () =>
-      deriveAgentReasoningPanelState({
-        events,
-        taskId: task?.id,
-        isTaskWorking,
-      }),
-    [events, isTaskWorking, task?.id],
-  );
-  const showReasoningPanel =
-    props.showLiveProgress &&
-    !isConversationOnlySurface &&
-    hasAgentReasoningPanelContent(reasoningPanelState);
   const [reasoningOpen, setReasoningOpen] = useState(false);
   const reasoningPanelSignature = showReasoningPanel
     ? [
@@ -2372,18 +2538,11 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
         reasoningPanelState.activeStreamText,
       ].join("::")
     : "";
-  const feedRowRenderCacheRef = useRef<Map<string, { signature: string; node: React.ReactNode }>>(
-    new Map(),
-  );
+  const [feedRowNodes] = useState(() => new FeedRowNodeCache<React.ReactNode>());
 
   useEffect(() => {
-    const activeKeys = new Set(visibleFeedRows.map((row) => row.key));
-    for (const key of feedRowRenderCacheRef.current.keys()) {
-      if (!activeKeys.has(key)) {
-        feedRowRenderCacheRef.current.delete(key);
-      }
-    }
-  }, [visibleFeedRows]);
+    feedRowNodes.keepOnly(new Set(visibleFeedRows.map((row) => row.key)));
+  }, [feedRowNodes, visibleFeedRows]);
   const lastActionBlockTimelineIndex = useMemo(() => {
     for (let i = timelineItems.length - 1; i >= 0; i -= 1) {
       if (timelineItems[i].kind === "action_block") return i;
@@ -2393,6 +2552,32 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   // Once a file, a message or an agent follows a group, the work has moved on from it.
   const currentActionBlockTimelineIndex =
     lastActionBlockTimelineIndex === timelineItems.length - 1 ? lastActionBlockTimelineIndex : -1;
+  // A working conversation always ends with what happens now. Between steps, and after a file or
+  // a message, no row says it, so a line of its own does.
+  const waitsForCommand = nowLabel === friendlyToolRunningLabel("run_command");
+  const showNowLine =
+    props.showLiveProgress &&
+    !isConversationOnlySurface &&
+    !showReasoningPanel &&
+    Boolean(nowLabel) &&
+    visibleFeedRows.length > 0 &&
+    !endsWithLiveRow(
+      visibleFeedRows,
+      ({ item, timelineIndex }) => {
+        if (timelineIndex !== currentActionBlockTimelineIndex || item.kind !== "action_block") {
+          return false;
+        }
+        const blockEvents = item.events as TaskEvent[];
+        const block = getActionBlockRenderState(blockEvents, item.eventIndices, item.blockId);
+        return block.renderableCount > 0
+          ? isActivityBlockInLatestTurn(blockEvents, events)
+          : waitsForCommand && block.commandOutputsForBlock.some((session) => session.isRunning);
+      },
+      waitsForCommand,
+    );
+  const tailLineState: AgentReasoningPanelState = showNowLine
+    ? { activeStreamText: nowLabel ?? "", isStreaming: true, isActivity: true }
+    : reasoningPanelState;
   // Narration between agent steps ("I'll read the config next…") isn't a reply the
   // user acts on, so it gets no copy/feedback row; the row's reserved height only
   // pushed the next step away.
@@ -2408,6 +2593,11 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   const midTurnReplyEventIds = useMemo(
     () => getMidTurnReplyEventIds(timelineItems),
     [timelineItems],
+  );
+  const turnReplyIds = useMemo(() => collectTurnReplyIds(events), [events]);
+  const memoryReplyEventIds = useMemo(
+    () => getMemoryReplyEventIds(timelineItems, isTaskWorking),
+    [timelineItems, isTaskWorking],
   );
 
   const conversationFlow = useMemo(
@@ -2445,6 +2635,10 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
               }
               return sessions[0]?.command.trim() === command;
             };
+            // The changes pane shows the folder as it is now, so only the newest turn leads to it.
+            const latestOutputsKey = visibleFeedRows
+              .filter((row) => row.kind === "turn-outputs")
+              .at(-1)?.key;
             const getRowRenderSignature = (row: TaskFeedRow): string => {
               if (row.kind === "history-control") {
                 return row.revision;
@@ -2454,7 +2648,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
               }
               if (row.kind === "turn-outputs") {
                 const changeSet = getTurnChangeSet(row.changeKey);
-                return `${row.revision}|${canEditChanges ? 1 : 0}|${
+                return `${row.revision}|${row.key === latestOutputsKey ? 1 : 0}|${canEditChanges ? 1 : 0}|${
                   changeSet
                     ? `${changeSet.canUndo ? 1 : 0}:${changeSet.undoneAt ?? 0}:${changeSet.files.length}`
                     : "-"
@@ -2463,6 +2657,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
               if (
                 row.kind === "image-stack" ||
                 row.kind === "suggested-tasks" ||
+                row.kind === "skill-draft" ||
+                row.kind === "connector-screen" ||
+                row.kind === "child-session" ||
                 row.kind === "turn-header"
               ) {
                 return row.revision;
@@ -2502,6 +2699,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   getDisclosureIntent(disclosureIntents, "group", item.blockId),
                   timelineIndex === lastActionBlockTimelineIndex ? 1 : 0,
                   timelineIndex === currentActionBlockTimelineIndex ? 1 : 0,
+                  timelineIndex === currentActionBlockTimelineIndex ? (rowNowLabel ?? "") : "",
+                  timelineIndex === newestStepIndex ? (waitLabel ?? "") : "",
                   timelineIndex === lastActionBlockTimelineIndex && showReasoningPanel ? 1 : 0,
                   timelineIndex === lastActionBlockTimelineIndex &&
                   isActivityBlockInLatestTurn(item.events as TaskEvent[], events)
@@ -2525,6 +2724,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 lastAssistantMessage?.id === event.id ? 1 : 0,
                 stepMessageEventIds.has(event.id) ? 1 : 0,
                 midTurnReplyEventIds.has(event.id) ? 1 : 0,
+                turnReplyIds.get(event.id)?.length ?? 0,
+                memoryReplyEventIds.has(event.id) ? 1 : 0,
                 stepFeedbackOpen ? 1 : 0,
                 stepFeedbackSending ? 1 : 0,
                 stepFeedbackText,
@@ -2615,8 +2816,26 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   />
                 );
               }
+              if (row.kind === "connector-screen") {
+                if (!task) return null;
+                return (
+                  <ConnectorScreenCard
+                    taskId={task.id}
+                    screenId={row.screen.screenId}
+                    serverName={row.screen.serverName}
+                    title={row.screen.title}
+                    superseded={row.screen.superseded}
+                  />
+                );
+              }
+              if (row.kind === "child-session") {
+                return <ChildSessionCard taskId={row.sessionTaskId} title={row.title} />;
+              }
               if (row.kind === "suggested-tasks") {
                 return <ConnectedSuggestedTasksCard proposalIds={row.proposalIds} />;
+              }
+              if (row.kind === "skill-draft") {
+                return <ConnectedSkillDraftCard draftId={row.draftId} />;
               }
               if (row.kind === "turn-outputs") {
                 if (!workspace?.path) return null;
@@ -2625,6 +2844,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     files={row.files}
                     workspacePath={workspace.path}
                     onOpenFile={openFileInPanel}
+                    changesTaskId={row.key === latestOutputsKey ? task?.id : undefined}
                     changeSet={getTurnChangeSet(row.changeKey)}
                     onUndo={canEditChanges ? () => undoTurn(row.changeKey) : undefined}
                     onLoadFileDiff={(filePath) => loadTurnFileDiff(row.changeKey, filePath)}
@@ -2898,12 +3118,16 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     lastVisibleBlockEvent &&
                     isPlanStepLifecycleEvent(lastVisibleBlockEvent),
                   );
+                const blockWaitLabel = timelineIndex === newestStepIndex ? waitLabel : undefined;
                 const lastStepLabel = showsLatestActivity
                   ? // The compact row joins several groups; what happens now is in the newest.
+                    blockWaitLabel ||
+                    (isActive ? rowNowLabel : undefined) ||
                     namedActivityLabel(
                       (isActive ? [...activityGroupsById.values()].at(-1) : projectedActivityGroup)
                         ?.latestActivityLabel,
-                    ) || (typeof lastStepLabelRaw === "string" ? lastStepLabelRaw : undefined)
+                    ) ||
+                    (typeof lastStepLabelRaw === "string" ? lastStepLabelRaw : undefined)
                   : undefined;
                 const isFinishedActionBlockTask =
                   task.status === "completed" ||
@@ -2923,7 +3147,10 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                           ? namedActivityLabel(projectedActivityGroup.summary) || summary
                           : summary
                       }
-                      iconKind={iconKind}
+                      // The icon goes with the words, which are not about the newest tool here.
+                      iconKind={
+                        blockWaitLabel ? "wait" : isActive && rowNowLabel ? "work" : iconKind
+                      }
                       stepCount={stepCount}
                       toolCallCount={toolCallCount}
                       durationMs={actionBlockDurationMs}
@@ -2934,7 +3161,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                       showConnectorAbove={showConnectorAbove}
                       showConnectorBelow={showConnectorBelow}
                       lastStepLabel={lastStepLabel}
-                      compactLabel={activityPhrase}
+                      compactLabel={blockWaitLabel ?? activityPhrase}
                       startedAt={item.events[0]?.timestamp ?? item.timestamp}
                       replay={isReplayMode}
                       minimal={!verboseSteps}
@@ -3512,6 +3739,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     </Fragment>
                   );
                 }
+                const editable = Boolean(task) && isEditableMessage(event, task!.id);
                 const userMessageActions = (
                   <div className="message-actions">
                     {event.id && task?.id && !isBotConversation && (
@@ -3520,6 +3748,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                         onToggle={() => turnBookmarks.toggle(event.id, messageText)}
                       />
                     )}
+                    {editable && <MessageEditButton messageId={event.id} text={messageText} />}
                     <MessageCopyButton text={messageText} />
                   </div>
                 );
@@ -3537,15 +3766,18 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                       {(surfaceOrigin === "answer" ||
                         surfaceOrigin === "page" ||
                         surfaceOrigin === "browser_page" ||
+                        surfaceOrigin === "connector_screen" ||
                         surfaceOrigin === "suggested_task") && (
                         <div className="user-message-surface-origin">
                           {surfaceOrigin === "page"
                             ? "Sent from an interactive page"
                             : surfaceOrigin === "browser_page"
                               ? "Sent from the browser"
-                              : surfaceOrigin === "suggested_task"
-                                ? "Suggested task, sent with Do it here"
-                                : "Sent from a button in the answer"}
+                              : surfaceOrigin === "connector_screen"
+                                ? "Sent from a connector's screen"
+                                : surfaceOrigin === "suggested_task"
+                                  ? "Suggested task, sent with Do it here"
+                                  : "Sent from a button in the answer"}
                         </div>
                       )}
                       <UserMessageImageGallery
@@ -3553,40 +3785,42 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                         workspacePath={workspace?.path}
                         onOpenViewer={openFileInPanel}
                       />
-                      <CollapsibleUserBubble
-                        actions={userMessageActions}
-                        quote={quotedAssistantMessage?.message}
-                      >
-                        <UserMessageText
-                          text={messageText}
-                          integrationMentions={messageIntegrationMentions}
-                          markdownComponents={markdownComponents}
-                        />
-                        {nonImageAttachmentNames.length > 0 && (
-                          <div className="bubble-attachments">
-                            {nonImageAttachmentNames.map((name, i) => (
-                              <span className="bubble-attachment-chip" key={i}>
-                                <svg
-                                  width="12"
-                                  height="12"
-                                  viewBox="0 0 24 24"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  strokeWidth="2"
-                                >
-                                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                                  <path d="M14 2v6h6" />
-                                </svg>
-                                <TruncatedText
-                                  className="bubble-attachment-name"
-                                  mode="middle"
-                                  text={name}
-                                />
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </CollapsibleUserBubble>
+                      <EditableMessage messageId={editable ? event.id : ""} text={messageText}>
+                        <CollapsibleUserBubble
+                          actions={userMessageActions}
+                          quote={quotedAssistantMessage?.message}
+                        >
+                          <UserMessageText
+                            text={messageText}
+                            integrationMentions={messageIntegrationMentions}
+                            markdownComponents={markdownComponents}
+                          />
+                          {nonImageAttachmentNames.length > 0 && (
+                            <div className="bubble-attachments">
+                              {nonImageAttachmentNames.map((name, i) => (
+                                <span className="bubble-attachment-chip" key={i}>
+                                  <svg
+                                    width="12"
+                                    height="12"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                  >
+                                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                                    <path d="M14 2v6h6" />
+                                  </svg>
+                                  <TruncatedText
+                                    className="bubble-attachment-name"
+                                    mode="middle"
+                                    text={name}
+                                  />
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </CollapsibleUserBubble>
+                      </EditableMessage>
                       {isTaskWorking && isWaitingToBeRead(event.payload) && (
                         <div className="user-message-unread">Not read yet</div>
                       )}
@@ -3696,8 +3930,32 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 const sourceUserMessage = getPreviousUserMessageText(events, item.eventIndex);
                 const isLastAssistant = isLastAssistantMessageEvent(event, lastAssistantMessage);
                 const isStepMessage = Boolean(event.id) && stepMessageEventIds.has(event.id);
+                // Memory the turn used, once, on the reply that ends it (hidden memory_used events,
+                // attributed to replies in main). Without a settled action row it gets its own line.
+                const memoryUsed = !isBotConversation && memoryReplyEventIds.has(event.id) && (
+                  <MemoryUsedAffordance
+                    taskId={task.id}
+                    workspaceId={workspace?.id}
+                    eventId={event.id}
+                    turnEventIds={turnReplyIds.get(event.id)}
+                    onOpenMemoryHub={
+                      onOpenSettings
+                        ? // App's settings opener accepts every Settings tab id.
+                          () => onOpenSettings("memory" as SettingsTab)
+                        : undefined
+                    }
+                  />
+                );
+                const onReplyFromAnswer =
+                  isLastAssistant && !isBotConversation && !isReplayMode && cleanedMessageText
+                    ? props.onReplyWithQuote
+                    : undefined;
+                // The last answer's buttons always show, so floating they would cover what follows.
+                const actionsFloat = midTurnReplyEventIds.has(event.id) && !onReplyFromAnswer;
+                const memoryBelowRow =
+                  isStepMessage || actionsFloat || event.payload?.generatedBy === "media_preview";
                 const assistantStatusLabel =
-                  isLastAssistant && !isConversationOnlySurface
+                  isLastAssistant && !isConversationOnlySurface && !stoppedAtLimit
                     ? getAssistantBubbleStatusLabel(
                         task,
                         agentContext.getMessage("taskBlocked") || "Needs approval",
@@ -3727,8 +3985,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     <div
                       className="chat-message assistant-message"
                       data-reply-source="assistant"
-                      data-reply-event-id={event.id || undefined}
-                      data-reply-task-id={event.taskId || undefined}
+                      data-reply-event-id={displayedEvent?.id || undefined}
+                      data-reply-task-id={displayedEvent?.taskId || undefined}
                     >
                       {agentMessageProtocolReceipt ? (
                         <div
@@ -3819,11 +4077,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                               )}
                             </div>
                           )}
-                          {/* Icon-only actions; reply to a passage by selecting it (SelectionReplyPopover). */}
+                          {/* The last answer keeps its icons visible without a hover; the rest is under "…". */}
                           {!isStepMessage && event.payload?.generatedBy !== "media_preview" && (
-                            <div
-                              className={`message-actions${midTurnReplyEventIds.has(event.id) ? " floating" : ""}`}
-                            >
+                            <div className={`message-actions${actionsFloat ? " floating" : ""}`}>
                               {isNewestVersion && versionRoot && (
                                 <ReplyVersionSwitcher
                                   index={shownVersion}
@@ -3836,118 +4092,184 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                   }
                                 />
                               )}
+                              {onReplyFromAnswer && displayedEvent?.id && (
+                                <MessageReplyButton
+                                  text={cleanedMessageText}
+                                  eventId={displayedEvent.id}
+                                  taskId={displayedEvent.taskId || task.id}
+                                  onReply={onReplyFromAnswer}
+                                />
+                              )}
                               <MessageCopyButton text={cleanedMessageText} />
                               <MessageSpeakButton text={messageText} voiceEnabled={voiceEnabled} />
-                              {event.id &&
-                                event.taskId &&
-                                isLastAssistant &&
-                                !isTaskWorking &&
-                                !followUpHold &&
-                                !isBotConversation && (
-                                  <RetryReplyButton taskId={event.taskId} eventId={event.id} />
-                                )}
-                              {event.id &&
+                              {displayedEvent?.id &&
                                 onForkTaskSessionFromEvent &&
                                 !isBotConversation &&
+                                !isReplayMode &&
                                 isLastAssistant && (
                                   <MessageForkButton
-                                    onFork={() => onForkTaskSessionFromEvent(event)}
+                                    onFork={() => onForkTaskSessionFromEvent(displayedEvent)}
                                   />
                                 )}
                               {event.id &&
                                 event.taskId &&
-                                !(isLastAssistant && isTaskWorking) &&
+                                !isLastAssistant &&
                                 !midTurnReplyEventIds.has(event.id) && (
                                   <SecondOpinionButton taskId={event.taskId} eventId={event.id} />
                                 )}
-                              {isLastAssistant && event.id && !isTaskWorking && (
-                                <>
-                                  <button
-                                    type="button"
-                                    className={`message-action-btn message-feedback-btn${messageFeedbackMap.get(event.id) === "accepted" ? " active" : ""}`}
-                                    title="Helpful"
-                                    aria-label="Helpful"
-                                    aria-pressed={messageFeedbackMap.get(event.id) === "accepted"}
-                                    onClick={() =>
-                                      void handleMessageFeedback({
-                                        messageId: event.id!,
-                                        decision: "accepted",
-                                      })
-                                    }
-                                  >
-                                    <ThumbsUp size={15} strokeWidth={1.75} aria-hidden="true" />
-                                  </button>
-                                  <div
-                                    ref={rejectMenuOpenFor === event.id ? rejectMenuRef : undefined}
-                                    className="message-feedback-thumbdown-wrap"
-                                  >
-                                    <button
-                                      type="button"
-                                      className={`message-action-btn message-feedback-btn${messageFeedbackMap.get(event.id) === "rejected" ? " active" : ""}`}
-                                      title="Not helpful"
-                                      aria-label="Not helpful"
-                                      aria-haspopup="menu"
-                                      aria-expanded={rejectMenuOpenFor === event.id}
-                                      onClick={() =>
-                                        setRejectMenuOpenFor((v) =>
-                                          v === event.id ? null : (event.id ?? null),
-                                        )
-                                      }
-                                    >
-                                      <ThumbsDown size={15} strokeWidth={1.75} aria-hidden="true" />
-                                    </button>
-                                    {rejectMenuOpenFor === event.id && (
-                                      <div className="message-feedback-menu" role="menu">
-                                        {MESSAGE_FEEDBACK_REASON_OPTIONS.map(([reason, label]) => (
+                              {/* One menu before and after the run ends, so an open passage survives it. */}
+                              {isLastAssistant &&
+                                event.id &&
+                                (!isTaskWorking || (onReplyFromAnswer && displayedEvent?.id)) && (
+                                  <AnswerTools key={`tools:${event.id}`}>
+                                    {onReplyFromAnswer && displayedEvent?.id && (
+                                      <MessageSteering
+                                        key={`steer:${displayedEvent.id}`}
+                                        text={cleanedMessageText}
+                                        eventId={displayedEvent.id}
+                                        taskId={displayedEvent.taskId || task.id}
+                                        onReply={onReplyFromAnswer}
+                                        onAskAside={props.onAskAside}
+                                      />
+                                    )}
+                                    {isTaskWorking ? (
+                                      <button
+                                        type="button"
+                                        className="message-action-btn bubble-feedback-toggle"
+                                        onClick={() => setStepFeedbackOpen((o) => !o)}
+                                        title="Give feedback"
+                                        aria-label="Give feedback"
+                                      >
+                                        <ThumbsUp size={15} strokeWidth={1.75} aria-hidden="true" />{" "}
+                                        Give feedback
+                                      </button>
+                                    ) : (
+                                      <>
+                                        {event.taskId && (
+                                          <SecondOpinionButton
+                                            taskId={event.taskId}
+                                            eventId={event.id}
+                                            showLabel
+                                          />
+                                        )}
+                                        {event.taskId && !followUpHold && !isBotConversation && (
+                                          <RetryReplyButton
+                                            taskId={event.taskId}
+                                            eventId={event.id}
+                                          />
+                                        )}
+                                        <button
+                                          type="button"
+                                          className={`message-action-btn message-feedback-btn${messageFeedbackMap.get(event.id) === "accepted" ? " active" : ""}`}
+                                          title="Helpful"
+                                          aria-label="Helpful"
+                                          aria-pressed={
+                                            messageFeedbackMap.get(event.id) === "accepted"
+                                          }
+                                          onClick={() =>
+                                            void handleMessageFeedback({
+                                              messageId: event.id!,
+                                              decision: "accepted",
+                                            })
+                                          }
+                                        >
+                                          <ThumbsUp
+                                            size={15}
+                                            strokeWidth={1.75}
+                                            aria-hidden="true"
+                                          />{" "}
+                                          Helpful
+                                        </button>
+                                        <div
+                                          ref={
+                                            rejectMenuOpenFor === event.id
+                                              ? rejectMenuRef
+                                              : undefined
+                                          }
+                                          className="message-feedback-thumbdown-wrap"
+                                          onKeyDown={(e) => {
+                                            if (
+                                              e.key !== "Escape" ||
+                                              rejectMenuOpenFor !== event.id
+                                            )
+                                              return;
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            setRejectMenuOpenFor(null);
+                                            e.currentTarget
+                                              .querySelector<HTMLButtonElement>(
+                                                ".message-feedback-btn",
+                                              )
+                                              ?.focus();
+                                          }}
+                                        >
                                           <button
-                                            key={reason}
                                             type="button"
-                                            role="menuitem"
-                                            className="message-feedback-reason"
+                                            className={`message-action-btn message-feedback-btn${messageFeedbackMap.get(event.id) === "rejected" ? " active" : ""}`}
+                                            title="Not helpful"
+                                            aria-label="Not helpful"
+                                            aria-haspopup="menu"
+                                            aria-expanded={rejectMenuOpenFor === event.id}
                                             onClick={() =>
-                                              void handleMessageFeedback({
-                                                messageId: event.id!,
-                                                decision: "rejected",
-                                                reason,
-                                              })
+                                              setRejectMenuOpenFor((v) =>
+                                                v === event.id ? null : (event.id ?? null),
+                                              )
                                             }
                                           >
-                                            {label}
+                                            <ThumbsDown
+                                              size={15}
+                                              strokeWidth={1.75}
+                                              aria-hidden="true"
+                                            />{" "}
+                                            Not helpful
                                           </button>
-                                        ))}
-                                      </div>
+                                          {rejectMenuOpenFor === event.id && (
+                                            <div className="message-feedback-menu" role="menu">
+                                              {MESSAGE_FEEDBACK_REASON_OPTIONS.map(
+                                                ([reason, label]) => (
+                                                  <button
+                                                    key={reason}
+                                                    type="button"
+                                                    role="menuitem"
+                                                    className="message-feedback-reason"
+                                                    onClick={() =>
+                                                      void handleMessageFeedback({
+                                                        messageId: event.id!,
+                                                        decision: "rejected",
+                                                        reason,
+                                                      })
+                                                    }
+                                                  >
+                                                    {label}
+                                                  </button>
+                                                ),
+                                              )}
+                                            </div>
+                                          )}
+                                        </div>
+                                      </>
                                     )}
-                                  </div>
-                                </>
-                              )}
-                              {isLastAssistant && isTaskWorking && !isBotConversation && (
-                                <button
-                                  type="button"
-                                  className="message-action-btn bubble-feedback-toggle"
-                                  onClick={() => setStepFeedbackOpen((o) => !o)}
-                                  title="Give feedback"
-                                  aria-label="Give feedback"
-                                >
-                                  <Ellipsis size={15} strokeWidth={1.75} aria-hidden="true" />
-                                </button>
-                              )}
+                                  </AnswerTools>
+                                )}
+                              {isLastAssistant &&
+                                isTaskWorking &&
+                                !isBotConversation &&
+                                !(onReplyFromAnswer && displayedEvent?.id) && (
+                                  <button
+                                    type="button"
+                                    className="message-action-btn bubble-feedback-toggle"
+                                    onClick={() => setStepFeedbackOpen((o) => !o)}
+                                    title="Give feedback"
+                                    aria-label="Give feedback"
+                                  >
+                                    <Ellipsis size={15} strokeWidth={1.75} aria-hidden="true" />
+                                  </button>
+                                )}
+                              {!memoryBelowRow && memoryUsed}
                             </div>
                           )}
+                          {memoryBelowRow && memoryUsed}
                           {event.id && <SecondOpinionLines eventId={event.id} />}
-                          {/* Memory the reply used (hidden memory_used events, attributed in main). */}
-                          {!isBotConversation && (
-                            <MemoryUsedAffordance
-                              taskId={task.id}
-                              workspaceId={workspace?.id}
-                              eventId={event.id}
-                              onOpenMemoryHub={
-                                onOpenSettings
-                                  ? // App's settings opener accepts every Settings tab id.
-                                    () => onOpenSettings("memory" as SettingsTab)
-                                  : undefined
-                              }
-                            />
-                          )}
                           {isLastAssistant && stepFeedbackOpen && !isBotConversation && (
                             <div className="bubble-feedback-panel">
                               {currentStep && (
@@ -4234,16 +4556,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 row.key === searchRowKey
                   ? `${rowSignature}:search:${searchJump?.requestId}`
                   : rowSignature;
-              const cached = feedRowRenderCacheRef.current.get(row.key);
-              if (cached && cached.signature === signature) {
-                return cached.node;
-              }
-
-              recordRendererRender("MainContent.feedRow", row.key, rendererPerfLoggingEnabled);
-              const node = renderFeedRow(row);
-              feedRowRenderCacheRef.current.set(row.key, { signature, node });
-              return node;
+              return feedRowNodes.read(row.key, signature, () => {
+                recordRendererRender("MainContent.feedRow", row.key, rendererPerfLoggingEnabled);
+                return renderFeedRow(row);
+              });
             };
+            feedRowNodes.startScope();
 
             return (
               <TaskConversationRenderedRows
@@ -4268,9 +4586,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 canReturnToLiveView={defaultTranscriptMode === "live"}
                 onBackToLiveView={returnToDefaultTranscript}
                 reasoningPanel={
-                  showReasoningPanel ? (
+                  showReasoningPanel || showNowLine ? (
                     <AgentReasoningPanel
-                      state={reasoningPanelState}
+                      state={tailLineState}
                       open={reasoningOpen}
                       onToggle={() => setReasoningOpen((open) => !open)}
                       renderAnswer={(text) => (
@@ -4285,10 +4603,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     />
                   ) : null
                 }
-                reasoningPanelSignature={reasoningPanelSignature}
+                reasoningPanelSignature={showNowLine ? `now::${nowLabel}` : reasoningPanelSignature}
                 reasoningPanelRole={
-                  reasoningPanelState.isActivity ||
-                  (reasoningPanelState.isReasoning && !reasoningOpen)
+                  tailLineState.isActivity || (reasoningPanelState.isReasoning && !reasoningOpen)
                     ? "line"
                     : reasoningPanelState.isReasoning
                       ? "step"
@@ -4368,15 +4685,23 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       task?.status,
       task?.terminalStatus,
       feedRows,
+      feedRowNodes,
       transcriptMode,
       feedTranscriptMode,
       defaultTranscriptMode,
       currentActionBlockTimelineIndex,
       lastActionBlockTimelineIndex,
       showReasoningPanel,
+      showNowLine,
+      nowLabel,
+      rowNowLabel,
+      waitLabel,
+      newestStepIndex,
       lastAssistantMessage,
       stepMessageEventIds,
       midTurnReplyEventIds,
+      turnReplyIds,
+      memoryReplyEventIds,
       returnToDefaultTranscript,
       timelineItems,
       timelineRef,
@@ -4414,6 +4739,8 @@ function areTaskConversationFlowPropsEqual(
     prev.botMascotForSender === next.botMascotForSender &&
     prev.agentContext === next.agentContext &&
     prev.activityGroupsById === next.activityGroupsById &&
+    prev.nowLabel === next.nowLabel &&
+    prev.waitsForApproval === next.waitsForApproval &&
     prev.childEvents === next.childEvents &&
     prev.childTasks === next.childTasks &&
     prev.collaborativeRun === next.collaborativeRun &&
@@ -4426,6 +4753,7 @@ function areTaskConversationFlowPropsEqual(
     prev.isChatTask === next.isChatTask &&
     prev.task?.agentConfig?.botConversation === next.task?.agentConfig?.botConversation &&
     prev.isTaskWorking === next.isTaskWorking &&
+    prev.queuedFollowUpIds === next.queuedFollowUpIds &&
     prev.isReplayMode === next.isReplayMode &&
     prev.codeBlockRunTarget === next.codeBlockRunTarget &&
     prev.defaultTranscriptMode === next.defaultTranscriptMode &&
@@ -4476,6 +4804,8 @@ function areTaskConversationFlowPropsEqual(
     prev.onOpenPresentationArtifact === next.onOpenPresentationArtifact &&
     prev.onOpenWebArtifact === next.onOpenWebArtifact &&
     prev.onForkTaskSessionFromEvent === next.onForkTaskSessionFromEvent &&
+    prev.onReplyWithQuote === next.onReplyWithQuote &&
+    prev.onAskAside === next.onAskAside &&
     prev.onSelectChildTask === next.onSelectChildTask &&
     prev.onOpenChildAgentSidebar === next.onOpenChildAgentSidebar &&
     prev.onViewTaskOutputs === next.onViewTaskOutputs

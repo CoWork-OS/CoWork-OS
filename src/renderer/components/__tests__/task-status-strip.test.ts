@@ -31,6 +31,29 @@ function model(overrides: Partial<TaskStatusStripViewModel> = {}): TaskStatusStr
 }
 
 describe("TaskStatusStrip", () => {
+  it("speaks only to a screen reader when the window says the same elsewhere", () => {
+    const strip = (props: object, overrides: Partial<TaskStatusStripViewModel> = {}) =>
+      renderToStaticMarkup(
+        createElement(TaskStatusStrip, {
+          model: model(overrides),
+          activityGroups: [],
+          outcomeMetrics: [],
+          ...props,
+        }),
+      );
+    for (const html of [
+      strip({ approvalCardOpen: true }),
+      strip({}, { state: "completed", primaryLabel: "Completed", saidByConversation: true }),
+    ]) {
+      expect(html).toMatch(/^<span class="sr-only" aria-live="polite"/);
+      expect(html).not.toContain("task-status-strip-row");
+    }
+    // Something to press stays in view.
+    expect(
+      strip({ approvalCardOpen: true, actions: createElement("button", null, "Stop") }),
+    ).toContain("task-status-strip-row");
+  });
+
   it("keeps room for what goes on now beside the counts, and only then", () => {
     const slot = (id: string, label: string) => ({
       ...model().compactMetricSlots[0],
@@ -52,6 +75,31 @@ describe("TaskStatusStrip", () => {
     expect(working).not.toContain("2 files");
     expect(strip({ phaseLabel: undefined })).toContain("2 files");
     expect(strip({ state: "completed" })).toContain("2 files");
+  });
+
+  it("leaves what happens now to the conversation while the reader is at its end", () => {
+    const strip = (liveLineInView: boolean, overrides: Partial<TaskStatusStripViewModel> = {}) =>
+      renderToStaticMarkup(
+        createElement(TaskStatusStrip, {
+          model: model({
+            phaseLabel: "Running a command",
+            nowLabel: "Running a command",
+            ...overrides,
+          }),
+          activityGroups: [],
+          outcomeMetrics: [],
+          liveLineInView,
+        }),
+      );
+    expect(strip(true)).toContain("Step 2 / 5");
+    expect(strip(true)).not.toContain("Running a command");
+    // Scrolled up, the activity comes first, so that a narrow window drops the count.
+    const away = strip(false);
+    expect(away).toContain("Running a command");
+    expect(away.indexOf("Running a command")).toBeLessThan(away.indexOf("18 sources"));
+    // Why a run stopped is not in the conversation's last line.
+    const paused = { state: "paused", phaseLabel: "Budget reached", nowLabel: undefined } as const;
+    expect(strip(true, paused)).toContain("Budget reached");
   });
 
   it("shows the failure reason without opening the activity drawer", () => {

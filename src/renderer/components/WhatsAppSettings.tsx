@@ -446,7 +446,7 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
                 onChange={(e) => setResponsePrefix(e.target.value)}
               />
               <p className="settings-hint">
-                Prefix added to bot messages (e.g., "🤖" or "[CoWork]")
+                Prefix added to bot messages (e.g., "🤖" or "[CoWork OS]")
               </p>
             </div>
           )}
@@ -651,7 +651,7 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
                 )}
               </div>
               <p className="settings-hint">
-                Prefix added to bot messages (e.g., "🤖" or "[CoWork]")
+                Prefix added to bot messages (e.g., "🤖" or "[CoWork OS]")
               </p>
             </div>
           )}
@@ -840,7 +840,9 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
                 Save
               </button>
             </div>
-            <p className="settings-hint">Prefix added to bot messages (e.g., "🤖" or "[CoWork]")</p>
+            <p className="settings-hint">
+              Prefix added to bot messages (e.g., "🤖" or "[CoWork OS]")
+            </p>
           </div>
         )}
 

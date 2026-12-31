@@ -88,7 +88,8 @@ class FigmaClient {
   }
 
   private async request<T>(path: string, params?: Record<string, string>): Promise<T> {
-    const url = new URL(path, FIGMA_BASE_URL);
+    // new URL(path, base) would drop /v1, because path starts with a slash.
+    const url = new URL(`${FIGMA_BASE_URL}${path}`);
     if (params) {
       Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
     }

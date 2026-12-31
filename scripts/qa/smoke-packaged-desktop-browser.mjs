@@ -6,6 +6,9 @@ import fs from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = process.cwd();
 const require = createRequire(import.meta.url);
@@ -177,6 +180,7 @@ async function main() {
         COWORK_BOOTSTRAP_WORKSPACE_PATH: workspace,
         COWORK_BOOTSTRAP_WORKSPACE_NAME: "Packaged browser smoke workspace",
         COWORK_IMPORT_ENV_SETTINGS: "0",
+        COWORK_SKIP_ENV_FILE: "1",
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
@@ -203,7 +207,7 @@ async function main() {
     const code = requestPairingCode(descriptor);
     await runBrowser(base, code);
     console.log(
-      "Packaged macOS Electron browser smoke passed: app assets, authenticated pairing, shared CoWork UI.",
+      "Packaged macOS Electron browser smoke passed: app assets, authenticated pairing, shared CoWork OS UI.",
     );
   } finally {
     await stopHost(child);

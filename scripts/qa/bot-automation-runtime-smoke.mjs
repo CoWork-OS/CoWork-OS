@@ -8,6 +8,9 @@ import net from "node:net";
 import { createRequire } from "node:module";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 const require = createRequire(import.meta.url);
 const WebSocket = require("ws");
 const botNotificationFixture=process.argv.includes("--bot-notifications");
@@ -63,6 +66,7 @@ const environment = Object.fromEntries(
 Object.assign(environment, {
   COWORK_USER_DATA_DIR: directory,
   COWORK_IMPORT_ENV_SETTINGS: "0",
+  COWORK_SKIP_ENV_FILE: "1",
   COWORK_PROFILE: "default",
   COWORK_HEADLESS: "1",
   COWORK_BOT_RESULT_FIXTURE: resultEvidenceFixture ? "1" : "0",

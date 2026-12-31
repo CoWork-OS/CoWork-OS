@@ -173,6 +173,119 @@ describe("buildActionBlockSummary", () => {
     expect(summary.activityPhrase).toBe("Read files");
   });
 
+  describe("a command that waits for approval", () => {
+    const call = (id: string, tool: string, timestamp: number) =>
+      event(id, "tool_call", timestamp, { tool, toolUseId: id, input: { command: "check" } });
+    const spreadsheet = [
+      call("sheet", "create_spreadsheet", 1000),
+      event("sheet-done", "tool_result", 1100, {
+        tool: "create_spreadsheet",
+        toolUseId: "sheet",
+        result: { success: true },
+      }),
+    ];
+    const command = call("command", "run_command", 1200);
+    const asked = [
+      event("ask", "assistant_message", 1300, { message: "I need your decision." }),
+      event("request", "input_request_created", 1310, {
+        request: { id: "request-1", questions: [{ id: "approval_decision" }] },
+      }),
+    ];
+    const allowed = event("allowed", "input_request_resolved", 1400, { requestId: "request-1" });
+
+    it("is not described as run", () => {
+      const summary = buildActionBlockSummary(
+        [...spreadsheet, command],
+        [...spreadsheet, command, ...asked],
+      );
+      expect(summary.activityPhrase).toBe("Created a spreadsheet");
+      expect(summary.summary).toBe("Created a spreadsheet");
+      expect(summary.toolCallCount).toBe(1);
+    });
+
+    it("is described as waiting when nothing else happened", () => {
+      const summary = buildActionBlockSummary([command], [command, ...asked]);
+      expect(summary.activityPhrase).toBe("Waiting for approval");
+      expect(summary.summary).toBe("Waiting for approval");
+    });
+
+    it("does not change the row of an earlier call that was blocked", () => {
+      const inBatch = (entry: TaskEvent, groupId: string) => ({
+        ...entry,
+        payload: { ...(entry.payload as object), groupId },
+      });
+      const blocked = inBatch(call("blocked", "run_command", 900), "batch-1");
+      const said = event("said", "assistant_message", 950, { message: "Next." });
+      const summary = buildActionBlockSummary(
+        [blocked],
+        [blocked, said, inBatch(command, "batch-2"), ...asked],
+      );
+      expect(summary.activityPhrase).toBe("Ran a command");
+    });
+
+    it("is described as run once it was allowed", () => {
+      const summary = buildActionBlockSummary(
+        [...spreadsheet, command],
+        [...spreadsheet, command, ...asked, allowed],
+      );
+      expect(summary.activityPhrase).toBe("Ran a command, created a spreadsheet");
+    });
+  });
+
+  describe("a block about one file", () => {
+    const call = (id: string, tool: string, input: Record<string, unknown>, timestamp: number) =>
+      event(id, "tool_call", timestamp, { tool, toolUseId: id, input });
+    const done = (id: string, tool: string, timestamp: number, success = true) =>
+      event(`${id}-${timestamp}`, "tool_result", timestamp, {
+        tool,
+        toolUseId: id,
+        success,
+        ...(success ? { result: {} } : { error: "no such file" }),
+      });
+    const read = (id: string, file: string, timestamp: number) =>
+      call(id, "read_file", { path: file }, timestamp);
+
+    it("names it", () => {
+      const phrase = (...events: TaskEvent[]) => buildActionBlockSummary(events).activityPhrase;
+      expect(phrase(read("a", "/w/src/total.js", 1), done("a", "read_file", 2))).toBe(
+        "Read total.js",
+      );
+      expect(phrase(call("e", "edit_file", { file_path: "/w/src/total.js" }, 1))).toBe(
+        "Edited total.js",
+      );
+      expect(phrase(call("w", "write_file", { path: "C:\\w\\total.js" }, 1))).toBe(
+        "Created total.js",
+      );
+      expect(phrase(read("a", "/w/a.ts", 1), read("b", "/w/b.ts", 2))).toBe("Read files");
+      expect(phrase(read("a", "/w/a.ts", 1), toolEvent("l", "list_directory", 2))).toBe(
+        "Read files",
+      );
+    });
+
+    it("says what could not be done when nothing worked", () => {
+      const failed = [read("a", "/w/src/total.js", 1), done("a", "read_file", 2, false)];
+      expect(buildActionBlockSummary(failed)).toMatchObject({
+        activityPhrase: "Couldn't read total.js",
+        summary: "Couldn't read total.js",
+      });
+      // The same failure is logged twice at times. It is still one step.
+      expect(
+        buildActionBlockSummary([...failed, done("a", "read_file", 3, false)]).activityPhrase,
+      ).toBe("Couldn't read total.js");
+    });
+
+    it("leaves a failed try out once something worked", () => {
+      expect(
+        buildActionBlockSummary([
+          read("a", "/w/total.ts", 1),
+          done("a", "read_file", 2, false),
+          read("b", "/w/total.js", 3),
+          done("b", "read_file", 4),
+        ]).activityPhrase,
+      ).toBe("Read total.js");
+    });
+  });
+
   it("falls back to Worked when a block has no classified activity", () => {
     const summary = buildActionBlockSummary([
       event("step", "step_started", 1000, { step: { description: "Plan" } }),
@@ -374,7 +487,8 @@ describe("buildActionBlockSummary", () => {
       toolOutcomeEvent("web-error", "tool_error", "web_fetch", 1300),
     ]);
 
-    expect(summary.summary).toBe("2 actions");
+    expect(summary.summary).toBe("2 steps failed");
+    expect(summary.activityPhrase).toBe("2 steps failed");
     expect(summary.summary).not.toContain("Created");
     expect(summary.summary).not.toContain("web lookup");
     expect(summary.toolCallCount).toBe(2);
@@ -487,8 +601,7 @@ describe("buildActionBlockSummary", () => {
       } as TaskEvent,
     ]);
 
-    expect(summary.summary).toBe("1 action");
-    expect(summary.summary).not.toContain("Created");
+    expect(summary.summary).toBe("Couldn't create a file");
     expect(summary.toolCallCount).toBe(1);
   });
 

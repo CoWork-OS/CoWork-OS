@@ -18,6 +18,7 @@ import type {
 import { buildApprovalCommandPreview } from "../../shared/approval-command-preview";
 import { sanitizeHistoryUrl } from "../../shared/browser-profile";
 import type { MemoryHubSource } from "../../shared/memory-hub-types";
+import { showInFileManagerLabel } from "../utils/file-manager-label";
 import { SOURCE_LABELS } from "./memory/memory-knowledge-model";
 
 type ScopeKey = "once" | "session" | "workspace" | "recurring" | "profile";
@@ -114,7 +115,7 @@ function titleForApproval(type: ApprovalType, toolName?: string | null): string 
     case "open_path":
       return "Open path";
     case "show_in_folder":
-      return "Show in Finder";
+      return showInFileManagerLabel();
     default:
       return titleForType(type);
   }
@@ -184,12 +185,18 @@ interface GenericApprovalDialogProps {
   approval: ApprovalRequest;
   onRespond: (action: ApprovalResponseAction, expectedRevisionHash?: string) => void;
   onApproveAllSession?: () => void;
+  /**
+   * The paired computer that asks. The card then stands in that session's chat instead of over
+   * the app, and a long command shows whole.
+   */
+  computerName?: string;
 }
 
 export function GenericApprovalDialog({
   approval,
   onRespond,
   onApproveAllSession,
+  computerName,
 }: GenericApprovalDialogProps) {
   const [draftPreviews, setDraftPreviews] = useState<ApprovalDraftPreview[]>([]);
   const [draftPreviewLoading, setDraftPreviewLoading] = useState(false);
@@ -239,7 +246,11 @@ export function GenericApprovalDialog({
       (approval.type === "data_export" || readParamString(details, "runtime") === "acpx"));
   const oneTimeReview = externalHandoff || responsibilityActionReview.state !== "absent";
   const command = typeof details.command === "string" ? details.command : null;
-  const commandPreview = command ? buildApprovalCommandPreview(command) : null;
+  const commandPreview = !command
+    ? null
+    : computerName
+      ? { text: command, truncated: false }
+      : buildApprovalCommandPreview(command);
   const cwd = typeof details.cwd === "string" ? details.cwd : null;
   const timeoutMs =
     typeof details.timeout === "number" && Number.isFinite(details.timeout)
@@ -365,7 +376,7 @@ export function GenericApprovalDialog({
     rows.push({
       label: "What happens",
       value:
-        "CoWork deletes this memory, and any synced remote copy, and stops using it in future tasks.",
+        "CoWork OS deletes this memory, and any synced remote copy, and stops using it in future tasks.",
     });
   }
 
@@ -378,9 +389,7 @@ export function GenericApprovalDialog({
     }
     rows.push({
       label: "What happens",
-      value: appName
-        ? `CoWork OS launches ${appName} on this computer. It may open or focus a window outside the workspace.`
-        : "CoWork OS launches an application on this computer. It may open or focus a window outside the workspace.",
+      value: `CoWork OS launches ${appName || "an application"} on ${computerName || "this computer"}. It may open or focus a window outside the workspace.`,
     });
   }
 
@@ -454,7 +463,8 @@ export function GenericApprovalDialog({
     });
   }
 
-  if (reviewedEffect.version === 1 && reviewedEffect.provider === "gmail") {
+  const isInboxDraft = reviewedEffect.provider === "mailbox";
+  if (reviewedEffect.version === 1 && (reviewedEffect.provider === "gmail" || isInboxDraft)) {
     const operation = readString(reviewedEffect, "operation");
     const emailOperation = [
       "send_draft",
@@ -466,7 +476,7 @@ export function GenericApprovalDialog({
       "update_draft",
     ].includes(operation ?? "");
     const effectLabels: Record<string, string> = {
-      send_draft: "Send this existing Gmail draft",
+      send_draft: isInboxDraft ? "Send this inbox draft" : "Send this existing Gmail draft",
       send_email: "Send this Gmail message",
       send_message: "Send this Gmail message",
       reply_to_thread: "Reply to this Gmail thread",
@@ -507,6 +517,9 @@ export function GenericApprovalDialog({
             </div>
           ),
         });
+      }
+      if (Array.isArray(reviewedMessage.notes) && reviewedMessage.notes.length > 0) {
+        rows.push({ label: "Note", value: reviewedMessage.notes.join(" ") });
       }
       const attachments = reviewedMessage.attachments;
       if (Array.isArray(attachments) && attachments.length > 0) {
@@ -706,7 +719,12 @@ export function GenericApprovalDialog({
     ) : null;
 
   return (
-    <div className="session-approval-overlay" role="dialog" aria-modal="true" aria-label={title}>
+    <div
+      className={computerName ? "session-approval-inline" : "session-approval-overlay"}
+      role={computerName ? "group" : "dialog"}
+      aria-modal={computerName ? undefined : true}
+      aria-label={title}
+    >
       <div
         className={
           commandPreview

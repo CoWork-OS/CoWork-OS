@@ -35,7 +35,7 @@ describeWithSqlite("term search", () => {
     db.exec(`
       CREATE TABLE tasks (
         id TEXT PRIMARY KEY, workspace_id TEXT, title TEXT, prompt TEXT, result_summary TEXT,
-        status TEXT, created_at INTEGER, updated_at INTEGER
+        status TEXT, target_node_id TEXT, created_at INTEGER, updated_at INTEGER
       );
       CREATE TABLE activity_feed (
         id TEXT PRIMARY KEY, workspace_id TEXT, task_id TEXT, agent_role_id TEXT,

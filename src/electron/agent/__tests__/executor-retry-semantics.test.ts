@@ -65,7 +65,6 @@ function createRetryExecutor(overrides?: {
   executor.planCompletedEffectively = false;
 
   executor.maybeHandleScheduleSlashCommand = vi.fn().mockResolvedValue(false);
-  executor.resolveConversationMode = vi.fn().mockReturnValue("task");
   executor.analyzeTask = vi.fn().mockResolvedValue({});
   executor.shouldEmitAnswerFirst = vi.fn().mockReturnValue(false);
   executor.shouldShortCircuitAfterAnswerFirst = vi.fn().mockReturnValue(false);
@@ -510,6 +509,46 @@ describe("TaskExecutor provider failover retry semantics", () => {
     expect(didFailover).toBe(true);
     expect(executor.providerFailoverPreserveUntil).toBeGreaterThanOrEqual(before + 5000);
     expect(executor.providerFailoverPreserveUntil).toBeLessThan(before + 7000);
+  });
+
+  it("stays on the fallback until the primary's plan limit resets", () => {
+    const executor = createRetryExecutor() as Any;
+    const selection = (providerType: string, modelId: string) => ({
+      providerType,
+      modelId,
+      modelKey: modelId,
+      llmProfileUsed: "cheap",
+      resolvedModelKey: modelId,
+      modelSource: "provider_default",
+      warnings: [],
+    });
+    executor.provider = { type: "openai", createMessage: vi.fn() };
+    executor.modelKey = "gpt-5.3-codex";
+    executor.providerFailoverIndex = 0;
+    executor.providerFailoverSelections = [
+      selection("openai", "gpt-5.3-codex"),
+      selection("openrouter", "qwen/qwen3.6-plus"),
+    ];
+    executor.cachedLlmSettings = null;
+    executor.lastRoutingState = { fallbackChain: [] };
+    executor.hasExplicitTaskRouteOverride = vi.fn(() => false);
+    executor.appendRoutingFallbackStep = vi.fn(() => []);
+    executor.emitRoutingState = vi.fn();
+    executor.applyResolvedProviderSelection = vi.fn();
+    vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue({
+      providerType: "openai",
+      modelKey: "gpt-5.3-codex",
+      failoverPrimaryRetryCooldownSeconds: 5,
+    } as Any);
+
+    const before = Date.now();
+    executor.failoverToNextProvider(
+      "quota",
+      new Error("You have hit your ChatGPT usage limit (plus plan). Try again in ~94 min."),
+    );
+
+    expect(executor.providerFailoverPreserveUntil).toBeGreaterThanOrEqual(before + 94 * 60_000);
+    expect(executor.providerFailoverPreserveUntil).toBeLessThan(before + 95 * 60_000);
   });
 
   it("fails over on retryable OpenRouter moderation route errors", async () => {
@@ -1023,6 +1062,47 @@ describe("TaskExecutor provider error classification with real SDK errors", () =
 
     expect(outcome.error?.status).toBe(429);
     expect(requestFn).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a used-up plan at once, and that the model answered again", async () => {
+    const executor = createCallExecutor({ providerType: "openai", modelId: "gpt-5.3-codex" });
+    executor.daemon.reportUsageLimit = vi.fn();
+    const limit = Object.assign(
+      new Error("You have hit your ChatGPT usage limit (plus plan). Try again in ~94 min."),
+      { code: "PI_AI_ERROR" },
+    );
+    const request = vi.fn().mockRejectedValue(limit);
+    const before = Date.now();
+    await expect(executor.callLLMWithRetry(request, "test")).rejects.toThrow("usage limit");
+    expect(request).toHaveBeenCalledTimes(1);
+    const [taskId, hit] = executor.daemon.reportUsageLimit.mock.calls[0];
+    expect(taskId).toBe(executor.task.id);
+    expect(hit).toMatchObject({ provider: "chatgpt", modelKey: "gpt-5.3-codex" });
+    expect(Math.round((hit.resetsAt - before) / 60_000)).toBe(94);
+
+    // Another failure says nothing about the plan, and neither does another model's answer
+    // while the refused turn winds down.
+    executor.daemon.reportUsageLimit.mockClear();
+    const refused = Object.assign(new Error("Invalid API key"), { status: 401 });
+    await expect(
+      executor.callLLMWithRetry(vi.fn().mockRejectedValue(refused), "test"),
+    ).rejects.toThrow("Invalid API key");
+    const answer = { content: [{ type: "text", text: "Hi" }], stopReason: "end_turn" };
+    executor.modelId = "another-model";
+    await executor.callLLMWithRetry(vi.fn().mockResolvedValue(answer), "test");
+    expect(executor.daemon.reportUsageLimit).not.toHaveBeenCalled();
+
+    // The next run is a new start, whatever model it uses.
+    executor.task.runId = "next-run";
+    await expect(
+      executor.callLLMWithRetry(vi.fn().mockRejectedValue(refused), "test"),
+    ).rejects.toThrow("Invalid API key");
+    expect(executor.daemon.reportUsageLimit).toHaveBeenLastCalledWith(
+      executor.task.id,
+      expect.objectContaining({ failed: true }),
+    );
+    await executor.callLLMWithRetry(vi.fn().mockResolvedValue(answer), "test");
+    expect(executor.daemon.reportUsageLimit).toHaveBeenCalledWith(executor.task.id, null);
   });
 
   it("fails over immediately on an exhausted quota when a fallback is configured", async () => {

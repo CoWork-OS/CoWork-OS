@@ -9,6 +9,7 @@ import {
 } from "../../shared/types";
 import type { AdminPolicies } from "../admin/policies";
 import { hermesAcpCommand } from "../acp/hermes-agent";
+import { ACPX_SESSION_FIELD } from "./saved-session-fields";
 
 /** ACP adapters cannot enforce CoWork's bounded filesystem/network policy. */
 export function assertAcpxExecutionAuthority(
@@ -52,6 +53,8 @@ export interface AcpxPromptResult {
    * command. These are claims; callers must confirm the files exist before relying on them.
    */
   changedPaths?: string[];
+  /** The last thing it asked for was refused. Some programs end their turn there without a word. */
+  lastRequestRefused?: true;
 }
 
 /**
@@ -471,6 +474,7 @@ export function mapAcpxSessionUpdate(
 }
 
 export class AcpxRuntimeRunner {
+  private savedSessionId?: string;
   private readonly sessionName: string;
   private activePromptProcess: ChildProcessWithoutNullStreams | null = null;
 
@@ -655,6 +659,13 @@ export class AcpxRuntimeRunner {
             : undefined;
         if (resultObj && typeof resultObj.sessionId === "string") {
           sessionId = resultObj.sessionId;
+          if (sessionId !== this.savedSessionId) {
+            this.savedSessionId = sessionId;
+            this.input.emitEvent("log", {
+              message: "The agent's conversation started.",
+              [ACPX_SESSION_FIELD]: { id: sessionId, agent: this.input.runtimeConfig.agent },
+            });
+          }
         }
         if (resultObj && typeof resultObj.stopReason === "string") {
           stopReason = resultObj.stopReason;
@@ -729,7 +740,7 @@ export class AcpxRuntimeRunner {
             settled = true;
             reject(
               new AcpxRuntimeUnavailableError(
-                `acpx is not installed and CoWork could not launch it via npx acpx@${ACPX_PINNED_VERSION}`,
+                `acpx is not installed and CoWork OS could not launch it via npx acpx@${ACPX_PINNED_VERSION}`,
               ),
             );
             return;

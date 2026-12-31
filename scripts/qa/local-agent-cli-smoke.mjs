@@ -18,12 +18,15 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { useQaTemp } from "./qa-temp.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const compiled = path.join(repo, "dist/electron/electron/agent/claude-code");
 assert(fs.existsSync(path.join(compiled, "runner.js")), "Run npm run build:electron first");
 const longWait = process.argv.includes("--long-wait");
 
+// The program writes and runs shell scripts, which antivirus software stops at in the usual place.
+useQaTemp();
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cowork-local-agent-")));
 const home = path.join(base, "home");
 const config = path.join(base, "config");
@@ -195,7 +198,7 @@ try {
   const status = await checkClaudeStatus({ env });
   if (!status.supported) {
     console.log(
-      `Skipped: Claude Code ${status.version ?? "(unknown)"} is older than CoWork needs.`,
+      `Skipped: Claude Code ${status.version ?? "(unknown)"} is older than CoWork OS needs.`,
     );
     process.exit(0);
   }
@@ -337,7 +340,7 @@ try {
 
   // Its safety check runs on Anthropic's servers, which this local model does not provide, so
   // what needs that check is refused by the program itself. The rest is the real thing.
-  await check("Approve for me: its auto mode decides, inside CoWork's limits", async () => {
+  await check("Approve for me: its auto mode decides, inside CoWork OS's limits", async () => {
     access = "auto";
     const file = path.join(root, "auto.txt");
     const git = path.join(root, ".git/config");
@@ -349,7 +352,7 @@ try {
     assert.equal(fs.readFileSync(file, "utf8"), "auto");
     assert.deepEqual(result.changedPaths, [file]);
     assert.equal(fs.existsSync(git), false);
-    assert(seen.includes("CoWork does not allow access"), "CoWork's check did not run");
+    assert(seen.includes("CoWork OS does not allow access"), "CoWork OS's check did not run");
   });
 
   const inBackground = (command) => [

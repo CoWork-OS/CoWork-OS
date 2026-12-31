@@ -12,6 +12,7 @@ import type {
   ConnectedAgentStatus,
 } from "../../../shared/connected-agents";
 import type { LocateOptions } from "../claude-code/locate";
+import { INSTALLED_AGENT_SETUP } from "../../../shared/connected-agents";
 import { AgentConnection, agentWords, describeFailure } from "./connection";
 import { ConnectedAgentError } from "./errors";
 import { withoutTransport } from "./options";
@@ -34,6 +35,8 @@ export async function checkAgent(
     locate?: LocateOptions;
   } = {},
 ): Promise<AgentCheck> {
+  const setup = INSTALLED_AGENT_SETUP[agent.program];
+  if (input.signInWith && setup) throw new Error(setup.signIn);
   let connection: AgentConnection | undefined;
   let signIn: ConnectedAgentSignIn[] = [];
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), "cowork-agent-"));
@@ -51,8 +54,10 @@ export async function checkAgent(
     connection = await AgentConnection.start(agent, folder, {
       source: input.env,
       locate: input.locate,
+      signingIn: input.signInWith !== undefined,
+      emptyFolder: true,
     });
-    signIn = connection.signIn;
+    signIn = setup ? [] : connection.signIn;
     const { signInWith } = input;
     if (signInWith) {
       const method = signIn.find(({ id }) => id === signInWith);

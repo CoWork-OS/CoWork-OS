@@ -405,4 +405,87 @@ describe("TurnChangeJournal", () => {
     expect(await journal.list(taskId, [], workspace)).toEqual([]);
     expect(fs.existsSync(path.join(tmp, "escape.jsonl"))).toBe(false);
   });
+
+  describe("putting back everything since a message", () => {
+    const starts: TurnStart[] = [
+      { key: "second", at: 2_000 },
+      { key: "third", at: 3_000 },
+    ];
+    /** Three turns: the first writes a.txt, the later two change it and make new files. */
+    const threeTurns = async () => {
+      await toolWrite("a.txt", "one\n");
+      clock = 2_100;
+      await toolWrite("a.txt", "two\n");
+      await toolWrite("b.txt", "b\n");
+      clock = 3_100;
+      await toolWrite("a.txt", "three\n");
+      await toolWrite("c.txt", "c\n");
+    };
+
+    it("joins the later turns into one change per file and leaves earlier ones out", async () => {
+      await threeTurns();
+      const set = await journal.listSince(taskId, 2_000, starts, workspace);
+      expect(set?.files.map((change) => [change.displayPath, change.kind])).toEqual([
+        ["a.txt", "modified"],
+        ["b.txt", "created"],
+        ["c.txt", "created"],
+      ]);
+      expect(set?.canUndo).toBe(true);
+      expect(await journal.listSince(taskId, 4_000, starts, workspace)).toBeNull();
+    });
+
+    it("puts the files back as they were at the message and marks each turn undone", async () => {
+      await threeTurns();
+      const result = await journal.undoSince(taskId, 2_000, starts, workspace);
+      expect(result.ok).toBe(true);
+      expect(read("a.txt")).toBe("one\n");
+      expect(trashed.map((name) => path.basename(name)).sort()).toEqual(["b.txt", "c.txt"]);
+      expect(await journal.listSince(taskId, 2_000, starts, workspace)).toBeNull();
+      const sets = await journal.list(taskId, starts, workspace);
+      expect(sets.map((set) => [set.turnKey, Boolean(set.undoneAt)])).toEqual([
+        [FIRST_TURN_KEY, false],
+        ["second", true],
+        ["third", true],
+      ]);
+      // The first turn is on top again, so it can be undone too.
+      expect(sets[0].canUndo).toBe(true);
+    });
+
+    it("skips a turn that was already undone", async () => {
+      await threeTurns();
+      expect((await journal.undo(taskId, "third", starts, workspace)).ok).toBe(true);
+      const set = await journal.listSince(taskId, 2_000, starts, workspace);
+      expect(set?.files.map((change) => change.displayPath)).toEqual(["a.txt", "b.txt"]);
+      expect((await journal.undoSince(taskId, 2_000, starts, workspace)).ok).toBe(true);
+      expect(read("a.txt")).toBe("one\n");
+    });
+
+    it("writes nothing when one of the files has changed since", async () => {
+      await threeTurns();
+      write("c.txt", "mine\n");
+      const result = await journal.undoSince(taskId, 2_000, starts, workspace);
+      expect(result).toMatchObject({ ok: false, restored: [] });
+      expect(read("a.txt")).toBe("three\n");
+      expect(trashed).toEqual([]);
+    });
+
+    it("keeps an accurate record when it stops part way", async () => {
+      await threeTurns();
+      const failing = new TurnChangeJournal({
+        root: path.join(tmp, "journal"),
+        snapshots: new RevisionSnapshotStore(path.join(tmp, "blobs")),
+        trash: async () => {
+          throw new Error("no Trash here");
+        },
+        now: () => clock,
+      });
+      const result = await failing.undoSince(taskId, 2_000, starts, workspace);
+      expect(result.ok).toBe(false);
+      expect(result.restored).toEqual([file("a.txt")]);
+      expect(read("a.txt")).toBe("one\n");
+      const left = await journal.listSince(taskId, 2_000, starts, workspace);
+      expect(left?.files.map((change) => change.displayPath)).toEqual(["b.txt", "c.txt"]);
+      expect(left?.canUndo).toBe(true);
+    });
+  });
 });

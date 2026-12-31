@@ -216,12 +216,12 @@ describe("flattenVisibleTaskRows", () => {
 
     const rows = flattenVisibleTaskRows(tree, new Set());
 
-    expect(rows.map((row) => [row.node.task.id, row.depth, row.rootIndex, row.isLast])).toEqual([
-      ["root-1", 0, 0, false],
-      ["child-1", 1, 0, false],
-      ["child-2", 1, 0, true],
-      ["root-2", 0, 1, true],
-      ["child-3", 1, 1, true],
+    expect(rows.map((row) => [row.node.task.id, row.depth, row.isLast])).toEqual([
+      ["root-1", 0, false],
+      ["child-1", 1, false],
+      ["child-2", 1, true],
+      ["root-2", 0, true],
+      ["child-3", 1, true],
     ]);
   });
 
@@ -307,6 +307,7 @@ describe("capitalizeSidebarSessionTitle", () => {
 
   it("keeps already-capitalized and acronym-leading titles unchanged", () => {
     expect(capitalizeSidebarSessionTitle("VPN setup")).toBe("VPN setup");
+    expect(capitalizeSidebarSessionTitle("@light · First light")).toBe("@light · First light");
   });
 });
 
@@ -364,6 +365,23 @@ describe("getSidebarSessionTitle", () => {
     });
 
     expect(title).toBe("Check coworkosapp.com and summary");
+  });
+
+  it("ends a title that was cut inside a word on a whole word, and says it goes on", () => {
+    const prompt =
+      "compare the three venues on price, capacity and travel time and recommend one for the workshop";
+    const title = `${prompt.slice(0, 50)}...`;
+    const expected = "Compare the three venues on price, capacity and travel time and…";
+
+    expect(getSidebarSessionTitle({ task: createTask({ title, prompt }) })).toBe(expected);
+    expect(
+      getSidebarSessionTitle({
+        task: createTask({ title, prompt: "", sidebarPromptPreview: prompt }),
+      }),
+    ).toBe(expected);
+    expect(getSidebarSessionTitle({ task: createTask({ title: expected, prompt }) })).toBe(
+      expected,
+    );
   });
 
   it("leaves the attachment block out of the title, also when the title was cut inside it", () => {

@@ -235,7 +235,7 @@ export function TeamsMeetingSettings() {
               onChange={(e) => setNotificationUrl(e.target.value)}
             />
             <p className="settings-hint">
-              Optional. When set, CoWork subscribes to Graph change notifications on port{" "}
+              Optional. When set, CoWork OS subscribes to Graph change notifications on port{" "}
               {notificationPort} so new transcripts arrive sooner. The subscription is renewed
               automatically; polling keeps running either way.
             </p>

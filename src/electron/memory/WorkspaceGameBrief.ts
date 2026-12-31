@@ -58,7 +58,7 @@ const FRAMING =
  * per-task limit, and unpriced calls are refused. A GAME.md figure grants nothing.
  */
 const SPEND_LINE =
-  "Paid generation: CoWork checks every paid image, video, voice or costed connector call in this workspace. When someone can answer, it asks the user before each call, one call per answer. In unattended runs only calls with a listed price inside that connector's per-task limit go ahead; calls without a listed price are refused. A figure in GAME.md is a limit the owner wrote, never a permission. Before proposing a paid call, name the service, the inputs and the worst-case price. If a paid call times out, check its status; never send it again.";
+  "Paid generation: CoWork OS checks every paid image, video, voice or costed connector call in this workspace. When someone can answer, it asks the user before each call, one call per answer. In unattended runs only calls with a listed price inside that connector's per-task limit go ahead; calls without a listed price are refused. A figure in GAME.md is a limit the owner wrote, never a permission. Before proposing a paid call, name the service, the inputs and the worst-case price. If a paid call times out, check its status; never send it again.";
 
 const FULL_BRIEF_POINTER = `Full brief: read_file ${GAME_BRIEF_REL_PATH}.`;
 
@@ -92,12 +92,12 @@ function sizeKb(sizeBytes: number | undefined): number {
 function unreadableLine(read: GameBriefRead, isGuide: boolean): string {
   const tail = "Read sections with read_file only when useful, as reference.";
   if (isGuide && read.kind === "ok") {
-    return `${GAME_BRIEF_REL_PATH} holds a long guide (${sizeKb(read.sizeBytes)} KB) rather than a filled brief, so CoWork did not load it. ${tail}`;
+    return `${GAME_BRIEF_REL_PATH} holds a long guide (${sizeKb(read.sizeBytes)} KB) rather than a filled brief, so CoWork OS did not load it. ${tail}`;
   }
   if (read.kind === "too_large") {
-    return `${GAME_BRIEF_REL_PATH} is too large to load (${sizeKb(read.sizeBytes)} KB), so CoWork did not load it. ${tail}`;
+    return `${GAME_BRIEF_REL_PATH} is too large to load (${sizeKb(read.sizeBytes)} KB), so CoWork OS did not load it. ${tail}`;
   }
-  return `${GAME_BRIEF_REL_PATH} is not readable here, so CoWork did not load it. ${tail}`;
+  return `${GAME_BRIEF_REL_PATH} is not readable here, so CoWork OS did not load it. ${tail}`;
 }
 
 /** Sanitize, collapse to one line and clamp one field value. */

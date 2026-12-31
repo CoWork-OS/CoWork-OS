@@ -150,7 +150,7 @@ function projectRuleItems(workspacePath: string): PlannedImportItem[] {
             "instructions:workspace",
             "workspace_instructions",
             label,
-            `${text.length} characters; CoWork's limit is ${MAX_WORKSPACE_INSTRUCTIONS_CHARS}. Copy the parts you need.`,
+            `${text.length} characters; CoWork OS's limit is ${MAX_WORKSPACE_INSTRUCTIONS_CHARS}. Copy the parts you need.`,
           )
         : readyItem(
             "instructions:workspace",

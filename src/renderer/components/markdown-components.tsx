@@ -32,6 +32,7 @@ import { CitationBadge } from "./CitationPanel";
 import { ClaimSources, type ClaimSource } from "./ClaimSources/ClaimSources";
 import { MarkdownTable } from "./MarkdownTable";
 import { MarkdownImagePreview } from "./MarkdownImagePreview";
+import { splitFilePosition } from "../../shared/code-editors";
 import { useFileActionMenu } from "./FileActionMenu";
 import { LazyHighlightedCodeBlock } from "./lazy-renderers";
 import { RunnableCodeBlock } from "./RunnableCodeBlock";
@@ -902,15 +903,17 @@ function MarkdownFileLink({
     event.preventDefault();
     event.stopPropagation();
 
+    // "src/app.ts:42" names a line, which isn't part of the file's name.
+    const { path } = splitFilePosition(filePath);
     if (onOpenViewer && workspacePath) {
-      onOpenViewer(filePath);
+      onOpenViewer(path);
       return;
     }
 
     if (!workspacePath) return;
 
     try {
-      const error = await window.electronAPI.openFile(filePath, workspacePath);
+      const error = await window.electronAPI.openFile(path, workspacePath);
       if (error) {
         console.error("Failed to open file:", error);
       }

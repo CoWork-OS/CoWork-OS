@@ -193,16 +193,6 @@ button:focus-visible,
    Visual Themes
    ============================================ */
 
-/* Terminal Visual Theme */
-.visual-terminal {
-  --radius-sm: 8px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 18px;
-  --font-content: "JetBrains Mono", "Fira Code", "Menlo", monospace;
-  --font-ui: "Source Sans 3", "Helvetica Neue", "Segoe UI", Helvetica, Arial, sans-serif;
-}
-
 /* Modern Visual Theme (default visual style, same base colors) */
 .visual-oblivion {
   --radius-sm: 12px;
@@ -211,11 +201,6 @@ button:focus-visible,
   --radius-xl: 24px;
   --font-content: "Source Sans 3", "Helvetica Neue", "Segoe UI", Helvetica, Arial, sans-serif;
   --font-ui: "Source Sans 3", "Helvetica Neue", "Segoe UI", Helvetica, Arial, sans-serif;
-}
-
-/* Hide CLI-specific decorations in modern style */
-.visual-oblivion .cli-section-prompt {
-  display: none !important;
 }
 
 .visual-oblivion .cli-task-item {
@@ -233,62 +218,10 @@ button:focus-visible,
   border-radius: 50%;
 }
 
-/* -----------------------------
-   Modern Theme Visibility Logic
-   ----------------------------- */
-
-/* Default: Show Terminal, Hide Modern */
-.terminal-only {
-  display: block;
-}
-
-.cli-section-title .terminal-only,
-.cli-section-title .modern-only,
-.cli-hint .terminal-only,
-.cli-hint .modern-only,
-.cli-footer-text .terminal-only,
-.cli-footer-text .modern-only {
+.inline-icon {
   display: inline-flex;
   align-items: center;
-}
-
-.modern-only {
-  display: none !important;
-}
-
-/* In Modern Mode (warm/oblivion aliases): Show Modern, Hide Terminal */
-.visual-warm .terminal-only,
-.visual-oblivion .terminal-only {
-  display: none !important;
-}
-
-.visual-warm .modern-only,
-.visual-oblivion .modern-only {
-  display: flex !important;
-}
-
-/* Specific display types for modern elements */
-.visual-warm div.modern-only,
-.visual-oblivion div.modern-only {
-  display: flex !important;
-  flex-direction: column;
-}
-
-.visual-warm span.modern-only,
-.visual-oblivion span.modern-only {
-  display: inline-flex !important;
-  align-items: center;
   justify-content: center;
-}
-
-/* Hide other CLI artifacts in Modern Mode */
-.visual-warm .cli-prompt,
-.visual-warm .cli-commands-header .cli-prompt,
-.visual-warm .cli-input-prompt,
-.visual-oblivion .cli-prompt,
-.visual-oblivion .cli-commands-header .cli-prompt,
-.visual-oblivion .cli-input-prompt {
-  display: none !important;
 }
 
 /* Adjust input container for Modern Mode */
@@ -366,59 +299,6 @@ button:focus-visible,
   max-width: 500px;
   margin: 0 auto;
   line-height: 1.5;
-}
-
-/* Quick Start Grid - Modern Style Adjustments */
-.visual-warm .cli-commands-header,
-.visual-oblivion .cli-commands-header {
-  border-bottom: none;
-  margin-bottom: 16px;
-  font-family: var(--font-ui);
-  font-size: 13px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  padding-bottom: 0;
-}
-
-.visual-warm .quick-start-card,
-.visual-oblivion .quick-start-card {
-  border-radius: var(--radius-md);
-  transition:
-    color 0.2s var(--ease-out),
-    background-color 0.2s var(--ease-out),
-    border-color 0.2s var(--ease-out),
-    box-shadow 0.2s var(--ease-out),
-    opacity 0.2s var(--ease-out),
-    transform 0.2s var(--ease-out);
-}
-
-.visual-warm .quick-start-card:hover,
-.visual-oblivion .quick-start-card:hover {
-  transform: translateY(-2px);
-}
-
-.visual-warm .quick-start-icon,
-.visual-oblivion .quick-start-icon {
-  font-size: 24px;
-  margin-bottom: 8px;
-  opacity: 1;
-  color: var(--color-accent);
-}
-
-.visual-warm .quick-start-title,
-.visual-oblivion .quick-start-title {
-  font-family: var(--font-ui);
-  font-weight: 600;
-  font-size: 14px;
-  margin-bottom: 4px;
-}
-
-.visual-warm .quick-start-desc,
-.visual-oblivion .quick-start-desc {
-  font-family: var(--font-ui);
-  font-size: 12px;
-  color: var(--color-text-muted);
 }
 
 /* Rounded avatars/icons in modern style */
@@ -845,15 +725,6 @@ button:focus-visible,
   background: transparent !important;
 }
 
-.theme-light .cli-info {
-  background: transparent;
-}
-
-.theme-light .cli-line-disclosure {
-  background: rgba(0, 0, 0, 0.05);
-  border-color: rgba(0, 0, 0, 0.1);
-}
-
 .theme-light .cli-command {
   background: rgba(255, 255, 255, 0.6);
   border-color: rgba(0, 0, 0, 0.08);
@@ -862,16 +733,6 @@ button:focus-visible,
 .theme-light .cli-command:hover {
   background: rgba(255, 255, 255, 0.9);
   border-color: var(--color-accent);
-}
-
-.theme-light .quick-start-card {
-  background: rgba(255, 255, 255, 0.6);
-  border-color: rgba(0, 0, 0, 0.08);
-}
-
-.theme-light .quick-start-card:hover {
-  background: rgba(255, 255, 255, 0.9);
-  border-color: rgba(0, 0, 0, 0.15);
 }
 
 .theme-light .cli-input-container {
@@ -890,24 +751,6 @@ button:focus-visible,
   background: #ffffff !important;
   border: 1px solid rgba(0, 0, 0, 0.15) !important;
   border-radius: 8px;
-}
-
-.theme-light .cli-header {
-  background: transparent !important;
-}
-
-.theme-light .ascii-art {
-  text-shadow: none;
-  color: var(--color-accent-dark);
-  background: transparent !important;
-}
-
-.theme-light .welcome-logo-img {
-  filter: drop-shadow(0 4px 16px rgba(0, 0, 0, 0.15));
-}
-
-.theme-light .cli-commands-header {
-  border-color: rgba(0, 0, 0, 0.1);
 }
 
 .theme-light .cli-panel-footer {
@@ -1486,9 +1329,17 @@ a,
 .spreadsheet-resizable-sidebar {
   display: flex;
   flex: 0 0 auto;
-  /* --workbench-reserved-right: room for a docked task panel to the sidebar's right. */
-  min-width: min(420px, max(0px, calc(100% - 398px - var(--workbench-reserved-right, 0px))));
-  max-width: max(0px, calc(100% - 398px - var(--workbench-reserved-right, 0px)));
+  /* --workbench-reserved-right: room for a docked task panel to the sidebar's right. The rest is
+     390px for the conversation, 8px for the divider and 420px for the sidebar. With less, the two
+     columns shrink in that proportion (getResizableSidebarWidthConstraints). */
+  --workbench-columns: calc(100% - 8px - var(--workbench-reserved-right, 0px));
+  --workbench-max: max(
+    0px,
+    calc(var(--workbench-columns) - 390px),
+    calc(var(--workbench-columns) * 420 / 810)
+  );
+  min-width: min(420px, var(--workbench-max));
+  max-width: var(--workbench-max);
   min-height: 0;
   height: 100%;
 }
@@ -2269,6 +2120,30 @@ a,
   filter: drop-shadow(0 18px 28px rgba(20, 31, 52, 0.14));
 }
 
+.pane-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  background: var(--color-bg-primary);
+}
+
+/* Words that say something still loads. Most loads end before they can be read, so they wait a
+   moment and don't flash. */
+.loading-note {
+  animation: loading-note-in 160ms ease-out 400ms both;
+}
+
+@keyframes loading-note-in {
+  from {
+    opacity: 0;
+  }
+}
+
 @keyframes task-view-logo-fade {
   0% {
     opacity: 0;
@@ -2669,13 +2544,6 @@ a,
 
 .cli-task-item.task-item-selected {
   background: rgba(0, 0, 0, 0.3) !important;
-}
-
-.cli-task-num {
-  font-size: 10px;
-  color: var(--color-text-muted);
-  opacity: 0.6;
-  flex-shrink: 0;
 }
 
 .cli-task-status {
@@ -3504,6 +3372,17 @@ a,
   line-height: 20px;
   color: var(--color-text-primary);
   text-wrap: pretty;
+}
+
+/* Work waits for this answer. */
+.input-request-approval-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--color-attention, var(--color-warning));
+  vertical-align: 1px;
 }
 
 .input-request-approval-meta {
@@ -4554,13 +4433,6 @@ a,
 /* CLI Empty State */
 .cli-empty {
   padding: 16px;
-}
-
-.cli-empty .cli-tree {
-  font-size: 11px;
-  color: var(--color-text-muted);
-  margin: 0 0 8px 0;
-  line-height: 1.4;
 }
 
 .cli-empty .cli-hint {
@@ -8054,29 +7926,8 @@ a,
 
 /* Responsive adjustments */
 @media (max-width: 768px) {
-  .settings-page-layout {
-    flex-direction: column;
-  }
-
-  .settings-sidebar {
-    width: 100%;
-    flex-direction: row;
-    flex-wrap: wrap;
-    border-right: none;
-    border-bottom: 1px solid var(--color-border);
-    padding: 12px;
-  }
-
-  .settings-nav-item {
-    flex: 1;
-    min-width: 120px;
-    justify-content: center;
-    padding: 8px 12px;
-    font-size: 13px;
-  }
-
   .settings-content {
-    padding: 20px;
+    padding: 32px 20px 20px;
   }
 }
 
@@ -8489,360 +8340,6 @@ a,
   left: 14px;
 }
 
-/* ==================== APPEARANCE SETTINGS ==================== */
-.appearance-section {
-  margin-bottom: 24px;
-}
-
-.appearance-section h4 {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--color-text-secondary);
-  margin: 0 0 12px 0;
-}
-
-.theme-switcher {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.theme-option {
-  flex: 1;
-  max-width: 200px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 16px;
-  background: var(--color-bg-secondary);
-  border: 2px solid var(--color-border);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition:
-    background 0.15s var(--ease-out),
-    border-color 0.15s var(--ease-out),
-    transform 0.15s var(--ease-out),
-    box-shadow 0.15s var(--ease-out);
-}
-
-.theme-option:hover {
-  background: var(--color-bg-hover);
-  border-color: var(--color-border-light);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-sm);
-}
-
-.theme-option.selected {
-  border-color: var(--color-accent);
-  background: var(--color-accent-subtle);
-  box-shadow: 0 0 0 1px var(--color-accent);
-}
-
-.theme-option:active {
-  transform: scale(0.97);
-}
-
-.theme-option-preview {
-  width: 88px;
-  height: 60px;
-  border-radius: 6px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  position: relative;
-  overflow: hidden;
-}
-
-.theme-option-preview.dark {
-  background: linear-gradient(135deg, #1e1e1e 0%, #2d2d30 100%);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  padding: 8px 8px 8px 16px;
-  gap: 4px;
-}
-
-.theme-option-preview.dark::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 8px;
-  background: rgba(255, 255, 255, 0.04);
-  border-right: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.theme-option-preview.light {
-  background: linear-gradient(135deg, #ffffff 0%, #f5f5f7 100%);
-  border: 1px solid rgba(0, 0, 0, 0.1);
-  padding: 8px 8px 8px 16px;
-  gap: 4px;
-}
-
-.theme-option-preview.light::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 8px;
-  background: rgba(0, 0, 0, 0.03);
-  border-right: 1px solid rgba(0, 0, 0, 0.06);
-}
-
-.theme-option-preview.terminal {
-  background: #000000;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  padding: 8px 8px 8px 10px;
-  gap: 4px;
-}
-
-.theme-option-preview.terminal::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: repeating-linear-gradient(
-    0deg,
-    transparent,
-    transparent 2px,
-    rgba(255, 255, 255, 0.015) 2px,
-    rgba(255, 255, 255, 0.015) 4px
-  );
-  pointer-events: none;
-  z-index: 1;
-}
-
-.theme-option-preview.terminal .code-line {
-  background: #33ff00;
-  height: 2px;
-  border-radius: 1px;
-  box-shadow: 0 0 6px rgba(51, 255, 0, 0.4);
-}
-
-.theme-option-preview.terminal .code-line:nth-child(1) {
-  width: 55%;
-}
-
-.theme-option-preview.terminal .code-line:nth-child(2) {
-  width: 80%;
-}
-
-.theme-option-preview.terminal .code-line:nth-child(3) {
-  width: 40%;
-}
-
-.theme-option-preview.system {
-  background: linear-gradient(135deg, #1e1e1e 0%, #1e1e1e 50%, #ffffff 50%, #f5f5f7 100%);
-  border: 1px solid rgba(128, 128, 128, 0.2);
-  padding: 8px;
-}
-
-.theme-option-preview.calm {
-  background:
-    radial-gradient(70% 60% at 10% 110%, rgba(56, 189, 248, 0.35), transparent 70%), #fbfbf9;
-  border: 1px solid rgba(24, 24, 20, 0.08);
-  padding: 8px;
-  gap: 4px;
-}
-
-.theme-option-preview.calm .ui-line {
-  background: rgba(24, 24, 20, 0.16);
-  height: 3px;
-  border-radius: 999px;
-}
-
-.theme-option-preview.calm .ui-line:nth-child(2) {
-  width: 70%;
-}
-
-.theme-option-preview.warm {
-  background: linear-gradient(135deg, #fff1e6 0%, #f4d9c8 100%);
-  border: 1px solid rgba(120, 90, 70, 0.18);
-  padding: 8px 8px 8px 16px;
-  gap: 4px;
-}
-
-.theme-option-preview.warm::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 8px;
-  background: rgba(120, 90, 70, 0.12);
-  border-right: 1px solid rgba(120, 90, 70, 0.1);
-}
-
-.theme-option-preview.warm .ui-line {
-  background: rgba(120, 90, 70, 0.25);
-  height: 3px;
-  border-radius: 3px;
-}
-
-.theme-option-preview.warm .ui-line:nth-child(1) {
-  width: 60%;
-}
-
-.theme-option-preview.warm .ui-line:nth-child(2) {
-  width: 85%;
-}
-
-.theme-option-preview.warm .ui-line:nth-child(3) {
-  width: 45%;
-}
-
-.theme-option-preview-line {
-  height: 3px;
-  border-radius: 3px;
-}
-
-.theme-option-preview.dark .theme-option-preview-line {
-  background: rgba(255, 255, 255, 0.25);
-}
-
-.theme-option-preview.light .theme-option-preview-line {
-  background: rgba(0, 0, 0, 0.12);
-}
-
-.theme-option-preview-line:nth-child(1) {
-  width: 55%;
-}
-
-.theme-option-preview-line:nth-child(2) {
-  width: 80%;
-}
-
-.theme-option-preview-line:nth-child(3) {
-  width: 40%;
-}
-
-.theme-option-label {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--color-text);
-}
-
-.theme-option.selected .theme-option-label {
-  color: var(--color-accent);
-}
-
-/* Color Swatch Strip */
-.color-swatch-strip {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.color-swatch-btn {
-  padding: 4px;
-  background: none;
-  border: 2px solid transparent;
-  border-radius: 50%;
-  cursor: pointer;
-  transition:
-    transform 0.15s var(--ease-out),
-    border-color 0.15s var(--ease-out);
-}
-
-.color-swatch-btn:hover {
-  transform: scale(1.12);
-}
-
-.color-swatch-btn.selected {
-  border-color: var(--color-accent);
-}
-
-.color-swatch-btn.selected .color-swatch {
-  transform: scale(1.05);
-}
-
-.color-swatch {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  position: relative;
-  box-shadow: var(--shadow-sm);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.color-swatch::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  box-shadow: inset 0 2px 4px rgba(255, 255, 255, 0.2);
-  pointer-events: none;
-}
-
-.color-check {
-  position: relative;
-  z-index: 1;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.3));
-}
-
-.color-swatch-selected-label {
-  display: block;
-  margin-top: 8px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--color-accent);
-}
-
-.color-swatch.cyan {
-  background: linear-gradient(135deg, #22d3ee 0%, #06b6d4 100%);
-}
-
-.color-swatch.blue {
-  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
-}
-
-.color-swatch.purple {
-  background: linear-gradient(135deg, #a78bfa 0%, #7c3aed 100%);
-}
-
-.color-swatch.pink {
-  background: linear-gradient(135deg, #f472b6 0%, #db2777 100%);
-}
-
-.color-swatch.rose {
-  background: linear-gradient(135deg, #fb7185 0%, #e11d48 100%);
-}
-
-.color-swatch.orange {
-  background: linear-gradient(135deg, #fb923c 0%, #ea580c 100%);
-}
-
-.color-swatch.green {
-  background: linear-gradient(135deg, #34d399 0%, #059669 100%);
-}
-
-.color-swatch.teal {
-  background: linear-gradient(135deg, #2dd4bf 0%, #0d9488 100%);
-}
-
-.color-swatch.coral {
-  background: linear-gradient(135deg, #ff6b6b 0%, #e85555 100%);
-}
-
-/* Theme Option Icon */
-.theme-option-icon {
-  color: var(--color-text-secondary);
-  transition: color 0.15s ease;
-}
-
-.theme-option.selected .theme-option-icon {
-  color: var(--color-accent);
-}
-
-/* Theme Option Sublabel */
-.theme-option-sublabel {
-  font-weight: 400;
-  color: var(--color-text-muted);
-  font-size: 11px;
-}
-
 /* ===== Task Queue Panel ===== */
 .task-queue-panel {
   position: fixed;
@@ -8879,124 +8376,97 @@ a,
   position: fixed;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   z-index: var(--layer-toast);
   pointer-events: none;
 }
 
-/* Regular notifications: top-right, below window controls — constrained to right sidebar width */
+/* Regular notifications: top-right, 8px inside the page below the title bar */
 .toast-container-top-right {
-  top: 48px;
+  top: 56px;
   right: 16px;
-  align-items: flex-end;
-  max-width: calc(var(--right-panel-width) - 16px);
-}
-
-.toast-container-top-right .toast {
-  min-width: 180px;
-  max-width: 100%;
+  width: min(320px, calc(100vw - 32px));
 }
 
 /* Approval / shell-authorization notifications: centered */
 .toast-container-center {
   top: 50%;
   left: 50%;
+  width: min(360px, calc(100vw - 32px));
   transform: translate(-50%, -50%);
-  align-items: center;
 }
 
 .toast {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 10px 12px 14px;
   background: var(--color-bg-elevated);
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
   backdrop-filter: blur(16px) saturate(180%);
   -webkit-backdrop-filter: blur(16px) saturate(180%);
-  min-width: 280px;
-  max-width: 400px;
-  animation: slideInRight 0.3s var(--ease-out);
+  animation: toast-in 0.2s var(--ease-out);
   pointer-events: auto;
 }
 
-@keyframes slideInRight {
+@keyframes toast-in {
   from {
     opacity: 0;
-    transform: translateX(100%);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateX(0);
+    transform: translateY(-6px);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  @keyframes slideInRight {
+  @keyframes toast-in {
     from {
       opacity: 0;
     }
   }
 }
 
-.toast-success {
-  border-left: 3px solid var(--color-success);
-}
-
-.toast-error {
-  border-left: 3px solid var(--color-error);
-}
-
-.toast-info {
-  border-left: 3px solid var(--color-accent);
-}
-
+/* The icon alone carries the status colour. It sits on the title's first line. */
 .toast-icon {
-  width: 24px;
-  height: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  font-size: 12px;
-  font-weight: 700;
   flex-shrink: 0;
+  margin-top: 1px;
 }
 
 .toast-icon-success {
-  background: var(--color-success);
-  color: white;
+  color: var(--color-success);
 }
 
 .toast-icon-error {
-  background: var(--color-error);
-  color: white;
+  color: var(--color-error);
+}
+
+.toast-icon-warning,
+.toast-icon-star {
+  color: var(--color-warning);
 }
 
 .toast-icon-info {
-  background: var(--color-accent);
-  color: var(--color-bg-primary);
+  color: var(--color-text-secondary);
 }
 
 .toast-content {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .toast-title {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
+  line-height: 18px;
   color: var(--color-text-primary);
-  margin-bottom: 2px;
 }
 
 .toast-message {
+  margin-top: 2px;
   font-size: 12px;
   color: var(--color-text-secondary);
-  line-height: 1.4;
+  line-height: 17px;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -9006,6 +8476,9 @@ a,
 .toast-dismiss {
   width: 24px;
   height: 24px;
+  /* Centres the button on the title line without making the toast taller. */
+  margin: -3px 0;
+  padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -9013,7 +8486,7 @@ a,
   border: none;
   color: var(--color-text-muted);
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: 6px;
   flex-shrink: 0;
   transition:
     background 0.15s ease,
@@ -9025,61 +8498,46 @@ a,
   color: var(--color-text-primary);
 }
 
-.toast-with-action {
-  flex-wrap: wrap;
-}
-
-/* Completion-with-outputs: clearer hierarchy, primary CTA stands out */
-.toast-success.toast-with-action .toast-message {
-  font-weight: 500;
-  color: var(--color-text-primary);
-  -webkit-line-clamp: 2;
-}
-
 .toast-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   margin-top: 10px;
 }
 
+/* Same pills as the approval card (.input-request-submit and -dismiss). */
 .toast-action-btn {
-  padding: 6px 12px;
-  background: var(--color-accent);
-  color: white;
-  border: none;
-  border-radius: 6px;
-  font-size: 12px;
+  height: 28px;
+  padding: 0 12px;
+  background: var(--color-text-primary);
+  color: var(--color-bg-primary);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
   transition:
-    background 0.15s var(--ease-out),
-    transform 0.1s var(--ease-out);
-}
-
-.toast-action-btn:active {
-  transform: scale(0.98);
+    background 0.12s ease,
+    opacity 0.12s ease;
 }
 
 .toast-action-btn:hover {
-  background: var(--color-accent-hover);
+  opacity: 0.88;
 }
 
 .toast-action-btn-secondary {
-  background: var(--color-bg-hover);
+  border-color: var(--color-border);
+  background: transparent;
   color: var(--color-text-primary);
 }
 
 .toast-action-btn-secondary:hover {
-  background: var(--color-bg-tertiary);
+  background: var(--color-bg-hover);
+  opacity: 1;
 }
 
 .toast-action-btn-danger {
   background: var(--color-error);
-}
-
-.toast-action-btn-danger:hover {
-  background: #dc2626;
 }
 
 /* ===== Quick Task FAB ===== */
@@ -9645,6 +9103,14 @@ a,
   font-size: 12px;
   color: var(--color-text-muted);
   margin: 4px 0 0;
+}
+
+.form-group.skill-suggestions-setting {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin: 16px 0 20px;
 }
 
 .form-section {
@@ -16045,19 +15511,6 @@ a,
   }
 }
 
-.onboarding-section {
-  margin-bottom: 28px;
-}
-
-.onboarding-section h3 {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-  margin-bottom: 16px;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
 .onboarding-provider-name {
   font-size: 14px;
   font-weight: 500;
@@ -19181,14 +18634,6 @@ a,
   font-size: 13px;
 }
 
-.visual-oblivion .cli-task-num {
-  font-variant-numeric: tabular-nums;
-}
-
-.visual-oblivion .cli-task-num {
-  display: none;
-}
-
 .visual-oblivion .cli-task-status {
   display: inline-flex;
   align-items: center;
@@ -19374,10 +18819,6 @@ a,
 
 .visual-oblivion .user-message-bubble {
   border-radius: var(--radius-lg);
-}
-
-.visual-oblivion .cli-tree {
-  display: none;
 }
 
 .visual-oblivion .task-tree-node-child {
@@ -20143,22 +19584,6 @@ a,
   color: var(--color-accent, #22d3ee);
 }
 
-/* Welcome hint text */
-.welcome-hint {
-  text-align: center;
-  color: var(--color-text-muted, #6b7280);
-  font-size: 12px;
-  margin: 16px auto 0;
-  line-height: 1.5;
-  max-width: 480px;
-  opacity: 0.7;
-  transition: opacity 0.2s ease;
-}
-
-.welcome-hint:hover {
-  opacity: 1;
-}
-
 .welcome-next-actions {
   width: min(100%, 980px);
   margin: 18px auto 0;
@@ -20825,175 +20250,6 @@ a,
   letter-spacing: -0.01em;
 }
 
-/* Enhanced quick start cards in focused mode */
-.focused-cards {
-  gap: 10px;
-}
-
-.focused-cards .quick-start-card {
-  padding: 16px 18px;
-  gap: 6px;
-  border-color: var(--color-border-subtle, rgba(255, 255, 255, 0.06));
-  transition:
-    color 200ms var(--ease-out),
-    background-color 200ms var(--ease-out),
-    border-color 200ms var(--ease-out),
-    box-shadow 200ms var(--ease-out),
-    opacity 200ms var(--ease-out),
-    transform 200ms var(--ease-out);
-  position: relative;
-  overflow: hidden;
-}
-
-.focused-cards .quick-start-card::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: linear-gradient(135deg, var(--color-accent-subtle) 0%, transparent 60%);
-  opacity: 0;
-  transition: opacity 200ms ease;
-  pointer-events: none;
-}
-
-.focused-cards .quick-start-card:hover {
-  border-color: var(--color-accent, #22d3ee);
-  box-shadow:
-    0 0 0 1px var(--color-accent, #22d3ee),
-    0 4px 16px rgba(0, 0, 0, 0.2);
-  transform: translateY(-2px);
-}
-
-.focused-cards .quick-start-card:hover::before {
-  opacity: 1;
-}
-
-.focused-cards .quick-start-card:hover .quick-start-icon {
-  color: var(--color-accent);
-  transform: scale(1.1);
-}
-
-.focused-cards .quick-start-icon {
-  font-size: 22px;
-  margin-bottom: 4px;
-  transition:
-    color 0.2s var(--ease-out),
-    transform 0.2s var(--ease-out);
-}
-
-.focused-cards .quick-start-title {
-  font-size: 14px;
-  font-weight: 600;
-  position: relative;
-}
-
-.focused-cards .quick-start-desc {
-  display: block;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--color-text-muted, #6b7280);
-  position: relative;
-}
-
-/* Light theme focused cards */
-.theme-light .focused-cards .quick-start-card {
-  border-color: rgba(0, 0, 0, 0.08);
-}
-
-.theme-light .focused-cards .quick-start-card:hover {
-  border-color: var(--color-accent, #22d3ee);
-  box-shadow:
-    0 0 0 1px var(--color-accent, #22d3ee),
-    0 4px 16px rgba(0, 0, 0, 0.1);
-}
-
-/* Setup & discover card category badges */
-.focused-cards .card-setup .quick-start-title::after,
-.focused-cards .card-discover .quick-start-title::after {
-  content: attr(data-badge);
-  font-size: 9px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  padding: 1px 5px;
-  border-radius: 3px;
-  margin-left: 6px;
-  vertical-align: middle;
-}
-
-.focused-cards .card-setup .quick-start-icon {
-  color: var(--color-success, #34d399);
-}
-
-.focused-cards .card-discover .quick-start-icon {
-  color: var(--color-info, #60a5fa);
-}
-
-.focused-cards .card-setup:hover .quick-start-icon {
-  color: var(--color-success, #34d399);
-}
-
-.focused-cards .card-discover:hover .quick-start-icon {
-  color: var(--color-info, #60a5fa);
-}
-
-.focused-cards .card-setup:hover {
-  border-color: var(--color-success, #34d399);
-  box-shadow:
-    0 0 0 1px var(--color-success, #34d399),
-    0 4px 16px rgba(0, 0, 0, 0.2);
-}
-
-.focused-cards .card-setup::before {
-  background: linear-gradient(135deg, rgba(52, 211, 153, 0.15) 0%, transparent 60%);
-}
-
-.focused-cards .card-discover:hover {
-  border-color: var(--color-info, #60a5fa);
-  box-shadow:
-    0 0 0 1px var(--color-info, #60a5fa),
-    0 4px 16px rgba(0, 0, 0, 0.2);
-}
-
-.focused-cards .card-discover::before {
-  background: linear-gradient(135deg, rgba(96, 165, 250, 0.15) 0%, transparent 60%);
-}
-
-/* "More ideas" shuffle card */
-.focused-cards .card-shuffle {
-  border-style: dashed;
-  border-color: var(--color-border-subtle, rgba(255, 255, 255, 0.08));
-  background: transparent;
-  opacity: 0.7;
-  transition:
-    border-color 200ms var(--ease-out),
-    box-shadow 200ms var(--ease-out),
-    opacity 200ms var(--ease-out),
-    transform 200ms var(--ease-out);
-}
-
-.focused-cards .card-shuffle:hover {
-  opacity: 1;
-  border-color: var(--color-text-muted, #6b7280);
-  box-shadow: none;
-  transform: translateY(-1px);
-}
-
-.focused-cards .card-shuffle:hover::before {
-  opacity: 0;
-}
-
-.theme-light .focused-cards .card-shuffle {
-  border-color: rgba(0, 0, 0, 0.1);
-}
-
-.theme-light .focused-cards .card-shuffle:hover {
-  border-color: rgba(0, 0, 0, 0.25);
-}
-
-/* ---- Focused mode entrance animations ---- */
 @keyframes focusedFadeInUp {
   from {
     opacity: 0;
@@ -21016,42 +20272,6 @@ a,
 
 .welcome-header-focused {
   animation: focusedFadeInUp 0.3s var(--ease-out) both;
-}
-
-.focused-cards .quick-start-card {
-  animation: focusedFadeInUp 0.3s var(--ease-out) both;
-}
-
-.focused-cards .quick-start-card:nth-child(1) {
-  animation-delay: 0.05s;
-}
-
-.focused-cards .quick-start-card:nth-child(2) {
-  animation-delay: 0.1s;
-}
-
-.focused-cards .quick-start-card:nth-child(3) {
-  animation-delay: 0.15s;
-}
-
-.focused-cards .quick-start-card:nth-child(4) {
-  animation-delay: 0.2s;
-}
-
-.focused-cards .quick-start-card:nth-child(5) {
-  animation-delay: 0.25s;
-}
-
-.focused-cards .quick-start-card:nth-child(6) {
-  animation-delay: 0.3s;
-}
-
-.focused-cards .quick-start-card:nth-child(7) {
-  animation-delay: 0.35s;
-}
-
-.welcome-hint {
-  animation: focusedFadeInUp 0.3s var(--ease-out) 0.25s both;
 }
 
 /* ==================== FOCUSED MODE: ACTIVE TASK VIEW ==================== */
@@ -21082,16 +20302,6 @@ a,
 
 /* Hide right panel footer */
 .density-focused .cli-panel-footer {
-  display: none;
-}
-
-/* Hide terminal-style prompt characters in right panel */
-.density-focused .cli-section-prompt {
-  display: none;
-}
-
-/* Hide terminal-style section toggles, use cleaner chevron via CSS */
-.density-focused .cli-section-toggle .terminal-only {
   display: none;
 }
 
@@ -21319,14 +20529,8 @@ a,
   color: var(--right-panel-text-muted);
 }
 
-.right-panel .cli-section-prompt,
 .right-panel .cli-footer-prompt {
   color: var(--right-panel-accent-text);
-}
-
-/* Hide the ascii-tree empty states in right panel */
-.density-focused .cli-tree {
-  display: none;
 }
 
 /* ---- INPUT AREA: minimal ---- */
@@ -21404,12 +20608,6 @@ a,
 
 /* ==================== FOCUSED MODE: SIDEBAR ==================== */
 
-/* Hide terminal prompt chars everywhere in sidebar */
-.density-focused .task-list-header .cli-section-prompt,
-.density-focused .sidebar-header .cli-section-prompt {
-  display: none;
-}
-
 .density-focused .task-list-header {
   font-family: var(--font-ui);
   font-size: 11px;
@@ -21428,11 +20626,6 @@ a,
 .density-focused .cli-task-status.active,
 .density-focused .cli-task-status.awaiting {
   display: inline-flex;
-}
-
-/* Hide task numbering */
-.density-focused .cli-task-num {
-  display: none;
 }
 
 /* Hide tree connector prefixes */
@@ -21739,11 +20932,6 @@ a,
   font-family: var(--font-ui);
 }
 
-.density-focused .toast {
-  font-family: var(--font-ui);
-  border-radius: 10px;
-}
-
 .step-indicator {
   width: 16px;
   text-align: center;
@@ -21766,11 +20954,11 @@ a,
 }
 
 /* ============================================
-   Windows Platform Overrides
-   On Windows, vibrancy/transparency is not available.
+   Windows and Linux Overrides
+   On Windows and Linux, vibrancy/transparency is not available.
    Use fully opaque backgrounds — no alpha channels.
    ============================================ */
-html.platform-win32 {
+html:is(.platform-win32, .platform-linux) {
   --color-bg: #1a1a1c;
   --color-bg-primary: #1e1e1e;
   --color-bg-darker: #0f0f0f;
@@ -21784,7 +20972,7 @@ html.platform-win32 {
   --color-bg-glass-hover: #2a2a2a;
 }
 
-html.platform-win32.theme-light {
+html:is(.platform-win32, .platform-linux).theme-light {
   --color-bg: #f0f0f2;
   --color-bg-primary: #ffffff;
   --color-bg-darker: #f5f5f7;
@@ -21797,19 +20985,19 @@ html.platform-win32.theme-light {
   --color-bg-glass-hover: #eeeeee;
 }
 
-/* Windows: body and app container must be opaque (no vibrancy) */
-html.platform-win32 body {
+/* Body and app container must be opaque (no vibrancy) */
+html:is(.platform-win32, .platform-linux) body {
   background-color: var(--color-bg);
 }
 
-html.platform-win32 .app {
+html:is(.platform-win32, .platform-linux) .app {
   background: var(--color-bg);
 }
 
-/* Windows: disable backdrop-filter (nothing to blur without vibrancy) */
-html.platform-win32 .sidebar,
-html.platform-win32 .main-content,
-html.platform-win32 .right-panel {
+/* Disable backdrop-filter (nothing to blur without vibrancy) */
+html:is(.platform-win32, .platform-linux) .sidebar,
+html:is(.platform-win32, .platform-linux) .main-content,
+html:is(.platform-win32, .platform-linux) .right-panel {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -21825,7 +21013,8 @@ html.platform-native-frame {
 }
 
 html.platform-native-frame .title-bar {
-  position: static;
+  /* In the flow, and still what the session header inside it is placed against. */
+  position: relative;
   z-index: auto;
   height: 38px;
   min-height: 38px;
@@ -23340,47 +22529,9 @@ html.platform-darwin.theme-light .sidebar.cli-sidebar {
   color: var(--color-text-muted);
   font-size: 14px;
   font-family: var(--font-ui);
-  animation: sc-fade-in 0.24s var(--ease-out);
 }
 
 /* ==================== CRITICAL TASK COMPOSER STARTUP STYLES ==================== */
-/* Typewriter placeholder inside the CLI input */
-.cli-rotating-placeholder {
-  position: absolute;
-  left: 0;
-  top: 50%;
-  display: inline-flex;
-  align-items: center;
-  pointer-events: none;
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  font-size: 14px;
-  /* overflow is hidden for the ellipsis; the line box must be tall enough for descenders
-     (g, p, y) or they are clipped. */
-  line-height: 1.35;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: calc(100% - 8px);
-  padding-right: 4px;
-  border-right: 1px solid currentColor;
-  transform: translateY(-50%);
-  animation: placeholder-caret-blink 1s step-end infinite;
-}
-
-/* Native paste can briefly populate the contentEditable before React receives
- * the corresponding state update. Remove both animated caret surfaces as soon
- * as real editor content is present. A composer holding only whitespace (say, a
- * restored draft that is one line break) is marked .input-whitespace-only and
- * keeps its placeholder. */
-.mention-autocomplete-wrapper:has(.prompt-composer-input:not(:empty, .input-whitespace-only))
-  > .cli-rotating-placeholder,
-.mention-autocomplete-wrapper:has(.prompt-composer-input:not(:empty, .input-whitespace-only))
-  ~ .cli-cursor {
-  display: none;
-  animation: none;
-}
-
 /* CLI Input Styles */
 .cli-input-container {
   background: var(--color-bg-primary);
@@ -23402,18 +22553,6 @@ html.platform-darwin.theme-light .sidebar.cli-sidebar {
   min-width: 0;
   display: flex;
   align-items: center;
-}
-
-.mention-autocomplete-wrapper:focus-within ~ .cli-cursor {
-  opacity: 1;
-}
-
-.cli-input-prompt {
-  color: var(--color-accent);
-  font-family: var(--font-mono);
-  font-weight: 600;
-  font-size: 14px;
-  flex-shrink: 0;
 }
 
 .cli-input {
@@ -23642,36 +22781,6 @@ html.platform-darwin.theme-light .sidebar.cli-sidebar {
   color: var(--color-text) !important;
 }
 
-.cli-cursor {
-  width: 8px;
-  height: 18px;
-  background: var(--color-accent);
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  opacity: 0;
-  pointer-events: none;
-}
-
-.cli-cursor.active {
-  animation: blink 1s step-end infinite;
-}
-
-.visual-warm .cli-cursor,
-.visual-oblivion .cli-cursor {
-  width: 1px;
-  height: 1.55em;
-  background: var(--color-text);
-}
-
-.cli-input:focus ~ .cli-cursor {
-  opacity: 1;
-}
-
-.cli-input.input-textarea-empty-placeholder {
-  caret-color: transparent;
-}
-
 @keyframes blink {
   0%,
   50% {
@@ -23681,25 +22790,6 @@ html.platform-darwin.theme-light .sidebar.cli-sidebar {
   51%,
   100% {
     opacity: 0;
-  }
-}
-
-@keyframes placeholder-caret-blink {
-  0%,
-  50% {
-    border-color: currentColor;
-  }
-
-  51%,
-  100% {
-    border-color: transparent;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cli-rotating-placeholder {
-    animation: none;
-    border-right-color: transparent;
   }
 }
 

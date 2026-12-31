@@ -51,7 +51,7 @@ export interface SpreadsheetOptions {
  * SpreadsheetBuilder creates Excel spreadsheets (.xlsx) using exceljs
  */
 export class SpreadsheetBuilder {
-  constructor(private workspace: Workspace) {}
+  constructor(_workspace: Workspace) {}
 
   async create(
     outputPath: string,

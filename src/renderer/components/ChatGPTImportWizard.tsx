@@ -225,7 +225,7 @@ export function ChatGPTImportWizard({
     <div className="settings-section">
       <h3 className="settings-section-title">Import ChatGPT History</h3>
       <p className="settings-section-description">
-        CoWork reads your ChatGPT export on this device and sends condensed conversation text to
+        CoWork OS reads your ChatGPT export on this device and sends condensed conversation text to
         your configured model. When the model runs remotely, that text leaves your device.
       </p>
 
@@ -306,10 +306,10 @@ export function ChatGPTImportWizard({
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
               </svg>
               <div>
-                <strong>How CoWork uses the export</strong>
+                <strong>How CoWork OS uses the export</strong>
                 <p style={{ margin: "4px 0 0" }}>
                   The configured model extracts memories from your conversations. Marking those
-                  memories private controls how CoWork shares the saved memories.
+                  memories private controls how CoWork OS shares the saved memories.
                 </p>
               </div>
             </div>

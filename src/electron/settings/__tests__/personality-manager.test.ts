@@ -9,7 +9,7 @@ let writeCount = 0;
 
 const MINIMAL_V2 = {
   version: 2,
-  agentName: "CoWork",
+  agentName: "CoWork OS",
   traits: [],
   rules: [],
   style: {},
@@ -93,7 +93,7 @@ describe("PersonalityManager", () => {
       expect(settings.activePersonality).toBe("professional");
       expect(settings.customPrompt).toBe("");
       expect(settings.customName).toBe("Custom Assistant");
-      expect(settings.agentName).toBe("CoWork");
+      expect(settings.agentName).toBe("CoWork OS");
     });
 
     it("should load existing settings", () => {
@@ -276,7 +276,7 @@ describe("PersonalityManager", () => {
       expect(defaults.activePersonality).toBe("professional");
       expect(defaults.customPrompt).toBe("");
       expect(defaults.customName).toBe("Custom Assistant");
-      expect(defaults.agentName).toBe("CoWork");
+      expect(defaults.agentName).toBe("CoWork OS");
     });
 
     it("should return a new object each time", () => {
@@ -369,7 +369,7 @@ describe("PersonalityManager - agent name", () => {
   describe("getAgentName", () => {
     it("should return default name when no name is set", () => {
       const name = PersonalityManager.getAgentName();
-      expect(name).toBe("CoWork");
+      expect(name).toBe("CoWork OS");
     });
 
     it("should return custom name when set", () => {
@@ -385,7 +385,22 @@ describe("PersonalityManager - agent name", () => {
       PersonalityManager.clearCache();
 
       const name = PersonalityManager.getAgentName();
-      expect(name).toBe("CoWork");
+      expect(name).toBe("CoWork OS");
+    });
+  });
+
+  describe("a name saved by an older version", () => {
+    it("shows the full product name for the old default", () => {
+      mockStoredSettings = { ...MINIMAL_V2, agentName: "CoWork" };
+      PersonalityManager.clearCache();
+      expect(PersonalityManager.getAgentName()).toBe("CoWork OS");
+      expect(PersonalityManager.getIdentityPrompt()).toContain("You are CoWork OS");
+    });
+
+    it("keeps a name the person chose", () => {
+      mockStoredSettings = { ...MINIMAL_V2, agentName: "CoWorker" };
+      PersonalityManager.clearCache();
+      expect(PersonalityManager.getAgentName()).toBe("CoWorker");
     });
   });
 
@@ -397,7 +412,7 @@ describe("PersonalityManager - agent name", () => {
       expect(PersonalityManager.getAgentName()).toBe("Nova");
 
       PersonalityManager.saveConfigV2({ ...MINIMAL_V2, agentName: "   " } as never);
-      expect(mockStoredSettings?.agentName).toBe("CoWork");
+      expect(mockStoredSettings?.agentName).toBe("CoWork OS");
     });
   });
 
@@ -421,13 +436,13 @@ describe("PersonalityManager - agent name", () => {
     it("should use default name for empty input", () => {
       PersonalityManager.setAgentName("");
 
-      expect(mockStoredSettings.agentName).toBe("CoWork");
+      expect(mockStoredSettings.agentName).toBe("CoWork OS");
     });
 
     it("should use default name for whitespace-only input", () => {
       PersonalityManager.setAgentName("   ");
 
-      expect(mockStoredSettings.agentName).toBe("CoWork");
+      expect(mockStoredSettings.agentName).toBe("CoWork OS");
     });
   });
 
@@ -436,7 +451,7 @@ describe("PersonalityManager - agent name", () => {
       const prompt = PersonalityManager.getIdentityPrompt();
 
       expect(prompt).toContain("YOUR IDENTITY:");
-      expect(prompt).toContain("You are CoWork");
+      expect(prompt).toContain("You are CoWork OS");
       expect(prompt).toContain("CoWork OS");
       expect(prompt).toContain("Do NOT claim to be Claude");
     });
@@ -1429,7 +1444,7 @@ describe("PersonalityManager - atomic writes", () => {
   it("should persist settings via SecureSettingsRepository", () => {
     mockStoredSettings = {
       version: 2,
-      agentName: "CoWork",
+      agentName: "CoWork OS",
       traits: [],
       rules: [],
       style: {},

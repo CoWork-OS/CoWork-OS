@@ -1,3 +1,4 @@
+import { isPersonalRuntime } from "./connected-agents";
 import type { Task } from "./types";
 
 const AUTOMATED_TITLE_PATTERNS: RegExp[] = [
@@ -44,4 +45,38 @@ export function isAutomatedTaskLike(task: Task | null | undefined): boolean {
     );
   }
   return !!task.heartbeatRunId;
+}
+
+/**
+ * A finished turn does not end a root conversation (Desktop, gateway, bot or a headless
+ * client): a later message opens a new turn. A child agent, an automation run and a one-shot
+ * CLI run end with their turn.
+ */
+export function continuesAfterTurn(task: Task): boolean {
+  return (
+    !task.parentTaskId &&
+    !isAutomatedTaskLike(task) &&
+    task.agentConfig?.cli?.owner !== "cowork-run"
+  );
+}
+
+/**
+ * Whether the person reads this conversation in the app. A messaging channel, a sub-agent's main
+ * task and a scheduled run get the text alone, so what only the app can draw is lost on them.
+ */
+export function isFollowedInApp(task: Task | null | undefined): boolean {
+  return Boolean(task) && continuesAfterTurn(task!) && !task!.agentConfig?.gatewayContext;
+}
+
+/**
+ * Whether CoWork may ask this session to continue. Agents the person installed or added only take
+ * messages the person sends (their admission checks refuse anything else), and a scheduled task or
+ * a sub-agent doesn't continue after its turn. Those sessions are never started for the person.
+ */
+export function takesUnattendedTurns(task: Task): boolean {
+  return (
+    continuesAfterTurn(task) &&
+    !isPersonalRuntime(task.agentConfig) &&
+    !task.agentConfig?.externalRuntime
+  );
 }

@@ -13,6 +13,7 @@ import {
 } from "../../shared/task-model-options";
 import { TASK_PROPOSAL_LIMITS } from "../../shared/task-proposals";
 import { MAX_CRON_EXPRESSION_LENGTH } from "../../shared/cron-schedule";
+import { isRepositoryPath, MAX_PROJECT_REPOSITORIES } from "../../shared/project-repositories";
 /**
  * Input validation schemas for IPC handlers using Zod
  * Provides type-safe validation to prevent malformed input attacks
@@ -57,7 +58,7 @@ import {
 const _MAX_STRING_LENGTH = 10000;
 const MAX_PATH_LENGTH = 4096;
 const MAX_TITLE_LENGTH = 500;
-const MAX_PROMPT_LENGTH = 500000; // ~125K tokens; fits within 200K-token model context
+export const MAX_PROMPT_LENGTH = 500000; // ~125K tokens; fits within 200K-token model context
 const MAX_IMAGES_PER_MESSAGE = 5;
 const MAX_TOTAL_TASK_IMAGE_BYTES = 125 * 1024 * 1024;
 const MAX_IMAGE_ATTACHMENT_BYTES = 25 * 1024 * 1024;
@@ -111,6 +112,7 @@ const PermissionModeSchema = z.enum([
   "bypass_permissions",
 ]);
 const AccessProfileIdSchema = z.string().trim().min(1).max(120);
+export const RepositoryPathSchema = z.string().refine(isRepositoryPath, "Invalid repository");
 /** An agent role's "May do alone" access limit. */
 export const AgentRoleAccessProfileIdSchema = AccessProfileIdSchema;
 /** A bot's "Works on" setting; null resets it to Auto. */
@@ -385,12 +387,38 @@ export const AgentConfigSchema = z
       .string()
       .regex(/^[0-9a-f]{40}$/i)
       .optional(),
+    worktreeRepositories: z
+      .array(
+        z
+          .object({
+            path: RepositoryPathSchema,
+            branch: z.string().trim().min(1).max(250),
+            commit: z.string().regex(/^[0-9a-f]{40}$/i),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(MAX_PROJECT_REPOSITORIES)
+      .optional(),
     compareGroupId: z
       .string()
       .regex(/^[A-Za-z0-9-]{8,64}$/)
       .optional(),
     compareVariant: z.number().int().min(1).max(8).optional(),
-    compareCheckCommand: z.string().trim().min(1).max(500).optional(),
+    compareCheckCommand: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .regex(/^[^\0\r\n]+$/)
+      .optional(),
+    worktreeCheckCommand: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .regex(/^[^\0\r\n]+$/)
+      .optional(),
     autoApproveTypes: z.array(z.string().min(1).max(200)).max(50).optional(),
     allowSharedContextMemory: z.boolean().optional(),
     conversationMode: z.enum(["task", "chat", "hybrid"]).optional(),
@@ -2365,10 +2393,20 @@ export const GeneratePairingSchema = z.object({
 // ============ ID Schemas (for simple string ID params) ============
 
 export const UUIDSchema = z.string().uuid();
+/** A listed session. One of a paired computer can carry that computer's id before its own. */
+export const ListedTaskIdSchema = z.union([
+  UUIDSchema,
+  z
+    .string()
+    .max(500)
+    .regex(/^remote-gateway:[^/]+\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i),
+]);
 export const StringIdSchema = z.string().min(1).max(100);
 export const TargetKeySchema = z.string().trim().min(1).max(1024);
 export const ProviderApiKeySchema = z.string().max(4000).optional();
 export const ProviderBaseUrlSchema = z.string().url().max(500).optional();
+/** A ClawHub slug, `clawhub:<owner>/<slug>` or page address; the skill registry parses it. */
+export const ClawHubSkillIdentifierSchema = z.string().trim().min(1).max(2048);
 export const CoreFailureCategorySchema = z.enum([
   "wake_timing",
   "dispatch_overreach",
@@ -2746,6 +2784,7 @@ export const MCPServerConfigSchema = z.object({
     .optional(),
   disabledTools: z.array(z.string().min(1).max(200)).max(1000).optional(),
   rules: z.string().max(4000).optional(),
+  showScreens: z.boolean().optional(),
 
   // Metadata
   version: z.string().max(100).optional(),

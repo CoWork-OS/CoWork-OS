@@ -40,17 +40,24 @@ export const connectedAgentErrors = {
   notPersonStarted: (name: string) =>
     new ConnectedAgentError(
       "not_person_started",
-      `${name} runs only for a task or message you send yourself in the CoWork app. Scheduled, automatic, remote and resumed runs are refused. To continue, press Resume or send a message in this task.`,
+      `${name} runs only for a task or message you send yourself in the CoWork OS app. Scheduled, automatic, remote and resumed runs are refused. To continue, press Resume or send a message in this task.`,
     ),
   mode: (name: string, what: string) =>
     new ConnectedAgentError(
       "mode",
-      `${name} can't run ${what}, because CoWork can't enforce that limit on it. Start a regular task instead.`,
+      `${name} can't run ${what}, because CoWork OS can't enforce that limit on it. Start a regular task instead.`,
+    ),
+  cannotAskFirst: (name: string, why: string) =>
+    new ConnectedAgentError("mode", `${name} can't work with Ask for approval here: ${why}`),
+  askedTooLate: (name: string, what: string) =>
+    new ConnectedAgentError(
+      "agent",
+      `${name} ${what}, so CoWork OS ended it. In Ask for approval it has to ask first. Check what it did before you go on.`,
     ),
   notInstalled: (name: string) =>
     new ConnectedAgentError(
       "not_installed",
-      `CoWork can't find the program of ${name} on this computer. Install it, then choose Check again in ${SETTINGS}.`,
+      `CoWork OS can't find the program of ${name} on this computer. Install it, then choose Check again in ${SETTINGS}.`,
     ),
   signedOut: (name: string, detail = "") =>
     new ConnectedAgentError(
@@ -62,7 +69,7 @@ export const connectedAgentErrors = {
   timeout: (name: string) =>
     new ConnectedAgentError(
       "timeout",
-      `${name} stopped responding, so CoWork ended it. Send a message to continue the conversation.`,
+      `${name} stopped responding, so CoWork OS ended it. Send a message to continue the conversation.`,
     ),
   crashed: (name: string) =>
     new ConnectedAgentError(

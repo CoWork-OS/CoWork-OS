@@ -137,13 +137,32 @@ describe("a task that runs in the person's Claude Code", () => {
       return { executor, queue, consumed, add, permits: claudeCodeTurnPermits };
     };
 
+    it("offers a native step only for the same running mode with a local pending message", () => {
+      const { executor, queue } = setUp({ waitForTurn: true });
+      expect(executor.queuedMessageState("m1")).toBe("waiting");
+      executor.task.agentConfig = {};
+      expect(executor.queuedMessageState("m1")).toBe("can_steer");
+      executor.getSessionRuntime().changesInteractionMode = (pending: { anotherMode?: boolean }) =>
+        !!pending.anotherMode;
+      queue.unshift({ anotherMode: true });
+      expect(executor.queuedMessageState("m1")).toBe("waiting");
+      queue.shift();
+      queue[0].surfaceOrigin = { channel: "x" };
+      expect(executor.queuedMessageState("m1")).toBe("waiting");
+      delete queue[0].surfaceOrigin;
+      queue[0].waitForTurn = false;
+      expect(executor.queuedMessageState("m1")).toBe("steering");
+      executor.isRunning = false;
+      expect(executor.queuedMessageState("m1")).toBe("waiting");
+    });
+
     it("takes it out of the queue only once it was read", async () => {
       const { executor, queue, consumed, add, permits } = setUp();
       const { id } = executor.task;
       permits.permitMessage(id, "How long?", "m1");
       expect(executor.queuedMessageState("m1")).toBe("can_send");
-      await executor.sendQueuedMessageNow("m1");
-      await executor.sendQueuedMessageNow("m1");
+      await executor.sendQueuedMessageNow("m1", "How long?");
+      await executor.sendQueuedMessageNow("m1", "How long?");
       expect(add).toHaveBeenCalledOnce();
       expect(executor.queuedMessageState("m1")).toBe("sending");
       expect(queue).toHaveLength(1);
@@ -159,6 +178,20 @@ describe("a task that runs in the person's Claude Code", () => {
       expect(consumed).toEqual(["m1"]);
       expect(executor.daemon.markQueuedUserFollowUpRead).toHaveBeenCalledWith(id, "m1");
       expect(permits.hasMessage(id, "How long?", "m1")).toBe(false);
+    });
+
+    it("refuses a replacement during dispatch without consuming its permit or the queue", async () => {
+      const { executor, queue, consumed, add, permits } = setUp();
+      const { id } = executor.task;
+      permits.permitMessage(id, "How long?", "m1");
+      const request = executor.sendQueuedMessageNow("m1", "How long?");
+      queue[0].message = "A later edit";
+      await expect(request).rejects.toThrow(/changed/);
+      expect(add).not.toHaveBeenCalled();
+      expect(consumed).toEqual([]);
+      expect(queue[0].message).toBe("A later edit");
+      expect(permits.hasMessage(id, "How long?", "m1")).toBe(true);
+      expect(executor.queuedMessageState("m1")).not.toBe("sending");
     });
 
     it("steers with it by itself, once the turn takes messages", async () => {

@@ -709,7 +709,7 @@ const tools: MCPTool[] = [
     name: `${CONNECTOR_PREFIX}.describe_objects`,
     _meta: OBJECT_MANIFEST_TOOL_META,
     description:
-      "Describe the business objects this connector holds, their fields and which tools read or write them. CoWork reads this itself.",
+      "Describe the business objects this connector holds, their fields and which tools read or write them. CoWork OS reads this itself.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
 ];
@@ -1537,8 +1537,7 @@ const handlers: Record<string, ToolHandler> = {
       throw new RejectedUpdateError(
         "Create an open case first. Closure requires independent evidence.",
       );
-    return;
-    buildEnvelope(await client.createRecord(args.table, args.fields || {}));
+    return buildEnvelope(await client.createRecord(args.table, args.fields || {}));
   },
   [`${CONNECTOR_PREFIX}.update_record`]: async (args, context) => {
     const object = args.table;

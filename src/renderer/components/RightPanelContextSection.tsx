@@ -12,6 +12,7 @@ import type { Workspace } from "../../shared/types";
 import type { WorkspaceScope } from "../../shared/workspace-scope";
 import { resolveConnectorLucideIcon } from "../utils/connector-icon";
 import { recordRendererRender } from "../utils/renderer-perf";
+import { showInFileManagerLabel } from "../utils/file-manager-label";
 import type { ToolUsage } from "../utils/task-event-derived";
 import { toolDisplayName } from "../utils/timeline-tool-labels";
 import { ClickableFilePath } from "./RightPanelFileLink";
@@ -83,7 +84,6 @@ interface RightPanelContextSectionProps {
   toolUsage: ToolUsage[];
   referencedFiles: string[];
   workspace: Workspace | null;
-  contextTitleText: string;
   toggleSection: () => void;
   onOpenFile: (path: string) => void;
   /** Turns a connector off or back on for this conversation; absent where unsupported. */
@@ -105,7 +105,6 @@ export const RightPanelContextSection = memo(
     toolUsage,
     referencedFiles,
     workspace,
-    contextTitleText,
     toggleSection,
     onOpenFile,
     onToggleConnector,
@@ -128,19 +127,14 @@ export const RightPanelContextSection = memo(
     const toolCallCount = toolUsage.reduce((sum, tool) => sum + tool.count, 0);
     return (
       <div className="right-panel-section cli-section context-section">
-        <RightPanelSectionHeader
-          title="Context"
-          terminalTitle={contextTitleText}
-          expanded={expanded}
-          onToggle={toggleSection}
-        />
+        <RightPanelSectionHeader title="Context" expanded={expanded} onToggle={toggleSection} />
         {expanded && (
           <div className="cli-section-content">
             {folder && (
               <button
                 type="button"
                 className="context-row context-folder"
-                title={`${folder.path}\n\nShow in Finder`}
+                title={`${folder.path}\n\n${showInFileManagerLabel()}`}
                 onClick={() => void window.electronAPI?.showInFinder?.(folder.path, folder.path)}
               >
                 <FolderOpen
@@ -283,7 +277,6 @@ export const RightPanelContextSection = memo(
     prev.workspace?.path === next.workspace?.path &&
     prev.workspace?.name === next.workspace?.name &&
     prev.workspace?.isTemp === next.workspace?.isTemp &&
-    prev.contextTitleText === next.contextTitleText &&
     getScopeSignature(prev.scope) === getScopeSignature(next.scope) &&
     getToolUsageSignature(prev.toolUsage) === getToolUsageSignature(next.toolUsage) &&
     prev.referencedFiles.join("|") === next.referencedFiles.join("|") &&

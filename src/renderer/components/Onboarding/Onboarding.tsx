@@ -962,7 +962,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
         <label className="onboarding-form-label">Your name</label>
         <input
           className="onboarding-input"
-          placeholder="What should CoWork call you?"
+          placeholder="What should CoWork OS call you?"
           value={profileNameDraft}
           onChange={(e) => setProfileNameDraft(e.target.value)}
         />
@@ -1061,7 +1061,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
             <label className="onboarding-form-label">Other priority</label>
             <input
               className="onboarding-input"
-              placeholder="Describe another way CoWork should help first"
+              placeholder="Describe another way CoWork OS should help first"
               value={prioritiesOtherDraft}
               onChange={(e) => setPrioritiesOtherDraft(e.target.value)}
             />
@@ -1326,16 +1326,14 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
           ? "LM Studio"
           : PROVIDERS.find((provider) => provider.id === onboarding.data.selectedProvider)?.name ||
             getModelAccessDescriptor(onboarding.data.selectedProvider).name
-      : onboarding.usesClaudeCode
-        ? "Claude Code"
-        : "Not configured yet";
+      : (onboarding.ownAgent ?? "Not configured yet");
     const providerAccess = onboarding.data.selectedProvider
       ? onboarding.data.selectedProvider === "openai" && !onboarding.data.apiKey
         ? "Account sign-in"
         : isLmStudio
           ? "Local"
           : getModelAccessDescriptor(onboarding.data.selectedProvider).label
-      : onboarding.usesClaudeCode
+      : onboarding.ownAgent
         ? "Its own sign-in"
         : "Connect later";
     const workStyleLabel =
@@ -1398,7 +1396,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
           <div className="onboarding-recap-status-grid" aria-label="Setup status">
             <div className="onboarding-recap-status-item">
               <span>Assistant</span>
-              <strong>{onboarding.data.assistantName || "CoWork"}</strong>
+              <strong>{onboarding.data.assistantName || "CoWork OS"}</strong>
             </div>
             <div className="onboarding-recap-status-item">
               <span>Memory</span>
@@ -1414,7 +1412,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
             <section className="onboarding-recap-card onboarding-recap-card-featured">
               <div className="onboarding-recap-card-copy">
                 <span className="onboarding-recap-row-label">Assistant</span>
-                <strong>{onboarding.data.assistantName || "CoWork"}</strong>
+                <strong>{onboarding.data.assistantName || "CoWork OS"}</strong>
                 <p>{workspaceSummary.assistantStyle}</p>
               </div>
               <div className="onboarding-recap-edit-actions">
@@ -1429,9 +1427,9 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
                 <strong>{providerName}</strong>
                 <p>
                   {onboarding.data.selectedProvider
-                    ? `${providerAccess}. This route powers the same CoWork tools, memory, and workflows.`
-                    : onboarding.usesClaudeCode
-                      ? "New sessions run in your own Claude Code."
+                    ? `${providerAccess}. This route powers the same CoWork OS tools, memory, and workflows.`
+                    : onboarding.ownAgent
+                      ? `New sessions run in your own ${onboarding.ownAgent}.`
                       : "Connect an account, API, gateway, cloud route, or local model later in Settings."}
                 </p>
               </div>
@@ -1636,7 +1634,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
             onboarding.completeOnboarding();
           }}
         >
-          Explore CoWork
+          Explore CoWork OS
         </button>
       </div>
 
@@ -1653,9 +1651,11 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
           signingIn={false}
           disabled={signingIn !== null}
           onConnectChatGPT={() => void onboarding.signInWithAccount("chatgpt")}
-          onClaudeCode={onboarding.confirmClaudeCode}
+          onClaudeCode={() => onboarding.confirmOwnAgent("Claude Code")}
           onContinue={(account) =>
-            account === "claude" ? onboarding.confirmClaudeCode() : onboarding.confirmChatGPT()
+            account === "claude"
+              ? onboarding.confirmOwnAgent("Claude Code")
+              : onboarding.confirmChatGPT()
           }
         />
         <button

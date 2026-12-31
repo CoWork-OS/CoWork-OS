@@ -195,7 +195,7 @@ export function chatPriceRow(
     model: `${model.providerType}/${model.modelId}`.slice(0, 200),
     reviewedAt: "",
     expiresAt: "",
-    source: "CoWork model prices",
+    source: "CoWork OS model prices",
     perMillion: {
       textIn: inputMax,
       audioIn: inputMax,
@@ -253,7 +253,7 @@ export function planRealtime(
   if (!price.ok)
     throw new LiveSetupError(
       price.error === "expired"
-        ? "The price of this live voice model needs a fresh review, so spending can't be capped. Update CoWork or choose another model."
+        ? "The price of this live voice model needs a fresh review, so spending can't be capped. Update CoWork OS or choose another model."
         : "This live voice model has no reviewed price, so spending can't be capped. Choose another model in Settings.",
     );
   return {

@@ -446,7 +446,7 @@ export function buildLiveToolSpecs(options: {
   specs.push(
     spec(
       "start_task",
-      "Suggest a separate CoWork task for bigger work. The person reads it in CoWork and starts it there if they want it.",
+      "Suggest a separate CoWork OS task for bigger work. The person reads it in CoWork OS and starts it there if they want it.",
       {
         title: { type: "string", description: "Short title, at most 60 characters" },
         prompt: {

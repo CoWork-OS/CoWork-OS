@@ -1,7 +1,8 @@
 import { MissionBoardWorkflowEvidence } from "./MissionBoardWorkflow";
 import { hasHostMethod } from "../../host/browser-capabilities";
 import { useCallback, useEffect, useState } from "react";
-import { ArrowRight, Calendar, PackageOpen, Tag, X, Zap } from "lucide-react";
+import { ArrowRight, Calendar, Tag, X, Zap } from "lucide-react";
+import { SessionHandoffExport } from "../session-handoff/SessionHandoffExport";
 import { ActivityFeed } from "../ActivityFeed";
 import { MentionInput } from "../MentionInput";
 import { MentionList } from "../MentionList";
@@ -103,32 +104,7 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
   const [recallLoading, setRecallLoading] = useState(false);
   const [recallError, setRecallError] = useState<string | null>(null);
   const [labelToAdd, setLabelToAdd] = useState("");
-  const [handoffExporting, setHandoffExporting] = useState(false);
-  const [handoffStatus, setHandoffStatus] = useState<{ ok: boolean; text: string } | null>(null);
-
   const taskWorkspaceId = task?.workspaceId || selectedWorkspaceId || undefined;
-
-  const handleExportHandoff = useCallback(async () => {
-    if (!task?.id || !window.electronAPI?.exportSessionHandoff) return;
-    setHandoffExporting(true);
-    setHandoffStatus(null);
-    try {
-      const result = await window.electronAPI.exportSessionHandoff({ taskId: task.id });
-      const files = result.artifactsCopied === 1 ? "1 file" : `${result.artifactsCopied} files`;
-      const notes = result.warnings.length > 0 ? `, ${result.warnings.length} note(s) inside` : "";
-      setHandoffStatus({
-        ok: true,
-        text: `Handoff saved to ${result.packageDir} (${files}${notes}).`,
-      });
-    } catch (error) {
-      setHandoffStatus({
-        ok: false,
-        text: error instanceof Error ? error.message : "Could not export the handoff.",
-      });
-    } finally {
-      setHandoffExporting(false);
-    }
-  }, [task?.id]);
 
   const loadLearningProgress = useCallback(async () => {
     if (!task?.id || !window.electronAPI?.getTaskLearningProgress) return;
@@ -166,7 +142,7 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
       setRecallError(null);
     } catch (error) {
       console.error("Failed to query unified recall:", error);
-      setRecallError("Unable to search CoWork memory.");
+      setRecallError("Unable to search CoWork OS memory.");
     } finally {
       setRecallLoading(false);
     }
@@ -275,24 +251,13 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
             Due today
           </button>
         )}
-        <button
+        <SessionHandoffExport
+          key={task.id}
+          taskId={task.id}
+          title={task.title}
           className="mc-v2-task-primary-action"
-          onClick={() => void handleExportHandoff()}
-          disabled={handoffExporting}
-          title="Save the goal, decisions, pending approvals and verified files as a handoff package"
-        >
-          <PackageOpen size={14} />
-          {handoffExporting ? "Exporting…" : "Export handoff"}
-        </button>
+        />
       </div>
-      {handoffStatus && (
-        <div
-          className={`mc-v2-task-handoff-status${handoffStatus.ok ? "" : " is-error"}`}
-          role="status"
-        >
-          {handoffStatus.text}
-        </div>
-      )}
 
       <div className="mc-v2-task-summary-grid">
         <div className="mc-v2-task-summary-item">
@@ -473,7 +438,7 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
 
       <div className="mc-v2-detail-section mc-v2-learning-section">
         <div className="mc-v2-section-header">
-          <h4>What CoWork learned</h4>
+          <h4>What CoWork OS learned</h4>
           <span className="mc-v2-section-hint">
             Memory, playbook, and skill promotion are tracked here after every task.
           </span>
@@ -570,7 +535,7 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
           <input
             type="search"
             className="mc-v2-recall-input"
-            placeholder="Search CoWork memory, tasks, messages, and files"
+            placeholder="Search CoWork OS memory, tasks, messages, and files"
             value={recallQuery}
             onChange={(e) => setRecallQuery(e.target.value)}
           />
@@ -623,7 +588,7 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
         ) : (
           <div className="mc-v2-empty">
             {recallLoading
-              ? "Searching CoWork memory..."
+              ? "Searching CoWork OS memory..."
               : "Search everything to pull a single unified result list across tasks, messages, files, notes, memory, screen context, and the knowledge graph."}
           </div>
         )}

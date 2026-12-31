@@ -177,14 +177,14 @@ export async function openCheckedCamofoxTab(
 ): Promise<string> {
   const failed = () =>
     new CamofoxProxyCheckError(
-      "Camofox is not sending its traffic through CoWork's network-policy proxy, so CoWork " +
+      "Camofox is not sending its traffic through CoWork OS's network-policy proxy, so CoWork OS " +
         `will not use it. Restart Camofox with: ${startCommand}`,
       startCommand,
     );
   // Without CAMOFOX_ACCESS_KEY any local process could drive the sessions CoWork signs in.
   if (!(await client.requiresAccessKey())) {
     throw new CamofoxProxyCheckError(
-      "Camofox is running without an access key, so CoWork will not use it. Restart it " +
+      "Camofox is running without an access key, so CoWork OS will not use it. Restart it " +
         `with CAMOFOX_ACCESS_KEY set to the key saved in Settings > Browser > Camofox: ${startCommand}`,
       startCommand,
     );
@@ -216,8 +216,8 @@ export async function openCheckedCamofoxTab(
     }
     if (page.includes(check.canary)) {
       throw new CamofoxProxyCheckError(
-        "Camofox loads 127.0.0.1 and localhost around CoWork's network-policy proxy, so a page " +
-          "could reach services on this Mac. CoWork will not use it until Camofox has CoWork's " +
+        "Camofox loads 127.0.0.1 and localhost around CoWork OS's network-policy proxy, so a page " +
+          "could reach services on this computer. CoWork OS will not use it until Camofox has CoWork OS's " +
           `loopback plugin: save it as ${CAMOFOX_LOOPBACK_PLUGIN_PATH} in the Camofox folder, ` +
           `add ${CAMOFOX_LOOPBACK_PLUGIN_CONFIG} to "plugins" in camofox.config.json and ` +
           "restart Camofox. The plugin's code is in Settings > Browser > Camofox.",
@@ -357,7 +357,7 @@ export class CamofoxBrowserSession {
       return {
         ...this.fail(
           /proxy|NS_ERROR_/i.test(message)
-            ? `${message} (CoWork's network policy may have refused this address.)`
+            ? `${message} (CoWork OS's network policy may have refused this address.)`
             : message,
         ),
         ...(error instanceof CamofoxApiError && error.retryable ? { retryable: true } : {}),

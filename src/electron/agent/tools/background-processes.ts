@@ -472,6 +472,13 @@ export class BackgroundProcessManager {
       ),
     ];
   }
+  /** Folders that running processes were started in, whichever session started them. */
+  activeFolders(): string[] {
+    return [...this.records.values()]
+      .filter((record) => record.status === "running")
+      .map((record) => record.cwd);
+  }
+
   list(taskId: string): BackgroundProcessSummary[] {
     return Array.from(this.records.values())
       .filter((record) => record.taskId === taskId)

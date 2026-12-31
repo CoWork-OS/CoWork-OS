@@ -108,6 +108,31 @@ export interface GpuMachineToolDeps {
   sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
+/** The same network rules as for the web, applied to the address ssh would connect to. */
+export async function assertMachineAllowed(input: {
+  machine: GpuMachine;
+  toolName: string;
+  workspace: Workspace;
+  daemon: Pick<AgentDaemon, "logEvent">;
+  taskId: string;
+  resolveAddress: GpuMachineToolDeps["resolveAddress"];
+}): Promise<void> {
+  const { machine, toolName, workspace } = input;
+  const { host } = await input.resolveAddress(machine);
+  const decision = evaluateNetworkPolicy({
+    url: `ssh://${host.includes(":") ? `[${host}]` : host}`,
+    toolName,
+    networkEnabled: workspace.permissions?.network,
+    accessNetworkMode: workspace.permissions?.accessNetworkMode,
+    profileDomainRules: workspace.permissions?.accessDomainRules,
+    hostChosenByPerson: true,
+  });
+  input.daemon.logEvent(input.taskId, "network_policy_decision", decision);
+  if (decision.action !== "allow") {
+    throw new Error(`Network access to ${machine.name} is not allowed: ${decision.reason}`);
+  }
+}
+
 const defaultDeps: GpuMachineToolDeps = {
   run: runRemote,
   listMachines: () => GpuMachineSettingsManager.list(),
@@ -322,7 +347,7 @@ export class GpuMachineTools {
       {
         name: "gpu_job_start",
         description:
-          "Start a long bash command on a GPU machine that keeps running after this call, even when CoWork " +
+          "Start a long bash command on a GPU machine that keeps running after this call, even when CoWork OS " +
           "closes. Use for renders, simulations, training and long builds. Returns a job_id. The machine costs " +
           "money by the hour: try the command on something small with gpu_run_command first, set max_hours " +
           "close to what the job needs, and make it print progress.",
@@ -483,21 +508,10 @@ export class GpuMachineTools {
     );
   }
 
-  /** The same network rules as for the web, applied to the address ssh would connect to. */
-  private async assertNetworkAllowed(machine: GpuMachine, toolName: string): Promise<void> {
-    const { host } = await this.deps.resolveAddress(machine);
-    const decision = evaluateNetworkPolicy({
-      url: `ssh://${host.includes(":") ? `[${host}]` : host}`,
-      toolName,
-      networkEnabled: this.workspace.permissions?.network,
-      accessNetworkMode: this.workspace.permissions?.accessNetworkMode,
-      profileDomainRules: this.workspace.permissions?.accessDomainRules,
-      hostChosenByPerson: true,
-    });
-    this.daemon.logEvent(this.taskId, "network_policy_decision", decision);
-    if (decision.action !== "allow") {
-      throw new Error(`Network access to ${machine.name} is not allowed: ${decision.reason}`);
-    }
+  private assertNetworkAllowed(machine: GpuMachine, toolName: string): Promise<void> {
+    const { workspace, daemon, taskId } = this;
+    const { resolveAddress } = this.deps;
+    return assertMachineAllowed({ machine, toolName, workspace, daemon, taskId, resolveAddress });
   }
 
   private async rootTaskId(): Promise<string> {

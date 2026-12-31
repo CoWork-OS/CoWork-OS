@@ -78,7 +78,7 @@ export function describeBrowserApproval(approval: ApprovalRequest): {
   const target = targetLabel(details);
   if (kind === "browser_use_domain_access") {
     return {
-      title: "CoWork wants to use this site",
+      title: "CoWork OS wants to use this site",
       subject: target,
       choices: [
         { action: "deny_once", label: "Deny" },
@@ -95,7 +95,7 @@ export function describeBrowserApproval(approval: ApprovalRequest): {
         ? text(details.query)
         : target;
   return {
-    title: approval.description || "CoWork needs your approval",
+    title: approval.description || "CoWork OS needs your approval",
     subject,
     choices: [
       { action: "deny_once", label: "Deny" },

@@ -104,7 +104,7 @@ export function evaluateControlPlaneDeploymentPosture(
   if (managedMode && !operatorTokenStrong) {
     reasons.push("Managed/headless deployment requires a strong operator token.");
     recommendations.push(
-      "Regenerate the Control Plane token or let CoWork create a 64-character token.",
+      "Regenerate the Control Plane token or let CoWork OS create a 64-character token.",
     );
   }
 

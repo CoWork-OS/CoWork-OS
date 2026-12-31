@@ -30,7 +30,7 @@ export interface DeciderMeta {
 }
 
 const REALTIME_LABELS: Partial<Record<LiveRealtimeProvider, string>> = {
-  "voice-pipeline": "Any CoWork model (voice pipeline)",
+  "voice-pipeline": "Any CoWork OS model (voice pipeline)",
 };
 
 const REALTIME_SENDS: Partial<Record<LiveRealtimeProvider, string>> = {
@@ -47,7 +47,7 @@ const DECIDER_LABELS: Record<LiveDeciderChoice, string> = {
   "openai-decisions": "OpenAI Decisions",
   "typesafe-jev": "TypeSafe Jev",
   gemini: "Gemini",
-  structured: "Any CoWork model",
+  structured: "Any CoWork OS model",
 };
 
 const DECIDER_SENDS: Record<LiveDeciderChoice, string> = {

@@ -189,7 +189,7 @@ export function readMcpServers(
           id,
           "mcp_server",
           label,
-          type ? `A ${type} server CoWork can't run.` : "No command or address.",
+          type ? `A ${type} server CoWork OS can't run.` : "No command or address.",
         ),
       );
       continue;
@@ -209,7 +209,7 @@ export function readMcpServers(
           id,
           "mcp_server",
           label,
-          "Uses ${VAR} placeholders CoWork doesn't fill in; add it in Settings > MCP Servers.",
+          "Uses ${VAR} placeholders CoWork OS doesn't fill in; add it in Settings > MCP Servers.",
         ),
       );
       continue;

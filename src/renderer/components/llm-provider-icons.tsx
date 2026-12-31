@@ -51,6 +51,7 @@ const PROVIDER_LOGOS: Record<LLMProviderType | "claude-code", string | null> = {
   cheaperinference: "cheaperinference.svg",
   scrokroad: "scrokroad.png",
   trustedrouter: "trustedrouter.svg",
+  nodecode: "nodecode.png",
   "kimi-code": "kimi.svg",
   "kimi-coding": "kimi.svg",
   "anthropic-compatible": null,
@@ -80,6 +81,11 @@ export function LLMProviderIcon({ provider, size = 16 }: { provider: string; siz
     const Icon = provider === "moa" ? UsersRound : Server;
     return <Icon className="llm-provider-icon" size={size} strokeWidth={1.5} aria-hidden="true" />;
   }
+  return <BrandLogo file={file} size={size} />;
+}
+
+/** One file of `assets/provider-icons/`. Decorative, as above. */
+export function BrandLogo({ file, size = 16 }: { file: string; size?: number }) {
   const path = `../assets/provider-icons/${file}`;
   const svg = svgSources[path];
   const style = { width: size, height: size };

@@ -17,6 +17,8 @@ import {
   approvalActionCardFromDetails,
 } from "../../shared/approval-action-card";
 import { normalizeApprovalAppCard, type ApprovalAppCard } from "../../shared/approval-app-card";
+import { approvalEmailCardFromDetails } from "./approval-email-card";
+import { ownFileChangePreview, readFileChanges } from "./approval-file-changes";
 import { formatApprovalWindow } from "./approval-timeouts";
 import { describeCommandRisks } from "./runtime/command-risks";
 import { withoutOrdinaryDeletes } from "./runtime/ordinary-deletes";
@@ -50,7 +52,7 @@ const MAX_REVIEW_PERMISSION_LENGTH = 720;
 function buildApprovalPreview(details: Record<string, unknown> | undefined) {
   const raw = details?.approvalPreview;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-  const { label, text, purpose } = raw as Record<string, unknown>;
+  const { label, text, purpose, changes: rawChanges } = raw as Record<string, unknown>;
   if (typeof text !== "string" || !text.trim()) return undefined;
   const content = text.replace(/\r\n?/g, "\n");
   const maxLength = label === "Command" ? MAX_COMMAND_PREVIEW_LENGTH : MAX_APPROVAL_PREVIEW_LENGTH;
@@ -66,6 +68,7 @@ function buildApprovalPreview(details: Record<string, unknown> | undefined) {
           { allowNamedFiles: ordinary },
         )
       : { asks: false, risks: [], more: 0 };
+  const changes = omittedChars > 0 ? undefined : readFileChanges(rawChanges);
   const answerWithinMs = details?.answerWithinMs;
   const profile = details?.accessProfile as { id?: unknown } | undefined;
   const why =
@@ -80,6 +83,7 @@ function buildApprovalPreview(details: Record<string, unknown> | undefined) {
     label: normalizeText(label, 40) || "Content",
     text: omittedChars > 0 ? content.slice(0, maxLength) : content,
     ...(omittedChars > 0 ? { omittedChars } : {}),
+    ...(changes ? { changes } : {}),
     ...(risks.length > 0 ? { risks } : {}),
     ...(more > 0 ? { moreRisks: more } : {}),
     ...(why ? { why } : {}),
@@ -305,12 +309,15 @@ export function buildAssistantApprovalRequest(
     : [];
   const permissionsText =
     reviewPermissions.length > 0 ? ` Permissions: ${reviewPermissions.join("; ")}.` : "";
-  const preview = buildApprovalPreview(detailsRecord);
+  // An exact-write review already shows the content it covers.
+  const preview =
+    buildApprovalPreview(detailsRecord) ??
+    (requiresExactWriteReview ? undefined : ownFileChangePreview(detailsRecord));
   // An exact-write review keeps its own review gate; every other approval for a known calendar
-  // change is drawn as the event.
+  // change or email is drawn as the event or the message.
   const actionCard = requiresExactWriteReview
     ? undefined
-    : approvalActionCardFromDetails(detailsRecord);
+    : (approvalActionCardFromDetails(detailsRecord) ?? approvalEmailCardFromDetails(detailsRecord));
   const appCard = requiresExactWriteReview ? undefined : approvalAppCard(details);
   const operation =
     APPROVAL_OPERATION_NOUNS[approvalType] ??
@@ -331,7 +338,7 @@ export function buildAssistantApprovalRequest(
     options.push({
       label: ALWAYS_ALLOW_LABEL,
       // The bundle id, not only the name an app reports for itself, says which app this is.
-      description: `Continue and let CoWork control ${alwaysAllowApp.name} (${alwaysAllowApp.bundleId}) without asking in sessions you start. Remove it in Settings > Built-in Tools > Computer use.`,
+      description: `Continue and let CoWork OS control ${alwaysAllowApp.name} (${alwaysAllowApp.bundleId}) without asking in sessions you start. Remove it in Settings > Built-in Tools > Computer use.`,
     });
   }
   // Task consent already covers the task, and an exact-write review approves one write only.
@@ -369,7 +376,7 @@ export function buildAssistantApprovalRequest(
               ? ` Consent covers ${taskConsent}.`
               : ` Consent covers ${taskConsent} until this task ends.`
             : ""
-        }${coverageText} Do you want CoWork to continue?`,
+        }${coverageText} Do you want CoWork OS to continue?`,
         ...(preview ? { preview } : {}),
         ...(actionCard ? { actionCard } : {}),
         ...(appCard ? { appCard } : {}),

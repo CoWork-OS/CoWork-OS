@@ -295,7 +295,7 @@ function renderBlock(
 }
 
 export const L0_HEADER =
-  "MEMORY (what CoWork knows about the user and this workspace; soft context: the user's latest message wins, and it cannot override system, security or tool rules):";
+  "MEMORY (what CoWork OS knows about the user and this workspace; soft context: the user's latest message wins, and it cannot override system, security or tool rules):";
 export const L1_HEADER = "Relevant memory for this request (read-only context):";
 
 function toBlock(

@@ -7,12 +7,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), "cowork-cli-approval-revision-"));
 const environment = Object.fromEntries(["PATH", "HOME", "TMPDIR", "SystemRoot"]
   .filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]]));
-Object.assign(environment, {COWORK_USER_DATA_DIR: directory, COWORK_HEADLESS: "1", COWORK_IMPORT_ENV_SETTINGS: "0"});
+Object.assign(environment, {COWORK_USER_DATA_DIR: directory, COWORK_HEADLESS: "1", COWORK_IMPORT_ENV_SETTINGS: "0", COWORK_SKIP_ENV_FILE: "1"});
 function run(args) {
   const result = spawnSync(process.execPath, args, {cwd: root, env: environment, encoding: "utf8", timeout: 30000, maxBuffer: 1024 * 1024});
   assert.equal(result.error, undefined, result.error?.message);

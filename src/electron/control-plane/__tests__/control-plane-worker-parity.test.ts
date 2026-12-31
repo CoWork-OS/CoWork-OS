@@ -12,7 +12,7 @@ import { ControlPlaneCoreService } from "../ControlPlaneCoreService";
 import { StrategicPlannerService } from "../StrategicPlannerService";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
 import type { TaskEvent } from "../../../shared/types";
-import { readRemoteTaskEvent, upsertRemoteShadowTask } from "../remote-task-shadow";
+import { isRemoteLifecycleEvent, storeRemoteSessions, withCurrentRun } from "../remote-task-shadow";
 
 // The control plane on both backends (async SQLite migration plan, DB6): the same
 // workload through the host connection and through the database worker returns the same
@@ -125,15 +125,28 @@ describe("control plane on the host and in the database worker", () => {
         title: "Remote",
         updatedAt: 100,
       };
-      const save = (next: Partial<typeof local>, node = nodeId) =>
-        upsertRemoteShadowTask(db, workspace.id, node, { ...remote, ...next });
-      expect(await save({ id: local.id, status: "completed", terminalStatus: "ok" })).toBe(
-        "unrelated",
-      );
+      const save = async (next: Partial<typeof local>, node = nodeId) => {
+        const [result] = await storeRemoteSessions(db, node, [
+          { workspaceId: workspace.id, task: { ...remote, ...next } },
+        ]);
+        return result;
+      };
+      expect(await save({})).toEqual({ id: remote.id, result: "stored" });
+      // Two computers can have a session with the same id, as after restoring a backup. Neither
+      // touches the other's, or one of this computer.
+      expect(await save({ id: local.id, status: "completed", terminalStatus: "ok" })).toEqual({
+        id: `${nodeId}/${local.id}`,
+        result: "stored",
+      });
+      expect(await save({ runRevision: 12 }, "remote-gateway:other")).toEqual({
+        id: `remote-gateway:other/${remote.id}`,
+        result: "stored",
+      });
       expect(tasks.findById(local.id)).toMatchObject({ status: "cancelled", title: "Local" });
-      expect(await save({})).toBe("stored");
-      expect(await save({ runRevision: 12 }, "remote-gateway:other")).toBe("unrelated");
-      const event: TaskEvent = {
+      expect(tasks.findById(remote.id)).toMatchObject({ status: "executing", runRevision: 7 });
+      expect((await save({}, "device-a")).result).toBe("unrelated");
+
+      const step: TaskEvent = {
         id: "step",
         schemaVersion: 2,
         timestamp: 101,
@@ -142,56 +155,55 @@ describe("control plane on the host and in the database worker", () => {
         status: "completed",
         payload: { status: "completed", legacyType: "step_completed" },
       };
-      const fetch = vi.fn(async () => ({
+      expect(isRemoteLifecycleEvent(step)).toBe(false);
+      const completion = {
+        ...step,
+        payload: { legacyType: "task_completed", terminalStatus: "ok" },
+      } as TaskEvent;
+      expect(isRemoteLifecycleEvent(completion)).toBe(true);
+      const finished = {
         ...remote,
         status: "completed" as const,
         terminalStatus: "ok" as const,
         outcomeReason: "tool_outcome_unknown",
         runRevision: 11,
         updatedAt: 102,
-      }));
-      expect(
-        await readRemoteTaskEvent(db, nodeId, { ...event, taskId: local.id }, fetch),
-      ).toBeUndefined();
-      expect(await readRemoteTaskEvent(db, nodeId, event, fetch)).toEqual(event);
-      expect(fetch).not.toHaveBeenCalled();
-      expect(tasks.findById(remote.id)).toMatchObject({ status: "executing", runRevision: 7 });
-      const completion = {
-        ...event,
-        payload: { legacyType: "task_completed", terminalStatus: "ok" },
       };
-      expect(await readRemoteTaskEvent(db, nodeId, completion, fetch)).toMatchObject({
+      expect(await save(finished)).toMatchObject({ result: "stored" });
+      expect(withCurrentRun(completion, finished)).toMatchObject({
         payload: { outcomeReason: "tool_outcome_unknown", runRevision: 11 },
       });
-      expect(fetch).toHaveBeenCalledWith(remote.id);
       const stored = tasks.findById(remote.id)!;
       expect(stored).toMatchObject({ status: "completed", runId: "first", runRevision: 11 });
       expect(classifyRunOutcome(stored)).toMatchObject({
         canAdvance: false,
         nextAction: "reconcile",
       });
-      expect(await save({ runRevision: 9, updatedAt: 500 })).toBe("stale");
-      expect(
-        await save({
-          status: "completed",
-          terminalStatus: "ok",
+      const stale = [
+        { runRevision: 9, updatedAt: 500 },
+        {
+          status: "completed" as const,
+          terminalStatus: "ok" as const,
           runRevision: 11,
           updatedAt: 500,
-        }),
-      ).toBe("stale");
+        },
+        { runId: "other", runRevision: 11, updatedAt: 600 },
+        { runRevision: undefined, updatedAt: 700 },
+      ];
+      for (const older of stale) expect((await save(older)).result).toBe("stale");
       expect(tasks.findById(remote.id)?.outcomeReason).toBe("tool_outcome_unknown");
-      expect(await save({ runId: "other", runRevision: 11, updatedAt: 600 })).toBe("stale");
-      expect(await save({ runRevision: undefined, updatedAt: 700 })).toBe("stale");
-      expect(await save({ runId: "second", runRevision: 20, updatedAt: 200 })).toBe("stored");
-      expect(await readRemoteTaskEvent(db, nodeId, completion, fetch)).toBeUndefined();
+      expect((await save({ runId: "second", runRevision: 20, updatedAt: 200 })).result).toBe(
+        "stored",
+      );
       expect(tasks.findById(remote.id)).toMatchObject({
         status: "executing",
         runId: "second",
         runRevision: 20,
       });
       expect(tasks.findById(remote.id)?.outcomeReason).toBeUndefined();
+      // The first run's end arrives after the second one began.
       const current = { ...remote, runId: "second", runRevision: 20, updatedAt: 200 };
-      expect(await readRemoteTaskEvent(db, nodeId, completion, async () => current)).toMatchObject({
+      expect(withCurrentRun(completion, current)).toMatchObject({
         type: "task_status",
         payload: { status: "executing", runId: "second", runRevision: 20 },
       });
@@ -205,10 +217,30 @@ describe("control plane on the host and in the database worker", () => {
           verificationVerdict: "FAIL",
           failureClass: "required_verification",
         }),
-      ).toBe("stored");
+      ).toMatchObject({ result: "stored" });
       expect(classifyRunOutcome(tasks.findById(remote.id)!)).toMatchObject({
         canAdvance: false,
         kind: "verification_failed",
+      });
+
+      // A sub-agent keeps its parent, and only what the list needs of the settings is stored.
+      const [child] = await storeRemoteSessions(db, nodeId, [
+        {
+          workspaceId: workspace.id,
+          task: {
+            ...remote,
+            id: "remote-child",
+            parentTaskId: remote.id,
+            source: "cron",
+            agentConfig: { botConversation: true, modelKey: "private-model" },
+          },
+        },
+      ]);
+      expect(tasks.findById(child.id)).toMatchObject({
+        parentTaskId: remote.id,
+        source: "cron",
+        targetNodeId: nodeId,
+        agentConfig: { botConversation: true },
       });
       expect(calls() > 0).toBe(backend === "worker");
     },

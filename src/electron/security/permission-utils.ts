@@ -135,6 +135,8 @@ const EFFECT_CLASS_LABELS: Record<PermissionEffectClass, string> = {
   network_read: "reads from the network",
   data_export: "sends data out",
   protected_credential: "uses a protected credential",
+  email_send: "sends inbox drafts",
+  calendar_event: "creates calendar events from emails",
 };
 
 export function summarizePermissionScope(scope: PermissionRuleScope): string {

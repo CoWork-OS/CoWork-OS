@@ -104,15 +104,15 @@ export type ChannelUiKey =
   | "helpFull";
 
 const CHANNEL_UI_COPY: Record<ChannelUiKey, string> = {
-  welcomeStandard: "👋 Welcome to CoWork! Send me a task whenever you are ready.",
+  welcomeStandard: "👋 Welcome to CoWork OS! Send me a task whenever you are ready.",
   welcomeBack:
     "👋 Welcome back!\n\nWorkspace: *{workspaceName}*\n\nSend me what you want to do.\n\nType /help for commands.",
   welcomeNoWorkspace:
-    "👋 Welcome to CoWork!\n\nFirst, add a workspace:\n`/addworkspace /path/to/project`\n\nOr add one from the desktop app.",
+    "👋 Welcome to CoWork OS!\n\nFirst, add a workspace:\n`/addworkspace /path/to/project`\n\nOr add one from the desktop app.",
   welcomeSingleWorkspace:
-    '👋 Welcome to CoWork!\n\n✅ Workspace: *{workspaceName}*\n\nTell me what you want to do.\n\nExamples:\n• "Add dark mode support"\n• "Fix the login bug"\n• "Create a new API endpoint"',
+    '👋 Welcome to CoWork OS!\n\n✅ Workspace: *{workspaceName}*\n\nTell me what you want to do.\n\nExamples:\n• "Add dark mode support"\n• "Fix the login bug"\n• "Create a new API endpoint"',
   welcomeSelectWorkspace:
-    "👋 Welcome to CoWork!\n\nSelect a workspace to start:\n\n{workspaceList}\nReply with a number (e.g., `1`)",
+    "👋 Welcome to CoWork OS!\n\nSelect a workspace to start:\n\n{workspaceList}\nReply with a number (e.g., `1`)",
   workspaceSelected: "✅ *{workspaceName}* selected!",
   workspaceSelectedExample:
     'You can now send tasks.\n\nExample: "Create a new React component called Button"',
@@ -126,7 +126,7 @@ const CHANNEL_UI_COPY: Record<ChannelUiKey, string> = {
   statusNoWorkspace: "⚠️ No workspace selected. Use /workspaces to see available workspaces.",
   statusActiveTask: "🔄 Active task: {taskTitle} ({status})",
   workspacesNone:
-    "📁 No workspaces configured yet.\n\nAdd a workspace in the CoWork desktop app first, or use:\n`/addworkspace /path/to/your/project`",
+    "📁 No workspaces configured yet.\n\nAdd a workspace in the CoWork OS desktop app first, or use:\n`/addworkspace /path/to/your/project`",
   workspacesHeader: "📁 *Available Workspaces*",
   workspacesFooter: "Reply with the number or name to select.\nExample: `1` or `myproject`",
   workspacesSelectPrompt: "Tap a workspace to select it:",
@@ -663,7 +663,7 @@ export function getCompletionMessage(
  * Default message context using professional personality
  */
 export const DEFAULT_CHANNEL_CONTEXT: ChannelMessageContext = {
-  agentName: "CoWork",
+  agentName: "CoWork OS",
   userName: undefined,
   personality: "professional",
   persona: undefined,

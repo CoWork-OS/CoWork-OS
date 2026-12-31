@@ -4,7 +4,7 @@ This connector exposes Linear GraphQL APIs to CoWork OS through MCP tools.
 
 ## Requirements
 
-- `LINEAR_API_KEY` (required)
+- `LINEAR_API_KEY` (required): a personal API key (`lin_api_...`) or an OAuth access token
 
 ## Build & Run
 

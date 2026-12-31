@@ -86,6 +86,6 @@ export function wasCutOff(
 export function runStopLabel(event: TaskEvent): string {
   if (event.payload?.reason === "watchdog") return "Stopped because it was not responding";
   const message = String(event.payload?.message ?? "");
-  if (isCrash(event)) return "Stopped because CoWork quit unexpectedly";
-  return /\bshutdown\b/i.test(message) ? "Stopped because CoWork was closed" : "Stopped";
+  if (isCrash(event)) return "Stopped because CoWork OS quit unexpectedly";
+  return /\bshutdown\b/i.test(message) ? "Stopped because CoWork OS was closed" : "Stopped";
 }

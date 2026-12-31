@@ -6,6 +6,7 @@ import {
   parseToolRestrictions,
 } from "../../../../shared/tool-restrictions";
 import { TOOL_GROUPS } from "../../../../shared/types";
+import { STUDIO_CHANGE_TOOLS } from "../../tools/studio-tools";
 import {
   buildWorkerRolePrompt,
   getReadOnlyExecutionToolRestrictions,
@@ -91,7 +92,13 @@ describe("worker-role-registry", () => {
       expect(TOOL_GROUPS["group:memory"].filter((tool) => !denies(restrictions, tool))).toEqual(
         visual,
       );
-      for (const tool of [...GPU_CHANGE_TOOLS, "write_file", "run_command", "gmail_action"])
+      for (const tool of [
+        ...GPU_CHANGE_TOOLS,
+        ...STUDIO_CHANGE_TOOLS,
+        "write_file",
+        "run_command",
+        "gmail_action",
+      ])
         expect(denies(restrictions, tool), tool).toBe(true);
     }
     for (const restrictions of [

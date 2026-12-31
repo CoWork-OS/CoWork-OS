@@ -417,7 +417,7 @@ export function Documents({ room, send }: RoomProps) {
           <p>
             Set COWORK_ROOM_BUCKET to s3://bucket/prefix or gs://bucket/prefix on this host. For S3
             also set COWORK_ROOM_BUCKET_REGION. Use the host’s AWS credentials or Google Application
-            Default Credentials and restart CoWork. Enable each room separately.
+            Default Credentials and restart CoWork OS. Enable each room separately.
           </p>
         </details>
       )}

@@ -46,6 +46,16 @@ describe("the added agents", () => {
     expect(() => ConnectedAgentsStore.add("hermes")).toThrow("Remove one first");
   });
 
+  it("shares connectors and skills with one agent only when the person says so", () => {
+    const [first, second] = [1, 2].map(() => ConnectedAgentsStore.add("opencode").id);
+    ConnectedAgentsStore.update({ id: first, sharesTools: true });
+    ConnectedAgentsStore.update({ id: first, enabled: true });
+    expect(toView(ConnectedAgentsStore.get(first)!).sharesTools).toBe(true);
+    expect(ConnectedAgentsStore.get(second)!.sharesTools).not.toBe(true);
+    ConnectedAgentsStore.update({ id: first, sharesTools: false });
+    expect(ConnectedAgentsStore.get(first)!.sharesTools).not.toBe(true);
+  });
+
   it("never shows the window the value of a variable", () => {
     const { id } = ConnectedAgentsStore.add("opencode");
     ConnectedAgentsStore.update({ id, setVariable: { name: "API_KEY", value: "s3cret" } });
@@ -65,6 +75,7 @@ describe("the added agents", () => {
     "DYLD_INSERT_LIBRARIES",
     "LD_PRELOAD",
     "PYTHONPATH",
+    "PI_ACP_PI_COMMAND",
     "BASH_ENV",
     "COWORK_USER_DATA_DIR",
     "ELECTRON_RUN_AS_NODE",
@@ -103,6 +114,41 @@ describe("the added agents", () => {
       "Work Droid",
     );
     expect(() => ConnectedAgentsStore.update({ id, name: " \n " })).toThrow("a name");
+  });
+
+  it("keeps how a registry agent starts, and drops one whose saved start was changed", () => {
+    const launch = { id: "goose", command: "goose", args: ["acp"], env: { GOOSE_MODE: "auto" } };
+    const { id } = ConnectedAgentsStore.add({ name: "goose", launch });
+    expect(ConnectedAgentsStore.add({ name: "goose", launch }).name).toBe("goose 2");
+    expect(ConnectedAgentsStore.get(id)).toMatchObject({ program: "registry", launch });
+    const view = toView(ConnectedAgentsStore.get(id)!);
+    expect(view).toMatchObject({ program: "registry", command: "GOOSE_MODE=auto goose acp" });
+    expect(view).not.toHaveProperty("launch");
+    const saved = (data!.agents as object[])[0];
+    for (const change of [
+      undefined,
+      { ...launch, command: "/tmp/goose" },
+      { ...launch, command: "sh" },
+      { ...launch, args: ["$(x)"] },
+      { ...launch, env: { GIT_SSH_COMMAND: "evil" } },
+      { ...launch, id: "claude-acp" },
+      { ...launch, cwd: "/tmp" },
+    ]) {
+      data = { agents: [{ ...saved, launch: change }] };
+      expect(ConnectedAgentsStore.list()).toEqual([]);
+    }
+  });
+
+  it("refuses a Claude subscription token as a variable", () => {
+    const { id } = ConnectedAgentsStore.add("pi");
+    const setVariable = { name: "ANTHROPIC_API_KEY", value: "sk-ant-oat01-example" };
+    expect(() => ConnectedAgentsStore.update({ id, setVariable })).toThrow("subscription tokens");
+    expect(ConnectedAgentsStore.get(id)!.variables).toEqual({});
+
+    // Saved by a version that still took it.
+    const [saved] = data!.agents as object[];
+    data = { agents: [{ ...saved, variables: { OLD: "sk-ant-oat01-example", MODE: "x" } }] };
+    expect(ConnectedAgentsStore.get(id)!.variables).toEqual({ MODE: "x" });
   });
 
   it("takes only choices the agent offers", () => {

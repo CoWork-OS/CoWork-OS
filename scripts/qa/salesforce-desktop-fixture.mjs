@@ -10,6 +10,9 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -90,7 +93,7 @@ function checkRun() {
   );
   const routine = inspector
     .prepare(
-      "SELECT id,agent_config FROM tasks WHERE prompt LIKE '%You are running a saved CoWork Routine%' AND prompt LIKE '%Use Salesforce attention%' AND status='completed'",
+      "SELECT id,agent_config FROM tasks WHERE prompt LIKE '%You are running a saved CoWork OS Routine%' AND prompt LIKE '%Use Salesforce attention%' AND status='completed'",
     )
     .all();
   assert(
@@ -324,6 +327,7 @@ const environment = {
   COWORK_USER_DATA_DIR: profile,
   COWORK_DISABLE_OS_KEYCHAIN: "1",
   COWORK_IMPORT_ENV_SETTINGS: "0",
+  COWORK_SKIP_ENV_FILE: "1",
   COWORK_BACKGROUND_AUTOSTART: "0",
   COWORK_DISABLE_UPDATE_CHECK: "1",
   COWORK_DEV_BRAND_APP: "0",

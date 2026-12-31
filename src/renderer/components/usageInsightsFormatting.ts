@@ -3,6 +3,7 @@ export function formatUsageCount(count: number): string {
 }
 
 export function formatUsageTokens(n: number): string {
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)}B`;
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
   return String(Math.round(n));
@@ -10,6 +11,7 @@ export function formatUsageTokens(n: number): string {
 
 export function formatUsageCost(n: number): string {
   if (n <= 0) return "$0";
+  if (n >= 1_000) return `$${Math.round(n).toLocaleString("en-US")}`;
   if (n >= 0.1) return `$${n.toFixed(2)}`;
   if (n >= 0.001) return `$${n.toFixed(3)}`;
   return `$${n.toFixed(4)}`;

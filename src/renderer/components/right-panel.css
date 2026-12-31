@@ -387,11 +387,6 @@
 
 /* Section headers and rows are in right-panel-sections.css. */
 
-.cli-section-prompt {
-  color: var(--color-accent);
-  font-weight: 600;
-}
-
 /* CLI Empty State */
 .cli-empty-state {
   padding: 8px 0;
@@ -439,13 +434,6 @@
   color: var(--color-text-muted);
   margin-top: 8px;
   opacity: 0.6;
-}
-
-.cli-tree {
-  font-size: 11px;
-  color: var(--color-text-muted);
-  margin: 0;
-  line-height: 1.4;
 }
 
 .right-panel-section {
@@ -1005,6 +993,12 @@ button {
 
 .browser-use-approval-overlay {
   align-items: center;
+}
+
+/* A request of a paired computer stands in its session's chat, above the composer. */
+.session-approval-inline > .session-approval-card {
+  max-width: none;
+  box-shadow: none;
 }
 
 .browser-use-approval-checkbox {
@@ -1876,7 +1870,18 @@ button.collab-agent-summary-row {
   margin-top: 10px;
 }
 .session-approval-draft summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   cursor: pointer;
+}
+.session-approval-draft summary > .truncated-text {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.session-approval-draft summary > span:last-child {
+  flex: none;
+  color: var(--color-text-muted);
 }
 .session-approval-draft pre {
   max-height: 180px;
@@ -1889,9 +1894,6 @@ button.collab-agent-summary-row {
   background: var(--color-bg-secondary);
   color: var(--color-text-primary);
   font-size: 12px;
-}
-.session-approval-draft-version {
-  font-family: monospace;
 }
 
 .session-approval-visual {

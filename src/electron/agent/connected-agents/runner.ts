@@ -2,8 +2,13 @@
  * Runs one task's turns in an agent the person added, over the Agent Client Protocol. It has the
  * same shape as ClaudeCodeRunner, so the executor treats both alike (docs/connected-agents.md).
  */
-import { optionsForModel, type ConnectedAgentChoices } from "../../../shared/connected-agents";
+import {
+  optionsForModel,
+  type ConnectedAgentAccess,
+  type ConnectedAgentChoices,
+} from "../../../shared/connected-agents";
 import type { Workspace } from "../../../shared/types";
+import type { StudioMcpAccess } from "../../studio/crew/bridge";
 import { createLogger } from "../../utils/logger";
 import {
   recreateMissingTempWorkspaceDirectorySync,
@@ -22,7 +27,8 @@ import {
   keepConnection,
   takeConnection,
 } from "./connection";
-import { connectedAgentErrors } from "./errors";
+import { AskFirstWatch, asPlainMessage } from "./ask-first";
+import { ConnectedAgentError, connectedAgentErrors } from "./errors";
 import { applyChoices } from "./options";
 import {
   decideAgentPermission,
@@ -31,6 +37,7 @@ import {
   type AgentVerdict,
 } from "./permission";
 import { isRecord, RpcClosedError, text, type RpcParams } from "./rpc";
+import type { SharedToolsForAgent } from "./shared-tools";
 import type { SavedAgent } from "./settings";
 import { AgentTurn } from "./turn";
 
@@ -42,21 +49,40 @@ const IDLE_TIMEOUT_MS = 30 * 60_000;
 const CANCEL_WAIT_MS = 5_000;
 const PHASE = "connected_agent";
 
+/** The Studio's tools for one agent, and the turn in which they answer. */
+export interface StudioForAgent {
+  access: StudioMcpAccess;
+  briefing?: () => Promise<string>;
+  /** `check` runs before every call; the returned function ends the turn. */
+  openTurn: (check: () => void) => () => void;
+}
+
 export interface ConnectedAgentRunnerInput {
   taskId: string;
   /** Read again for every request, so a change of access counts at once. */
   getWorkspace: () => Workspace;
   /** The saved agent as it is now; undefined when it was removed. */
   getAgent: () => SavedAgent | undefined;
-  /** Throws unless the task still has Full access without limits. */
-  assertAccess: () => void;
+  /** What the task's access lets this agent do now. Throws when it may not run at all. */
+  getAccess: () => ConnectedAgentAccess;
   getChoices: () => ConnectedAgentChoices;
   emitEvent: (type: string, payload: Record<string, unknown>) => void;
-  ask: (question: AgentQuestion, signal: AbortSignal) => Promise<boolean>;
+  /** With "ask" the person answers every question, whatever their rules allow. */
+  ask: (
+    question: AgentQuestion,
+    signal: AbortSignal,
+    access: ConnectedAgentAccess,
+  ) => Promise<boolean>;
   loadSessionId: (agentId: string) => string | undefined;
   saveSessionId: (agentId: string, sessionId: string) => void;
   /** What was said in this session before the message being sent. "" for nothing. */
   earlierConversation: () => string;
+  /** The Studio's tools when the session is an agent of a film's crew; asked for every turn. */
+  getStudio?: () => Promise<StudioForAgent | null>;
+  /** The person's connectors and skills, when they share them with this agent. */
+  getShared?: (turn: {
+    oneAtATime: <T>(action: () => Promise<T>) => Promise<T>;
+  }) => Promise<SharedToolsForAgent | null>;
   env?: NodeJS.ProcessEnv;
   locate?: LocateOptions;
   timeouts?: { idleMs?: number; keepMs?: number; cancelMs?: number };
@@ -64,8 +90,27 @@ export interface ConnectedAgentRunnerInput {
 
 interface ActiveTurn {
   abort: AbortController;
+  /** How the program was started. A later change of the access can end what it may do, not widen it. */
+  access: ConnectedAgentAccess;
   connection?: AgentConnection;
   turn?: AgentTurn;
+  /** From here on the tools CoWork offers take no more calls of this turn. */
+  endStudio?: () => void;
+  /** CoWork shows one card at a time in a task. */
+  oneAtATime: <T>(action: () => Promise<T>) => Promise<T>;
+  /** The last request of the turn was refused. */
+  refused?: boolean;
+  /** Something happened in the turn. */
+  touch?: () => void;
+}
+
+function cardQueue(): ActiveTurn["oneAtATime"] {
+  let queue: Promise<unknown> = Promise.resolve();
+  return (action) => {
+    const next = queue.then(action, action);
+    queue = next.catch(() => {});
+    return next;
+  };
 }
 
 export class ConnectedAgentRunner {
@@ -103,6 +148,7 @@ export class ConnectedAgentRunner {
       return;
     }
     active.abort.abort();
+    active.endStudio?.();
     // Before the turn began there is nothing to end politely.
     if (!active.turn) await active.connection?.stop();
   }
@@ -128,7 +174,11 @@ export class ConnectedAgentRunner {
     if (admitted === "stopped") return { assistantText: "", stopReason: "cancelled" };
     if (admitted === "no") throw connectedAgentErrors.notPersonStarted(agent.name);
     if (this.active) throw connectedAgentErrors.startup(agent.name, "another turn still runs.");
-    const active: ActiveTurn = { abort: new AbortController() };
+    const active: ActiveTurn = {
+      abort: new AbortController(),
+      access: this.input.getAccess(),
+      oneAtATime: cardQueue(),
+    };
     this.active = active;
     try {
       return await this.runTurn(agent, prompt, images, active);
@@ -139,6 +189,7 @@ export class ConnectedAgentRunner {
       if (error instanceof RpcClosedError) throw connectedAgentErrors.crashed(agent.name);
       throw describeFailure(agent.name, error);
     } finally {
+      active.endStudio?.();
       active.turn?.stop();
       if (this.active === active) this.active = null;
     }
@@ -151,8 +202,28 @@ export class ConnectedAgentRunner {
     return agent;
   }
 
+  /** A program that was started without asking first can't begin to ask in the middle of a turn. */
+  private assertAccess(started: ConnectedAgentAccess): void {
+    if (this.input.getAccess() === "ask" && started === "full") {
+      throw new Error("The session's access changed to Ask for approval.");
+    }
+  }
+
   private say(message: string): void {
     this.input.emitEvent("progress_update", { phase: PHASE, message, state: "active" });
+  }
+
+  /** The Studio's tools for this turn. Without an answer the turn still runs, and says so. */
+  private async studioForTurn(
+    agent: SavedAgent,
+  ): Promise<StudioForAgent | "no answer" | undefined> {
+    try {
+      return (await this.input.getStudio?.()) ?? undefined;
+    } catch (error) {
+      log.warn("Could not ask the Studio about this session:", error);
+      this.say(`The Studio did not answer, so ${agent.name} works without its tools this time.`);
+      return "no answer";
+    }
   }
 
   private async runTurn(
@@ -163,7 +234,7 @@ export class ConnectedAgentRunner {
   ): Promise<AcpxPromptResult> {
     const { taskId } = this.input;
     const { signal } = active.abort;
-    this.input.assertAccess();
+    const { access } = active;
     const { isTemp, path: cwd } = this.input.getWorkspace();
     if (isTemp && recreateMissingTempWorkspaceDirectorySync(cwd)) {
       // A program that is still in the lost folder can't work.
@@ -172,12 +243,32 @@ export class ConnectedAgentRunner {
       prompt = `${TEMP_FOLDER_LOST_NOTE}\n\n${prompt}`;
     }
 
-    let connection = takeConnection(taskId, connectionKey(agent, cwd));
+    const asked = await this.studioForTurn(agent);
+    const studio = asked === "no answer" ? undefined : asked;
+    // A crew works with the project's own tools only, also when the Studio could not say whether
+    // this session is in one.
+    const shared = asked
+      ? null
+      : await this.input.getShared?.({ oneAtATime: active.oneAtATime }).catch((error) => {
+          log.warn("Could not offer connectors and skills:", error);
+          this.say(`${agent.name} works without your connectors and skills this time.`);
+          return null;
+        });
+    if (signal.aborted) throw new RpcClosedError();
+    // The program calls them by itself, so the access is checked here and not only on its cards.
+    const offered = studio ?? shared ?? undefined;
+    active.endStudio = offered?.openTurn(() => {
+      active.touch?.();
+      this.assertAccess(access);
+    });
+    let connection = takeConnection(taskId, connectionKey(agent, cwd, offered?.access, access));
     if (!connection) {
       this.say(`Starting ${agent.name}`);
       connection = await AgentConnection.start(agent, cwd, {
         source: this.input.env,
         locate: this.input.locate,
+        studio: offered?.access,
+        access,
         onStarted: (started) => {
           active.connection = started;
           if (signal.aborted) void started.stop();
@@ -190,6 +281,13 @@ export class ConnectedAgentRunner {
     const earlier = await this.openConversation(agent, connection, saved);
     const isNew = !continued && connection.sessionId !== saved;
     const choices = this.input.getChoices();
+    // A resumed program can offer different models from those saved in Settings. A Studio
+    // assignment names a specific model, so never send its prompt using a substitute.
+    const studioModel = studio
+      ? [...agent.options, ...connection.options].find(
+          ({ kind, id }) => kind === "model" && choices[id] !== undefined,
+        )
+      : undefined;
     const own =
       connection.ownChoices ?? Object.fromEntries(agent.options.map((o) => [o.id, o.current]));
     const defaults = optionsForModel(agent, choices);
@@ -205,6 +303,18 @@ export class ConnectedAgentRunner {
             ),
           },
     );
+    if (
+      studioModel &&
+      !connection.options.some(
+        ({ kind, id, current }) =>
+          kind === "model" && id === studioModel.id && current === choices[id],
+      )
+    ) {
+      throw connectedAgentErrors.agent(
+        agent.name,
+        "the selected model is unavailable. Choose a model in the session and send the request again.",
+      );
+    }
     if (missing.length > 0) {
       this.say(`${agent.name} no longer offers ${missing.join(", ")}, so it uses its own choice.`);
     }
@@ -214,7 +324,11 @@ export class ConnectedAgentRunner {
     if (signal.aborted) throw new RpcClosedError();
     this.requireAgent(); // Turned off or removed while it started.
 
+    const brief = !this.first && isNew && studio?.briefing ? await studio.briefing() : "";
+    if (signal.aborted) throw new RpcClosedError();
+    if (access === "ask") prompt = asPlainMessage(prompt);
     const content = [
+      ...(brief ? [{ type: "text", text: `Current Studio project context:\n${brief}` }] : []),
       {
         type: "text",
         text: earlier
@@ -238,6 +352,7 @@ export class ConnectedAgentRunner {
       stopReason,
       sessionId: connection.sessionId,
       ...(result.changedPaths.length > 0 ? { changedPaths: result.changedPaths } : {}),
+      ...(active.refused ? { lastRequestRefused: true } : {}),
     };
   }
 
@@ -271,12 +386,14 @@ export class ConnectedAgentRunner {
   ): Promise<{ stopReason: string }> {
     const { signal } = active.abort;
     const { sessionId } = connection;
-    const turn = new AgentTurn(connection.cwd, this.input.emitEvent);
+    const turn = new AgentTurn(connection.cwd, this.input.emitEvent, connection.sharedServer);
     active.turn = turn;
     // Cards of this turn are withdrawn when it ends for any reason.
     const cards = new AbortController();
     let openRequests = 0;
     let timedOut = false;
+    const watch = connection.askFirst ? new AskFirstWatch(connection.askFirst) : undefined;
+    let notAsked: ConnectedAgentError | undefined;
     let idleTimer: NodeJS.Timeout | undefined;
     const idleMs = this.input.timeouts?.idleMs ?? IDLE_TIMEOUT_MS;
     const touch = () => {
@@ -287,26 +404,32 @@ export class ConnectedAgentRunner {
         void connection.stop();
       }, idleMs);
     };
-    // CoWork shows one card at a time in a task.
-    let queue: Promise<unknown> = Promise.resolve();
-    const oneAtATime = (action: () => Promise<boolean>): Promise<boolean> => {
-      const next = queue.then(action, action);
-      queue = next.catch(() => {});
-      return next;
-    };
+    active.touch = touch;
+    const { oneAtATime } = active;
     const onPermission = async (params: RpcParams) => {
       onAccepted();
       openRequests += 1;
       try {
         const call = turn.describe(params.toolCall);
-        const verdict = await this.decide(agent, call, cards.signal, (question) =>
-          oneAtATime(async () => !cards.signal.aborted && this.input.ask(question, cards.signal)),
+        const verdict = await this.decide(
+          agent,
+          call,
+          cards.signal,
+          (question) =>
+            oneAtATime(
+              async () =>
+                !cards.signal.aborted && this.input.ask(question, cards.signal, active.access),
+            ),
+          connection,
+          active.access,
         );
         if (cards.signal.aborted) return { outcome: "cancelled" };
         const outcome = permissionOutcome(params, verdict);
+        active.refused = !verdict.allow;
+        watch?.answered(call.id, verdict.allow && outcome.outcome === "selected");
         if (!verdict.allow) {
           this.say(
-            `CoWork refused ${call.command ? "a command" : call.title || "an action"} of ${agent.name}: ${verdict.reason}.`,
+            `CoWork OS refused ${call.command ? "a command" : call.title || "an action"} of ${agent.name}: ${verdict.reason}.`,
           );
         } else if (outcome.outcome === "cancelled") {
           this.say(
@@ -335,7 +458,14 @@ export class ConnectedAgentRunner {
         ) {
           onAccepted();
         }
+        const problem =
+          !notAsked &&
+          watch?.problem(update, text(update.toolCallId) ? turn.describe(update) : undefined);
         turn.observe(update);
+        if (problem) {
+          notAsked = connectedAgentErrors.askedTooLate(agent.name, problem);
+          void connection.stop();
+        }
       },
       onPermission,
     };
@@ -354,12 +484,18 @@ export class ConnectedAgentRunner {
       const answer = await connection.rpc.request("session/prompt", { sessionId, prompt });
       const stopReason = isRecord(answer) ? text(answer.stopReason) : "";
       if (stopReason && stopReason !== "cancelled") onAccepted();
-      return { stopReason: signal.aborted ? "cancelled" : stopReason };
+      if (notAsked) throw notAsked;
+      if (signal.aborted) return { stopReason: "cancelled" };
+      // OpenCode 2 calls it cancelled when the person said no to an action. Nobody stopped the task.
+      return { stopReason: stopReason === "cancelled" && active.refused ? "end_turn" : stopReason };
     } catch (error) {
+      if (notAsked) throw notAsked;
       if (signal.aborted) return { stopReason: "cancelled" };
       if (timedOut) throw connectedAgentErrors.timeout(agent.name);
       throw error;
     } finally {
+      // A late call of a tool must not start the timer again: the program may stay for later turns.
+      active.touch = undefined;
       clearTimeout(idleTimer);
       clearTimeout(cancelTimer);
       signal.removeEventListener("abort", onAbort);
@@ -373,22 +509,27 @@ export class ConnectedAgentRunner {
     call: Parameters<typeof decideAgentPermission>[0],
     signal: AbortSignal,
     ask: (question: AgentQuestion) => Promise<boolean>,
+    connection: AgentConnection,
+    access: ConnectedAgentAccess,
   ): Promise<AgentVerdict> {
     try {
-      this.input.assertAccess();
+      this.assertAccess(access);
       const workspace = this.input.getWorkspace();
       const verdict = await decideAgentPermission(call, {
         name: agent.name,
         workspace,
         signal,
         ask,
+        studio: connection.studioServer,
+        studioKind: connection.studioKind,
+        shared: connection.sharedServer,
       });
       // The person may have narrowed the access while the card was open.
-      this.input.assertAccess();
+      this.assertAccess(access);
       return verdict;
     } catch (error) {
       log.warn("Refused an action because the task's access changed:", error);
-      return { allow: false, reason: "this session no longer has Full access" };
+      return { allow: false, reason: "the access of this session changed" };
     }
   }
 }

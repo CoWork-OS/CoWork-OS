@@ -187,7 +187,7 @@ export function buildBrowserContextMenuTemplate(
         click: () => deps.sendAction({ kind: "search", text: selection.slice(0, 2000) }),
       },
       {
-        label: "Ask CoWork About This",
+        label: "Ask CoWork OS About This",
         click: () =>
           deps.sendAction({
             kind: "ask",

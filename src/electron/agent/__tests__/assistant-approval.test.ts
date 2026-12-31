@@ -21,6 +21,7 @@ describe("approval wording", () => {
     expect(describeToolApprovalRequest("canvas_create")).toBe(
       "Allow CoWork OS to open a live canvas?",
     );
+    expect(describeToolApprovalRequest("write_file")).toBe("Allow CoWork OS to write a file?");
     expect(describeToolApprovalRequest("send_fax")).toBe(
       "Allow CoWork OS to use the send fax tool?",
     );
@@ -116,7 +117,7 @@ describe("assistant mediated approvals", () => {
     expect(question).toContain(`Message: “${message}”`);
     expect(question).toContain(` Permissions: ${permissions.join("; ")}.`);
     expect(question).toContain("(account:scope-19).");
-    expect(question.endsWith("Do you want CoWork to continue?")).toBe(true);
+    expect(question.endsWith("Do you want CoWork OS to continue?")).toBe(true);
   });
 
   it("fails closed on the default answer and parses only an explicit allow", () => {

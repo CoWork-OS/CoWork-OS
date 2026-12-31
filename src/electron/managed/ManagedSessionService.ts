@@ -64,6 +64,9 @@ import type {
   ManagedSessionCreateInput,
   SessionHandoffExportResult,
   SessionHandoffImportResult,
+  SessionHandoffReceipt,
+  SessionHandoffReview,
+  HandoffCheckoutSelection,
   ManagedSessionEvent,
   ManagedSessionInputContent,
   ManagedSessionRequirementCorrectionEvent,
@@ -89,6 +92,7 @@ import {
   buildHandoffManifestBody,
   latestCommittedRevisions,
   renderHandoffImportMessage,
+  reviewHandoff,
   sealHandoffManifest,
 } from "./session-handoff";
 import {
@@ -100,6 +104,8 @@ import {
   writeHandoffPackage,
   type RestoredHandoffArtifact,
 } from "./session-handoff-io";
+import { inspectHandoffSource, inspectHandoffTarget } from "./session-handoff-checkout";
+import { DesktopHandoffReceiver, handoffReceiptKey } from "./session-handoff-receiver";
 import { isComputerUseToolName } from "../../shared/computer-use-contract";
 import type { AgentDaemon } from "../agent/daemon";
 import { handoffPackageSource } from "../agent/security/untrusted-content-source";
@@ -111,7 +117,6 @@ import { createMediaPlaybackUrl } from "../media";
 import { MCPSettingsManager } from "../mcp/settings";
 import { getBuiltinRegistryServer } from "../mcp/registry/MCPRegistryManager";
 import { ManagedAccountManager } from "../accounts/managed-account-manager";
-import { ImageGenProfileService } from "./ImageGenProfileService";
 import type { WorkContextService } from "../workspaces/workspaces-repository-facades";
 import {
   applyAccessProfileToWorkspace,
@@ -404,6 +409,9 @@ export function resolveManagedAllowedMcpTools(
 /** Hooks for sessions created by the service itself (handoff import), not by clients. */
 interface ManagedSessionCreateInternalOptions {
   resumedFromSessionId?: string;
+  handoffDestination?: SessionHandoffReview["destination"];
+  /** The selected destination is itself an isolated, reviewed linked worktree. */
+  handoffCheckout?: boolean;
   /** Runs after the backing task and session exist and before the task starts. */
   beforeStart?: (task: Task, session: ManagedSession) => Promise<void>;
 }
@@ -810,7 +818,6 @@ export class ManagedSessionService {
   private readonly teamItemRepo: AgentTeamItemRepository;
   private readonly agentRoleRepo: AgentRoleRepository;
   private readonly automationProfileRepo: AutomationProfileRepository;
-  private readonly imageGenProfileService: ImageGenProfileService;
 
   constructor(
     private readonly db: Database.Database,
@@ -839,7 +846,6 @@ export class ManagedSessionService {
     this.teamItemRepo = new AgentTeamItemRepository(db);
     this.agentRoleRepo = new AgentRoleRepository(db);
     this.automationProfileRepo = new AutomationProfileRepository(db);
-    this.imageGenProfileService = new ImageGenProfileService();
   }
 
   private buildReviewCheckpoints(studio?: ManagedAgentStudioConfig): string[] {
@@ -1907,6 +1913,19 @@ export class ManagedSessionService {
     if (!workspace) throw new Error(`Workspace not found: ${environment.config.workspaceId}`);
     await this.assertWorkspacePermission(environment.config.workspaceId, "canRunAgents");
 
+    const destination = internal.handoffDestination;
+    if (
+      destination &&
+      (environment.status !== "active" ||
+        workspace.id !== destination.workspaceId ||
+        environment.id !== destination.environmentId ||
+        environment.revision !== destination.environmentRevision ||
+        agent.id !== destination.agentId ||
+        version.version !== destination.agentVersion)
+    ) {
+      throw new Error("The handoff destination changed. Review the files again before continuing.");
+    }
+
     const now = Date.now();
     const surface = input.surface || "runtime";
     const backingTaskSource: Task["source"] =
@@ -1919,6 +1938,14 @@ export class ManagedSessionService {
       );
     }
     const baseAgentConfig = this.buildAgentConfig(environment, version);
+    if (internal.handoffCheckout) {
+      if (baseAgentConfig.requireWorktree || version.executionMode !== "solo")
+        throw new Error(
+          "Choose a solo agent that can use the reviewed destination worktree directly.",
+        );
+      // Automatic creation here would silently switch to another checkout without the edits.
+      baseAgentConfig.worktreeMode = "local";
+    }
     const missingConnections = mcpToolAccess.missingConnections;
     const effectivePrompt = this.composeRootPrompt(version, userPrompt, missingConnections);
     const studio = getStudioConfig(version);
@@ -2061,7 +2088,27 @@ export class ManagedSessionService {
       });
     }
 
-    await internal.beforeStart?.(task, session);
+    try {
+      await internal.beforeStart?.(task, session);
+    } catch (error) {
+      if (internal.handoffCheckout) {
+        const message =
+          "Checkout import stopped before the task started. Review the destination again.";
+        this.agentDaemon.failTask(task.id, message, { resultSummary: message });
+        await this.managedSessionRepo.update(session.id, {
+          status: "failed",
+          latestSummary: message,
+          completedAt: Date.now(),
+        });
+        await this.managedSessionEventRepo.create({
+          sessionId: session.id,
+          timestamp: Date.now(),
+          type: "session.failed",
+          payload: { error: message },
+        });
+      }
+      throw error;
+    }
     await this.agentDaemon.startTask(task);
     return (await this.refreshSession(session.id)) || session;
   }
@@ -2105,11 +2152,23 @@ export class ManagedSessionService {
       .getRequirementEvidenceManifest(session.backingTaskId);
   }
 
+  async previewHandoffCheckout(taskId: string, paths: string[]) {
+    const task = await this.taskRepo.findById(taskId);
+    if (!task) throw new Error("Handoff task is unavailable.");
+    await this.assertWorkspacePermission(task.workspaceId, "canRunAgents");
+    const workspace = await this.workspaceRepo.findById(task.workspaceId);
+    if (!workspace) throw new Error("The source workspace is unavailable.");
+    return (await inspectHandoffSource(this.agentDaemon, workspace, task, paths)).preview;
+  }
+
   /**
    * Export a versioned, redacted handoff package for a managed session or a plain task: the
    * contract, decisions, pending waits, evidence, a bounded transcript and verified file copies.
    */
-  async exportHandoff(request: unknown): Promise<SessionHandoffExportResult> {
+  async exportHandoff(
+    request: unknown,
+    selection?: HandoffCheckoutSelection,
+  ): Promise<SessionHandoffExportResult> {
     const parsed = SessionHandoffExportRequestSchema.parse(request);
     const managedSession = parsed.sessionId
       ? await this.managedSessionRepo.findById(parsed.sessionId)
@@ -2134,14 +2193,37 @@ export class ManagedSessionService {
     const packageId = `handoff-${now.toString(36)}-${randomUUID().slice(0, 8)}`;
     const packageRoot = resolveHandoffPackageRoot(workspace, parsed.targetDir);
     const warnings: string[] = [];
-    const { artifacts, copies } = collectHandoffArtifacts(
-      workspace,
-      latestCommittedRevisions(result.aggregate.artifactRevisions),
-      warnings,
-    );
+    // Code selection is restricted to the desktop owner and never silently adds artifact copies.
+    const { artifacts, copies } = selection
+      ? { artifacts: [], copies: [] }
+      : collectHandoffArtifacts(
+          workspace,
+          latestCommittedRevisions(result.aggregate.artifactRevisions),
+          warnings,
+        );
     const items = contracts.getProtocolService().getRepository().listAllItems(result.session.id);
-    const manifest = sealHandoffManifest(
-      buildHandoffManifestBody({
+    const checkpoint = await this.loadHandoffCheckpoint(workspace, task.id);
+    const selected = selection
+      ? await inspectHandoffSource(this.agentDaemon, workspace, task, selection.paths)
+      : undefined;
+    if (selected && selection) {
+      const current = await this.taskRepo.findById(task.id);
+      if (
+        selection.revision !== selected.preview.revision ||
+        !current ||
+        current.status !== task.status ||
+        current.runId !== task.runId ||
+        current.worktreeStatus !== task.worktreeStatus ||
+        current.worktreeBranch !== task.worktreeBranch ||
+        current.worktreePath !== task.worktreePath
+      )
+        throw new Error("The source changed. Review the selected changes again.");
+      warnings.push(
+        "Only the selected edits travel with the session. Artifact copies and Git history stay here.",
+      );
+    }
+    const manifest = sealHandoffManifest({
+      ...buildHandoffManifestBody({
         packageId,
         exportedAt: now,
         source: {
@@ -2149,6 +2231,7 @@ export class ManagedSessionService {
           workSessionId: result.session.id,
           taskId: task.id,
           workspaceId: task.workspaceId,
+          ...(selected ? { branch: selected.checkout.branch } : {}),
           ...(managedSession
             ? {
                 agentId: managedSession.agentId,
@@ -2162,10 +2245,11 @@ export class ManagedSessionService {
         aggregate: result.aggregate,
         items,
         artifacts,
-        checkpoint: await this.loadHandoffCheckpoint(workspace, task.id),
+        checkpoint,
         warnings,
       }),
-    );
+      ...(selected ? { checkout: selected.checkout } : {}),
+    });
     const packageDir = writeHandoffPackage(workspace, packageRoot, manifest, copies);
     if (managedSession) {
       await this.managedSessionEventRepo.create({
@@ -2176,6 +2260,7 @@ export class ManagedSessionService {
           packageId,
           packageDir: path.relative(workspace.path, packageDir) || packageDir,
           artifactsCopied: copies.length,
+          manifestChecksum: manifest.checksum,
           warningCount: manifest.warnings.length,
         },
       });
@@ -2185,6 +2270,30 @@ export class ManagedSessionService {
       packageDir,
       manifestPath: path.join(packageDir, HANDOFF_MANIFEST_FILE),
       artifactsCopied: copies.length,
+      manifestChecksum: manifest.checksum,
+      sourceWorkspaceId: workspace.id,
+      sourceTaskId: task.id,
+      ...(!selected &&
+      task.worktreeStatus === "active" &&
+      task.worktreeBranch &&
+      task.worktreePath &&
+      !task.agentConfig?.secondOpinion &&
+      ["paused", "completed", "failed", "cancelled"].includes(task.status)
+        ? { canSelectCheckout: true }
+        : {}),
+      ...(selected
+        ? {
+            checkout: {
+              branch: selected.preview.branch,
+              head: selected.preview.head,
+              base: selected.preview.base,
+              files: selected.preview.files,
+            },
+          }
+        : {}),
+      files: manifest.artifacts
+        .filter((artifact) => artifact.copied)
+        .map(({ path, size, sha256 }) => ({ path, size, sha256 })),
       warnings: manifest.warnings,
     };
   }
@@ -2194,14 +2303,73 @@ export class ManagedSessionService {
    * restored only when their checksum matches, decisions are seeded into the new contract, and
    * pending approvals become new pending waits: nothing the earlier session asked for is granted.
    */
-  async importHandoff(request: unknown): Promise<SessionHandoffImportResult> {
+  private readonly checkoutImports = new Set<string>();
+
+  readonly desktopHandoffs = new DesktopHandoffReceiver({
+    destination: async (id) => {
+      const environment = await this.managedEnvironmentRepo.findById(id);
+      if (environment?.status !== "active" || environment.kind !== "cowork_local")
+        throw new Error("Choose an active local environment.");
+      const workspace = await this.workspaceRepo.findById(environment.config.workspaceId);
+      if (!workspace) throw new Error("This environment's workspace is unavailable.");
+      await this.assertWorkspacePermission(workspace.id, "canRunAgents");
+      return { workspace, environment };
+    },
+    agent: (id) => this.managedAgentRepo.findById(id),
+    event: (id) => this.managedSessionEventRepo.findById(id),
+    receipts: (workspaceId) => this.managedSessionEventRepo.listHandoffReceipts(workspaceId),
+    taskReceipt: async (taskId) => {
+      const session = await this.managedSessionRepo.findByBackingTaskId(taskId);
+      if (!session) return;
+      const task = await this.taskRepo.findById(taskId);
+      if (task?.workspaceId !== session.workspaceId) return;
+      await this.assertWorkspacePermission(session.workspaceId, "canViewAgents");
+      // Imports record a receipt immediately after session creation and before execution.
+      const events = await this.managedSessionEventRepo.listBySessionId(session.id, 12);
+      const event = events.find((entry) => entry.type === "handoff.imported");
+      return event && { event, workspaceId: session.workspaceId };
+    },
+    // This entry point is only reached from the local owner window, never from a host request.
+    transfer: (request) => this.runHandoffImport(request, "desktop"),
+  });
+
+  async importHandoff(request: unknown, localAdmin = false): Promise<SessionHandoffImportResult> {
+    return this.runHandoffImport(request, localAdmin ? "local-admin" : "remote");
+  }
+
+  private async runHandoffImport(
+    request: unknown,
+    origin: "local-admin" | "remote" | "desktop",
+  ): Promise<SessionHandoffImportResult> {
+    const desktop = origin === "desktop";
     const parsed = SessionHandoffImportRequestSchema.parse(request);
     const environment = await this.managedEnvironmentRepo.findById(parsed.environmentId);
     if (!environment) throw new Error(`Managed environment not found: ${parsed.environmentId}`);
+    if (desktop && (environment.status !== "active" || environment.kind !== "cowork_local"))
+      throw new Error("Choose an active local environment.");
     const workspace = await this.workspaceRepo.findById(environment.config.workspaceId);
     if (!workspace) throw new Error(`Workspace not found: ${environment.config.workspaceId}`);
     await this.assertWorkspacePermission(workspace.id, "canRunAgents");
     const { manifest, packageDir } = readHandoffPackage(workspace, parsed.manifestPath);
+    if (
+      manifest.checkout &&
+      (origin === "remote" ||
+        manifest.artifacts.length ||
+        manifest.source.branch !== manifest.checkout.branch)
+    )
+      throw new Error(
+        "A checkout handoff requires the local admin CLI and a separate, reviewed change set.",
+      );
+    if (parsed.applyCheckout && (!manifest.checkout || parsed.dryRun))
+      throw new Error("Only use --apply-checkout when accepting a reviewed checkout handoff.");
+    if (
+      manifest.checkout &&
+      !parsed.dryRun &&
+      (!parsed.expectedReviewDigest || !parsed.applyCheckout)
+    )
+      throw new Error(
+        "Preview the changes with --dry-run, then confirm --apply-checkout BRANCH and --expect-review DIGEST.",
+      );
     // Everything that can refuse the import is checked before a file is written.
     const agentId = parsed.agentId || manifest.source.agentId;
     if (!agentId) {
@@ -2214,7 +2382,18 @@ export class ManagedSessionService {
     if (agent.status === "suspended" || agent.status === "archived") {
       throw new Error(`Managed agent is ${agent.status} and cannot be run: ${agent.name}`);
     }
-    const plan = restoreHandoffArtifacts(workspace, packageDir, manifest, { dryRun: true });
+    if (manifest.checkout) {
+      const version = await this.managedAgentVersionRepo.find(agent.id, agent.currentVersion);
+      if (
+        !version ||
+        version.executionMode !== "solo" ||
+        version.runtimeDefaults?.requireWorktree ||
+        environment.config.requireWorktree
+      )
+        throw new Error(
+          "Choose a solo agent and environment without a separate worktree requirement.",
+        );
+    }
     const sourceSessionId = manifest.source.managedSessionId;
     const sourceSession = sourceSessionId
       ? await this.managedSessionRepo.findById(sourceSessionId)
@@ -2231,17 +2410,58 @@ export class ManagedSessionService {
       namedSourceTask && namedSourceTask.workspaceId === workspace.id
         ? namedSourceTask.id
         : undefined;
+    const destination = {
+      workspaceId: workspace.id,
+      environmentId: environment.id,
+      environmentRevision: environment.revision,
+      agentId: agent.id,
+      agentVersion: agent.currentVersion,
+    };
+    // Stable across restarts, including when someone has manually restored the checkout.
+    const eventId =
+      manifest.checkout || desktop
+        ? handoffReceiptKey(workspace.id, manifest.checksum, !!manifest.checkout)
+        : undefined;
+    if (eventId && (await this.managedSessionEventRepo.findById(eventId)))
+      throw new Error("This checkout handoff was already received in this workspace.");
+    const code = manifest.checkout
+      ? await inspectHandoffTarget(workspace, manifest.checkout)
+      : undefined;
+    if (parsed.applyCheckout && code?.review.targetBranch !== parsed.applyCheckout)
+      throw new Error(
+        "The destination branch does not match the confirmed checkout. Run a new dry run.",
+      );
+    const plan = restoreHandoffArtifacts(workspace, packageDir, manifest, {
+      dryRun: true,
+      desktop,
+    });
+    const preview = reviewHandoff(manifest, destination, plan, code?.review);
+    if (parsed.expectedReviewDigest && parsed.expectedReviewDigest !== preview.reviewDigest) {
+      throw new Error(
+        "The handoff package, destination or files changed. Run a new dry run before importing.",
+      );
+    }
     if (parsed.dryRun) {
       return {
         packageId: manifest.packageId,
         restoredPaths: plan.restored.map((artifact) => artifact.relativePath),
         skipped: plan.skipped,
+        review: preview,
+        ...(code ? { checkoutDiff: code.diff, checkoutRoot: code.root } : {}),
         originVerified: false,
         dryRun: true,
       };
     }
 
-    const { restored, skipped } = restoreHandoffArtifacts(workspace, packageDir, manifest);
+    const { restored, skipped } = restoreHandoffArtifacts(workspace, packageDir, manifest, {
+      desktop,
+    });
+    const review = reviewHandoff(manifest, destination, { restored, skipped }, code?.review);
+    if (parsed.expectedReviewDigest && review.reviewDigest !== preview.reviewDigest) {
+      throw new Error(
+        "The file restore changed during import. Some copies may have been written. No session started. Review a new dry run.",
+      );
+    }
     const restoredPaths = restored.map((artifact) => artifact.relativePath);
     const text = renderHandoffImportMessage(manifest, {
       now: Date.now(),
@@ -2249,54 +2469,113 @@ export class ManagedSessionService {
       skipped,
       userMessage: parsed.message,
     });
-    const session = await this.createSession(
-      {
-        agentId,
-        environmentId: environment.id,
-        title: (parsed.title || `Continue: ${manifest.source.title}`).slice(0, 500),
-        initialEvent: { type: "user.message", content: [{ type: "text", text }] },
-      },
-      {
-        resumedFromSessionId,
-        beforeStart: async (task, created) => {
-          // The first message quotes the package, a file that may come from anywhere: the
-          // new session is always marked with the package itself, before it runs. When the
-          // source session is a task of this workspace, it also takes on what that had read.
-          this.agentDaemon.recordSensitiveSourceRead(
-            task.id,
-            handoffPackageSource(manifest.packageId),
-          );
-          this.agentDaemon.carryUntrustedSources(localSourceTaskId, task.id);
-          try {
-            this.seedHandoffContract(task, manifest, restored);
-          } catch (error) {
-            // The first message already carries the package; a seeding failure loses only the
-            // durable copy of its ledger, so the session still starts.
-            workContextLogger.warn("Could not seed the handoff into the session contract:", error);
-          }
-          await this.managedSessionEventRepo.create({
-            sessionId: created.id,
-            timestamp: Date.now(),
-            type: "handoff.imported",
-            payload: {
-              packageId: manifest.packageId,
-              sourceWorkSessionId: manifest.source.workSessionId,
-              ...(sourceSessionId ? { sourceManagedSessionId: sourceSessionId } : {}),
-              originVerified: false,
-              restoredPaths,
-              skipped,
-            },
-          });
+    let receipt: SessionHandoffReceipt | undefined;
+    if (eventId && this.checkoutImports.has(workspace.id))
+      throw new Error("A checkout handoff is already in progress for this workspace.");
+    if (eventId) this.checkoutImports.add(workspace.id);
+    try {
+      const session = await this.createSession(
+        {
+          agentId,
+          environmentId: environment.id,
+          title: (parsed.title || `Continue: ${manifest.source.title}`).slice(0, 500),
+          initialEvent: { type: "user.message", content: [{ type: "text", text }] },
         },
-      },
-    );
-    return {
-      session,
-      packageId: manifest.packageId,
-      restoredPaths,
-      skipped,
-      originVerified: false,
-    };
+        {
+          resumedFromSessionId,
+          handoffDestination: destination,
+          handoffCheckout: Boolean(code),
+          beforeStart: async (task, created) => {
+            let finish: ((received: boolean) => void) | undefined;
+            if (manifest.checkout && eventId) {
+              const effective = this.agentDaemon.getEffectiveWorkspaceForTask(task.id);
+              if (
+                !effective ||
+                effective.id !== workspace.id ||
+                (await this.managedSessionEventRepo.findById(eventId))
+              )
+                throw new Error("The destination changed or already received this checkout.");
+              const current = await inspectHandoffTarget(effective, manifest.checkout);
+              if (
+                reviewHandoff(manifest, destination, plan, current.review).reviewDigest !==
+                  preview.reviewDigest ||
+                readHandoffPackage(effective, parsed.manifestPath).manifest.checksum !==
+                  manifest.checksum
+              )
+                throw new Error(
+                  "The checkout or the package changed. Review the destination again.",
+                );
+              finish = current.apply();
+            }
+            try {
+              // The first message quotes the package, a file that may come from anywhere: the
+              // new session is always marked with the package itself, before it runs. When the
+              // source session is a task of this workspace, it also takes on what that had read.
+              this.agentDaemon.recordSensitiveSourceRead(
+                task.id,
+                handoffPackageSource(manifest.packageId),
+              );
+              this.agentDaemon.carryUntrustedSources(localSourceTaskId, task.id);
+              try {
+                this.seedHandoffContract(task, manifest, restored);
+              } catch (error) {
+                // The first message already carries the package; a seeding failure loses only the
+                // durable copy of its ledger, so the session still starts.
+                workContextLogger.warn(
+                  "Could not seed the handoff into the session contract:",
+                  error,
+                );
+              }
+              receipt = {
+                sessionId: created.id,
+                taskId: task.id,
+                recordedAt: Date.now(),
+                reviewDigest: review.reviewDigest,
+                manifestChecksum: review.manifestChecksum,
+                status: skipped.length > 0 ? "partial" : "received",
+              };
+              const recorded = await this.managedSessionEventRepo.create({
+                ...(eventId ? { id: eventId } : {}),
+                sessionId: created.id,
+                timestamp: receipt.recordedAt,
+                type: "handoff.imported",
+                payload: {
+                  packageId: manifest.packageId,
+                  sourceWorkSessionId: manifest.source.workSessionId,
+                  ...(sourceSessionId ? { sourceManagedSessionId: sourceSessionId } : {}),
+                  originVerified: false,
+                  review,
+                  receipt,
+                  restoredPaths,
+                  skipped,
+                },
+              });
+              if (
+                eventId &&
+                (recorded.sessionId !== created.id ||
+                  (await this.managedSessionEventRepo.findById(eventId))?.sessionId !== created.id)
+              )
+                throw new Error("This checkout handoff already has a destination receipt.");
+            } catch (error) {
+              finish?.(false);
+              throw error;
+            }
+            finish?.(true);
+          },
+        },
+      );
+      return {
+        session,
+        packageId: manifest.packageId,
+        restoredPaths,
+        skipped,
+        review,
+        receipt,
+        originVerified: false,
+      };
+    } finally {
+      if (eventId) this.checkoutImports.delete(workspace.id);
+    }
   }
 
   private seedHandoffContract(
@@ -2323,12 +2602,8 @@ export class ManagedSessionService {
         kind: "constraint",
         key: `handoff-requirement:${requirement.id}`.slice(0, 500),
         statement: `(imported, unverified) Earlier requirement (${requirement.status}): ${requirement.description}`,
-        status:
-          requirement.status === "satisfied"
-            ? "satisfied"
-            : requirement.status === "waived"
-              ? "superseded"
-              : "active",
+        // Earlier completion is history. The destination must supply its own evidence.
+        status: requirement.status === "waived" ? "superseded" : "active",
         owner: "handoff",
         metadata: { importedFrom, sourceRequirementStatus: requirement.status },
         idempotencyKey: key(`requirement:${requirement.id}`),
@@ -2342,9 +2617,12 @@ export class ManagedSessionService {
         kind: entry.kind === "requirement" ? "constraint" : entry.kind,
         key: `handoff:${entry.key}`.slice(0, 500),
         statement: `(imported, unverified) ${entry.statement}`,
-        status: entry.status,
+        status: entry.status === "satisfied" ? "active" : entry.status,
         ...(entry.owner ? { owner: entry.owner } : {}),
-        metadata: { importedFrom: { ...importedFrom, entryId: entry.id } },
+        metadata: {
+          importedFrom: { ...importedFrom, entryId: entry.id },
+          sourceStatus: entry.status,
+        },
         idempotencyKey: key(`constraint:${entry.id}`),
       });
     }
@@ -2389,7 +2667,8 @@ export class ManagedSessionService {
         eventType: "handoff_imported",
         payload: {
           ...importedFrom,
-          satisfiedRequirements: (manifest.contract?.requirements ?? [])
+          verification: "rerun-required",
+          sourceSatisfiedRequirements: (manifest.contract?.requirements ?? [])
             .filter((requirement) => requirement.status === "satisfied")
             .map((requirement) => requirement.id),
           completedSideEffects: manifest.completedSideEffects,

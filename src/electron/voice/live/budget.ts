@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 export const MODEL = "gpt-realtime-2.1";
 export const RATE_EXPIRY = Date.parse("2027-01-20T00:00:00Z");
 export const PRICING_REVIEW_REASON =
-  "Voice pricing needs re-review; update CoWork to continue voice sessions";
+  "Voice pricing needs re-review; update CoWork OS to continue voice sessions";
 // Entire documented context and maximum output, each at its highest modality
 // price. No reliance on tokenizer estimates, cache discounts or prompt length.
 export const RESERVE_MICROS = 128_000 * 32 + 32_000 * 64;

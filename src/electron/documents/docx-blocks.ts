@@ -14,6 +14,9 @@ export interface ParsedDocxBlock {
   xml: string;
 }
 
+/** A text node: its attributes and its text. An empty `<w:t/>` is not one. */
+export const DOCX_TEXT_NODE = /<w:t((?:\s[^>]*)?)(?<!\/)>([\s\S]*?)<\/w:t>/g;
+
 function decodeXmlText(text: string): string {
   return text
     .replace(/&lt;/g, "<")
@@ -25,48 +28,53 @@ function decodeXmlText(text: string): string {
 
 function extractTextRuns(xml: string): string {
   const parts: string[] = [];
-  const textRegex = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g;
-  let match: RegExpExecArray | null;
-  while ((match = textRegex.exec(xml)) !== null) {
-    parts.push(decodeXmlText(match[1]));
+  for (const match of xml.matchAll(DOCX_TEXT_NODE)) {
+    parts.push(decodeXmlText(match[2]));
   }
   return parts.join("").replace(/\s+/g, " ").trim();
 }
 
-function parseTableRows(tableXml: string): string[][] {
-  const rows: string[][] = [];
-  const rowRegex = /<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/g;
-  let rowMatch: RegExpExecArray | null;
-  while ((rowMatch = rowRegex.exec(tableXml)) !== null) {
-    const rowXml = rowMatch[1];
-    const cells: string[] = [];
-    const cellRegex = /<w:tc\b[^>]*>([\s\S]*?)<\/w:tc>/g;
-    let cellMatch: RegExpExecArray | null;
-    while ((cellMatch = cellRegex.exec(rowXml)) !== null) {
-      cells.push(extractTextRuns(cellMatch[1]));
-    }
-    rows.push(cells);
-  }
-  return rows;
+const BLOCK_TAGS = /<(\/?)w:(p|tbl)(?=[\s/>])[^>]*>/g;
+export const DOCX_ROW_TAGS = /<(\/?)w:(tr)(?=[\s/>])[^>]*>/g;
+export const DOCX_CELL_TAGS = /<(\/?)w:(tc)(?=[\s/>])[^>]*>/g;
+
+interface DocxElement {
+  name: string;
+  xml: string;
+  start: number;
+  end: number;
 }
 
-function parseTopLevelElements(
-  bodyXml: string,
-): Array<{ kind: "paragraph" | "table"; xml: string; start: number; end: number }> {
-  const elements: Array<{ kind: "paragraph" | "table"; xml: string; start: number; end: number }> =
-    [];
-  const elementRegex = /<w:(p|tbl)\b[^>]*>[\s\S]*?<\/w:\1>/g;
-  let match: RegExpExecArray | null;
-  while ((match = elementRegex.exec(bodyXml)) !== null) {
-    const kind = match[1] === "tbl" ? "table" : "paragraph";
-    elements.push({
-      kind,
-      xml: match[0],
-      start: match.index,
-      end: match.index + match[0].length,
-    });
+/**
+ * The elements with these tags that are not inside another of them.
+ * Depth is tracked so that a table keeps the paragraphs and tables inside it, and an empty
+ * `<w:p/>` (which Word writes for blank lines) does not run on into the element after it.
+ */
+export function findTopLevelElements(xml: string, tags: RegExp): DocxElement[] {
+  const elements: DocxElement[] = [];
+  let depth = 0;
+  let start = 0;
+  for (const match of xml.matchAll(tags)) {
+    if (match[0].endsWith("/>")) continue;
+    if (!match[1]) {
+      if (depth === 0) start = match.index;
+      depth += 1;
+      continue;
+    }
+    depth -= 1;
+    if (depth > 0) continue;
+    depth = 0;
+    const end = match.index + match[0].length;
+    elements.push({ name: match[2], xml: xml.slice(start, end), start, end });
   }
   return elements;
+}
+
+/** A table inside a cell counts as text of that cell. */
+function parseTableRows(tableXml: string): string[][] {
+  return findTopLevelElements(tableXml, DOCX_ROW_TAGS).map((row) =>
+    findTopLevelElements(row.xml, DOCX_CELL_TAGS).map((cell) => extractTextRuns(cell.xml)),
+  );
 }
 
 export function parseDocxBlocksFromXml(xmlContent: string): ParsedDocxBlock[] {
@@ -77,11 +85,11 @@ export function parseDocxBlocksFromXml(xmlContent: string): ParsedDocxBlock[] {
 
   const bodyXml = bodyMatch[1];
   const bodyOffset = bodyMatch.index + bodyMatch[0].indexOf(bodyXml);
-  const elements = parseTopLevelElements(bodyXml);
+  const elements = findTopLevelElements(bodyXml, BLOCK_TAGS);
 
   return elements
     .map((element, index): ParsedDocxBlock | null => {
-      if (element.kind === "table") {
+      if (element.name === "tbl") {
         const rows = parseTableRows(element.xml);
         const text = rows
           .map((row) => row.join(" | "))

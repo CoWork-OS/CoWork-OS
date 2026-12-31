@@ -1,6 +1,33 @@
 import { canRespondToTaskRequest } from "../../shared/run-outcome-presentation";
+import { sessionBranchName } from "../../shared/message-rerun";
 import type { Task } from "../../shared/types";
 import { classifyTaskActivity } from "../../shared/attention";
+import { taskAgentLabel } from "../../shared/task-agent-label";
+
+export function sidebarSessionIdentity(task: Task): string {
+  const variant = task.agentConfig?.compareVariant;
+  const branch = sessionBranchName(task);
+  const computer = task.pairedComputer;
+  // Keep ordinary chats to a single line.
+  if (
+    !branch &&
+    !variant &&
+    !computer &&
+    !task.worktreePath &&
+    !task.agentConfig?.externalRuntime &&
+    !task.sidebarAgentLabel
+  )
+    return "";
+  return [
+    computer?.name,
+    computer?.online === false && "Offline",
+    variant && `#${variant}`,
+    branch,
+    taskAgentLabel(task),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 export type SidebarSessionFilter = "all" | "running" | "needs-you";
 
@@ -27,10 +54,21 @@ export type SidebarSessionActivityResolver = (task: Task) => SidebarSessionActiv
  */
 export function withAttentionOverlay(
   waiting: ReadonlyMap<string, string> | undefined,
+  deferred?: ReadonlyMap<string, number>,
 ): SidebarSessionActivityResolver {
   if (!waiting || waiting.size === 0) return getSidebarSessionActivity;
   return (task) => {
-    const label = canRespondToTaskRequest(task) ? waiting.get(task.id) : undefined;
+    const label =
+      canRespondToTaskRequest(task) && task.pairedComputer?.online !== false
+        ? waiting.get(task.id)
+        : undefined;
+    const until = deferred?.get(task.id);
+    if (until && label === "Response needed" && task.terminalStatus !== "awaiting_approval") {
+      return {
+        category: null,
+        label: `Later · ${new Date(until).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`,
+      };
+    }
     return label ? { category: "needs-you", label } : getSidebarSessionActivity(task);
   };
 }
@@ -56,7 +94,7 @@ export function getSidebarSessionRowHeight(
 ): number {
   const activity = activityOf(task);
   const activityLine = activity !== null && !showsActivityBesideTitle(activity, groupByActivity);
-  return activityLine || hasSecondLine ? 46 : 32;
+  return activityLine || hasSecondLine || sidebarSessionIdentity(task) ? 46 : 32;
 }
 
 interface SessionTreeNode<T> {

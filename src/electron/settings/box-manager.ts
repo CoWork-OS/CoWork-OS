@@ -3,6 +3,9 @@
  *
  * Stores Box integration settings in encrypted database.
  */
+import { createLogger } from "../utils/logger";
+
+const logger = createLogger("BoxSettingsManager");
 
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { BoxBrainSettings, BoxSettingsData } from "../../shared/types";
@@ -74,7 +77,7 @@ export class BoxSettingsManager {
         }
       }
     } catch (error) {
-      console.error("[BoxSettingsManager] Failed to load settings:", error);
+      logger.error("Failed to load settings:", error);
     }
 
     this.cachedSettings = settings;
@@ -90,9 +93,9 @@ export class BoxSettingsManager {
       const normalized = normalizeBoxSettings(settings);
       repository.save("box", normalized);
       this.cachedSettings = normalized;
-      console.log("[BoxSettingsManager] Settings saved");
+      logger.info("Settings saved");
     } catch (error) {
-      console.error("[BoxSettingsManager] Failed to save settings:", error);
+      logger.error("Failed to save settings:", error);
     }
   }
 

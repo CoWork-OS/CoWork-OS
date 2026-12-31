@@ -618,7 +618,7 @@ export class TaskStrategyService {
     ];
 
     if (route.intent === "thinking") {
-      // Behavioural rules live in the system prompt (buildChatOrThinkSystemPrompt).
+      // Behavioural rules live in the system prompt (buildChatOrThinkSystemBlocks).
       // The decorated prompt only marks the contract type so the executor
       // can detect think-mode from the prompt metadata.
       lines.push("thinking_contract: active");

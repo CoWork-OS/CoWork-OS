@@ -14,6 +14,7 @@ interface StoredSettings {
   enabled?: unknown;
   acceptedDisclosureVersion?: unknown;
   newSession?: unknown;
+  sharesTools?: unknown;
 }
 
 export class ClaudeCodeSettingsManager {
@@ -51,6 +52,15 @@ export class ClaudeCodeSettingsManager {
     this.store({ newSession });
   }
 
+  /** Whether it may use the person's connectors and skills. Off until they turn it on. */
+  static sharesTools(): boolean {
+    return this.read().sharesTools === true;
+  }
+
+  static setSharesTools(sharesTools: boolean): void {
+    this.store({ sharesTools });
+  }
+
   private static read(): StoredSettings {
     if (!SecureSettingsRepository.isInitialized()) return {};
     try {
@@ -76,7 +86,7 @@ export class ClaudeCodeSettingsManager {
 
   private static store(changes: StoredSettings): void {
     if (!SecureSettingsRepository.isInitialized()) {
-      throw new Error("Settings storage is not available. Restart CoWork and try again.");
+      throw new Error("Settings storage is not available. Restart CoWork OS and try again.");
     }
     // It returns false, without throwing, when the settings store refuses the write.
     if (!SecureSettingsRepository.getInstance().save(CATEGORY, { ...this.read(), ...changes })) {

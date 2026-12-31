@@ -19,13 +19,13 @@ export const MEMORY_HEALTH_METHODS = ["getMemoryHealth"] as const;
 
 /** What each `memory_items.source` means, in plain language. */
 export const SOURCE_EXPLANATIONS: Record<MemoryHubSource, string> = {
-  user_stated: "Facts you told CoWork directly: in a task, in the Memory Hub or in a kit file.",
-  user_confirmed: "Facts CoWork proposed and you accepted.",
+  user_stated: "Facts you told CoWork OS directly: in a task, in the Memory Hub or in a kit file.",
+  user_confirmed: "Facts CoWork OS proposed and you accepted.",
   curated: "Facts the agent curated into the workspace memory files.",
-  inferred: "Facts CoWork inferred from your work. Dreaming may merge or archive them.",
+  inferred: "Facts CoWork OS inferred from your work. Dreaming may merge or archive them.",
   import: "Facts about you from a ChatGPT export or a pasted memory export.",
   third_party: "Text from messages other people sent you, kept per contact.",
-  system: "Recorded by CoWork itself rather than learned from you.",
+  system: "Recorded by CoWork OS itself rather than learned from you.",
 };
 
 /** The producers behind `source_ref.store`. Unknown stores are shown by name. */

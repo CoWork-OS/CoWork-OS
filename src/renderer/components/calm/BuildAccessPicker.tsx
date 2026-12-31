@@ -8,6 +8,8 @@ import {
   type AccessProfileDefinition,
   type AccessProfileId,
 } from "../../../shared/access-profiles";
+import { useIsCalmTheme } from "../../hooks/useIsCalmTheme";
+import { CalmAccessMenu } from "./CalmTopBar";
 import { useFullAccessConfirmation } from "../FullAccessConfirmationDialog";
 import { getAccessProfilePresentation } from "../MainContent/access-profile-presentation";
 import {
@@ -113,6 +115,7 @@ export function BuildAccessPicker({
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const fullAccessConfirmation = useFullAccessConfirmation();
+  const isCalm = useIsCalmTheme();
 
   useEffect(() => {
     if (!open) return;
@@ -172,6 +175,33 @@ export function BuildAccessPicker({
       </button>
     );
   };
+
+  // The same picker as in Home's message box, which differs per theme.
+  if (isCalm) {
+    return (
+      <div className="calm-build-access">
+        <CalmAccessMenu
+          placement="up"
+          disabled={disabled}
+          access={{
+            label: selected.label,
+            selectedId: profileId,
+            isFullAccess: isFull,
+            options: [...BUILTIN_ACCESS_PROFILES, ...customProfiles].map((profile) => ({
+              id: profile.id,
+              label: profile.label || getAccessProfileLabel(profile.id),
+              description: getAccessProfilePresentation(profile, approvalPromptsEnabled)
+                .description,
+              danger: profile.id === BUILTIN_ACCESS_PROFILE_IDS.fullAccess,
+            })),
+            onSelect: (id) => choose(id as AccessProfileId),
+            onConfigure: () => onOpenSettings?.(),
+          }}
+        />
+        {fullAccessConfirmation.dialog}
+      </div>
+    );
+  }
 
   return (
     <div className="permission-dropdown-container calm-build-access" ref={containerRef}>

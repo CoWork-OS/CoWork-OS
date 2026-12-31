@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type {
   MemoryHubItemDetail,
   MemoryHubMutationResult,
@@ -6,11 +6,7 @@ import type {
   MemoryHubWhy,
 } from "../../../shared/memory-hub-types";
 import { GAME_BRIEF_FILE } from "../../../shared/game-brief";
-import {
-  parseMemoryUsedRef,
-  type MemoryUsedLane,
-  type MemoryUsedReply,
-} from "../../../shared/memory-used";
+import { parseMemoryUsedRef, type MemoryUsedLane } from "../../../shared/memory-used";
 import {
   MEMORY_REPO_READ_LINES_MAX,
   type MemoryRepoEntryActionResult,
@@ -209,8 +205,8 @@ export async function resolveMemoryUsedEntries(
           lane: "kit",
           kitRelPath: `.cowork/${ref.id}`,
           text: isGameBrief
-            ? "CoWork read the game brief (.cowork/GAME.md) for this reply."
-            : `CoWork read .cowork/${ref.id} for this reply.`,
+            ? "CoWork OS read the game brief (.cowork/GAME.md) for this reply."
+            : `CoWork OS read .cowork/${ref.id} for this reply.`,
           badge: isGameBrief ? LANE_BADGES.kit : { label: "Workspace kit", tone: "neutral" },
         };
       }
@@ -366,7 +362,7 @@ function MemoryUsedEntryControls({
       )}
       {mode === "delete" && (
         <div className="memory-used-note">
-          CoWork forgets this for good.{" "}
+          CoWork OS forgets this for good.{" "}
           <button type="button" className="memory-used-action" onClick={() => setMode("idle")}>
             Keep it
           </button>
@@ -397,7 +393,7 @@ export function MemoryUsedView(props: MemoryUsedViewProps) {
         type="button"
         className="memory-used-toggle"
         aria-expanded={props.expanded}
-        title="Memories CoWork used for this reply"
+        title="Memories CoWork OS used for this reply"
         onClick={props.onToggle}
       >
         Memory used ({props.count})
@@ -458,14 +454,25 @@ export function MemoryUsedView(props: MemoryUsedViewProps) {
   );
 }
 
-function useMemoryUsedReply(
+/** The refs of all given replies, each once, one per line (a stable store snapshot). */
+export function joinMemoryUsedRefs(
+  store: Pick<MemoryUsedStore, "getReply">,
+  taskId: string,
+  eventIds: readonly string[],
+): string {
+  return [...new Set(eventIds.flatMap((id) => store.getReply(taskId, id)?.refs ?? []))].join("\n");
+}
+
+function useMemoryUsedRefs(
   store: MemoryUsedStore | null,
   taskId: string | undefined,
   workspaceId: string | undefined,
   eventId: string | undefined,
-): MemoryUsedReply | null {
-  const snapshot = () => (store && taskId && eventId ? store.getReply(taskId, eventId) : null);
-  const reply = useSyncExternalStore(
+  turnEventIds: readonly string[] | undefined,
+): string {
+  const snapshot = () =>
+    store && taskId && eventId ? joinMemoryUsedRefs(store, taskId, turnEventIds ?? [eventId]) : "";
+  const refs = useSyncExternalStore(
     (listener) => (store ? store.subscribe(listener) : () => undefined),
     snapshot,
     snapshot,
@@ -473,7 +480,7 @@ function useMemoryUsedReply(
   useEffect(() => {
     if (store && taskId && workspaceId && eventId) store.request(taskId, workspaceId, eventId);
   }, [store, taskId, workspaceId, eventId]);
-  return reply;
+  return refs;
 }
 
 export interface MemoryUsedAffordanceProps {
@@ -481,6 +488,8 @@ export interface MemoryUsedAffordanceProps {
   workspaceId?: string;
   /** The reply's event id. */
   eventId?: string;
+  /** All replies of the turn this one ends: the line then covers the whole turn. */
+  turnEventIds?: readonly string[];
   /** Opens Settings > Memory; without it the list has no "Open in Memory Hub" links. */
   onOpenMemoryHub?: () => void;
   /** Injected in tests. */
@@ -498,30 +507,31 @@ export function MemoryUsedAffordance({
   taskId,
   workspaceId,
   eventId,
+  turnEventIds,
   onOpenMemoryHub,
   store = getMemoryUsedStore(),
   api,
   actionApi,
   kitApi,
 }: MemoryUsedAffordanceProps) {
-  const reply = useMemoryUsedReply(store, taskId, workspaceId, eventId);
+  const refsKey = useMemoryUsedRefs(store, taskId, workspaceId, eventId, turnEventIds);
+  const refs = useMemo(() => (refsKey ? refsKey.split("\n") : []), [refsKey]);
   const [expanded, setExpanded] = useState(false);
   const [entries, setEntries] = useState<MemoryUsedEntry[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const refsKey = reply?.refs.join("\n") ?? "";
 
   useEffect(() => {
     setEntries(null);
   }, [refsKey]);
 
   useEffect(() => {
-    if (!expanded || entries || !reply || !workspaceId) return;
+    if (!expanded || entries || refs.length === 0 || !workspaceId) return;
     const resolvedApi = api ?? (window.electronAPI as unknown as MemoryUsedApi);
     let cancelled = false;
     setLoading(true);
     setError(null);
-    resolveMemoryUsedEntries(reply.refs, workspaceId, resolvedApi)
+    resolveMemoryUsedEntries(refs, workspaceId, resolvedApi)
       .then((resolved) => {
         if (!cancelled) setEntries(resolved);
       })
@@ -534,9 +544,9 @@ export function MemoryUsedAffordance({
     return () => {
       cancelled = true;
     };
-  }, [expanded, entries, reply, workspaceId, api]);
+  }, [expanded, entries, refs, workspaceId, api]);
 
-  if (!reply || reply.refs.length === 0) return null;
+  if (refs.length === 0) return null;
   const actionsApi = (actionApi ?? (window.electronAPI as unknown)) as
     | Partial<MemoryUsedActionsApi>
     | undefined;
@@ -609,7 +619,7 @@ export function MemoryUsedAffordance({
               replaceEntry(entry.ref, {
                 unavailable: true,
                 repoLine: undefined,
-                text: "Deleted. CoWork won't use it again.",
+                text: "Deleted. CoWork OS won't use it again.",
               });
               return null;
             }
@@ -620,7 +630,7 @@ export function MemoryUsedAffordance({
             if (!result.success) return result.error;
             replaceEntry(entry.ref, {
               unavailable: true,
-              text: "Deleted. CoWork won't use it again.",
+              text: "Deleted. CoWork OS won't use it again.",
             });
             return null;
           },
@@ -629,7 +639,7 @@ export function MemoryUsedAffordance({
   return (
     <MemoryUsedView
       actions={actions}
-      count={reply.refs.length}
+      count={refs.length}
       expanded={expanded}
       loading={loading}
       entries={entries}

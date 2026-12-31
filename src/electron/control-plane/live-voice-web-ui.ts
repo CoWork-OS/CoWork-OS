@@ -1,7 +1,7 @@
 // Inline assets for the existing authenticated Control Plane dashboard.
 export const liveVoiceHtml = `
 <section class="card" aria-label="Live voice">
-  <h2>Talk to CoWork</h2>
+  <h2>Talk to CoWork OS</h2>
   <p class="muted small">Ask about open tasks or prepare a draft. AI-generated voice. Tap Talk again to send;
     tap Talk during a reply to interrupt. Voice cannot run work.</p>
   <div class="row">
@@ -162,7 +162,7 @@ export const liveVoiceScript = `
           await voiceChain; if (!voiceReady || epoch !== voiceEpoch) return;
           voiceAcceptOutput = true;
           await request('voice.commit', { sessionId });
-          if (epoch === voiceEpoch) voiceStatus.textContent = 'CoWork is replying — tap Talk to interrupt';
+          if (epoch === voiceEpoch) voiceStatus.textContent = 'CoWork OS is replying — tap Talk to interrupt';
         } finally { if (!alreadyBusy) { voiceBusy = false; voiceButtons(); } }
       }
       el('voiceTalk').onclick = async () => {

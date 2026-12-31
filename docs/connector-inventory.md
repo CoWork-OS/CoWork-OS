@@ -4,13 +4,13 @@
 
 One row per shipped integration, generated from the MCP registry, the gateway channel list, the native tool classes and the bundled skill manifests. `npm run test` fails when this page is out of date.
 
-Every row here is **available** in the build. Whether it is **configured**, **connected** and **successfully exercised** is install-specific: check **Settings > Connectors**, **Settings > Channels**, or the connector's `health` tool.
+Every row here is **available** in the build. Whether it is **configured**, **connected** and **successfully exercised** is install-specific: check **Settings > Tools & Integrations > Connectors**, **Settings > Channels**, or the connector's `health` tool.
 
 | Integration type | Count |
 | --- | ---: |
 | Native app integrations | 14 |
 | Gateway channels | 17 |
-| MCP connectors (Settings > Connectors) | 114 |
+| MCP connectors (Settings > Tools & Integrations > Connectors) | 116 |
 | Bundled skills | 157 |
 
 Requirement keys: `macos-only`, `local-service` (a local app or server must be running), `public-webhook` (a reachable HTTPS URL is needed in production), `oauth-consent`, `api-key`, `cli-binary`, `personal-account-session`.
@@ -56,7 +56,7 @@ Requirement keys: `macos-only`, `local-service` (a local app or server must be r
 | `whatsapp` | WhatsApp (personal, WhatsApp Web) | inbound-message, outbound-message | personal-account-session | third-party-package |
 | `whatsapp_cloud` | WhatsApp Business Cloud API | inbound-message, outbound-message | api-key, public-webhook | first-party-api |
 
-## MCP connectors (Settings > Connectors)
+## MCP connectors (Settings > Tools & Integrations > Connectors)
 
 | ID | Name | Actions | Requirements | Provenance |
 | --- | --- | --- | --- | --- |
@@ -91,6 +91,7 @@ Requirement keys: `macos-only`, `local-service` (a local app or server must be r
 | `daloopa` | Daloopa | read | api-key | first-party-api |
 | `datadog` | Datadog |  | oauth-consent | first-party-api |
 | `deepwiki` | DeepWiki |  |  | first-party-api |
+| `depot` | Depot |  | oauth-consent | first-party-api |
 | `discord` | Discord | read, write | api-key | first-party-api |
 | `drafts` | Drafts | read, write | macos-only | third-party-package |
 | `dropbox` | Dropbox |  | oauth-consent | first-party-api |
@@ -174,6 +175,7 @@ Requirement keys: `macos-only`, `local-service` (a local app or server must be r
 | `webflow` | Webflow |  | oauth-consent | first-party-api |
 | `wolfram` | Wolfram |  |  | first-party-api |
 | `zendesk` | Zendesk | read, write | oauth-consent | first-party-api |
+| `zipline` | Zipline |  | oauth-consent | first-party-api |
 
 ## Bundled skills
 
@@ -211,7 +213,7 @@ Requirement keys: `macos-only`, `local-service` (a local app or server must be r
 | `competitive-research` | Competitive Research | Research |  |
 | `content-monitor` | Content Monitor | Data |  |
 | `convert-code` | Convert Code | Development |  |
-| `cowork-multi-agent-research` | CoWork Multi-Agent Research | Research |  |
+| `cowork-multi-agent-research` | CoWork OS Multi-Agent Research | Research |  |
 | `crypto-trading` | Crypto Trading | Finance | cli-binary |
 | `dcf-valuation` | DCF Valuation | Finance |  |
 | `debug-error` | Debug Error | Development |  |

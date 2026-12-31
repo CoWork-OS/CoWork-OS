@@ -5,6 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { checkRendererBundle, verifyRendererBundleArtifacts } from "./check-renderer-bundles.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 test("bundle gate rejects an oversized optional chunk as well as an entry", () => {
   const optional = { fileName: "assets/optional.js", bytes: 500_001, isEntry: false };

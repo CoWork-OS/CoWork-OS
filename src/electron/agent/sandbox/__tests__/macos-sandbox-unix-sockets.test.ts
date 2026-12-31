@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Workspace } from "../../../../shared/types";
@@ -27,8 +28,8 @@ describe.skipIf(process.platform !== "darwin")("macOS sandbox Unix-domain socket
   const sandboxes: MacOSSandbox[] = [];
 
   beforeEach(() => {
-    // Short path: sun_path holds at most 104 bytes.
-    base = fs.realpathSync(fs.mkdtempSync(path.join("/tmp", "cw-sock-")));
+    // Short name: sun_path holds at most 104 bytes.
+    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cw-sock-")));
     const root = path.join(base, "ws");
     fs.mkdirSync(root);
     workspace = {

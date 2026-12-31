@@ -9,12 +9,12 @@ import {
 } from "../../shared/types";
 import {
   getMessage,
-  getRandomPlaceholder,
   getUiCopy,
   type MessageKey,
   type UiCopyKey,
   type AgentMessageContext,
 } from "../utils/agentMessages";
+import { currentAssistantName, PRODUCT_NAME } from "../../shared/product-name";
 
 /**
  * Agent context returned by the hook
@@ -35,7 +35,6 @@ export interface AgentContext {
 
   // Helper methods
   getMessage: (key: MessageKey, detail?: string) => string;
-  getPlaceholder: () => string;
   getUiCopy: (key: UiCopyKey, replacements?: Record<string, string | number>) => string;
   formatWithNames: (template: string) => string;
 
@@ -47,7 +46,7 @@ export interface AgentContext {
  * Hook that provides unified access to agent personality context
  */
 export function useAgentContext(): AgentContext {
-  const [agentName, setAgentName] = useState("CoWork");
+  const [agentName, setAgentName] = useState(PRODUCT_NAME);
   const [userName, setUserName] = useState<string | undefined>(undefined);
   const [personality, setPersonality] = useState<PersonalityId>("professional");
   const [persona, setPersona] = useState<PersonaId | undefined>(undefined);
@@ -67,7 +66,9 @@ export function useAgentContext(): AgentContext {
       ]);
 
       // Agent name priority: personalitySettings > appearanceSettings > default
-      const name = personalitySettings.agentName || appearanceSettings.assistantName || "CoWork";
+      const name = currentAssistantName(
+        personalitySettings.agentName || appearanceSettings.assistantName || PRODUCT_NAME,
+      );
       setAgentName(name);
 
       // User name from relationship
@@ -124,12 +125,6 @@ export function useAgentContext(): AgentContext {
     [messageContext],
   );
 
-  // getPlaceholder helper
-  const getPlaceholderFn = useCallback(
-    () => getRandomPlaceholder(messageContext),
-    [messageContext],
-  );
-
   // formatWithNames helper - replaces {agentName} and {userName} in templates
   const formatWithNames = useCallback(
     (template: string) => {
@@ -155,7 +150,6 @@ export function useAgentContext(): AgentContext {
       quirks,
       isLoading,
       getMessage: getMessageFn,
-      getPlaceholder: getPlaceholderFn,
       getUiCopy: getUiCopyFn,
       formatWithNames,
       refresh: loadSettings,
@@ -169,7 +163,6 @@ export function useAgentContext(): AgentContext {
       quirks,
       isLoading,
       getMessageFn,
-      getPlaceholderFn,
       getUiCopyFn,
       formatWithNames,
       loadSettings,

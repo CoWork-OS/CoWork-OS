@@ -182,7 +182,7 @@ function resolveSecretValue(
     return resolved ? { value: resolved } : { unresolved: `${asString(ref.id)} is not set.` };
   }
   if (source === "file" || source === "exec") {
-    return { unresolved: `Stored as a ${source} reference, which CoWork does not follow.` };
+    return { unresolved: `Stored as a ${source} reference, which CoWork OS does not follow.` };
   }
   return {};
 }
@@ -244,7 +244,7 @@ function mapOpenClawSchedule(
     if (atMs <= nowMs) return { reason: "One-time run is already in the past." };
     return { kind: "at", atMs };
   }
-  return { reason: `Schedule kind "${kind || "none"}" has no CoWork equivalent.` };
+  return { reason: `Schedule kind "${kind || "none"}" has no CoWork OS equivalent.` };
 }
 
 function readOpenClawCron(home: string, nowMs: number): PlannedImportItem[] {
@@ -256,7 +256,7 @@ function readOpenClawCron(home: string, nowMs: number): PlannedImportItem[] {
             "cron:state",
             "scheduled_task",
             "Scheduled jobs",
-            "This OpenClaw keeps jobs in its state database, which CoWork does not read. Recreate them in Scheduled tasks.",
+            "This OpenClaw keeps jobs in its state database, which CoWork OS does not read. Recreate them in Scheduled tasks.",
           ),
         ]
       : [];
@@ -362,7 +362,7 @@ export function readOpenClawHome(
             "instructions",
             "workspace_instructions",
             "Workspace instructions (AGENTS.md)",
-            `${text.length} characters; CoWork's limit is ${MAX_WORKSPACE_INSTRUCTIONS_CHARS}. Copy the parts you need.`,
+            `${text.length} characters; CoWork OS's limit is ${MAX_WORKSPACE_INSTRUCTIONS_CHARS}. Copy the parts you need.`,
           )
         : readyItem(
             "instructions",
@@ -539,7 +539,7 @@ export function readOpenClawHome(
         `key:${name.toLowerCase()}`,
         "provider_key",
         `${name} provider`,
-        "No CoWork equivalent; add it in Settings > Models.",
+        "No CoWork OS equivalent; add it in Settings > Models.",
         {
           secret: true,
         },
@@ -580,7 +580,7 @@ export function readOpenClawHome(
             "model",
             "model",
             `Model: ${model}`,
-            "No CoWork equivalent; pick a model in Settings.",
+            "No CoWork OS equivalent; pick a model in Settings.",
           ),
     );
   }

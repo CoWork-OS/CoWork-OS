@@ -38,6 +38,15 @@
   min-width: 240px;
 }
 
+.claude-code-shared-tools input {
+  margin-top: 4px;
+}
+
+.claude-code-accept-note {
+  display: block;
+  margin: 2px 0 0;
+}
+
 .claude-code-command {
   display: flex;
   align-items: center;
@@ -318,4 +327,14 @@
 
 .claude-code-ring-fill {
   stroke-linecap: round;
+}
+
+.claude-code-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }

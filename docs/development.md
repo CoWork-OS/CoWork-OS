@@ -51,12 +51,12 @@ npm run setup
 # Build and package the app
 npm run build          # compile TypeScript and bundle the UI
 npm run build:cli      # compile the standalone cowork CLI
-npm run package        # package desktop installers (.dmg on macOS, .exe on Windows)
+npm run package        # package desktop installers (.dmg on macOS, .exe on Windows, .deb and .rpm on Linux)
 ```
 
 If a globally installed `cowork-os` command is linked to this source checkout, its runtime dependency repair preserves the checkout's development dependencies. Packaged npm installs continue to omit development-only packages.
 
-CI does not package installers for pull requests. The Installers workflow (`.github/workflows/installers.yml`) builds them after each merge to `main`. For a change that could break packaging, such as a dependency or `electron-builder` update, start that workflow by hand on the branch before merging.
+CI does not package macOS or Windows installers for pull requests. The Linux desktop package workflow (`.github/workflows/linux-desktop-package.yml`) builds, installs, starts and removes the `.deb` on three Ubuntu versions and Debian 12 and the `.rpm` on Fedora when a pull request changes the packaging or the dependencies. The Installers workflow (`.github/workflows/installers.yml`) builds all of them after each merge to `main`. For a change that could break packaging, such as a dependency or `electron-builder` update, start that workflow by hand on the branch before merging.
 
 Once complete, the packaged app will be in the `release/` folder:
 
@@ -116,7 +116,7 @@ If a corporate root certificate still is not trusted by Node, export it as PEM a
 NODE_EXTRA_CA_CERTS=/path/to/company-root.pem npm run dev
 ```
 
-`npm run dev` checks **Settings → Appearance → Developer logging** (default: off).
+`npm run dev` checks **Settings → General → Developer logging** (default: off).
 When enabled, each captured run writes a readable text log and a structured JSONL log:
 
 - `logs/dev-YYYYMMDD-HHMMSS.log` — human-readable output with an ISO date/time prefix.
@@ -157,7 +157,8 @@ sets all three). In quiet mode the app does not start MCP auto-connect, the
 subconscious loop, core memory distillation, memory retention, the memory service's periodic
 cleanup and deferred archive cleanup, or the workspace kit writers (cross signals, feedback, lore).
 The kit files catch up on the next normal start, when each writer rebuilds from its recent
-history in the database.
+history in the database. The Studio starts with its first request, but when a machine it rented is
+still open it starts anyway: a machine that costs money is watched in every mode.
 
 ## Available Commands
 
@@ -168,7 +169,8 @@ history in the database.
 | `npm run dev:start`                   | Internal raw dev start command (used by wrappers)                                         |
 | `npm run build`                       | Production build                                                                          |
 | `npm run build:cli`                   | Compile the `cowork` CLI TypeScript output                                                |
-| `npm run package`                     | Package desktop installers (`.dmg` on macOS, `.exe` on Windows)                           |
+| `npm run package`                     | Package desktop installers (`.dmg` on macOS, `.exe` on Windows, `.deb` and `.rpm` on Linux) |
+| `npm run package:linux:smoke`         | Install, start and remove the Linux package built by `npm run package`                    |
 | `npm run package:linux:server`        | Build the Linux x64 server tarball and checksum on Linux                                  |
 | `npm run package:linux:server:smoke`  | Extract and boot-smoke the Linux server tarball on Linux                                  |
 | `npm run package:linux:cli`           | Build the standalone Linux x64 CLI tarball and checksum on Linux                          |
@@ -306,6 +308,64 @@ npm run build:react
 
 See [Access Profiles](access-profiles.md) for the user/API contract and [Security Model](security/security-model.md)
 for the defense-layer view.
+
+## Interface text and languages
+
+CoWork OS ships in English. Settings > General, Appearance, Notifications, Git, the global keys
+under Keyboard shortcuts, Automations > Queue and Security > File deletion read their text from
+catalogs in `src/renderer/i18n/`, so they can be translated. Every other screen still has its
+English in the component.
+
+- `en/<screen>.ts` is the English text of one screen. It loads with that screen.
+- `translations/<language>/<screen>.ts` holds the same keys in another language. It loads only when
+  that language is chosen. There are none yet.
+
+### Add or change a string
+
+Add the message to the screen's file in `en/`, then use it:
+
+```tsx
+const t = useText(general);
+
+t("codeEditor");
+t("codeEditorLastUsedNow", { editor: editor.name });
+t("developerLoggingHint", { command: <code>npm run dev</code>, folder: <code>logs/</code> });
+```
+
+- Write one message per sentence. Don't join pieces in code: word order differs between languages.
+  When a sentence differs by platform or state, write each version in full.
+- For a number that changes the words, give each plural form and pass `count`:
+  `{ one: "{count} file", other: "{count} files" }`. Numbers are formatted for you.
+- Format a date with `t.locale`, not with the system's language.
+- Write the key in the call: `t("open")`, `t(busy ? "stop" : "start")` or ``t(`density.${density}`)``.
+  `npm run lint` finds messages that nothing uses this way, and `npm run type-check` finds wrong
+  keys and missing values.
+
+To see what a screen still has to move, choose **Settings > General > Language > Test language**. It
+is only in development builds (`npm run dev`). It turns "Show Dock icon" into "[Šhöw Döçk içöñ~~~~~]":
+text without brackets is not in a catalog yet, and a cut-off bracket has no room for a longer
+translation. Moving one more screen makes a good pull request of its own.
+
+### Add a language
+
+A language is added only when someone fluent can review it, so say who that is in the pull request.
+
+1. Add its code and its own name to `LANGUAGE_NAMES` in `src/renderer/i18n/language.ts`, for example
+   `de: "Deutsch"`. The picker appears once there is a language besides English.
+2. Add `translations/de/general.ts`, and more screens as they are ready:
+
+   ```ts
+   import type { general } from "../../en/general";
+   import type { TranslationOf } from "../../messages";
+
+   export default {
+     codeEditor: "Code-Editor",
+     codeEditorLastUsedNow: "Zuletzt verwendet ({editor})",
+   } satisfies TranslationOf<typeof general>;
+   ```
+
+Leave out what isn't translated yet: it shows in English. Settings search, menus, notifications and
+what the agent writes don't follow this setting yet.
 
 ## Renderer Bundle Size
 
@@ -593,9 +653,10 @@ The shared positioning and UX contract is documented in [Everything Workbench](.
 
 - task outputs appear in the transcript as file references: one `Created N files` line per finished turn (`TurnOutputsRow`, built by `collectTurnOutputSummaries` in `MainContent/turn-outputs.ts`) and chips for written files named in the answer; never as a stack of cards
 - the same line offers **Undo** for the turn. `TurnChangeJournal` (`src/electron/turn-changes/`) records each file's state before and after every file-tool write, edit, rename, copy and delete (`watchFileChanges`, `recordFileBytesChange`), one JSON line per change in `<userData>/turn-changes/<taskId>.jsonl`, with the bytes in the shared `artifact-revisions` snapshot store. Turns are cut at the task's `user_message` events (the first turn is `FIRST_TURN_KEY`). Undo is all or nothing: every file must be in the workspace, outside protected paths, kept, and unchanged since the turn. A new tool that writes workspace files should record through the journal too
+- a sent message can be edited and run again. `MessageRerunService` (`src/electron/agent/message-rerun.ts`, channels in `src/shared/message-rerun.ts`) stops a working session, puts files back when asked (`TurnChangeJournal.undoSince`), then forks the session just before that message, or starts a new one for the first message. The fork records which message it replaces, so every version is found from the first session. For a session with its own branch, `planForkCheckout` starts at the last commit made before the message
 - the side panel keeps the files a task opened as tabs (`artifactTabs` in `App.tsx`, helpers in `utils/artifact-tabs.ts`, `ArtifactTabsBar`). One viewer is mounted at a time; viewers with editing report unsaved changes through `onUnsavedChange`, and switching or closing a tab asks before discarding them
 - default **Open** should prefer the in-app sidebar for previewable/editable artifacts (`openPreviewableFileInSidebar` in `utils/open-file-in-panel.ts`); `FileActionMenu` offers the default app, Finder and copy path
-- the opt-in **Settings → Appearance → Task panel → Open a new document, sheet, deck or page when a turn finishes** (`autoOpenTurnOutput`) opens a watched turn's single new viewable file in the sidebar (`getFinishedTurnAutoOpen`); several such files, edits, and turns already finished on load open nothing
+- the opt-in **Settings → General → Open new files when a turn finishes** (`autoOpenTurnOutput`) opens a watched turn's single new viewable file in the sidebar (`getFinishedTurnAutoOpen`); several such files, edits, and turns already finished on load open nothing
 - fullscreen mode should keep the functional follow-up composer and latest-turn/working context
 - active follow-up work should keep the current preview visible and defer refresh until the relevant output is updated or the task completes
 - external app and folder actions should remain available for advanced native workflows
@@ -878,7 +939,7 @@ npm install
 npm run build
 ```
 
-See [Enterprise Connectors](enterprise-connectors.md) for the full connector contract.
+See [Enterprise Connectors](enterprise-connectors.md) for the full connector contract, and [Adding an Integration](adding-integrations.md) for the steps to add a connector, provider, hosted MCP server or skill to the app.
 
 ## System Requirements
 
@@ -1020,6 +1081,7 @@ Publishing runs in CI, not from a workstation. Don't run `npm publish` locally.
 2. If the release changes the database schema, test the upgrade from the previous release. Fix migrations rather than asking users to delete their database.
 3. Push the version commit and its `v<version>` tag. The tag starts `.github/workflows/release.yml`, which fails if the tag and `package.json` disagree.
 4. The workflow runs the hardening gate and tests, builds, smoke-tests the npm tarball install, packages the desktop installers and the Linux server bundle, publishes to npm through trusted publishing (OIDC) and to GitHub Packages, and publishes the GitHub release once both registries verify.
-5. If a registry publication fails partway, rerun it with the `recover-registry-publication.yml` workflow (manual dispatch with the tag and source commit) rather than publishing by hand.
-6. Check that the GitHub release has the desktop assets (`.exe`, `.dmg`, `-mac.zip`, `latest.yml`, `latest-mac.yml`); the install scripts read the `latest*.yml` files.
+5. npm must list both `release.yml` and `recover-registry-publication.yml` as [trusted publishers](https://docs.npmjs.com/trusted-publishers/) for `CoWork-OS/CoWork-OS`, with direct publishing enabled. Both jobs use GitHub OIDC. Public npm reads need no stored token. If npm reports `ENEEDAUTH`, the job rechecks the registry before one fresh OIDC attempt. An ambiguous response only triggers verification. After npm accepts a publish, allow up to 30 minutes for the public record to appear. The normal release checks that `latest` points to the new version before opening the GitHub release.
+   If a registry publication fails partway, use `recover-registry-publication.yml` with the original tag and source commit. Recovery uses a version-specific distribution tag so replaying an older release cannot move `latest` backwards. Check `npm view cowork-os dist-tags` after recovery. If promotion is needed, verify the intended stable version and package integrity first.
+6. Check that the GitHub release has the desktop assets (`.exe`, `.dmg`, `-mac.zip`, `.deb`, `.rpm`, `latest.yml`, `latest-mac.yml`, `latest-linux.yml`); the install scripts and in-app updates read the `latest*.yml` files.
 7. On Windows, run the [npm smoke-test checklist](windows-npm-smoke-test.md) on a clean machine. Updates with new native dependencies need a full uninstall before reinstalling.

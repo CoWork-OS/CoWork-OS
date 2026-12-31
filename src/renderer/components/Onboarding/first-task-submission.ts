@@ -1,9 +1,10 @@
 import { LLM_PROVIDER_TYPES, type LLMProviderType, type Workspace } from "../../../shared/types";
 
-/** What runs the first task: a model CoWork is connected to, or the person's own Claude Code. */
+/** What runs the first task: a connected model, or the person's own Claude Code or other agent. */
 export type FirstTaskRoute =
   | { providerType: LLMProviderType; modelKey: string }
-  | { runtime: "claude-code" };
+  | { runtime: "claude-code" }
+  | { runtime: "agent"; agentId: string };
 
 export function firstTaskRoute(config: {
   currentProvider: LLMProviderType;
@@ -14,14 +15,20 @@ export function firstTaskRoute(config: {
 
 export function sameFirstTaskRoute(a?: FirstTaskRoute, b?: FirstTaskRoute): boolean {
   if (!a || !b) return a === b;
-  if ("runtime" in a || "runtime" in b) return "runtime" in a && "runtime" in b;
+  if ("runtime" in a || "runtime" in b) {
+    if (!("runtime" in a && "runtime" in b) || a.runtime !== b.runtime) return false;
+    return a.runtime !== "agent" || (b.runtime === "agent" && a.agentId === b.agentId);
+  }
   return a.providerType === b.providerType && a.modelKey === b.modelKey;
 }
 
 function restoreRoute(route: unknown): FirstTaskRoute | undefined {
   if (!route || typeof route !== "object") return;
-  const { runtime, providerType, modelKey } = route as Record<string, unknown>;
+  const { runtime, agentId, providerType, modelKey } = route as Record<string, unknown>;
   if (runtime === "claude-code") return { runtime };
+  if (runtime === "agent") {
+    return typeof agentId === "string" && UUID.test(agentId) ? { runtime, agentId } : undefined;
+  }
   const provider = LLM_PROVIDER_TYPES.find((type) => type === providerType);
   if (!provider || typeof modelKey !== "string" || !modelKey.trim() || modelKey.length > 200) {
     return;
@@ -63,7 +70,7 @@ export function firstTaskAction(
 export const FIRST_TASK_WORKSPACE_CHANGED =
   "The workspace changed. Review your request before starting it in this workspace.";
 export const FIRST_TASK_UNCONFIRMED =
-  "CoWork couldn’t confirm that this task started. Retry the same request to check for an existing task, or edit the request.";
+  "CoWork OS couldn’t confirm that this task started. Retry the same request to check for an existing task, or edit the request.";
 export const FIRST_TASK_ROUTE_CHANGED =
   "The selected AI model changed. Restore the original selection before retrying, or edit your request to start a new task.";
 

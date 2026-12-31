@@ -31,6 +31,8 @@ export interface TaskDeletionDeps<Refs> {
   }): Promise<unknown>;
   /** Deletes the files in the folder a session without a folder of its own worked in. */
   emptyTempFolder(workspacePath: string): Promise<void>;
+  /** The task's record is gone. Called for every task that was deleted, also those under it. */
+  onDeleted?(taskId: string): void;
   logger: { warn(message: string, error?: unknown): void };
 }
 
@@ -78,6 +80,7 @@ export function createTaskDeleter<Refs>(deps: TaskDeletionDeps<Refs>) {
     // the task (archive memories, KG facts, Playbook evidence) in the same transaction. The
     // orchestration records of the work it delegated go with every delete.
     await tasks.delete(id, { purgeDerivedMemory: true });
+    deps.onDeleted?.(id);
     // Untrusted-read marks still waiting to be written have no task to go to now.
     daemon.forgetUnsavedUntrustedSources(id);
     daemon.releaseCapturedQueuedAttachmentRefs(id, queuedAttachmentRefs);

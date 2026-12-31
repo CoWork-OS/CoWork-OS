@@ -14,6 +14,8 @@ export interface TimelineProjectionQueueOptions {
    */
   batchBudgetMs?: number;
   leaseMaintenanceIntervalMs?: number;
+  /** How long new events may wait to be projected together, unless someone waits for them. */
+  collectMs?: number;
   /** Receives projection failures reported by the worker (logged as before by the daemon). */
   onProjectionFailures?: (failures: TimelineProjectionFailure[]) => void;
 }
@@ -27,6 +29,7 @@ interface Waiter {
 
 const RETRY_BASE_DELAY_MS = 100;
 const DEFAULT_BATCH_BUDGET_MS = 5;
+const DEFAULT_COLLECT_MS = 100;
 /** Pending projections that trigger a (rate-limited) lag warning. */
 const LAG_WARNING_THRESHOLD = 1_000;
 const BACKPRESSURE_HIGH_WATER = 1_000;
@@ -51,6 +54,8 @@ const ABORTS_BEFORE_ISOLATING = 2;
 export class TimelineProjectionQueue {
   private readonly batchSize: number;
   private readonly batchBudgetMs: number;
+  private readonly collectMs: number;
+  private drainTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly pendingByTask = new Map<string, Set<string>>();
   private readonly waiters = new Set<Waiter>();
   private draining = false;
@@ -69,6 +74,7 @@ export class TimelineProjectionQueue {
   ) {
     this.batchSize = Math.max(1, Math.min(256, Math.floor(options.batchSize ?? 64)));
     this.batchBudgetMs = Math.max(1, options.batchBudgetMs ?? DEFAULT_BATCH_BUDGET_MS);
+    this.collectMs = Math.max(0, options.collectMs ?? DEFAULT_COLLECT_MS);
     this.leaseTimer = setInterval(() => {
       if (this.stopped) return;
       this.client.execute("timeline.maintainLeases", undefined).catch((error) => {
@@ -184,6 +190,8 @@ export class TimelineProjectionQueue {
     clearInterval(this.leaseTimer);
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
+    if (this.drainTimer) clearTimeout(this.drainTimer);
+    this.drainTimer = null;
   }
 
   private requestDrain(): void {
@@ -193,13 +201,25 @@ export class TimelineProjectionQueue {
       return;
     }
     if (this.retryTimer) return;
-    this.draining = true;
-    setImmediate(() => {
-      void this.drain();
-    });
+    // Projecting events together rewrites the shared index pages once instead of once per
+    // event. The outbox already makes them durable, so only a waiting reader is in a hurry.
+    const urgent = this.waiters.size > 0 || this.capacityWaiters.size > 0;
+    if (this.drainTimer) {
+      if (!urgent) return;
+      clearTimeout(this.drainTimer);
+    }
+    this.drainTimer = setTimeout(
+      () => {
+        this.drainTimer = null;
+        void this.drain();
+      },
+      urgent ? 0 : this.collectMs,
+    );
   }
 
   private async drain(): Promise<void> {
+    if (this.draining) return;
+    this.draining = true;
     try {
       for (;;) {
         this.drainRequested = false;
@@ -213,10 +233,9 @@ export class TimelineProjectionQueue {
         for (const entry of result.processed) this.markProjected(entry.taskId, entry.eventId);
         if (result.failures.length > 0) this.options.onProjectionFailures?.(result.failures);
         // Stop when the outbox is empty, or when nothing was processed at all so a
-        // malformed reply can never spin this loop.
-        if ((result.exhausted || result.processed.length === 0) && !this.drainRequested) break;
-        if (result.processed.length === 0)
-          await new Promise<void>((resolve) => setImmediate(resolve));
+        // malformed reply can never spin this loop. Events that arrived meanwhile are
+        // collected for the next drain.
+        if (result.exhausted || result.processed.length === 0) break;
       }
     } catch (error) {
       await this.handleDrainError(error);

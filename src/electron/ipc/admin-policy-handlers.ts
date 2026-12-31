@@ -3,6 +3,9 @@ import { IPC_CHANNELS } from "../../shared/types";
 import { loadPolicies, savePolicies, watchPolicies, validatePolicies } from "../admin/policies";
 import type { AdminPolicies } from "../admin/policies";
 import { describePolicyRelaxations } from "../admin/policy-relaxations";
+import { createLogger } from "../utils/logger";
+
+const logger = createLogger("AdminPolicies");
 
 /**
  * Ask the user, in a main-process dialog the renderer cannot answer for them, before a
@@ -20,7 +23,7 @@ async function confirmPolicyRelaxation(
     cancelId: 0,
     noLink: true,
     title: "Weaken safety policy?",
-    message: "This change weakens CoWork's safety policy.",
+    message: "This change weakens CoWork OS's safety policy.",
     detail: `${changes.map((change) => `• ${change}`).join("\n")}\n\nOnly continue if you made this change.`,
   };
   const result = parent
@@ -60,10 +63,10 @@ export function setupAdminPolicyHandlers(): void {
     // Fires on savePolicies() and on manual edits to policies.json.
     policyWatcherCleanup = watchPolicies(() => {
       void reconcilePluginPackPolicies().catch((error) => {
-        console.warn("[AdminPolicies] Failed to reconcile plugin pack policy file change:", error);
+        logger.warn("Failed to reconcile plugin pack policy file change:", error);
       });
       void reconcileConnectorPolicies().catch((error) => {
-        console.warn("[AdminPolicies] Failed to reconcile connector policy change:", error);
+        logger.warn("Failed to reconcile connector policy change:", error);
       });
     });
   }
@@ -149,15 +152,12 @@ export function setupAdminPolicyHandlers(): void {
       try {
         await reconcilePluginPackPolicies();
       } catch (error) {
-        console.warn("[AdminPolicies] Failed to reconcile plugin pack runtime state:", error);
+        logger.warn("Failed to reconcile plugin pack runtime state:", error);
         try {
           savePolicies(current);
           await reconcilePluginPackPolicies();
         } catch (rollbackError) {
-          console.warn(
-            "[AdminPolicies] Failed to roll back plugin pack policy update:",
-            rollbackError,
-          );
+          logger.warn("Failed to roll back plugin pack policy update:", rollbackError);
         }
         throw error;
       }

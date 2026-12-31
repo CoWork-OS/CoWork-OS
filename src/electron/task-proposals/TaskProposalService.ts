@@ -1,7 +1,6 @@
 import { randomUUID } from "crypto";
 import type { AgentDaemon } from "../agent/daemon";
 import { GitService } from "../git/GitService";
-import { inheritableAccessCeilings } from "../../shared/access-profiles";
 import {
   TASK_PROPOSAL_LIMITS,
   effectiveTaskProposalStatus,
@@ -12,7 +11,7 @@ import {
 } from "../../shared/task-proposals";
 import type { AgentConfig, Task } from "../../shared/types";
 import { TaskProposalStore } from "./TaskProposalStore";
-import { mergeInitialUntrustedSources } from "../agent/security/untrusted-content-source";
+import { inheritedSessionConfig } from "../agent/session-access-inheritance";
 
 /** What the service needs from the agent daemon. */
 export type TaskProposalHost = Pick<
@@ -299,32 +298,19 @@ export class TaskProposalService {
     options: TaskProposalStartOptions,
     worktreeMode: "local" | "worktree",
   ): AgentConfig {
-    const originConfig = origin.agentConfig;
-    const config: AgentConfig = { worktreeMode };
+    const config: AgentConfig = {
+      ...inheritedSessionConfig(origin.agentConfig),
+      worktreeMode,
+      startedFrom: { taskId: origin.id, kind: "suggested" },
+    };
     if (options.accessProfileId) {
       config.accessProfileId = options.accessProfileId;
-    } else if (originConfig?.accessProfileId) {
-      config.accessProfileId = originConfig.accessProfileId;
-    } else {
-      if (originConfig?.permissionMode) config.permissionMode = originConfig.permissionMode;
-      if (originConfig?.shellAccess !== undefined) config.shellAccess = originConfig.shellAccess;
+      delete config.permissionMode;
+      delete config.shellAccess;
     }
-    const ceilings = inheritableAccessCeilings(originConfig);
-    if (ceilings.length > 0) config.inheritedAccessCeilingProfileIds = ceilings;
-    if (originConfig?.inheritedBotWorksOn) {
-      config.inheritedBotWorksOn = originConfig.inheritedBotWorksOn;
-    }
-    // The brief was written by a run that may carry untrusted content (an Inbox email); the
-    // started task starts tainted with it too.
-    const untrustedSources = mergeInitialUntrustedSources(originConfig, undefined);
-    if (untrustedSources.length > 0) config.initialUntrustedSources = untrustedSources;
     if (options.providerType && options.modelKey) {
       config.providerType = options.providerType;
       config.modelKey = options.modelKey;
-      config.modelPinned = true;
-    } else if (originConfig?.modelPinned && originConfig.providerType && originConfig.modelKey) {
-      config.providerType = originConfig.providerType;
-      config.modelKey = originConfig.modelKey;
       config.modelPinned = true;
     }
     return config;

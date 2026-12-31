@@ -1,4 +1,4 @@
-/* Agents hub (Bots page) in dark mode for the Modern and Terminal themes.
+/* Agents hub (Bots page) in dark mode for the Modern theme.
    The hub's inline stylesheet ships a light-only palette and hard-codes white
    surfaces and ink-black buttons. Calm maps them onto its own tokens in
    calm-theme.css; this does the same for every other theme, using the shared

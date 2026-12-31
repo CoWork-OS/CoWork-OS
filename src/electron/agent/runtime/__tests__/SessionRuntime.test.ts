@@ -4,6 +4,7 @@ import * as path from "path";
 
 import { describe, expect, it, vi } from "vitest";
 
+import type { TaskEvent } from "../../../../shared/types";
 import { deleteQueuedFollowUp } from "../../queued-task-input";
 import type { LLMMessage } from "../../llm";
 import { ContextManager, estimateTotalTokens } from "../../context-manager";
@@ -1185,6 +1186,51 @@ describe("SessionRuntime", () => {
         ]),
     );
     expect(runtime.state.queues.pendingFollowUps).toEqual([kept]);
+  });
+
+  it("restores a promoted correction and a later queued message from their latest receipts", () => {
+    const restored = createHarness();
+    const correction = {
+      messageId: "correct",
+      message: "Change the date",
+      deliveryMode: "follow_up" as const,
+      waitForTurn: true,
+    };
+    const snapshot = createV2Snapshot({
+      queues: { pendingFollowUps: [correction], stepFeedbackSignal: null },
+    });
+    restored.setCheckpointPayload(snapshot);
+    restored.runtime.restoreFromEvents([
+      {
+        id: "correction",
+        taskId: "task-1",
+        timestamp: 1,
+        type: "user_message",
+        payload: {
+          ...correction,
+          deliveryStatus: "queued",
+          waitForTurn: false,
+          queuedEditRevision: 1,
+        },
+      },
+      {
+        id: "later",
+        taskId: "task-1",
+        timestamp: 2,
+        type: "user_message",
+        payload: {
+          ...correction,
+          messageId: "later",
+          message: "Write the final summary",
+          deliveryStatus: "queued",
+          waitForTurn: true,
+        },
+      },
+    ] as TaskEvent[]);
+    expect(restored.runtime.drainPendingFollowUp()?.messageId).toBe("correct");
+    restored.runtime.removeFollowUpAtTurnBoundary("correct");
+    expect(restored.runtime.drainPendingFollowUp()).toBeUndefined();
+    expect(restored.runtime.takeNextFollowUpAtTurnBoundary()?.messageId).toBe("later");
   });
 
   it("restores edited queued text from its receipt when the older snapshot won the crash race", () => {

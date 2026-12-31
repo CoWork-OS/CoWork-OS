@@ -43,12 +43,12 @@ function revisionText(message: ChannelDecisionMessage): string {
   return (
     `Request version ${message.revisionHash}` +
     (counts
-      ? `\nReviewed files: ${counts.present} present, ${counts.missing} missing. Inspect the captured draft in CoWork before approving.`
+      ? `\nReviewed files: ${counts.present} present, ${counts.missing} missing. Inspect the captured draft in CoWork OS before approving.`
       : "")
   );
 }
 export function decisionFallback(message: ChannelDecisionMessage): string {
-  return `${message.title}\n${message.summary}${message.revisionHash ? `\n${revisionText(message)}` : ""}\nExpires ${new Date(message.expiresAt).toISOString()}. Review this request in CoWork if buttons are unavailable.`;
+  return `${message.title}\n${message.summary}${message.revisionHash ? `\n${revisionText(message)}` : ""}\nExpires ${new Date(message.expiresAt).toISOString()}. Review this request in CoWork OS if buttons are unavailable.`;
 }
 export function slackDecisionBlocks(message: ChannelDecisionMessage) {
   validateDecisionMessage(message);

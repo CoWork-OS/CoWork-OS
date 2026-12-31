@@ -137,7 +137,7 @@ cowork run "run this on the remote node" --remote
 cowork --help
 ```
 
-`cowork web` opens the desktop app in your default browser, signed in with a one-use link from the running CoWork host. Turn the browser app on first in **Settings > Web Access**. `cowork web link` prints the link instead, for another device; `status` and `sign-out` show and end browser sessions. See [Browser application preview](browser-preview.md).
+`cowork web` opens the desktop app in your default browser, signed in with a one-use link from the running CoWork host. Turn the browser app on first in **Settings > Remote Access > Web Access**. `cowork web link` prints the link instead, for another device; `status` and `sign-out` show and end browser sessions. See [Browser application preview](browser-preview.md).
 
 Interactive mode accepts free-text tasks and slash commands:
 
@@ -196,7 +196,7 @@ Each model reply is one step with its text, tool calls, tool results, token coun
 Provider keys and MCP connector secrets saved as password manager references (`op://`, `bws://`,
 `bw://`) work in `cowork run` too; see
 [Keys from a password manager](providers.md#keys-from-a-password-manager). Tokens saved in the
-desktop app's **Settings > System & Security > Password Managers** apply to the CLI. Without
+desktop app's **Settings > Security > Secrets > Password Managers** apply to the CLI. Without
 them, `cowork run` reads `OP_SERVICE_ACCOUNT_TOKEN` (or an `op` session), `BWS_ACCESS_TOKEN`
 and `BW_SESSION` (from `bw unlock --raw`) from its environment; a Bitwarden unlock in the
 desktop app does not carry over to the CLI. `cowork providers list` marks keys that come from a
@@ -249,7 +249,7 @@ new scripts.
 A local `cowork run` checks the profile before it creates the task. An id that doesn't exist, or a
 profile whose inheritance doesn't resolve, stops the run with exit code `1` and a message that lists
 the profiles that exist. Custom profiles are created in the desktop app under
-**Settings > System & Security > Permissions**. The check also covers the default profile a run
+**Settings > Security > Permissions**. The check also covers the default profile a run
 inherits when it doesn't name one.
 
 If a profile is missing, invalid, or unavailable on a `--remote` target, or is deleted after the task
@@ -278,7 +278,7 @@ These command groups are local-first and do not require a Control Plane token:
 - `cowork models list` shows the current provider model list and stored model presets.
 - `cowork providers fallback list|add|remove` manages global provider fallback routes.
 - `cowork backup create|restore` exports local workspaces, recent task metadata, provider settings, tool settings, MCP settings, and skills. Task content, approval payloads, and MCP secrets are redacted unless `--include-secrets --yes` is passed. Restore previews are safe with `--dry-run`; actual restore requires `--yes`, validates settings, restores settings only, and keeps restored MCP servers disabled until re-enabled.
-- `cowork import --from hermes|openclaw|claude-code|cursor [--dry-run] [--with-secrets] [--workspace-id <id>]` brings a Hermes Agent, OpenClaw, Claude Code or Cursor setup into this profile: persona, memory, skills, model choice, chat channels, the command allowlist and scheduled jobs. `--dry-run` lists every item as ready or skipped (with the reason) and writes nothing. API keys and bot tokens are left out unless `--with-secrets` is passed; they are then stored encrypted. Scheduled tasks and workspace instructions need `--workspace-id` and arrive paused. Quit the desktop app before importing scheduled tasks from the CLI, or use Settings > Import. See [Migrating from Hermes](migrating-from-hermes.md), [Migrating from OpenClaw](migrating-from-openclaw.md) and [Importing from Claude Code and Cursor](migrating-from-claude-code-and-cursor.md).
+- `cowork import --from hermes|openclaw|claude-code|cursor [--dry-run] [--with-secrets] [--workspace-id <id>]` brings a Hermes Agent, OpenClaw, Claude Code or Cursor setup into this profile: persona, memory, skills, model choice, chat channels, the command allowlist and scheduled jobs. `--dry-run` lists every item as ready or skipped (with the reason) and writes nothing. API keys and bot tokens are left out unless `--with-secrets` is passed; they are then stored encrypted. Scheduled tasks and workspace instructions need `--workspace-id` and arrive paused. Quit the desktop app before importing scheduled tasks from the CLI, or use Settings > Storage & Data > Import. See [Migrating from Hermes](migrating-from-hermes.md), [Migrating from OpenClaw](migrating-from-openclaw.md) and [Importing from Claude Code and Cursor](migrating-from-claude-code-and-cursor.md).
 - `cowork security audit` checks local provider/tool/permission posture. Warnings return a non-zero exit code so CI can fail on risky local settings.
 - `cowork security rules list|remove` inspects or removes workspace permission rules. Removal requires `--yes`.
 - `cowork security status|findings|finding|decisions|inventory|scan|check-rules|hooks|case|prune` operates the optional Numbat agent-security runtime. Mutating operations require `--yes` where shown by `cowork security --help`.
@@ -289,7 +289,7 @@ These command groups are local-first and do not require a Control Plane token:
 - `cowork agent-card` prints CoWork's own [agent card](agent-card.md) for this profile; `cowork agent-card publish on|off` serves it, or stops serving it, at `/.well-known/agent-card.json` on the Control Plane.
 - `cowork tasks plan --estimate "task prompt" [--model <id>]` estimates a task's cost and duration from this profile's recent tasks on the model, in the prepared-change shape (`kind`, `summary`, `estimatedCost`, `currency`, `estimatedDurationMs`). The prompt is not analysed; with fewer than 3 past tasks it says there is not enough history.
 
-`cowork handoff export <managedSessionId>` (or `--task <taskId>`) and `cowork handoff import <package> --environment <environmentId> [--dry-run]` move an in-progress session as a [handoff package](managed-agents.md#durable-session-handoffs). They go through the desktop Control Plane, so the app must be running. The package must sit in the target environment's workspace under `.cowork/handoffs/`; `--dry-run` lists what would be restored without writing anything. Approvals the earlier session was waiting for are asked again, never granted by the import, and the package's origin is not verified.
+`cowork handoff export <managedSessionId>` (or `--task <taskId>`) prepares a [handoff package](managed-agents.md#durable-session-handoffs). Keep the original and copy the folder into the destination workspace under `.cowork/handoffs/`. Run `cowork handoff import <package> --environment <environmentId> --dry-run` there. Add `--agent <agentId>` to choose a destination agent. The preview lists the exact files and versions without writing anything. Replace `--dry-run` with `--expect-review <digest>` to import the reviewed plan. Use Desktop or the headless Electron daemon for these commands. The standalone Node daemon lacks the managed-session Control Plane methods. Check the destination receipt, rerun tests and review pending approvals again. Checksums cannot verify who prepared a package.
 
 `cowork drill interrupt <fixture>` is the interrupt drill: start a task, stop it halfway, and print what actually changed. The report lists the task's contract requirements with their status, the files it changed, the calls that were running at the stop with their outcome (`unknown` means check before retrying; the idempotency key is shown), the waits still open, and the `cowork handoff` commands to resume elsewhere. A fixture is a JSON file, or a name under `scripts/qa/drills/` in a checkout. By default the drill replays the fixture's recorded events without the app and checks them against its `expected` block (exit 1 on any difference); `stop-in-flight` is the one shipped. `--live [--workspace <id>] [--timeout-ms <ms>]` runs the fixture's prompt as a real task through the desktop Control Plane, stops it after `interruptAfterToolCalls` tool calls, and reads back the contract (`workSession.contract.get`) and the replay evaluation; add `--check` to compare it with `expected` too. `--json` prints the report as JSON.
 
@@ -324,7 +324,7 @@ After a full build, `npm run qa:outcomes:cli` checks the JSONL stream and actual
 
 Interactive runs keep waiting through a sign-in. Use `--exit-on-input` to stop with code `3` at a pause that needs a person, such as a question for you. The CLI prints a `needs_user_action` event with the reason. A local unattended PACT sign-in also yields code `3`. Resume with `cowork pact authorization wait <id>`. Automatic verification and live approval requests keep waiting.
 
-CoWork works through a plan step by step, and a single step gets up to 15 minutes (45 for deep work) and 32 model turns. A step that reaches the time limit sums up its work and ends the run; one that reaches the turn limit is continued once. For long work that is hard to split, `cowork run --no-step-limit` removes both limits, so one step may take as long as the task. The limits of the whole task still apply (2,000 turns and the token and cost limits in **Settings > Guardrails**), and so does `--timeout-ms`. Sub-agents keep the standard step limits.
+CoWork works through a plan step by step, and a single step gets up to 15 minutes (45 for deep work) and 32 model turns. A step that reaches the time limit sums up its work and ends the run; one that reaches the turn limit is continued once. For long work that is hard to split, `cowork run --no-step-limit` removes both limits, so one step may take as long as the task. The limits of the whole task still apply (2,000 turns and the token and cost limits in **Settings > Security > Safety Limits**), and so does `--timeout-ms`. Sub-agents keep the standard step limits.
 
 Processes the agent started in the background, such as a dev server, stop when the run ends. `cowork run --keep-background` leaves them running instead, on macOS and Linux. On stderr, the CLI names each process it stops or leaves running and says how to stop the ones it left. Processes in a sandbox always stop with the run, and so does everything when you interrupt the run or it reaches `--timeout-ms`.
 
@@ -347,7 +347,7 @@ A local `cowork run` runs its task in a separate runner process. A `SIGTERM` or 
 
 ### Agent Security Commands
 
-Numbat agent security is disabled by default. Configure it in **Settings > System & Security > Agent Security** or through the admin policy before expecting scans or enforcement decisions. Local commands use the desktop profile; add `--remote` only for an intentional Control Plane call, where state-changing operations require admin scope.
+Numbat agent security is disabled by default. Configure it in **Settings > Security > Organization > Agent Security** or through the admin policy before expecting scans or enforcement decisions. Local commands use the desktop profile; add `--remote` only for an intentional Control Plane call, where state-changing operations require admin scope.
 
 `status`, `findings`, `decisions`, and `inventory` are inspection commands. `scan` and `check-rules` run bounded checks. Finding-state changes, hook installation/removal, case-bundle creation, and retention pruning are explicit operator actions. Case verification checks the bundle manifest and checksums without changing runtime policy.
 

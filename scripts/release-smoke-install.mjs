@@ -6,6 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { useQaTemp } from "./qa/qa-temp.mjs";
+
+useQaTemp();
 
 const NPM_CMD = process.platform === "win32" ? "npm.cmd" : "npm";
 const NPM_EXEC_PATH = (() => {

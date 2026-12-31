@@ -2128,7 +2128,7 @@ export class MemoryRepoService {
     const workspaceId = String(input.workspaceId);
     const existing = await this.workspaceFile(workspaceId);
     const name = input.workspaceName?.trim() || "Workspace";
-    const header = `${initialTopicFile(name)}${renderMemoryRepoEntry("CoWork workspace", {
+    const header = `${initialTopicFile(name)}${renderMemoryRepoEntry("CoWork OS workspace", {
       by: "user",
       workspace: workspaceId,
     })}\n`;
@@ -2144,7 +2144,7 @@ export class MemoryRepoService {
         return {
           path: named,
           initial: header,
-          adoptMarker: renderMemoryRepoEntry("CoWork workspace", {
+          adoptMarker: renderMemoryRepoEntry("CoWork OS workspace", {
             by: "user",
             workspace: workspaceId,
           }),
@@ -2169,7 +2169,7 @@ export class MemoryRepoService {
         .replace(/\s+/g, " ")
         .trim()
         .slice(0, 120) || "Bot";
-    const header = `${initialTopicFile(name)}${renderMemoryRepoEntry("CoWork bot", {
+    const header = `${initialTopicFile(name)}${renderMemoryRepoEntry("CoWork OS bot", {
       by: "user",
       bot: botId,
     })}\n`;

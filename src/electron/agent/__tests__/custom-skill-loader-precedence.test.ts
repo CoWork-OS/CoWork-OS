@@ -199,6 +199,43 @@ describe("CustomSkillLoader precedence", () => {
     });
   });
 
+  describe("the ClawHub origin in the skill status", () => {
+    const homepage = "https://clawhub.ai/alice/pdf";
+    const metadata = { author: "alice", homepage, repository: homepage };
+    // A manifest can bring these fields too; only CoWork's own may reach the status.
+    const forged = {
+      clawHub: { owner: "alice", slug: "pdf" },
+      securityReport: { source: "clawhub", verdict: "clean" },
+    };
+
+    it.each([
+      ["clawhub", { owner: "alice", slug: "pdf" }],
+      ["managed", { owner: "alice", slug: "pdf" }],
+      ["git", undefined],
+      ["url", undefined],
+      [undefined, undefined],
+    ])("goes by the recorded source %s", async (source, expected) => {
+      writeSkill(managedDir, { ...skill("helper", { metadata }), ...forged });
+      if (source) mocks.importReports.set("helper", { bundleKind: "skill", source });
+
+      const loader = await loadSkills();
+
+      const { skills } = await loader.getSkillStatus();
+      expect(skills.find((entry) => entry.id === "helper")?.clawHub).toEqual(expected);
+      expect((await loader.getSkillStatusEntry("helper"))?.clawHub).toEqual(expected);
+      expect((await loader.getSkillStatusEntry("helper"))?.securityReport?.source).toBe(source);
+    });
+
+    it("is never set for a workspace or bundled skill", async () => {
+      writeSkill(bundledDir, { ...skill("helper", { metadata }), ...forged });
+      mocks.importReports.set("helper", { bundleKind: "skill", source: "clawhub" });
+
+      const loader = await loadSkills();
+
+      expect((await loader.getSkillStatusEntry("helper"))?.clawHub).toBeUndefined();
+    });
+  });
+
   describe("workspace skills per task", () => {
     let workspaceA: string;
     let workspaceB: string;
@@ -294,6 +331,20 @@ describe("CustomSkillLoader precedence", () => {
 
       expect(view.getSkill("added-later")?.source).toBe("managed");
       expect(view.getSkill("plugin-skill")).toBeDefined();
+    });
+
+    it("keeps feature pack skills when a workspace skill is saved", async () => {
+      const loader = await loadSkills();
+      const view = loader.forWorkspace(workspaceA);
+      loader.registerPluginSkill(skill("pack-skill", { metadata: { pluginSource: "pack" } }));
+
+      await view.createWorkspaceSkill(skill("saved-from-a-draft"));
+      expect(loader.getSkill("pack-skill")).toBeDefined();
+      expect(view.getSkill("pack-skill")).toBeDefined();
+
+      loader.unregisterPluginSkills("pack");
+      await loader.reloadSkills();
+      expect(loader.getSkill("pack-skill")).toBeUndefined();
     });
 
     it("resolves {baseDir} to the workspace skill's own folder", async () => {

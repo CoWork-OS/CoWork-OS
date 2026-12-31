@@ -36,18 +36,18 @@ describe("ConnectorConnectCard", () => {
     expect(html).toContain("Linear needs you to sign in again to continue.");
     expect(html).toContain("Sign in</button>");
     expect(html).toContain("Not now");
-    expect(html).toContain("CoWork never sees your password");
+    expect(html).toContain("CoWork OS never sees your password");
   });
 
   it("sends other servers to Settings, with no button that claims a sign-in", () => {
     const html = render("settings");
     expect(html).toContain("Open settings");
     expect(html).not.toContain("Sign in</button>");
-    expect(html).toContain("Settings &gt; MCP Servers");
+    expect(html).toContain("Settings &gt; Tools &amp; Integrations &gt; MCP Servers");
     expect(html).not.toContain(">Connected<");
   });
 
-  it("sends a built-in integration to its own page in Settings > Integrations", () => {
+  it("sends a built-in integration to its own page in Settings > Tools & Integrations > Connectors", () => {
     const html = renderToStaticMarkup(
       createElement(ConnectorConnectCard, {
         request: {
@@ -66,7 +66,7 @@ describe("ConnectorConnectCard", () => {
       }),
     );
     expect(html).toContain("Google Workspace needs you to sign in again to continue.");
-    expect(html).toContain("Settings &gt; Integrations");
+    expect(html).toContain("Settings &gt; Tools &amp; Integrations &gt; Connectors");
     expect(html).not.toContain("MCP Servers");
     // Its own Open settings, even with no MCP settings handler passed in.
     expect(html).toContain("Open settings");

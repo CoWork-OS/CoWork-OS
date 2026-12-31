@@ -166,6 +166,20 @@ const EXACT_CLASSES: Readonly<Record<string, ToolBoundaryClass>> = {
   scratchpad_write: "app",
   send_agent_message: "app",
   team_room: "app",
+  // The Studio's list of shots, messages and reservations, kept by CoWork.
+  studio_claim: "app",
+  studio_inbox: "app",
+  studio_job_status: "app",
+  studio_release: "app",
+  studio_send: "app",
+  studio_shot_update: "app",
+  studio_item_update: "app",
+  studio_status: "app",
+  studio_submit: "app",
+  studio_wait: "app",
+  // Run on a GPU machine, over SSH with the person's key.
+  studio_job_start: "remote_machine",
+  studio_job_stop: "remote_machine",
   spawn_agent: "app",
   speculative_runs: "app",
   switch_workspace: "app",
@@ -190,6 +204,8 @@ const EXACT_CLASSES: Readonly<Record<string, ToolBoundaryClass>> = {
   wait_for_event: "app",
   watchdog_status: "app",
   withdraw_task_proposal: "app",
+  // Child sessions: a new session under this one's access limits; its own tools ask as usual.
+  start_session: "app",
   // Files, through the workspace file boundary
   analyze_image: "workspace_files",
   batch_image_process: "workspace_files",

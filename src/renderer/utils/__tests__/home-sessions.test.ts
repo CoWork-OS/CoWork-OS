@@ -21,13 +21,6 @@ function task(id: string, updatedAt: number, overrides: Partial<Task> = {}): Tas
 }
 
 describe("buildHomeSessions", () => {
-  it("uses the current folder name without changing the state of a verified session", () => {
-    const tasks = [task("one", 200, { terminalStatus: "ok" })];
-    const named = buildHomeSessions(tasks, 300, undefined, new Map([["ws", { name: "Studio" }]]));
-    expect(named.recent[0]).toMatchObject({ folder: "Studio", state: "finished" });
-    expect(sameHomeSessions(named, buildHomeSessions(tasks, 300))).toBe(false);
-  });
-
   it("returns the shared empty value when there is nothing to show", () => {
     expect(buildHomeSessions([])).toBe(EMPTY_HOME_SESSIONS);
   });
@@ -59,24 +52,13 @@ describe("buildHomeSessions", () => {
     expect(result.needsYou.some((item) => item.id === "child")).toBe(false);
   });
 
-  it("leads with active work and never presents legacy or partial work as completed", () => {
-    const { recent } = buildHomeSessions([
-      task("older", 100),
-      task("active", 80, { status: "executing" }),
-      task("partial", 200, { terminalStatus: "partial_success" }),
-      task("done", 300, { terminalStatus: "ok" }),
-      task("oldest", 20),
-    ]);
-    expect(recent.map(({ id, label }) => [id, label])).toEqual([
-      ["active", "Running"],
-      ["done", "Completed"],
-      ["partial", "Partly done"],
-      ["older", "Unverified"],
-    ]);
+  it("counts running and finished manual work as recent", () => {
+    expect(buildHomeSessions([task("done", 300)]).hasRecent).toBe(true);
+    expect(buildHomeSessions([task("active", 80, { status: "executing" })]).hasRecent).toBe(true);
   });
 
-  it("respects the shared waiting queue and excludes hidden sessions from recent work", () => {
-    const { recent, needsYou } = buildHomeSessions(
+  it("respects the shared waiting queue and does not count hidden sessions as recent work", () => {
+    const { hasRecent, needsYou } = buildHomeSessions(
       [
         task("hidden", 30, { sessionArchived: true }),
         task("private", 40, { agentConfig: { temporary: true } }),
@@ -91,14 +73,14 @@ describe("buildHomeSessions", () => {
       100,
       new Map([["approval", "Approval needed"]]),
     );
-    expect(recent).toEqual([]);
+    expect(hasRecent).toBe(false);
     expect(needsYou.map((row) => row.id)).toEqual(["approval"]);
   });
 
-  it("notices a live state change even if the title and timestamp are unchanged", () => {
-    const before = buildHomeSessions([task("a", 100, { status: "planning" })]);
-    const after = buildHomeSessions([task("a", 100, { status: "executing" })]);
-    expect(sameHomeSessions(before, after)).toBe(false);
+  it("notices the first session", () => {
+    expect(sameHomeSessions(buildHomeSessions([]), buildHomeSessions([task("a", 100)]))).toBe(
+      false,
+    );
   });
 
   it("lists automated sessions that finished cleanly in the last day as handled", () => {

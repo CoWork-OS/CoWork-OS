@@ -32,7 +32,7 @@ describe("runtime dependency compatibility", () => {
     const worksheet = writer.addWorksheet("Data");
 
     worksheet.addRow(["id", "name"]).commit();
-    worksheet.addRow([1, "CoWork"]).commit();
+    worksheet.addRow([1, "CoWork OS"]).commit();
     worksheet.commit();
     await writer.commit();
 
@@ -46,7 +46,7 @@ describe("runtime dependency compatibility", () => {
 
     expect(rows).toEqual([
       ["id", "name"],
-      [1, "CoWork"],
+      [1, "CoWork OS"],
     ]);
   });
 
@@ -57,7 +57,7 @@ describe("runtime dependency compatibility", () => {
     const sourceWorksheet = source.addWorksheet("Data");
     sourceWorksheet.addRows([
       ["id", "name"],
-      [1, "CoWork"],
+      [1, "CoWork OS"],
     ]);
 
     await source.csv.writeFile(filename);
@@ -67,7 +67,7 @@ describe("runtime dependency compatibility", () => {
     expect(restoredWorksheet.getSheetValues()).toEqual([
       undefined,
       [undefined, "id", "name"],
-      [undefined, 1, "CoWork"],
+      [undefined, 1, "CoWork OS"],
     ]);
   });
 

@@ -49,7 +49,7 @@ export function ComputerUseApprovalDialog({
     sentinelWarning?: string;
   };
 
-  const title = d.appName ? `Let CoWork use ${d.appName}?` : "Let CoWork use this app?";
+  const title = d.appName ? `Let CoWork OS use ${d.appName}?` : "Let CoWork OS use this app?";
   const summary = [shortAccessLevel(d.requestedLevel), "this session only"]
     .filter(Boolean)
     .join(" · ");

@@ -1,6 +1,7 @@
 import * as fs from "fs/promises";
 import * as path from "path";
 import { createHash, randomBytes } from "crypto";
+import type { SkillDraftReason } from "../../../shared/skill-drafts";
 
 export type SkillProposalStatus = "pending" | "approved" | "rejected";
 
@@ -28,12 +29,26 @@ export interface SkillProposalProvenance {
 /**
  * - evidence_backed: cites durable Playbook evidence.
  * - unverified: auto-promoted from legacy reinforcement text without durable evidence;
- *   pending ones must be revalidated before approval, approved ones are flagged for review.
+ *   pending ones are not listed and cannot be approved, approved ones are flagged for review.
  * - not_applicable: authored proposals that make no automatic evidence claim.
  */
 export type SkillProposalEvidenceStatus = "evidence_backed" | "unverified" | "not_applicable";
 
-export interface SkillProposalRecord {
+/** What a proposal needs to be offered as a card in its task (docs/skill-suggestions.md). */
+export interface SkillProposalOffer {
+  /** The task whose conversation shows the card. */
+  taskId?: string;
+  /** Why it is offered. */
+  reason?: SkillDraftReason;
+  /** The task had read content from outside when the draft was written. */
+  readUntrusted?: boolean;
+  /** What the person had asked for, to recognise a similar draft later. Redacted and clipped. */
+  request?: string;
+  /** When the turn the draft is about ended. */
+  turnEndedAt?: number;
+}
+
+export interface SkillProposalRecord extends SkillProposalOffer {
   id: string;
   version: 1;
   status: SkillProposalStatus;
@@ -53,7 +68,7 @@ export interface SkillProposalRecord {
   evidenceStatus: SkillProposalEvidenceStatus;
 }
 
-export interface SkillProposalCreateInput {
+export interface SkillProposalCreateInput extends SkillProposalOffer {
   problemStatement: string;
   evidence?: string[];
   requiredTools?: string[];
@@ -66,6 +81,9 @@ const PROPOSALS_ROOT = path.join(".cowork", "skills", "proposals");
 const PROPOSAL_VERSION = 1;
 const REJECTED_DUPLICATE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const SAFE_RECORD_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+/** The decision under way for each proposal file, shared by every service instance. */
+const decisions = new Map<string, Promise<unknown>>();
 
 function nowMs(): number {
   return Date.now();
@@ -80,15 +98,49 @@ function normalizeStringArray(values: unknown): string[] {
   return values.map((value) => String(value || "").trim()).filter(Boolean);
 }
 
+/** Zero-width non-joiner and joiner: Persian spelling and combined emoji need them. */
+const NEEDED_FORMAT_CHARACTERS = new Set([0x200c, 0x200d]);
+
+/** Text without invisible characters, so the person who decides on a draft sees all of it. */
+function visibleText(value: unknown): string {
+  return withoutInvisible(String(value || "")).trim();
+}
+
+function withoutInvisible(text: string): string {
+  return text.replace(/\p{Cf}/gu, (character) =>
+    NEEDED_FORMAT_CHARACTERS.has(character.codePointAt(0) ?? 0) ? character : "",
+  );
+}
+
+/** The same for every text in a parameter: options, defaults and fields nobody expects. */
+function visibleValue(value: unknown): unknown {
+  if (typeof value === "string") return withoutInvisible(value);
+  if (Array.isArray(value)) return value.map(visibleValue);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, field]) => [withoutInvisible(key), visibleValue(field)]),
+  );
+}
+
+/** Parameters as they are saved. One without a name can't be filled in, so it is left out. */
+function normalizeParameters(parameters: unknown[]): Record<string, unknown>[] {
+  return parameters.flatMap((parameter) => {
+    if (!parameter || typeof parameter !== "object" || Array.isArray(parameter)) return [];
+    const visible = visibleValue(parameter) as Record<string, unknown>;
+    const name = toNonEmptyString(visible.name);
+    return name ? [{ ...visible, name }] : [];
+  });
+}
+
 function normalizeDraftSkill(input: SkillProposalDraftSkill): SkillProposalDraftSkill {
   return {
     id: String(input.id || "").trim(),
-    name: String(input.name || "").trim(),
-    description: String(input.description || "").trim(),
-    prompt: String(input.prompt || "").trim(),
+    name: visibleText(input.name),
+    description: visibleText(input.description),
+    prompt: visibleText(input.prompt),
     icon: toNonEmptyString(input.icon),
     category: toNonEmptyString(input.category),
-    parameters: Array.isArray(input.parameters) ? input.parameters : undefined,
+    parameters: Array.isArray(input.parameters) ? normalizeParameters(input.parameters) : undefined,
     enabled: input.enabled !== false,
   };
 }
@@ -104,6 +156,50 @@ function normalizeProvenance(value: unknown): SkillProposalProvenance | undefine
     evidenceIds,
     executionCount: Math.max(0, Math.trunc(Number(record.executionCount) || 0)),
   };
+}
+
+/** The offer fields of a stored or new proposal; anything malformed is left out. */
+function normalizeOffer(value: SkillProposalOffer): SkillProposalOffer {
+  const taskId = toNonEmptyString(value.taskId);
+  const request = toNonEmptyString(value.request);
+  const turnEndedAt = Number(value.turnEndedAt) || 0;
+  const reason = normalizeReason(value.reason);
+  return {
+    ...(taskId ? { taskId } : {}),
+    ...(reason ? { reason } : {}),
+    ...(value.readUntrusted === true ? { readUntrusted: true } : {}),
+    ...(request ? { request } : {}),
+    ...(turnEndedAt > 0 ? { turnEndedAt } : {}),
+  };
+}
+
+function normalizeReason(value: unknown): SkillDraftReason | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const reason = value as Record<string, unknown>;
+  if (reason.kind === "agent") return { kind: "agent" };
+  const count = Math.trunc(Number(reason.count) || 0);
+  if (reason.kind === "repeated" && count > 0) return { kind: "repeated", count };
+  const correction = toNonEmptyString(reason.correction);
+  if (reason.kind === "corrected" && correction) return { kind: "corrected", correction };
+  return undefined;
+}
+
+/** Everything a save would write, so two drafts with the same hash save the same skill. */
+export function skillDraftContentHash(draftSkill: SkillProposalDraftSkill): string {
+  const draft = normalizeDraftSkill(draftSkill);
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        draft.name,
+        draft.description,
+        draft.prompt,
+        draft.icon,
+        draft.category,
+        draft.parameters ?? null,
+        draft.enabled,
+      ]),
+    )
+    .digest("hex");
 }
 
 /** Auto-promoted proposals written before the evidence ledger existed. */
@@ -188,6 +284,7 @@ export class SkillProposalService {
         riskNote,
         draftSkill,
         ...(provenance ? { provenance } : {}),
+        ...normalizeOffer(parsed),
         evidenceStatus: resolveEvidenceStatus(provenance, draftSkill, riskNote),
         signature: toNonEmptyString(parsed.signature),
         createdAt: Number(parsed.createdAt || 0),
@@ -202,6 +299,10 @@ export class SkillProposalService {
     }
   }
 
+  /**
+   * Proposals, newest first. "pending" leaves out the old automatic ones without evidence: they
+   * can never be approved, so nobody has to look at them. "all" still has them.
+   */
   async list(status: SkillProposalStatus | "all" = "pending"): Promise<SkillProposalRecord[]> {
     let entries: string[];
     try {
@@ -217,6 +318,7 @@ export class SkillProposalService {
       const parsed = await this.readProposalFile(path.join(this.proposalsDir, entry));
       if (!parsed) continue;
       if (status !== "all" && parsed.status !== status) continue;
+      if (status === "pending" && parsed.evidenceStatus === "unverified") continue;
       proposals.push(parsed);
     }
 
@@ -286,6 +388,7 @@ export class SkillProposalService {
       riskNote,
       draftSkill,
       ...(provenance ? { provenance } : {}),
+      ...normalizeOffer(input),
       evidenceStatus: resolveEvidenceStatus(provenance, draftSkill, riskNote),
       signature,
       createdAt: now,
@@ -297,7 +400,33 @@ export class SkillProposalService {
     return { proposal };
   }
 
-  async approve(id: string, approvedSkillId: string): Promise<SkillProposalRecord | null> {
+  /**
+   * Runs `work` alone for one proposal, so two decisions about it (two clicks, or a click while
+   * the agent's own approval request is open) happen one after the other and the second one
+   * sees the first.
+   */
+  async exclusively<T>(id: string, work: () => Promise<T>): Promise<T> {
+    const key = this.proposalPath(id.trim());
+    const previous = decisions.get(key) ?? Promise.resolve();
+    const current = previous.then(work);
+    const settled = current.catch(() => undefined);
+    decisions.set(key, settled);
+    try {
+      return await current;
+    } finally {
+      if (decisions.get(key) === settled) decisions.delete(key);
+    }
+  }
+
+  /**
+   * Marks a proposal as saved. `savedSkill` is the text that was saved when the person edited
+   * the draft first.
+   */
+  async approve(
+    id: string,
+    approvedSkillId: string,
+    savedSkill?: Pick<SkillProposalDraftSkill, "name" | "description" | "prompt">,
+  ): Promise<SkillProposalRecord | null> {
     const proposal = await this.get(id);
     if (!proposal || proposal.status !== "pending") return null;
     // Legacy auto-proposals claim repeated success without durable evidence.
@@ -306,6 +435,7 @@ export class SkillProposalService {
     const now = nowMs();
     const updated: SkillProposalRecord = {
       ...proposal,
+      ...(savedSkill ? { draftSkill: { ...proposal.draftSkill, ...savedSkill } } : {}),
       status: "approved",
       approvedAt: now,
       approvedSkillId: approvedSkillId.trim(),

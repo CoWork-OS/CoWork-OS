@@ -187,7 +187,7 @@ export function NewTabPage({
         onNotice(failure);
         return;
       }
-      onNotice(label ? `Sent: ${label}` : "Sent to CoWork");
+      onNotice(label ? `Sent: ${label}` : "Sent to CoWork OS");
       if (!label) setDraft((current) => (current === message ? "" : current));
     } catch {
       onNotice(failure);
@@ -218,7 +218,7 @@ export function NewTabPage({
             <Sparkles size={16} strokeWidth={2} />
           </span>
           <div>
-            <h2 className="browser-newtab-title">Ask CoWork to use this browser</h2>
+            <h2 className="browser-newtab-title">Ask CoWork OS to use this browser</h2>
             <p className="browser-newtab-subtitle">
               It sees this tab and can search, click, type and read pages while you watch.
             </p>
@@ -249,7 +249,7 @@ export function NewTabPage({
                 : "Return to the conversation to continue."
             }
             disabled={!onSendMessage}
-            aria-label="Ask CoWork"
+            aria-label="Ask CoWork OS"
           />
           <div className="browser-newtab-composer-footer">
             <span className="browser-newtab-composer-hint">
@@ -260,7 +260,7 @@ export function NewTabPage({
               type="submit"
               className="browser-newtab-send"
               disabled={!canSend || !draft.trim()}
-              aria-label="Send to CoWork"
+              aria-label="Send to CoWork OS"
               title="Send (Enter)"
             >
               <ArrowUp size={15} strokeWidth={2.4} aria-hidden="true" />

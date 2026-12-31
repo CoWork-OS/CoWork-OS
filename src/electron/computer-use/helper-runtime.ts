@@ -254,7 +254,7 @@ function liveWatchArgs(options: LiveWatchOptions): string[] {
   }
   // The helper refuses these too (and its parent's bundle); refuse them here before spawning.
   if (excludedPids.includes(options.pid)) {
-    throw new RangeError("The live window watch never watches CoWork's own windows.");
+    throw new RangeError("The live window watch never watches CoWork OS's own windows.");
   }
   return [
     "--live-watch",
@@ -270,8 +270,10 @@ function liveWatchArgs(options: LiveWatchOptions): string[] {
     ...excludedPids.flatMap((pid) => ["--exclude-pid", String(pid)]),
     ...(options.inputTag === undefined
       ? []
-      : (assertIntegerInRange("inputTag", options.inputTag, LIVE_INPUT_TAG_RANGE),
-        ["--input-tag", String(options.inputTag)])),
+      : (
+          assertIntegerInRange("inputTag", options.inputTag, LIVE_INPUT_TAG_RANGE),
+          ["--input-tag", String(options.inputTag)]
+        )),
   ];
 }
 
@@ -1106,7 +1108,7 @@ export class ComputerUseHelperRuntime implements ComputerUseProvider {
     const dialog = getElectronDialog();
     if (!dialog) {
       throw new Error(
-        `Computer use needs Accessibility and Screen Recording for the helper at ${HELPER_PATH}. Start CoWork in the desktop runtime and retry.`,
+        `Computer use needs Accessibility and Screen Recording for the helper at ${HELPER_PATH}. Start CoWork OS in the desktop runtime and retry.`,
       );
     }
 

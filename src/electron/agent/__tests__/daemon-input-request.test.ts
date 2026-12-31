@@ -607,6 +607,75 @@ describe("AgentDaemon structured input requests", () => {
     );
   });
 
+  it("reopens a checkout whose auto-commit was cut off by a restart", async () => {
+    const saving = (id: string) => ({ id, status: "completed", worktreeStatus: "committing" });
+    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+      taskRepo: {
+        findByStatus: vi
+          .fn()
+          .mockReturnValue([
+            saving("task-saving"),
+            saving("task-protected"),
+            { id: "task-merged", status: "completed", worktreeStatus: "merged" },
+          ]),
+        findById: vi.fn(),
+        update: vi.fn(),
+      },
+      approvalRepo: { findPending: vi.fn().mockReturnValue([]) },
+      inputRequestRepo: { list: vi.fn().mockReturnValue([]) },
+      logEvent: vi.fn(),
+    }) as Any;
+
+    await AgentDaemon.prototype["reconcileDurableWaitsOnStartup"].call(
+      daemonLike,
+      new Set(["task-protected"]),
+    );
+
+    expect(daemonLike.taskRepo.update.mock.calls).toEqual([
+      ["task-saving", { worktreeStatus: "active" }],
+    ]);
+    expect(daemonLike.logEvent).toHaveBeenCalledWith(
+      "task-saving",
+      "worktree_ready",
+      expect.anything(),
+    );
+  });
+
+  it("keeps a merged task merged when its checkout is removed", () => {
+    const task = { id: "task-1", worktreeStatus: "active" };
+    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+      taskRepo: {
+        findById: () => task,
+        update: (_id: string, change: object) => Object.assign(task, change),
+      },
+      activeTasks: new Map(),
+      dropIdleExecutor: vi.fn(),
+      logEvent: vi.fn(),
+    }) as Any;
+
+    daemonLike.markWorktreeClosed("task-1", "merged", "a".repeat(40));
+    daemonLike.markWorktreeClosed("task-1", "cleaned");
+    expect(task.worktreeStatus).toBe("merged");
+
+    task.worktreeStatus = "active";
+    daemonLike.markWorktreeClosed("task-1", "cleaned");
+    expect(task.worktreeStatus).toBe("cleaned");
+
+    // Merged on GitHub: the checkout goes first, the files arrive with a later pull.
+    daemonLike.markWorktreeClosed("task-1", "cleaned", undefined, 42);
+    expect(daemonLike.logEvent).toHaveBeenLastCalledWith("task-1", "worktree_cleaned", {
+      pullRequest: 42,
+      message: "Pull request #42 was merged. Removed its checkout.",
+    });
+    daemonLike.markWorktreeClosed("task-1", "merged", "b".repeat(40), 42);
+    expect(task.worktreeStatus).toBe("merged");
+    expect(daemonLike.logEvent).toHaveBeenLastCalledWith(
+      "task-1",
+      "worktree_merged",
+      expect.objectContaining({ message: "The project folder has pull request #42 now." }),
+    );
+  });
+
   it("preserves work without requeuing a task when only verification was interrupted", async () => {
     const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
       taskRepo: {
@@ -680,7 +749,7 @@ describe("AgentDaemon calendar action card receipts", () => {
           {
             header: "Permission",
             id: "approval_decision",
-            question: "Create a Google Calendar event. Do you want CoWork to continue?",
+            question: "Create a Google Calendar event. Do you want CoWork OS to continue?",
             actionCard,
             options: [
               { label: "Deny", description: "Stop." },

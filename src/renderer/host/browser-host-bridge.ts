@@ -834,7 +834,7 @@ export function installBrowserHostBridge(
     const local = readBrowserAppearance(appearanceStorageKey);
     return {
       themeMode: "system",
-      visualTheme: "warm",
+      visualTheme: "calm",
       accentColor: "blue",
       uiDensity: "focused",
       timelineVerbosity: "summary",
@@ -1767,6 +1767,8 @@ export function installBrowserHostBridge(
     // Home reads personalApps.list when a real workspace opens. A generic method
     // stub would masquerade as this desktop-only namespace and crash startup.
     "personalApps",
+    // The Studio subscribes to changes and reads its films as one nested object, too.
+    "studio",
     // Local server management is optional in ElectronAPI and currently has no
     // browser-host service. The settings UI checks the method manifest and
     // disables these controls with an explanation.
@@ -1909,7 +1911,7 @@ class UnresolvedBrowserSessionOperationError extends Error {
 
   constructor() {
     super(
-      "A previous browser session has an unconfirmed task request, so this session is blocking new work. Reopen the original paired session and retry that action so CoWork can check its saved receipt. Do not clear browser storage. If you cannot access that session, ask an administrator to reconcile the request.",
+      "A previous browser session has an unconfirmed task request, so this session is blocking new work. Reopen the original paired session and retry that action so CoWork OS can check its saved receipt. Do not clear browser storage. If you cannot access that session, ask an administrator to reconcile the request.",
     );
     this.name = "UnresolvedBrowserSessionOperationError";
   }
@@ -2433,7 +2435,6 @@ function sanitizeBrowserAppearance(value: Record<string, unknown>): Partial<Appe
     result.themeMode = value.themeMode;
   }
   if (
-    value.visualTheme === "terminal" ||
     value.visualTheme === "warm" ||
     value.visualTheme === "oblivion" ||
     value.visualTheme === "calm"

@@ -434,7 +434,7 @@ if (require.main === module) {
     allowUnauthenticatedAdmin: process.env.COWORK_TUNNEL_RELAY_ALLOW_DEV_ADMIN === "1",
   })
     .then((server) => {
-      console.log(`CoWork secure MCP tunnel relay listening on http://127.0.0.1:${server.port}`);
+      console.log(`CoWork OS secure MCP tunnel relay listening on http://127.0.0.1:${server.port}`);
     })
     .catch((error) => {
       console.error(error);

@@ -79,7 +79,7 @@ const getDefaultExtensionsDirs = (): string[] => {
   // Organization plugin packs directory (admin-managed)
   try {
     // oxlint-disable-next-line typescript/no-require-imports
-    const { getOrgPluginDir } = require("../admin/policies");
+    const { getOrgPluginDir } = require("../admin/policies") as typeof import("../admin/policies");
     const orgDir = getOrgPluginDir();
     if (orgDir && fs.existsSync(orgDir)) {
       dirs.push(orgDir);
@@ -424,7 +424,7 @@ export function generateManifestTemplate(
     name: name.toLowerCase().replace(/[^a-z0-9-]/g, "-"),
     displayName: name,
     version: "1.0.0",
-    description: `${name} plugin for CoWork`,
+    description: `${name} plugin for CoWork OS`,
     type,
     main: "dist/index.js",
     configSchema: {

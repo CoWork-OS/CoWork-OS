@@ -17,6 +17,7 @@ import {
   JSONRPCResponse,
   JSONRPCNotification,
 } from "../../types";
+import { screenCapabilities } from "../screen-capability";
 import { MCPSettingsManager } from "../../settings";
 import { BoxSettingsManager } from "../../../settings/box-manager";
 import { BOX_TOKEN_URL, getBoxAccessToken } from "../../../utils/box-api";
@@ -26,6 +27,7 @@ import {
   oauthSettings,
   renewOAuthToken,
 } from "../../oauth/mcp-oauth";
+import { encodeHeaderValue, paramHeaders, type ParamHeaderBinding } from "./param-headers";
 
 const DEFAULT_PROTOCOL_VERSION = "2025-06-18";
 const SESSION_HEADER = "Mcp-Session-Id";
@@ -148,6 +150,10 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
   private activeAbortControllers = new Set<AbortController>();
   private refreshPromise: Promise<void> | null = null;
   private readonly responseReleases = new WeakMap<Response, () => void>();
+  private readonly paramBindings = {
+    tool: new Map<string, ParamHeaderBinding[]>(),
+    event: new Map<string, ParamHeaderBinding[]>(),
+  };
 
   constructor(config: MCPServerConfig) {
     super();
@@ -156,6 +162,14 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
 
   setProtocolVersion(version: string): void {
     this.protocolVersion = version;
+  }
+
+  /** The `x-mcp-header` bindings of the listed tools or event types, keyed by name. */
+  setParamHeaderBindings(
+    kind: "tool" | "event",
+    bindings: Map<string, ParamHeaderBinding[]>,
+  ): void {
+    this.paramBindings[kind] = bindings;
   }
 
   async connect(): Promise<void> {
@@ -235,7 +249,7 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
                 ...params?._meta,
                 "io.modelcontextprotocol/protocolVersion": this.protocolVersion,
                 "io.modelcontextprotocol/clientInfo": { name: "CoWork-OS", version: "1.0.0" },
-                "io.modelcontextprotocol/clientCapabilities": {},
+                "io.modelcontextprotocol/clientCapabilities": screenCapabilities(this.config),
               },
             },
           }
@@ -275,6 +289,20 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
     return this.connected;
   }
 
+  /**
+   * The server no longer knows this session, so nothing sent on it can succeed.
+   * This is the only loss reported: each request opens its own HTTP exchange, so after a
+   * failed, timed out or unreachable request the next one can still go through.
+   */
+  private loseSession(): void {
+    this.connected = false;
+    this.connectionGeneration++;
+    this.sessionId = null;
+    const error = new Error("MCP Streamable HTTP session expired");
+    this.errorHandler?.(error);
+    this.closeHandler?.(error);
+  }
+
   private async postMessage(
     message: OutgoingMessage,
     expectsResponse: boolean,
@@ -295,6 +323,7 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
     if (options.signal?.aborted) throw new Error("MCP tool call cancelled");
     if (!this.connected || generation !== this.connectionGeneration || endpoint !== this.config.url)
       throw new Error("MCP HTTP connection or endpoint changed before send");
+    const sentSessionId = this.sessionId;
     const response = await this.fetchWithTimeout(
       endpoint,
       {
@@ -314,12 +343,17 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
           : "MCP HTTP connection changed after submission",
       );
     }
+    // Another request may have replaced the session while this one was in flight.
+    const sessionExpired =
+      response.status === 404 && sentSessionId !== null && sentSessionId === this.sessionId;
     const returnedSessionId = response.headers.get(SESSION_HEADER);
     if (returnedSessionId) {
       this.sessionId = returnedSessionId;
     }
 
     if (response.status === 404 && message.method === "tools/call") {
+      // Before reading the body, so that calls failing together report one loss.
+      if (sessionExpired) this.loseSession();
       await response.text().catch(() => undefined);
       this.releaseResponse(response);
       throw new Error(
@@ -336,13 +370,21 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
     ) {
       await response.text().catch(() => undefined);
       this.releaseResponse(response);
+      const expiredSessionId = this.sessionId;
       this.sessionId = null;
       const initializeRequest: JSONRPCRequest = {
         ...this.lastInitializeRequest,
         id: ++this.requestId,
       };
       this.lastInitializeRequest = initializeRequest;
-      await this.postMessage(initializeRequest, true, false, options);
+      try {
+        await this.postMessage(initializeRequest, true, false, options);
+      } catch (error) {
+        // Keep the expired session, so that the next request finds it expired and recovers.
+        if (this.connected && generation === this.connectionGeneration)
+          this.sessionId ??= expiredSessionId;
+        throw error;
+      }
       return this.postMessage(message, expectsResponse, false, options);
     }
 
@@ -457,7 +499,15 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
       const params = message.params;
       const mcpName = params?.name || params?.uri || params?.taskId;
       if (typeof mcpName === "string" && mcpName.trim()) {
-        headers["Mcp-Name"] = mcpName;
+        headers["Mcp-Name"] = encodeHeaderValue(mcpName);
+        const kind =
+          message.method === "tools/call"
+            ? "tool"
+            : message.method.startsWith("events/")
+              ? "event"
+              : null;
+        const bindings = kind ? this.paramBindings[kind].get(mcpName) : undefined;
+        if (bindings) Object.assign(headers, paramHeaders(bindings, params?.arguments));
       }
       if (this.sessionId && message.method !== "initialize") {
         headers[SESSION_HEADER] = this.sessionId;

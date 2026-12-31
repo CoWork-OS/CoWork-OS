@@ -156,9 +156,11 @@ export type CalmAccessMenuProps = NonNullable<CalmTopBarProps["access"]>;
 export function CalmAccessMenu({
   access,
   placement = "down",
+  disabled,
 }: {
   access: CalmAccessMenuProps;
   placement?: "down" | "up";
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -178,6 +180,7 @@ export function CalmAccessMenu({
           open ? "open" : ""
         }`}
         onClick={() => setOpen((value) => !value)}
+        disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Access: ${access.label}`}
@@ -192,7 +195,7 @@ export function CalmAccessMenu({
           className={`calm-popover ${placement === "up" ? "calm-popover-up" : "calm-popover-right"}`}
           role="menu"
         >
-          <div className="calm-popover-heading">What CoWork can do</div>
+          <div className="calm-popover-heading">What CoWork OS can do</div>
           {/* A profile that no longer exists still shows as the current, checked choice. */}
           {!access.options.some((option) => option.id === access.selectedId) && (
             <button

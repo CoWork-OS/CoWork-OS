@@ -119,7 +119,7 @@ export function ShellSandboxPolicySummary({
     <div className="settings-section">
       <h3>Shell Sandbox &amp; Network</h3>
       <p className="ap-hint">
-        Read-only. Your administrator sets these in policies.json in the CoWork data folder;
+        Read-only. Your administrator sets these in policies.json in the CoWork OS data folder;
         loosening any of them asks for confirmation in a system dialog.
       </p>
       {rows.map((row) => (
@@ -411,7 +411,7 @@ export function AdminPoliciesPanel() {
             checked={agentSecurityEnabled}
             onChange={(event) => setAgentSecurityEnabled(event.target.checked)}
           />
-          <span>Enable Numbat inspection for CoWork agent actions</span>
+          <span>Enable Numbat inspection for CoWork OS agent actions</span>
         </label>
         <div className="ap-row">
           <div className="ap-field ap-field-half">
@@ -427,7 +427,7 @@ export function AdminPoliciesPanel() {
               <option value="enforce">Enforce</option>
             </select>
             <span className="ap-hint">
-              Enforcement can only deny an action; it cannot bypass CoWork permissions.
+              Enforcement can only deny an action; it cannot bypass CoWork OS permissions.
             </span>
           </div>
           <div className="ap-field ap-field-half">
@@ -441,7 +441,7 @@ export function AdminPoliciesPanel() {
                 )
               }
             >
-              <option value="recommended">CoWork recommended</option>
+              <option value="recommended">CoWork OS recommended</option>
               <option value="builtin">Numbat built-in</option>
               <option value="custom">Custom directories</option>
             </select>

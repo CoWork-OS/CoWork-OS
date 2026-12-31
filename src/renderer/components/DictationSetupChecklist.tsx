@@ -41,7 +41,7 @@ export function buildDictationChecklist(
       ? undefined
       : status.microphone === "not-determined"
         ? "macOS hasn't asked yet."
-        : "Turned off for CoWork in System Settings.",
+        : "Turned off for CoWork OS in System Settings.",
     action: microphoneOk
       ? undefined
       : status.microphone === "not-determined"

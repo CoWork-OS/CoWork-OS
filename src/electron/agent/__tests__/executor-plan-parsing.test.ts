@@ -992,7 +992,7 @@ describe("TaskExecutor plan parsing", () => {
       "mcp_salesforce.update_record",
     ].map((name) => ({ name }));
     executor.task.rawPrompt =
-      "You are running a saved CoWork Routine.\nRoutine: team\nSaved instructions:\n" +
+      "You are running a saved CoWork OS Routine.\nRoutine: team\nSaved instructions:\n" +
       salesforceMorningReview +
       "\n---\nSource task: morning";
     await executor.createPlan();

@@ -125,7 +125,7 @@ function WhyPanel({ why }: { why: KnowledgeWhyState }) {
   const data = why.data;
   const details = Object.entries(data.details).filter(([key]) => key !== "editedVia");
   return (
-    <div className="memory-knowledge-why" role="note" aria-label="Why CoWork knows this">
+    <div className="memory-knowledge-why" role="note" aria-label="Why CoWork OS knows this">
       <div className="memory-knowledge-why-summary">{data.summary}</div>
       <dl>
         <dt>Source</dt>
@@ -306,8 +306,8 @@ export function MemoryKnowledgeView(props: MemoryKnowledgeViewProps) {
     <div className="memory-knowledge">
       <p className="settings-form-hint">
         {folder
-          ? "Facts CoWork uses about you and this workspace, from your memory folder. Edits and deletes take effect on the next reply."
-          : "Facts CoWork uses about you and this workspace. Edits and deletes take effect on the next reply."}
+          ? "Facts CoWork OS uses about you and this workspace, from your memory folder. Edits and deletes take effect on the next reply."
+          : "Facts CoWork OS uses about you and this workspace. Edits and deletes take effect on the next reply."}
       </p>
       {props.notice && (
         <div role="status" className="memory-knowledge-notice">
@@ -328,7 +328,7 @@ export function MemoryKnowledgeView(props: MemoryKnowledgeViewProps) {
           className="settings-input"
           type="search"
           aria-label="Search memories"
-          placeholder="Search what CoWork knows"
+          placeholder="Search what CoWork OS knows"
           value={props.query}
           maxLength={500}
           onChange={(event) => props.onQueryChange(event.target.value)}
@@ -374,7 +374,7 @@ export function MemoryKnowledgeView(props: MemoryKnowledgeViewProps) {
           <input
             className="settings-input"
             aria-label="New memory"
-            placeholder="Tell CoWork something to remember"
+            placeholder="Tell CoWork OS something to remember"
             value={props.addDraft.content}
             maxLength={1000}
             onChange={(event) =>
@@ -446,7 +446,7 @@ export function MemoryKnowledgeView(props: MemoryKnowledgeViewProps) {
         <div className="settings-empty">
           {filtered
             ? "No memories match these filters."
-            : "CoWork does not know anything yet. Add a fact above, or tell CoWork in a task."}
+            : "CoWork OS does not know anything yet. Add a fact above, or tell CoWork OS in a task."}
         </div>
       ) : null}
 
@@ -736,7 +736,7 @@ export function MemoryKnowledgeTab({
   if (!available) {
     return (
       <p className="settings-form-hint">
-        What CoWork knows is not connected to this browser host yet.
+        What CoWork OS knows is not connected to this browser host yet.
       </p>
     );
   }

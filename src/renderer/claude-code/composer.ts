@@ -75,9 +75,10 @@ export function describeUnsupportedDraft(name: string, draft: AgentDraft): strin
               ? "a temporary session, because it keeps its own transcript"
               : null;
   if (cannot) return `${name} can't run ${cannot}. Change that, or pick another model.`;
-  if (draft.command) return `${name} can't run CoWork commands. Pick another model for this one.`;
+  if (draft.command)
+    return `${name} can't run CoWork OS commands. Pick another model for this one.`;
   if (draft.mentions) {
-    return `${name} can't use CoWork's agents or integrations. Remove the @mention, or pick another model.`;
+    return `${name} can't use CoWork OS's agents or integrations. Remove the @mention, or pick another model.`;
   }
   return null;
 }

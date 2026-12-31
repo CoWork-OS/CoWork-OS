@@ -43,7 +43,7 @@ import { MemoryWriteGate, type MemoryWriteOrigin } from "./MemoryWriteGate";
 import { MemoryFeaturesManager } from "../settings/memory-features-manager";
 import { allowsAutomaticMemoryCapture } from "./memory-capture-policy-sql";
 import { createLogger } from "../utils/logger";
-import { containsNoMemoryDirective } from "./no-memory-directive";
+import { containsNoMemoryDirective, withoutPrivateBlocks } from "./no-memory-directive";
 import { REDACTED_SECRET, redactSecrets } from "./sensitive-content";
 import type { MemoryItemKind } from "./memory-items-types";
 import {
@@ -1618,12 +1618,8 @@ export class MemoryService {
     content: string;
     hadPrivateBlock: boolean;
   } {
-    let hadPrivateBlock = false;
-    const redacted = content.replace(/<\s*private\s*>[\s\S]*?<\s*\/\s*private\s*>/gi, () => {
-      hadPrivateBlock = true;
-      return "[private content redacted]";
-    });
-    return { content: redacted, hadPrivateBlock };
+    const redacted = withoutPrivateBlocks(content);
+    return { content: redacted, hadPrivateBlock: redacted !== content };
   }
 
   /**
@@ -3292,112 +3288,6 @@ export class MemoryService {
       totalBytes = await this.memoryRepo.getApproxStorageBytes(workspaceId);
     }
     this.storageEstimateByWorkspace.set(workspaceId, { bytes: totalBytes, measuredAt: now });
-  }
-
-  /**
-   * Extract search terms from task prompt
-   */
-  private static extractSearchTerms(prompt: string): string {
-    // Remove common words and extract meaningful terms
-    const stopWords = new Set([
-      "a",
-      "an",
-      "the",
-      "is",
-      "are",
-      "was",
-      "were",
-      "be",
-      "been",
-      "being",
-      "have",
-      "has",
-      "had",
-      "do",
-      "does",
-      "did",
-      "will",
-      "would",
-      "could",
-      "should",
-      "may",
-      "might",
-      "can",
-      "must",
-      "shall",
-      "to",
-      "of",
-      "in",
-      "for",
-      "on",
-      "with",
-      "at",
-      "by",
-      "from",
-      "up",
-      "about",
-      "into",
-      "over",
-      "after",
-      "beneath",
-      "under",
-      "above",
-      "and",
-      "or",
-      "but",
-      "if",
-      "then",
-      "else",
-      "when",
-      "where",
-      "why",
-      "how",
-      "all",
-      "each",
-      "every",
-      "both",
-      "few",
-      "more",
-      "most",
-      "other",
-      "some",
-      "such",
-      "no",
-      "nor",
-      "not",
-      "only",
-      "own",
-      "same",
-      "so",
-      "than",
-      "too",
-      "very",
-      "just",
-      "also",
-      "now",
-      "please",
-      "help",
-      "me",
-      "i",
-      "my",
-      "want",
-      "need",
-      "like",
-      "make",
-      "create",
-      "add",
-      "update",
-      "fix",
-    ]);
-
-    const words = prompt
-      .toLowerCase()
-      .replace(/[^\w\s]/g, " ")
-      .split(/\s+/)
-      .filter((word) => word.length > 2 && !stopWords.has(word));
-
-    // Take first 5 meaningful words for search
-    return words.slice(0, 5).join(" OR ");
   }
 
   /**

@@ -103,7 +103,7 @@ export interface LinkedMemoryViewProps {
   ) => void;
   /** Replace the stored API key of a Supermemory or Letta source. */
   onReplaceKey?: (source: LinkedMemorySourceStatus, apiKey: string) => void;
-  /** The Notion integration is connected (Settings > Integrations). */
+  /** The Notion integration is connected (Settings > Tools & Integrations > Connectors). */
   notionConnected?: boolean;
   /** The MCP servers offered in the add form, loaded when "MCP server" is chosen. */
   mcpServers?: LinkedMcpServersState;
@@ -364,10 +364,10 @@ function LinkedSourceRow(props: {
         <div className="linked-memory-confirm" role="group" aria-label="Confirm unlink">
           <span className="settings-form-hint">
             {isGit
-              ? `Unlink "${source.name}"? CoWork stops searching it and deletes its own copy. The repository is not changed.`
+              ? `Unlink "${source.name}"? CoWork OS stops searching it and deletes its own copy. The repository is not changed.`
               : usesKey
-                ? `Unlink "${source.name}"? CoWork stops searching it and deletes its stored key. Nothing in ${service ?? "the service"} is changed.`
-                : `Unlink "${source.name}"? CoWork stops searching it. Your files are not deleted.`}
+                ? `Unlink "${source.name}"? CoWork OS stops searching it and deletes its stored key. Nothing in ${service ?? "the service"} is changed.`
+                : `Unlink "${source.name}"? CoWork OS stops searching it. Your files are not deleted.`}
           </span>
           <div className="memory-hub-stack-gap">
             <button
@@ -494,8 +494,8 @@ function McpAddForm(props: {
       ) : servers.length === 0 ? (
         <p className="settings-form-hint">
           {props.preset === "gbrain"
-            ? "No GBrain server is set up yet. Add it in Settings > MCP Servers (see above), then come back here."
-            : "No MCP servers are set up. Add one in Settings > MCP Servers first."}
+            ? "No GBrain server is set up yet. Add it in Settings > Tools & Integrations > MCP Servers (see above), then come back here."
+            : "No MCP servers are set up. Add one in Settings > Tools & Integrations > MCP Servers first."}
         </p>
       ) : (
         <>
@@ -666,7 +666,7 @@ export function LinkedMemoryView(props: LinkedMemoryViewProps) {
   return (
     <div className="linked-memory-card" data-testid="linked-memory-card">
       <p className="settings-form-hint">
-        Notes you keep elsewhere, searched read-only when CoWork recalls memory. CoWork never
+        Notes you keep elsewhere, searched read-only when CoWork OS recalls memory. CoWork OS never
         changes your notes.
       </p>
 
@@ -752,8 +752,8 @@ export function LinkedMemoryView(props: LinkedMemoryViewProps) {
                 </p>
               ) : (
                 <p className="settings-form-hint linked-memory-warning" role="status">
-                  Notion is not connected. Connect it in Settings &gt; Integrations &gt; Notion,
-                  then link it here.
+                  Notion is not connected. Connect it in Settings &gt; Tools & Integrations &gt;
+                  Connectors &gt; Notion, then link it here.
                 </p>
               )}
               <div className="memory-hub-stack-gap">
@@ -863,8 +863,8 @@ export function LinkedMemoryView(props: LinkedMemoryViewProps) {
           {option === "gbrain" && (
             <div className="linked-memory-git-form" data-testid="linked-memory-gbrain-form">
               <p className="settings-form-hint">
-                GBrain is linked through its MCP server. Add it first in Settings &gt; MCP Servers,
-                named gbrain:
+                GBrain is linked through its MCP server. Add it first in Settings &gt; Tools &
+                Integrations &gt; MCP Servers, named gbrain:
               </p>
               <ul className="linked-memory-unusable">
                 <li className="settings-form-hint">
@@ -939,8 +939,8 @@ export function LinkedMemoryView(props: LinkedMemoryViewProps) {
                 </button>
               </div>
               <p className="settings-form-hint">
-                CoWork keeps a read-only copy in its own folder and pulls it on Refresh and every 30
-                minutes while in use. It uses your git sign-in and stores no credentials.
+                CoWork OS keeps a read-only copy in its own folder and pulls it on Refresh and every
+                30 minutes while in use. It uses your git sign-in and stores no credentials.
               </p>
             </div>
           )}

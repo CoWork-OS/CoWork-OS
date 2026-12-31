@@ -116,7 +116,7 @@ export const DECIDERS: Readonly<Record<DeciderId, DeciderMetadata>> = {
   structured: {
     id: "structured",
     displayName: "Any configured model",
-    description: "A model already set up in CoWork, asked for probabilities as JSON.",
+    description: "A model already set up in CoWork OS, asked for probabilities as JSON.",
     defaultModel: null,
     // Depends on the bound model; the instance reports the real value.
     supportsImages: false,

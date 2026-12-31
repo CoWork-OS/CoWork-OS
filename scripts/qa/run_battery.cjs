@@ -7,6 +7,8 @@ const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const WebSocket = require("ws");
 
+require("./qa-temp.mjs").useQaTemp();
+
 const {
   graderPrerequisites,
   verifyArtifact,
@@ -1606,6 +1608,7 @@ function minimalDaemonEnvironment(providerEnv, profileDir, port) {
   childEnv.COWORK_USER_DATA_DIR = profileDir;
   childEnv.COWORK_HEADLESS = "1";
   childEnv.COWORK_IMPORT_ENV_SETTINGS = "1";
+  childEnv.COWORK_SKIP_ENV_FILE = "1";
   childEnv.COWORK_CONTROL_PLANE_HOST = "127.0.0.1";
   childEnv.COWORK_CONTROL_PLANE_PORT = String(port);
   return childEnv;

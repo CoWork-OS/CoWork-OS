@@ -274,6 +274,7 @@ const ARTIFACT_METHODS = [
   "findRecent",
   "findById",
   "findLatestByPath",
+  "move",
 ] as const;
 export type ArtifactRepository = AsyncStore<ArtifactStore, (typeof ARTIFACT_METHODS)[number]>;
 export const ArtifactRepository = repositoryFacade<
@@ -499,6 +500,7 @@ const WORKTREEINFO_METHODS = [
   "findByTaskId",
   "findByWorkspaceId",
   "update",
+  "updateRepository",
   "delete",
 ] as const;
 export type WorktreeInfoRepository = AsyncStore<
@@ -805,10 +807,12 @@ const TASK_METHODS = [
   "isInTemporarySession",
   "findStartedTaskIds",
   "findSideSessions",
+  "findHandoffs",
+  "findGitHubSessions",
   "delete",
   "findByTargetNodeId",
   "findByTargetNodeIds",
-  "pruneByTargetNodeIds",
+  "deleteByTargetNodeIds",
   "findByParent",
   "findIdsByCompany",
   "findByBoardColumn",
@@ -847,6 +851,7 @@ const WORKSPACE_METHODS = [
   "updateLastUsedAt",
   "updatePath",
   "delete",
+  "removalBlockers",
   "removeWithHistory",
   "upsertWithId",
 ] as const;

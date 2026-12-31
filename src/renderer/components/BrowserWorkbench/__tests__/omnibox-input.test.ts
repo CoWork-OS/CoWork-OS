@@ -90,7 +90,7 @@ describe("omnibox input", () => {
 
   it("suggests open tabs and recent pages, with the search first for queries", () => {
     const source = {
-      tabs: [{ id: "t1", url: "https://github.com/cowork", title: "CoWork on GitHub" }],
+      tabs: [{ id: "t1", url: "https://github.com/cowork", title: "CoWork OS on GitHub" }],
       pages: [
         { url: "https://docs.github.com/", title: "GitHub Docs" },
         { url: "https://example.com/", title: "Example" },

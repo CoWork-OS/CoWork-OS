@@ -7,14 +7,9 @@ export function LibraryPanel(props: FileHubProps) {
       <div className="calm-view-inner">
         <header className="calm-view-header">
           <h1 className="calm-view-title">Library</h1>
-          <p className="calm-view-subtitle">
-            Documents, spreadsheets, decks and apps your tasks have created, plus files from
-            connected sources.
-          </p>
+          <p className="calm-view-subtitle">The files your sessions made, newest first.</p>
         </header>
-        <section className="calm-card calm-library-card">
-          <FileHub {...props} />
-        </section>
+        <FileHub {...props} />
       </div>
     </main>
   );

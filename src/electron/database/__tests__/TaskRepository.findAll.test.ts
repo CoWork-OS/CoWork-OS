@@ -20,6 +20,38 @@ describe("TaskStore.findAll", () => {
     expect(prepare.mock.calls[0][0]).toContain("'$.taskOrigin'");
     expect(prepare.mock.calls[0][0]).toContain("INSTR(COALESCE(prompt, '')");
   });
+  it("carries the schedule and a short failure reason into the task list", () => {
+    const { repository, all, prepare } = createRepository();
+    all.mockReturnValue([
+      {
+        id: "task-1",
+        title: "Drift check",
+        status: "failed",
+        workspace_id: "ws",
+        created_at: 1,
+        scheduled_job_id: "drift",
+        failure_error: "fetch failed",
+      } as Any,
+    ]);
+    const task = repository.findSidebarSummaries(10, 0)[0];
+    expect(task.agentConfig?.scheduledJobId).toBe("drift");
+    expect(task.error).toBe("fetch failed");
+    all.mockReturnValue([{ id: "task-2", status: "paused", workspace_id: "ws" } as Any]);
+    expect(repository.findSidebarSummaries(10, 0)[0]).not.toHaveProperty("error");
+    const sql = prepare.mock.calls[0][0];
+    expect(sql).toContain("CASE WHEN status = 'failed' THEN SUBSTR(error, 1, 512) END");
+    expect(sql).toContain("'$.scheduledJobId'");
+  });
+  it("carries the session a child session was started from", () => {
+    const { repository, all, prepare } = createRepository();
+    const row = { id: "child", title: "Compare", status: "executing", workspace_id: "ws" };
+    const startedFrom = { taskId: "parent", kind: "asked" };
+    all.mockReturnValue([{ ...row, started_from: JSON.stringify(startedFrom) } as Any]);
+    expect(repository.findSidebarSummaries(10, 0)[0].agentConfig?.startedFrom).toEqual(startedFrom);
+    all.mockReturnValue([{ ...row, started_from: '{"taskId":7}' } as Any]);
+    expect(repository.findSidebarSummaries(10, 0)[0].agentConfig?.startedFrom).toBeUndefined();
+    expect(prepare.mock.calls[0][0]).toContain("'$.startedFrom'");
+  });
   it("queries exact cron occurrences independently of sidebar limits and task status", () => {
     const { repository, prepare, all } = createRepository();
     expect(repository.findByScheduledRun("ws", "job", 123)?.id).toBe("task-1");

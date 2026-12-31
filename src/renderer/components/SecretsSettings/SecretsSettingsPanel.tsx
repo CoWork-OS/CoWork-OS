@@ -24,7 +24,7 @@ function when(value?: number): string {
 }
 
 /**
- * Settings > Secrets: API keys and tokens the agent can use without seeing them. Each is sent
+ * Settings > Security > Secrets: API keys and tokens the agent can use without seeing them. Each is sent
  * only to the hosts listed for it. Values are written once and never shown again.
  */
 export function SecretsSettingsPanel() {
@@ -73,7 +73,7 @@ export function SecretsSettingsPanel() {
     return (
       <div className="settings-section">
         <h3>Secrets</h3>
-        <p className="settings-description">Secrets are kept by the CoWork desktop app.</p>
+        <p className="settings-description">Secrets are kept by the CoWork OS desktop app.</p>
       </div>
     );
   }
@@ -86,8 +86,8 @@ export function SecretsSettingsPanel() {
         <h3>Secrets</h3>
         <p className="settings-description">
           API keys and tokens the agent can use without ever seeing them. Each one is only sent to
-          the sites you list for it, and CoWork asks you before each use. A task that needs one you
-          haven't added asks for it in the session.
+          the sites you list for it, and CoWork OS asks you before each use. A task that needs one
+          you haven't added asks for it in the session.
         </p>
       </div>
 

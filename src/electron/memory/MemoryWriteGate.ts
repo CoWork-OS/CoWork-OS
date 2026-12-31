@@ -446,20 +446,6 @@ export class MemoryWriteGate {
     return kept;
   }
 
-  private static async getWorkspaceRef(workspaceId: string): Promise<{ id: string; name: string }> {
-    try {
-      if (this.db) {
-        const workspace = await new WorkspaceRepository(this.db).findById(workspaceId);
-        if (workspace) {
-          return { id: workspace.id, name: workspace.name || workspace.id };
-        }
-      }
-    } catch {
-      // Fall through to a stable fallback; the provider metadata still carries the workspace id.
-    }
-    return { id: workspaceId, name: workspaceId };
-  }
-
   private static async getStoredWorkspace(workspaceId: string): Promise<Workspace | undefined> {
     try {
       if (!this.db) return undefined;

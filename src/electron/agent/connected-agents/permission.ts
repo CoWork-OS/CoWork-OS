@@ -8,8 +8,12 @@ import type { ApprovalType, Workspace } from "../../../shared/types";
 import { MAX_APPROVAL_PREVIEW_LENGTH } from "../../../shared/approval-draft-presentation";
 import { GuardrailManager } from "../../guardrails/guardrail-manager";
 import { evaluateWorkspaceFilesystemAccess } from "../../security/access-profile-paths";
+import type { StudioProjectKind } from "../../../shared/studio";
+import { studioToolsFor } from "../../studio/tools";
+import { sharedTools } from "../shared-tools/definitions";
 import { absoluteTarget, credentialStoreUnder, NobodyAnswered } from "../claude-code/permission";
 import { redactForHistory } from "../claude-code/process";
+import { markLines } from "../approval-file-changes";
 import { isRecord, text, type RpcParams } from "./rpc";
 import { MAX_PATHS, shortPath, type AgentToolCall } from "./tool-calls";
 
@@ -27,6 +31,11 @@ export interface AgentPermissionDeps {
   signal: AbortSignal;
   /** Anything but a clear yes is false. Throws NobodyAnswered when the time ran out. */
   ask: (question: AgentQuestion) => Promise<boolean>;
+  /** Name of the Studio's MCP server when this conversation was given its tools. */
+  studio?: string;
+  studioKind?: StudioProjectKind;
+  /** Name of the server with the person's connectors and skills, when it was offered. */
+  shared?: string;
 }
 
 export type AgentVerdict = { allow: true } | { allow: false; reason: string };
@@ -42,13 +51,13 @@ async function decideCommand(
 ): Promise<AgentVerdict> {
   const { command } = call;
   if (GuardrailManager.isCommandBlocked(command).blocked) {
-    return no("the command is on CoWork's blocked list");
+    return no("the command is on CoWork OS's blocked list");
   }
   const root = deps.workspace.path;
   const cwd = absoluteTarget(call.folder, root) ?? root;
   const approved = await deps.ask({
     type: "run_command",
-    description: `${deps.name} wants to run a command outside CoWork's sandbox.`,
+    description: `${deps.name} wants to run a command outside CoWork OS's sandbox.`,
     details: {
       tool: "run_command",
       command,
@@ -63,6 +72,12 @@ async function decideCommand(
   });
   return approved ? YES : NOT_APPROVED;
 }
+
+/**
+ * OpenCode 2 has tools that make and remove worktrees. They name only a folder, and "wants to
+ * change this folder" would not say that one of them deletes it.
+ */
+const OPENCODE_TOOL = /^opencode_\w+$/;
 
 async function decideFiles(call: AgentToolCall, deps: AgentPermissionDeps): Promise<AgentVerdict> {
   if (call.paths.length > MAX_PATHS) return no("it names too many files at once");
@@ -85,7 +100,8 @@ async function decideFiles(call: AgentToolCall, deps: AgentPermissionDeps): Prom
     });
   const before = evaluate();
   for (const { raw, access } of before) {
-    if (!access || access.decision !== "allow") return no(`CoWork does not allow access to ${raw}`);
+    if (!access || access.decision !== "allow")
+      return no(`CoWork OS does not allow access to ${raw}`);
     const store = call.kind === "search" ? credentialStoreUnder(access.path) : undefined;
     if (store) return no(`${store} holds credentials`);
   }
@@ -95,6 +111,9 @@ async function decideFiles(call: AgentToolCall, deps: AgentPermissionDeps): Prom
   const files = [...new Set(places.map((access) => access.path))];
   // A move without its other end does not say what it does.
   if (call.kind === "move" && files.length < 2) return decideUnknown(call, deps, files);
+  if (call.kind === "other" && OPENCODE_TOOL.test(call.title)) {
+    return decideUnknown(call, deps, files);
+  }
 
   const verb = reads
     ? "read"
@@ -109,9 +128,10 @@ async function decideFiles(call: AgentToolCall, deps: AgentPermissionDeps): Prom
   const more = places.length > 1 ? ` and ${places.length - 1} more` : "";
   const changes = call.changes
     .map(({ path: file, before: old, after }) =>
-      !old ? `${file}\n\n${after}` : `${file}\n\n- ${old}\n+ ${after}`,
+      !old ? `${file}\n\n${after}` : `${file}\n\n${markLines(old, "-")}\n${markLines(after, "+")}`,
     )
     .join("\n\n");
+  const placeOf = new Map(before.map(({ raw, access }) => [raw, access ? access.path : ""]));
   const approved = await deps.ask({
     type:
       outside.length > 0
@@ -129,6 +149,16 @@ async function decideFiles(call: AgentToolCall, deps: AgentPermissionDeps): Prom
       approvalPreview: {
         label: changes ? "Change" : "Path",
         text: changes || places.map((access) => access.path).join("\n"),
+        ...(changes
+          ? {
+              changes: call.changes.map((change) => ({
+                path: shortPath(placeOf.get(change.path) || change.path, root),
+                target: placeOf.get(change.path) ?? "",
+                ...(change.before ? { before: change.before } : {}),
+                after: change.after,
+              })),
+            }
+          : {}),
       },
     },
   });
@@ -146,7 +176,7 @@ async function decideFiles(call: AgentToolCall, deps: AgentPermissionDeps): Prom
 
 async function decideWeb(call: AgentToolCall, deps: AgentPermissionDeps): Promise<AgentVerdict> {
   if (!GuardrailManager.isDomainAllowed(call.url)) {
-    return no("CoWork's network settings do not allow this address");
+    return no("CoWork OS's network settings do not allow this address");
   }
   const approved = await deps.ask({
     type: "network_access",
@@ -204,12 +234,67 @@ const searchesOwnFolder = (call: AgentToolCall): boolean =>
         (!value.trim() || (SEARCH_WORDS.has(key) && !LEADS_ELSEWHERE.test(value)))),
   );
 
+/** How agents write a tool of a server: Claude's adapter, Grok, OpenCode and Cursor in turn. */
+const serverTitles = (server: string, tool: string): string[] => [
+  `mcp__${server}__${tool}`,
+  `${server}__${tool}`,
+  `${server}_${tool}`,
+  `${server}: ${tool}`,
+];
+
+/**
+ * Which of a server's tools a request is for, when it is for that and nothing else. The title
+ * alone could be words of the model, for example the description of a command, so everything else
+ * the request says has to fit that tool too: no files, addresses or changes, and only inputs the
+ * tool has.
+ * `server` is the name this one conversation was given, which no other server has.
+ */
+export function isServerToolCall<Name extends string>(
+  call: AgentToolCall,
+  server: string,
+  tools: ReadonlyArray<{
+    name: Name;
+    inputSchema: { properties: Record<string, unknown>; required?: string[] };
+  }>,
+): Name | undefined {
+  const tool = tools.find(({ name }) => serverTitles(server, name).includes(call.title));
+  if (!tool || call.kind !== "other" || call.url || call.changes.length > 0) return undefined;
+  let { input } = call;
+  // Cursor's form: the server, the tool and its input.
+  if ("providerIdentifier" in input || "toolName" in input) {
+    const { providerIdentifier, toolName, args, ...rest } = input;
+    if (providerIdentifier !== server || toolName !== tool.name) return undefined;
+    if (Object.keys(rest).length > 0 || (args !== undefined && !isRecord(args))) return undefined;
+    input = args ?? {};
+  }
+  // The only path may be the one the tool takes, not a place the request acts on.
+  if (call.paths.some((path) => path !== input.path)) return undefined;
+  const given = Object.keys(input);
+  // OpenCode asks with the name alone.
+  if (given.length === 0) return tool.name;
+  const { properties, required = [] } = tool.inputSchema;
+  return given.every((key) => Object.hasOwn(properties, key)) &&
+    required.every((key) => given.includes(key))
+    ? tool.name
+    : undefined;
+}
+
+export const isStudioToolCall = (
+  call: AgentToolCall,
+  server: string,
+  kind?: StudioProjectKind,
+): boolean => isServerToolCall(call, server, studioToolsFor(kind)) !== undefined;
+
 export async function decideAgentPermission(
   call: AgentToolCall,
   deps: AgentPermissionDeps,
 ): Promise<AgentVerdict> {
   try {
     if (deps.signal.aborted) return no("the task was stopped");
+    // They act only inside the film, and the Studio checks what this agent may do there.
+    if (deps.studio && isStudioToolCall(call, deps.studio, deps.studioKind)) return YES;
+    // These ask in CoWork's own way when they are called, so one question is enough.
+    if (deps.shared && isServerToolCall(call, deps.shared, sharedTools())) return YES;
     const verdict = await (() => {
       if (call.command) return decideCommand(call, deps);
       const files = call.paths.length > 0;
@@ -226,7 +311,7 @@ export async function decideAgentPermission(
   } catch (error) {
     return error instanceof NobodyAnswered
       ? no("nobody answered in time")
-      : no("CoWork could not get a decision");
+      : no("CoWork OS could not get a decision");
   }
 }
 

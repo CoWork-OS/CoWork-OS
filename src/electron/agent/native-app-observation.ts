@@ -111,7 +111,7 @@ export function buildNativeActionLedger(events: AttemptEvent[], maxEntries = 40)
     const pointer = p.pointerUnchanged
       ? "pointer unchanged"
       : userMovedPointer
-        ? "pointer moved by the user's physical mouse, not by CoWork"
+        ? "pointer moved by the user's physical mouse, not by CoWork OS"
         : "pointer MOVED without physical mouse events";
     const ok =
       (p.pointerUnchanged === true || userMovedPointer) &&
@@ -131,7 +131,7 @@ export function buildNativeActionLedger(events: AttemptEvent[], maxEntries = 40)
     `NATIVE ACTION LEDGER (host-recorded by the native helper, not model claims; ${rows.length} attempt(s)` +
     `${rows.length > maxEntries ? `, last ${maxEntries} shown` : ""}):\n` +
     lines.join("\n") +
-    `\nAcknowledged with CoWork leaving the user's foreground app, pointer, keyboard and clipboard untouched: ${preserved}; with an exception: ${exceptions}; unresolved: ${unresolved}.` +
+    `\nAcknowledged with CoWork OS leaving the user's foreground app, pointer, keyboard and clipboard untouched: ${preserved}; with an exception: ${exceptions}; unresolved: ${unresolved}.` +
     `\nThis proves which actions were dispatched and the foreground/pointer/input evidence, not the app outcome; verify the outcome from observations or saved-file readback.`
   );
 }

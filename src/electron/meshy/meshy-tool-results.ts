@@ -128,7 +128,7 @@ export async function applyMeshyToolResult(
       .catch(() => undefined);
     if (structured.status === "PENDING" || structured.status === "IN_PROGRESS") {
       notes.push(
-        `To show its progress and the finished model in CoWork without waiting, put this on its own line in your reply: ::model{task=${directiveValue(createdTaskId)}}`,
+        `To show its progress and the finished model in CoWork OS without waiting, put this on its own line in your reply: ::model{task=${directiveValue(createdTaskId)}}`,
       );
     }
   }
@@ -150,7 +150,7 @@ export async function applyMeshyToolResult(
         .recordModel({ path: localPath, taskId, chatTaskId: context.chatTaskId })
         .catch(() => undefined);
       notes.push(
-        `Show it in CoWork as an interactive 3D card with this line on its own in your reply: ::model{path=${directiveValue(localPath)}${taskId ? ` task=${directiveValue(taskId)}` : ""}}`,
+        `Show it in CoWork OS as an interactive 3D card with this line on its own in your reply: ::model{path=${directiveValue(localPath)}${taskId ? ` task=${directiveValue(taskId)}` : ""}}`,
       );
     }
     const relative = await insideWorkspace(localPath, context.workspacePath);

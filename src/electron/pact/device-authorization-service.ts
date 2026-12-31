@@ -133,7 +133,7 @@ export class PactDeviceAuthorizationService {
     if (!complete || !plain) {
       throw new PactAuthorizationError(
         "unsafe_verification_uri",
-        "The business returned a sign-in link CoWork will not open",
+        "The business returned a sign-in link CoWork OS will not open",
       );
     }
     const secretRef = randomUUID();

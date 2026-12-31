@@ -15,18 +15,23 @@ import type { AgentDaemon } from "../daemon";
 import { resolveClaudeCodeTaskAccess } from "./access";
 import { ClaudeCodeError } from "./errors";
 import { NobodyAnswered } from "./permission";
+import { createSharedTurnTools, type SharedToolsDaemon } from "../shared-tools/turn-tools";
 import { ClaudeCodeRunner } from "./runner";
+import { ClaudeCodeSettingsManager } from "./settings";
+import { studioToolsForTask } from "./studio-tools";
 import {
   earlierConversation,
   eventsSinceEntry,
   findSavedSession,
   firstPromptOf,
+  openingSourceOf,
   forkedConversation,
   SESSION_EVENT_TYPE,
   SESSION_FIELD,
 } from "./history";
 
 type TaskDaemon = Pick<AgentDaemon, "requestApproval" | "requestUserInput"> &
+  Partial<SharedToolsDaemon> &
   Partial<
     Pick<
       AgentDaemon,
@@ -134,12 +139,33 @@ export function createClaudeCodeTaskRunner(input: {
         message: "Claude Code conversation started.",
         [SESSION_FIELD]: { id, cwd: input.getWorkspace().path },
       }),
+    getStudio: () => studioToolsForTask(taskId),
+    getShared: async ({ oneAtATime }) => {
+      if (!ClaudeCodeSettingsManager.sharesTools()) return null;
+      const access = () =>
+        resolveClaudeCodeTaskAccess(
+          input.getTask(),
+          input.getWorkspace().permissions,
+          loadPolicies().runtime,
+        );
+      return createSharedTurnTools({
+        daemon: daemon as SharedToolsDaemon,
+        getTask: input.getTask,
+        getWorkspace: input.getWorkspace,
+        oneAtATime,
+        answerWithinMs: () => (access() === "full" ? UNATTENDED_ANSWER_MS : undefined),
+        assertAllowed: () => {
+          access();
+          if (!ClaudeCodeSettingsManager.sharesTools()) throw new Error("Turned off.");
+        },
+      });
+    },
     originalPrompt: review ? reviewRequest : input.originalPrompt,
     earlierHistory: () => {
       // It gets one reply to judge, not the conversation of the session it is about.
       if (review) return "";
       const task = input.getTask();
-      const source = task.branchFromTaskId ? daemon.getTask?.(task.branchFromTaskId) : undefined;
+      const source = openingSourceOf(task, (id) => daemon.getTask?.(id));
       const messages =
         daemon.getTaskEvents?.(taskId, { types: ["user_message", "assistant_message"] }) ?? [];
       const log = daemon.getTaskEvents?.(taskId, { types: [SESSION_EVENT_TYPE] }) ?? [];

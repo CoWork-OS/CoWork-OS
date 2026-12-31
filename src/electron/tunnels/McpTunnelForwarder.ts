@@ -134,7 +134,7 @@ export class McpTunnelForwarder {
     }
     const token = MCPHostServer.getInstance().getHttpAuthToken();
     if (!token) {
-      throw new Error("CoWork MCP host auth token is not available");
+      throw new Error("CoWork OS MCP host auth token is not available");
     }
     return { authorization: `Bearer ${token}` };
   }

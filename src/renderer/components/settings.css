@@ -99,6 +99,8 @@
   text-align: center;
   padding: 40px;
   color: var(--color-text-muted);
+  /* Shown late, as .loading-note is. */
+  animation: loading-note-in 160ms ease-out 400ms both;
 }
 
 .settings-section {
@@ -264,61 +266,6 @@
   }
 }
 
-/* Menu bar / system tray settings — label + description stack; toggle on the right */
-.tray-settings-options {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  margin-top: 4px;
-}
-
-.tray-settings-option {
-  margin: 0;
-}
-
-.tray-settings-option-inner {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-}
-
-.tray-settings-option-text {
-  min-width: 0;
-  flex: 1;
-}
-
-.tray-settings-option-title {
-  display: block;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text-primary);
-  line-height: 1.4;
-}
-
-.tray-settings-option-desc {
-  margin: 6px 0 0 0;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--color-text-muted);
-}
-
-.tray-settings .settings-toggle.tray-settings-toggle {
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-
-.tray-settings .settings-select.tray-settings-select {
-  flex-shrink: 0;
-  width: auto;
-  min-width: 200px;
-  max-width: 100%;
-}
-
-.tray-settings-features {
-  margin-top: 8px;
-}
-
 .settings-combined-panel {
   display: flex;
   flex-direction: column;
@@ -378,29 +325,11 @@
   margin: 0;
 }
 
-.system-security-panel-header {
-  padding-bottom: 2px;
-}
-
-.system-security-panel-header h2 {
-  margin: 0 0 4px;
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--color-text);
-}
-
-.system-security-panel-header .settings-description {
-  margin: 0;
-  max-width: 760px;
-}
-
 .system-security-panel .settings-combined-body > .settings-section,
-.system-security-panel .settings-combined-body > .tray-settings,
 .system-security-panel .settings-combined-body > .settings-panel {
   margin: 0;
 }
 
-.system-security-section--tray .tray-settings > .settings-section,
 .system-security-section--safety .settings-combined-body > .settings-section,
 .system-security-section--permissions .settings-subsection,
 .system-security-section--admin .settings-panel > .settings-section {
@@ -428,7 +357,6 @@
   margin-bottom: 16px;
 }
 
-.system-security-section--tray .tray-settings > .settings-section:first-child > h3:first-child,
 .system-security-section--permissions
   .settings-combined-body
   > .settings-section
@@ -437,7 +365,6 @@
   display: none;
 }
 
-.system-security-section--tray .tray-settings-options,
 .system-security-section--permissions .settings-section,
 .system-security-section--admin .settings-panel {
   display: flex;
@@ -445,16 +372,13 @@
   gap: 12px;
 }
 
-.system-security-section--tray .tray-settings-option,
-.system-security-section--tray .tray-settings-features,
 .system-security-section--safety .settings-combined-body > .settings-section,
 .system-security-section--permissions .settings-subsection,
 .system-security-section--admin .settings-panel > .settings-section {
   margin: 0;
 }
 
-.system-security-panel .settings-section-header,
-.system-security-panel .tray-settings-option-inner {
+.system-security-panel .settings-section-header {
   gap: 14px;
 }
 
@@ -469,7 +393,6 @@
 
 .system-security-panel .settings-description,
 .system-security-panel .settings-hint,
-.system-security-panel .tray-settings-option-desc,
 .system-security-panel .ap-hint {
   line-height: 1.45;
 }
@@ -525,7 +448,6 @@
 
 .theme-light .settings-combined-section-header,
 .theme-light .settings-combined-section-icon,
-.theme-light .system-security-section--tray .tray-settings > .settings-section,
 .theme-light .system-security-section--safety .settings-combined-body > .settings-section,
 .theme-light .system-security-section--permissions .settings-subsection,
 .theme-light .system-security-section--admin .settings-panel > .settings-section,
@@ -546,7 +468,6 @@
     flex-basis: 30px;
   }
 
-  .system-security-section--tray .tray-settings-option-inner,
   .system-security-panel .settings-section-header,
   .system-security-panel .ap-row {
     align-items: stretch;
@@ -1488,6 +1409,63 @@ button.insights-top-session:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+/* ── Insights: Claude Code and Codex outside CoWork ── */
+.insights-agents {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.insights-agent-row {
+  margin-bottom: 2px;
+}
+
+.insights-agents-note {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+
+.insights-agents-prices {
+  margin-top: 8px;
+}
+
+.insights-agents-actions {
+  display: flex;
+  gap: 14px;
+  margin-top: 4px;
+}
+
+.insights-agents-action {
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.insights-agents-action:hover:not(:disabled) {
+  color: var(--color-text);
+  text-decoration: underline;
+}
+
+.insights-agents-action:disabled {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.insights-agents-action:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
 /* ── Insights: Trend Indicator ── */
 .insights-trend {
   display: block;
@@ -1723,39 +1701,6 @@ button.insights-top-session:focus-visible {
   .insights-awu-toggle {
     width: fit-content;
   }
-}
-
-/* Onboarding section in Settings */
-.settings-section.onboarding-section {
-  padding: 16px;
-  background: var(--color-bg-secondary);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-subtle);
-}
-
-.settings-section.onboarding-section h3 {
-  margin-bottom: 6px;
-}
-
-.settings-section.onboarding-section .settings-description {
-  margin-bottom: 14px;
-}
-
-.onboarding-completed-info {
-  color: var(--color-text-secondary);
-}
-
-.show-onboarding-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.show-onboarding-btn svg {
-  opacity: 0.8;
 }
 
 .provider-options {
@@ -2669,14 +2614,12 @@ button.insights-top-session:focus-visible {
 .settings-page-layout
   .settings-content
   :is(
-    .settings-section.onboarding-section,
     .settings-card:not(.is-selected):not(.settings-item-card):not(.skillhub-card):not(
         .skillhub-quarantine-card
       ):not(.memory-observation-result):not([role="status"]),
     .settings-combined-section,
     .settings-combined-section-header,
     .settings-combined-body,
-    .system-security-section--tray .tray-settings > .settings-section,
     .system-security-section--safety .settings-combined-body > .settings-section,
     .system-security-section--permissions .settings-subsection,
     .system-security-section--admin .settings-panel > .settings-section,
@@ -2770,14 +2713,13 @@ button.insights-top-session:focus-visible {
 /* App-style two-pane panels need the full width and keep their pane frames. */
 .settings-content:has(.cp-container),
 .settings-content:has(.task-trace-debugger) {
-  padding: 24px 32px;
+  padding-inline: 32px;
 }
 
-/* Appearance group labels sit below the section heading in the hierarchy. */
-.settings-page-layout .settings-content .appearance-section h4 {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--color-text-secondary);
+/* Their page header stays where it is on the page's other tabs. */
+.settings-content:has(.cp-container) > .settings-page-header,
+.settings-content:has(.task-trace-debugger) > .settings-page-header {
+  padding-inline: max(0px, calc((100% - 880px) / 2));
 }
 
 /* Duplicate "Agent Security" heading under its own section header. */
@@ -3470,7 +3412,6 @@ html.visual-calm
   :is(
     .settings-combined-body > .settings-section,
     .system-security-section--safety .settings-combined-body > .settings-section,
-    .system-security-section--tray .tray-settings > .settings-section,
     .system-security-section--admin .settings-panel > .settings-section
   ) {
   padding-top: 0;
@@ -3485,7 +3426,6 @@ html.visual-calm
       .settings-combined-body
       > .settings-section
       + .settings-section,
-    .system-security-section--tray .tray-settings > .settings-section + .settings-section,
     .system-security-section--admin .settings-panel > .settings-section + .settings-section
   ) {
   margin-top: 20px;
@@ -3777,7 +3717,6 @@ html .settings-nav-items .settings-nav-item:focus-visible {
 .settings-page-layout
   .settings-content
   :is(
-    .settings-section.onboarding-section,
     .settings-card:not(.is-selected):not(.settings-item-card):not(.skillhub-card):not(
         .skillhub-quarantine-card
       ):not(.memory-observation-result):not([role="status"]),
@@ -3874,6 +3813,12 @@ html .settings-nav-items .settings-nav-item:focus-visible {
   opacity: 0.88;
 }
 
+.settings-page-layout
+  .settings-content
+  :is(.button-primary, .button-secondary, .settings-button, .btn-primary) {
+  white-space: nowrap;
+}
+
 /* Toggles: ink track, page-coloured knob when on. */
 .settings-page-layout
   .settings-content
@@ -3919,24 +3864,10 @@ html .settings-nav-items .settings-nav-item:focus-visible {
 /* Selected option cards: an ink border on a faint tint. */
 .settings-page-layout
   .settings-content
-  :is(
-    .theme-option.selected,
-    .mode-option.selected,
-    .auth-method-tab.active,
-    .profile-settings-card.is-selected,
-    .color-swatch-btn.selected
-  ) {
+  :is(.mode-option.selected, .auth-method-tab.active, .profile-settings-card.is-selected) {
   border-color: var(--color-text-primary);
   background-color: color-mix(in srgb, var(--color-text-primary) 4%, transparent);
   box-shadow: none;
-}
-
-.settings-page-layout
-  .settings-content
-  .theme-option.selected
-  :is(.theme-option-label, .theme-option-icon),
-.settings-page-layout .settings-content .color-swatch-selected-label {
-  color: var(--color-text-primary);
 }
 
 .settings-page-layout .settings-content .llm-provider-access-label {

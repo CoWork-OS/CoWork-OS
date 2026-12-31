@@ -34,7 +34,7 @@ function deps(overrides: Partial<WindowCaptureDeps> = {}): WindowCaptureDeps {
       pid: 200,
       sourceRef: { kind: "url", value: "https://example.com/ledger", label: "Pelican ledger" },
     }),
-    listWindows: async () => [win("window:9:0", "CoWork"), win("window:3:0", "Pelican ledger")],
+    listWindows: async () => [win("window:9:0", "CoWork OS"), win("window:3:0", "Pelican ledger")],
     isOcrAvailable: async () => false,
     runOcr: async () => null,
     now: () => 1234,
@@ -128,7 +128,7 @@ describe("captureFrontWindow", () => {
         resolveFrontmost: async () => ({
           appName: "CoWork OS",
           bundleId: "",
-          windowTitle: "CoWork",
+          windowTitle: "CoWork OS",
           pid: 100,
         }),
       }),

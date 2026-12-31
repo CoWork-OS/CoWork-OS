@@ -7,6 +7,7 @@ import {
   MemoryUsedView,
   describeMemoryWhy,
   describeRepoLineWhy,
+  joinMemoryUsedRefs,
   openMemoryUsedKitFile,
   resolveMemoryUsedEntries,
   type MemoryUsedEntry,
@@ -47,6 +48,20 @@ const attribution = (replies: MemoryUsedForTask["replies"], ids: string[]): Memo
   taskId: "task-1",
   replies,
   replyEventIds: ids,
+});
+
+describe("joinMemoryUsedRefs", () => {
+  it("lists what every reply of the turn used once, in the order it was used", () => {
+    const replies: Record<string, string[]> = { a: ["memory:1", "memory:2"], b: ["memory:2", "x"] };
+    const store = {
+      getReply: (_task: string, id: string) =>
+        replies[id] ? ({ refs: replies[id] } as never) : null,
+    };
+    expect(joinMemoryUsedRefs(store, "task-1", ["a", "unknown", "b"])).toBe(
+      "memory:1\nmemory:2\nx",
+    );
+    expect(joinMemoryUsedRefs(store, "task-1", ["unknown"])).toBe("");
+  });
 });
 
 describe("MemoryUsedView", () => {
@@ -104,7 +119,7 @@ describe("MemoryUsedView", () => {
       describeMemoryWhy({
         itemId: "item-1",
         source: "user_stated",
-        summary: "You told CoWork this.",
+        summary: "You told CoWork OS this.",
         store: "user_profile",
         details: {},
         mergedRecords: 0,
@@ -114,7 +129,7 @@ describe("MemoryUsedView", () => {
         reinforcedCount: 3,
         lastUsedAt: null,
       } as Any),
-    ).toBe('You told CoWork this. From the session "Plan the launch". Confirmed 3 times.');
+    ).toBe('You told CoWork OS this. From the session "Plan the launch". Confirmed 3 times.');
   });
 
   it("shows only the count while collapsed", () => {
@@ -280,7 +295,7 @@ describe("game brief receipt (kit lane)", () => {
         ref: "kit:.cowork/GAME.md",
         lane: "kit",
         kitRelPath: ".cowork/GAME.md",
-        text: "CoWork read the game brief (.cowork/GAME.md) for this reply.",
+        text: "CoWork OS read the game brief (.cowork/GAME.md) for this reply.",
         badge: { label: "Game brief", tone: "neutral" },
       },
     ]);
@@ -298,7 +313,7 @@ describe("game brief receipt (kit lane)", () => {
     );
     expect(html).toContain("settings-badge--neutral");
     expect(html).toContain("Game brief");
-    expect(html).toContain("CoWork read the game brief (.cowork/GAME.md) for this reply.");
+    expect(html).toContain("CoWork OS read the game brief (.cowork/GAME.md) for this reply.");
     expect(html).not.toContain(">Why<");
     expect(html).not.toContain(">Correct<");
     expect(html).not.toContain(">Delete<");

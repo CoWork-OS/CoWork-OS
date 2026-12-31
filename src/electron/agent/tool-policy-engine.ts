@@ -18,6 +18,7 @@ import { MEETING_ARTIFACT_TOOLS, hasMeetingArtifactIntent } from "./meeting-tool
 import { CREDENTIAL_REQUEST_TOOL, hasCredentialIntent } from "./credential-tool-intent";
 import { hasGpuMachineIntent } from "./gpu-tool-intent";
 import { isGpuToolName } from "../../shared/gpu-machines";
+import { STUDIO_TOOL_NAMES } from "../studio/tools";
 import { isVisualAnalysisTool } from "../../shared/visual-consent";
 import { namesGpuMachine } from "../gpu-machines/request";
 import { mentionsSession } from "./tools/session-read";
@@ -225,6 +226,8 @@ const ALWAYS_VISIBLE_TOOLS = new Set([
   // Suggested tasks: noticing work worth proposing is never tied to the request's wording.
   "propose_task",
   "withdraw_task_proposal",
+  // The person can ask for another session in any words and any language.
+  "start_session",
   // Defined only while an integration the person set up is signed out, and only where they
   // can answer the card; the request's wording rarely names sign-in.
   "connect_integration",
@@ -263,6 +266,8 @@ const ALWAYS_VISIBLE_TOOLS = new Set([
   // Swarm members only (the registry offers it only to them).
   "swarm_note",
   "team_room",
+  // Agents of a film's crew only, likewise.
+  ...STUDIO_TOOL_NAMES,
   "system_info",
   "Skill",
 ]);
@@ -785,6 +790,8 @@ const ALWAYS_MUTATING = new Set([
   "thread_subscribe",
   "thread_unsubscribe",
   "spawn_agent",
+  // Starts a session that may write and run commands: not from plan or analyze modes.
+  "start_session",
   "orchestrate_agents",
   "send_agent_message",
   // Sends to a business agent, which may change the user's account: never in plan/analyze mode.
@@ -798,6 +805,16 @@ const ALWAYS_MUTATING = new Set([
   "gpu_job_stop",
   // Parks the task, as wait_for_event does.
   "gpu_job_wait",
+  // Change the film's shared state, reach other agents or run on a machine. Reading and waiting
+  // for messages stays possible in plan mode.
+  "studio_send",
+  "studio_claim",
+  "studio_release",
+  "studio_shot_update",
+  "studio_item_update",
+  "studio_submit",
+  "studio_job_start",
+  "studio_job_stop",
   "cancel_agent",
   "pause_agent",
   "resume_agent",

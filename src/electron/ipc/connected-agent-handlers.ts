@@ -1,6 +1,7 @@
 /**
  * Settings > AI & Models > Agents and the choice of an agent for a session. The window picks a
- * known program by its id; it never sends a command, and never receives the value of a variable.
+ * known program or a registry entry by its id; it never sends a command, and never receives the
+ * value of a variable.
  */
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { z } from "zod";
@@ -15,14 +16,24 @@ import {
 import type { Task } from "../../shared/types";
 import { checkAgent } from "../agent/connected-agents/check";
 import { closeAgentConnections } from "../agent/connected-agents/connection";
-import { locateAgent } from "../agent/connected-agents/programs";
+import { agentSearch, locateAgent } from "../agent/connected-agents/programs";
+import { registryAgentToAdd, searchRegistry } from "../agent/connected-agents/registry";
 import { ConnectedAgentsStore, toView } from "../agent/connected-agents/settings";
 import { RATE_LIMIT_CONFIGS, rateLimiter } from "../utils/rate-limiter";
 import { ConnectedAgentChoicesSchema, validateInput } from "../utils/validation";
 import { isMainWindowSender } from "./claude-code-handlers";
 
 const agentId = z.string().uuid();
-const addSchema = z.object({ program: z.enum(CONNECTED_AGENT_PROGRAMS) }).strict();
+const addSchema = z.union([
+  z.object({ program: z.enum(CONNECTED_AGENT_PROGRAMS) }).strict(),
+  z
+    .object({
+      registryId: z.string().regex(/^[a-z][a-z0-9-]{0,99}$/),
+      // What the row showed. Only compared with what the main process looks up.
+      starts: z.string().min(1).max(20_000),
+    })
+    .strict(),
+]);
 const idSchema = z.object({ id: agentId }).strict();
 const checkSchema = z
   .object({ id: agentId, model: z.string().min(1).max(200).optional() })
@@ -33,6 +44,7 @@ const updateSchema = z
     id: agentId,
     name: z.string().max(MAX_CONNECTED_AGENT_NAME).optional(),
     enabled: z.boolean().optional(),
+    sharesTools: z.boolean().optional(),
     setVariable: z
       .object({ name: z.string().max(100), value: z.string().max(MAX_AGENT_VARIABLE_VALUE) })
       .strict()
@@ -125,11 +137,21 @@ export function setupConnectedAgentHandlers(deps: ConnectedAgentIpcDeps): void {
   handle(CHANNELS.GET_STATE, RATE_LIMIT_CONFIGS.frequent, state);
 
   handle(CHANNELS.ADD, RATE_LIMIT_CONFIGS.standard, async (raw) => {
-    const { program } = validateInput(addSchema, raw, "agent");
+    const added = validateInput(addSchema, raw, "agent");
+    if ("registryId" in added) {
+      const { registryId, starts } = added;
+      ConnectedAgentsStore.add(await registryAgentToAdd(registryId, starts, await agentSearch()));
+      return state();
+    }
+    const { program } = added;
     if (!(await locate(program))) throw new Error("This agent isn't installed on this computer.");
     ConnectedAgentsStore.add(program);
     return state();
   });
+
+  handle(CHANNELS.SEARCH_REGISTRY, RATE_LIMIT_CONFIGS.standard, async () =>
+    searchRegistry(await agentSearch()),
+  );
 
   handle(CHANNELS.UPDATE, RATE_LIMIT_CONFIGS.standard, async (raw) => {
     const change = validateInput(updateSchema, raw, "agent");

@@ -6,6 +6,7 @@ import {
 } from "../../shared/approval-draft-presentation";
 import { describePdfPages, type VisualConsentSubject } from "../../shared/visual-consent";
 import { formatSize } from "./file-hub-format";
+import { TruncatedText } from "./TruncatedText";
 import type {
   ApprovalDraftPresentation,
   ApprovalDraftPreview,
@@ -66,7 +67,7 @@ function VisualConsentReview({
           {loading
             ? "Loading the preview…"
             : file?.status === "missing"
-              ? "This file did not exist when CoWork asked."
+              ? "This file did not exist when CoWork OS asked."
               : isPdf
                 ? "These pages can't be shown here. Open the PDF yourself to check them before you answer."
                 : "This picture can't be shown here. Open it yourself to check it before you answer."}
@@ -144,30 +145,27 @@ export function ApprovalDraftReview({
       )}
       {draft && !draft.subject && (
         <section className="session-approval-draft" aria-label="Draft revision for review">
-          <h4>Draft for this request</h4>
+          <h4>
+            {draft.state === "bound" && draft.files.length > 1 ? "Current files" : "Current file"}
+          </h4>
           {draft.state === "unavailable" ? (
-            <p>
-              The draft could not be inspected. Review it in the workspace before requesting
-              approval again.
-            </p>
+            <p>CoWork OS could not read it. Open it yourself before you answer.</p>
           ) : (
             <>
-              <p>
-                These files were captured for this request. A changed file requires a new review.
-              </p>
               {draft.files.map((file) => (
                 <details key={file.reference} open={draft.files.length === 1}>
-                  <summary>
-                    {file.reference} ·{" "}
-                    {file.status === "missing"
-                      ? "Missing when requested"
-                      : `${file.size!.toLocaleString()} bytes`}
+                  <summary
+                    title={
+                      file.sha256
+                        ? `${file.reference}\nVersion ${file.sha256.slice(0, 12)}`
+                        : file.reference
+                    }
+                  >
+                    <TruncatedText text={file.reference} mode="start" title={null} />
+                    <span>
+                      {file.status === "missing" ? "Does not exist yet" : formatSize(file.size!)}
+                    </span>
                   </summary>
-                  {file.sha256 && (
-                    <p className="session-approval-draft-version" title={file.sha256}>
-                      File version {file.sha256.slice(0, 12)}
-                    </p>
-                  )}
                   {previews.find(
                     (preview) =>
                       preview.reference === file.reference && preview.sha256 === file.sha256,
@@ -182,13 +180,17 @@ export function ApprovalDraftReview({
                     file.status === "present" && (
                       <p>
                         {loading
-                          ? "Loading this file revision…"
-                          : "Text preview unavailable. Review the file in the workspace."}
+                          ? "Loading the file…"
+                          : "Its text can't be shown here. Open it yourself before you answer."}
                       </p>
                     )
                   )}
                 </details>
               ))}
+              <p>
+                Your answer counts only while {draft.files.length > 1 ? "they stay" : "it stays"}{" "}
+                like this.
+              </p>
             </>
           )}
         </section>
@@ -199,16 +201,19 @@ export function ApprovalDraftReview({
 
 export type InlineResponsibilityActionReviewLoadState = "valid" | "invalid";
 
-export function InlineApprovalDraftReview({
-  request,
-  onResponsibilityActionReviewStateChange,
-}: {
+interface InlineApprovalDraftReviewProps {
   request: InputRequest;
   onResponsibilityActionReviewStateChange?: (
     key: string,
     state: InlineResponsibilityActionReviewLoadState,
   ) => void;
-}) {
+}
+
+/** What the main process captured for this request. Undefined until it answers, or without any. */
+export function useInlineApprovalDraftReview(
+  { request, onResponsibilityActionReviewStateChange }: InlineApprovalDraftReviewProps,
+  enabled = true,
+): Review | undefined {
   const [review, setReview] = useState<{ key: string; value: Review }>();
   const key = `${request.taskId}:${request.id}:${request.requestedAt}:${request.status}:${JSON.stringify(request.questions)}`;
   const requiresResponsibilityActionReview = request.questions.some(
@@ -226,7 +231,7 @@ export function InlineApprovalDraftReview({
         value,
       });
     };
-    if (request.status === "pending") {
+    if (enabled && request.status === "pending") {
       const readReview =
         typeof window === "undefined" ? undefined : window.electronAPI?.getInputRequestDraftReview;
       if (!readReview) {
@@ -261,6 +266,7 @@ export function InlineApprovalDraftReview({
       current = false;
     };
   }, [
+    enabled,
     key,
     onResponsibilityActionReviewStateChange,
     request.id,
@@ -268,8 +274,16 @@ export function InlineApprovalDraftReview({
     request.taskId,
     requiresResponsibilityActionReview,
   ]);
-  if (request.status !== "pending") return null;
-  if (review?.key !== key && requiresResponsibilityActionReview) {
+  return review?.key === key ? review.value : undefined;
+}
+
+export function InlineApprovalDraftReview(props: InlineApprovalDraftReviewProps) {
+  const review = useInlineApprovalDraftReview(props);
+  const requiresResponsibilityActionReview = props.request.questions.some(
+    (question) => question.id === RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
+  );
+  if (props.request.status !== "pending") return null;
+  if (!review && requiresResponsibilityActionReview) {
     return (
       <section className="session-approval-draft" aria-label="Proposed write review loading">
         <h4>Proposed write for this request</h4>
@@ -279,12 +293,12 @@ export function InlineApprovalDraftReview({
       </section>
     );
   }
-  if (review?.key !== key) return null;
+  if (!review) return null;
   return (
     <ApprovalDraftReview
-      draft={review.value.draft}
-      previews={review.value.previews}
-      responsibilityActionReview={review.value.responsibilityActionReview}
+      draft={review.draft}
+      previews={review.previews}
+      responsibilityActionReview={review.responsibilityActionReview}
     />
   );
 }

@@ -470,7 +470,7 @@ export class TwilioSmsAdapter implements ChannelAdapter {
   private rejectWebhook(res: http.ServerResponse, reason: string, signedUrl: string): void {
     this.state.recordRejectedWebhook(reason);
     const warning = this.rejectionWarning.next(
-      `Rejected Twilio webhook: ${reason}. CoWork verified it against ${signedUrl}; if your tunnel URL changed, update the public base URL in the channel settings and in the Twilio console.`,
+      `Rejected Twilio webhook: ${reason}. CoWork OS verified it against ${signedUrl}; if your tunnel URL changed, update the public base URL in the channel settings and in the Twilio console.`,
     );
     if (warning) this.handleError(new Error(warning), "webhook-auth");
     res.writeHead(403);

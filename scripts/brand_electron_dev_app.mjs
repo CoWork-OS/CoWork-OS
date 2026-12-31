@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 
 const APP_DISPLAY_NAME = "CoWork OS";
 const ICON_FILE = "cowork-os.icns";
+/** The icon's name inside build/Assets.car, which holds its light, dark and tinted versions. */
+const ICON_NAME = "AppIcon";
 const LSREGISTER =
   "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
@@ -63,15 +65,17 @@ function sameFileContents(a, b) {
 /**
  * Gives node_modules' Electron.app the CoWork OS name, icon and bundle id. macOS takes the
  * notification and Dock icon from the bundle, so an unbranded Electron.app shows the Electron
- * logo on every CoWork notification. Returns whether anything changed; a change breaks the
+ * logo on every CoWork notification. macOS 26 and later read the light and dark icons from the
+ * asset catalog; older versions show one of them. Returns whether anything changed; a change breaks the
  * bundle's code signature, so callers must sign again afterwards.
  */
-export function brandElectronApp({ electronApp, iconPath, env = process.env }) {
+export function brandElectronApp({ electronApp, iconPath, catalogPath, env = process.env }) {
   const bundleId = resolveDevBundleId(env);
   const contentsDir = path.join(electronApp, "Contents");
   const plistPath = path.join(contentsDir, "Info.plist");
   const resourcesDir = path.join(contentsDir, "Resources");
   const targetIcon = path.join(resourcesDir, ICON_FILE);
+  const targetCatalog = path.join(resourcesDir, "Assets.car");
 
   if (!existsSync(plistPath)) {
     throw new Error(`Missing Info.plist at ${plistPath}`);
@@ -79,10 +83,14 @@ export function brandElectronApp({ electronApp, iconPath, env = process.env }) {
   if (!existsSync(iconPath)) {
     throw new Error(`Missing app icon at ${iconPath}`);
   }
+  if (!existsSync(catalogPath)) {
+    throw new Error(`Missing app icon catalog at ${catalogPath}`);
+  }
 
   const wanted = [
     ["CFBundleDisplayName", "string", APP_DISPLAY_NAME],
     ["CFBundleIconFile", "string", ICON_FILE],
+    ["CFBundleIconName", "string", ICON_NAME],
     ["LSApplicationCategoryType", "string", "public.app-category.productivity"],
     // The Keychain service comes from the app name CoWork sets at startup, not from the
     // identifier, so safeStorage keeps the "CoWork OS Safe Storage" item. macOS asks once
@@ -90,14 +98,17 @@ export function brandElectronApp({ electronApp, iconPath, env = process.env }) {
     ["CFBundleIdentifier", "string", bundleId],
   ];
   const staleKeys = wanted.filter(([key, , value]) => readPlistValue(plistPath, key) !== value);
-  const iconCurrent = sameFileContents(iconPath, targetIcon);
-  if (staleKeys.length === 0 && iconCurrent) {
+  const staleFiles = [
+    [iconPath, targetIcon],
+    [catalogPath, targetCatalog],
+  ].filter(([source, target]) => !sameFileContents(source, target));
+  if (staleKeys.length === 0 && staleFiles.length === 0) {
     return { changed: false, bundleId };
   }
 
-  if (!iconCurrent) {
-    mkdirSync(resourcesDir, { recursive: true });
-    copyFileSync(iconPath, targetIcon);
+  mkdirSync(resourcesDir, { recursive: true });
+  for (const [source, target] of staleFiles) {
+    copyFileSync(source, target);
   }
   for (const [key, type, value] of staleKeys) {
     setPlistValue(plistPath, key, type, value);
@@ -155,7 +166,12 @@ function main(env = process.env) {
 
   let result;
   try {
-    result = brandElectronApp({ electronApp, iconPath: path.resolve("build/icon.icns"), env });
+    result = brandElectronApp({
+      electronApp,
+      iconPath: path.resolve("build/icon.icns"),
+      catalogPath: path.resolve("build/Assets.car"),
+      env,
+    });
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
   }

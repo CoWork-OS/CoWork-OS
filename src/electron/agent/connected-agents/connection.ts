@@ -1,23 +1,35 @@
 /**
  * One running agent program and its conversation. It stays up for a while after a turn, because
  * some need many seconds to start; after that, or in another process, the conversation is resumed
- * by its id. CoWork offers the agent no file or terminal access of its own.
+ * by its id. CoWork offers the agent no file or terminal access of its own. An agent in a film's
+ * crew gets a connection to the Studio's tools, and one the person shares their connectors and
+ * skills with gets a connection to those.
  */
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
-import type { ConnectedAgentSignIn } from "../../../shared/connected-agents";
+import * as path from "node:path";
+import type { ConnectedAgentAccess, ConnectedAgentSignIn } from "../../../shared/connected-agents";
+import type { StudioMcpAccess } from "../../studio/crew/bridge";
 import { createLogger } from "../../utils/logger";
 import type { LocateOptions } from "../claude-code/locate";
 import { redactForHistory, redactForLog, spawnClaude, stopClaude } from "../claude-code/process";
-import { connectedAgentErrors } from "./errors";
+import {
+  askFirstStart,
+  askFirstVersionProblem,
+  isAskFirstProfile,
+  readSessionMode,
+  type AskFirstStart,
+} from "./ask-first";
+import { ConnectedAgentError, connectedAgentErrors } from "./errors";
 import { readSessionOptions, type SessionOption } from "./options";
-import { buildAgentEnvironment, locateAgent, PROGRAMS } from "./programs";
+import { buildAgentEnvironment, locateAgent, programOf } from "./programs";
 import {
   AUTH_REQUIRED,
   isRecord,
   METHOD_NOT_FOUND,
   RpcConnection,
   RpcError,
+  RpcClosedError,
   RpcTimeoutError,
   text,
   type RpcParams,
@@ -32,9 +44,21 @@ const SESSION_TIMEOUT_MS = 120_000;
 const SETTING_TIMEOUT_MS = 60_000;
 /** The person signs in on a web page meanwhile. */
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
+/** With a sign-in from before nobody has to do anything. */
+const SAVED_SIGN_IN_TIMEOUT_MS = 20_000;
 const IDLE_MS = 10 * 60_000;
 const MAX_IDLE = 4;
 const MAX_STDERR_CHARS = 64 * 1024;
+const MAX_LIST_PAGES = 50;
+
+/** A conversation the agent has, in its own words: nothing here has been checked. */
+export interface ListedSession {
+  id: string;
+  cwd: string;
+  title: string;
+  /** 0 when the agent didn't say. */
+  updatedAt: number;
+}
 
 export interface AgentTurnHandlers {
   onUpdate: (update: Record<string, unknown>) => void;
@@ -61,6 +85,40 @@ export function describeFailure(name: string, error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
 
+/** Only shown to the person, who runs it. Arguments that would need quoting are left out. */
+function shownCommand(command: readonly string[], args: unknown): string {
+  const more = (Array.isArray(args) ? args : []).map(String);
+  const plain = more.every((arg) => /^[\w./:=@-]+$/.test(arg));
+  return [...command, ...(plain ? more : [])].join(" ");
+}
+
+/**
+ * How agents said it before the protocol had a type for it: the whole command, with its path.
+ * Empty when it can't be shown exactly, because half of a command does something else.
+ */
+export function olderTerminalCommand(
+  program: string,
+  given: Record<string, unknown>,
+  windows = process.platform === "win32",
+): string {
+  const file = text(given.command);
+  const name = (windows ? path.win32 : path.posix).basename(file);
+  const own = !file || (windows ? name.replace(/\.(exe|cmd|bat)$/i, "") : name) === program;
+  const args = (Array.isArray(given.args) ? given.args : []).map(String);
+  const words = [own ? program : file, ...args];
+  if (words.join(" ").length > 1_000) return "";
+  const plain = windows ? /^[\w./\\:=@-]+$/ : /^[\w./:=@-]+$/;
+  // Double quotes on Windows don't stop variables, and hidden characters could mislead.
+  const unsafe = windows ? /[\p{C}"%!$`]/u : /\p{C}/u;
+  if (words.some((word) => unsafe.test(word))) return "";
+  return words
+    .map((word) => {
+      if (plain.test(word)) return word;
+      return windows ? `"${word}"` : `'${word.replaceAll("'", "'\\''")}'`;
+    })
+    .join(" ");
+}
+
 const live = new Set<AgentConnection>();
 
 export class AgentConnection {
@@ -75,6 +133,8 @@ export class AgentConnection {
   signIn: ConnectedAgentSignIn[] = [];
   takesImages = false;
   private canLoad = false;
+  private takesHttpServers = false;
+  private triedSavedSignIn = false;
   private abilities: Record<string, unknown> = {};
   private stderr = "";
   private stopped = false;
@@ -84,6 +144,10 @@ export class AgentConnection {
     readonly cwd: string,
     readonly key: string,
     readonly child: ChildProcessWithoutNullStreams,
+    /** The tools CoWork offers this one agent; the token must not reach a log. */
+    private readonly studio?: StudioMcpAccess,
+    /** Set when it was started to ask before every change. */
+    readonly askFirst?: string,
   ) {
     live.add(this);
     child.once("close", (code) => {
@@ -119,26 +183,48 @@ export class AgentConnection {
       source?: NodeJS.ProcessEnv;
       locate?: LocateOptions;
       onStarted?: (connection: AgentConnection) => void;
+      /** The person is about to sign in, so the agent may open their browser. */
+      signingIn?: boolean;
+      /** `cwd` is an empty folder CoWork just made, so the agent may trust it. */
+      emptyFolder?: boolean;
+      /** The Studio's tools, or the person's connectors and skills. */
+      studio?: StudioMcpAccess;
+      /** "ask": it has to ask before every change, or not start. */
+      access?: ConnectedAgentAccess;
     } = {},
   ): Promise<AgentConnection> {
     const source = input.source ?? process.env;
-    const launcher = await locateAgent(agent.program, {
+    const launcher = await locateAgent(agent, {
       env: source,
       ...input.locate,
       excludedRoots: [cwd, ...(input.locate?.excludedRoots ?? [])],
     });
     if (!launcher) throw connectedAgentErrors.notInstalled(agent.name);
-    const child = spawnClaude(launcher, PROGRAMS[agent.program].args, {
+    const { args, savedSignIn, folderTrust } = programOf(agent);
+    const plain = buildAgentEnvironment(source, launcher, agent);
+    const askFirst: AskFirstStart | undefined =
+      input.access === "ask"
+        ? await askFirstStart(agent.name, launcher, cwd, plain, input.studio?.name)
+        : undefined;
+    const child = spawnClaude(launcher, (input.emptyFolder && folderTrust?.args) || args, {
       cwd,
-      env: buildAgentEnvironment(source, launcher, agent.variables),
+      env: {
+        ...(askFirst?.env ?? plain),
+        ...(input.signingIn ? {} : savedSignIn?.quiet),
+      },
     });
-    const connection = new AgentConnection(agent, cwd, connectionKey(agent, cwd), child);
+    const { studio } = input;
+    const key = connectionKey(agent, cwd, studio, input.access);
+    const connection = new AgentConnection(agent, cwd, key, child, studio, askFirst?.profile);
     input.onStarted?.(connection);
     try {
       await connection.initialize();
+      const problem = askFirst && askFirstVersionProblem(connection.version, askFirst.version);
+      if (problem) throw connectedAgentErrors.cannotAskFirst(agent.name, problem);
       return connection;
     } catch (error) {
       await connection.stop();
+      if (error instanceof ConnectedAgentError) throw error;
       if (error instanceof RpcError || error instanceof RpcTimeoutError) {
         throw describeFailure(agent.name, error);
       }
@@ -155,7 +241,12 @@ export class AgentConnection {
       "initialize",
       {
         protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientCapabilities: {
+          fs: { readTextFile: false, writeTextFile: false },
+          terminal: false,
+          // The person gets the command for it. Many agents offer their sign-in only then.
+          auth: { terminal: true },
+        },
         clientInfo: { name: "cowork-os", title: "CoWork OS", version: "1" },
       },
       INITIALIZE_TIMEOUT_MS,
@@ -168,25 +259,33 @@ export class AgentConnection {
     this.canLoad = able.loadSession === true;
     this.abilities = isRecord(able.sessionCapabilities) ? able.sessionCapabilities : {};
     this.takesImages = isRecord(able.promptCapabilities) && able.promptCapabilities.image === true;
+    this.takesHttpServers = isRecord(able.mcpCapabilities) && able.mcpCapabilities.http === true;
     const info = isRecord(init.agentInfo) ? init.agentInfo : {};
     this.version = agentWords(text(info.version), 40) || undefined;
     this.signIn = this.readSignIn(init.authMethods);
   }
 
   private readSignIn(methods: unknown): ConnectedAgentSignIn[] {
-    const { command, signInCommands = {} } = PROGRAMS[this.agent.program];
-    return (Array.isArray(methods) ? methods : [])
+    const program = programOf(this.agent);
+    const { command, args: own, signInCommands = {}, signIn, savedSignIn } = program;
+    const offered = (Array.isArray(methods) ? methods : [])
       .filter(isRecord)
       .slice(0, 10)
       .flatMap((method) => {
         const id = text(method.id);
         if (!id) return [];
-        const args = (Array.isArray(method.args) ? method.args : []).map(String);
-        // Only shown to the person, who runs it. An argument that needs quoting is left out.
-        const plain = args.every((arg) => /^[\w./:=@-]+$/.test(arg));
-        const own = method.type === "terminal" ? [command, ...(plain ? args : [])].join(" ") : "";
-        const run = signInCommands[id] ?? own;
-        const description = agentWords(text(method.description), 300);
+        const older = isRecord(method._meta) ? method._meta["terminal-auth"] : undefined;
+        const terminal =
+          method.type === "terminal"
+            ? shownCommand([command, ...own], method.args)
+            : isRecord(older)
+              ? olderTerminalCommand(command, older)
+              : "";
+        const run = signInCommands[id] ?? (terminal && (signIn ?? terminal));
+        const description =
+          savedSignIn?.method === id
+            ? savedSignIn.description
+            : agentWords(text(method.description), 300);
         return [
           {
             id,
@@ -196,6 +295,8 @@ export class AgentConnection {
           },
         ];
       });
+    if (offered.length > 0 || !signIn) return offered;
+    return [{ id: "terminal", name: "Sign in from a terminal", command: signIn }];
   }
 
   /** Asks the agent to sign in, which usually opens a page in the person's browser. */
@@ -203,15 +304,99 @@ export class AgentConnection {
     await this.rpc.request("authenticate", { methodId }, SIGN_IN_TIMEOUT_MS);
   }
 
-  async newSession(): Promise<void> {
-    const result = await this.rpc.request(
-      "session/new",
-      { cwd: this.cwd, mcpServers: [] },
-      SESSION_TIMEOUT_MS,
+  private async openSession(method: string, params: Record<string, unknown>): Promise<unknown> {
+    try {
+      return await this.askForSession(method, params);
+    } catch (error) {
+      const { folderTrust } = programOf(this.agent);
+      if (error instanceof RpcError && folderTrust?.refusal.test(error.message)) {
+        throw connectedAgentErrors.agent(this.agent.name, folderTrust.howTo);
+      }
+      throw error;
+    }
+  }
+
+  /** Asks for a conversation, once more after the sign-in that some need in every process. */
+  private async askForSession(method: string, params: Record<string, unknown>): Promise<unknown> {
+    try {
+      return await this.rpc.request(method, params, SESSION_TIMEOUT_MS);
+    } catch (error) {
+      const { savedSignIn } = programOf(this.agent);
+      const signedOut = error instanceof RpcError && error.code === AUTH_REQUIRED;
+      if (!signedOut || !savedSignIn || this.triedSavedSignIn) throw error;
+      this.triedSavedSignIn = true;
+      try {
+        const methodId = savedSignIn.method;
+        await this.rpc.request("authenticate", { methodId }, SAVED_SIGN_IN_TIMEOUT_MS);
+      } catch (failure) {
+        if (failure instanceof RpcClosedError) throw failure; // It was stopped, or it crashed.
+        throw error; // Not signed in before: the person has to do it.
+      }
+      return this.rpc.request(method, params, SESSION_TIMEOUT_MS);
+    }
+  }
+
+  /** Name of the Studio's server when the conversation was opened with its tools. */
+  get studioKind() {
+    return this.studio?.kind;
+  }
+
+  get studioServer(): string | undefined {
+    return this.studio?.offers ? undefined : this.studio?.name;
+  }
+
+  /** The same for the person's connectors and skills. */
+  get sharedServer(): string | undefined {
+    return this.studio?.offers === "shared" ? this.studio.name : undefined;
+  }
+
+  /** What CoWork adds to the agent's own tools: nothing, the Studio, or what the person shares. */
+  private mcpServers(): Array<Record<string, unknown>> {
+    if (!this.studio) return [];
+    const { name: server, http, stdio } = this.studio;
+    // Every agent has to be able to start a server; reaching one over HTTP is optional.
+    if (!this.takesHttpServers) {
+      const env = Object.entries(stdio.env).map(([name, value]) => ({ name, value }));
+      return [{ name: server, command: stdio.command, args: stdio.args, env }];
+    }
+    const headers = [{ name: "Authorization", value: `Bearer ${http.token}` }];
+    return [{ type: "http", name: server, url: http.url, headers }];
+  }
+
+  /**
+   * Makes the conversation use the agent that asks, and one of OpenCode's own again after that. A
+   * conversation remembers it, also when the program that knew it has ended.
+   */
+  private async setMode(result: unknown): Promise<void> {
+    const mode = readSessionMode(result);
+    const wanted = this.askFirst ?? (mode && isAskFirstProfile(mode) ? mode.values[0] : undefined);
+    if (!wanted || mode?.current === wanted) return;
+    const answer = mode?.values.includes(wanted)
+      ? await this.rpc.request(
+          "session/set_config_option",
+          { sessionId: this.sessionId, configId: mode.id, value: wanted },
+          SETTING_TIMEOUT_MS,
+        )
+      : undefined;
+    this.requireAskFirst(answer);
+  }
+
+  /** What it answers has to say that it will ask. Without that, nothing is sent to it. */
+  private requireAskFirst(answer: unknown): void {
+    if (!this.askFirst || readSessionMode(answer)?.current === this.askFirst) return;
+    throw connectedAgentErrors.cannotAskFirst(
+      this.agent.name,
+      "it did not confirm that it will ask before every change. Choose Full access, or pick another model.",
     );
+  }
+
+  async newSession(): Promise<void> {
+    const params = { cwd: this.cwd, mcpServers: this.mcpServers() };
+    const result = await this.openSession("session/new", params);
     const id = isRecord(result) ? text(result.sessionId) : "";
     if (!id) throw new RpcError(0, "It reported no conversation id.");
     this.sessionId = id;
+    await this.setMode(result);
     this.options = readSessionOptions(result);
     this.ownChoices = Object.fromEntries(this.options.map((o) => [o.id, o.current]));
   }
@@ -225,14 +410,69 @@ export class AgentConnection {
         : null;
     if (!method) return false;
     try {
-      const params = { sessionId, cwd: this.cwd, mcpServers: [] };
-      const result = await this.rpc.request(method, params, SESSION_TIMEOUT_MS);
+      const params = { sessionId, cwd: this.cwd, mcpServers: this.mcpServers() };
+      const result = await this.openSession(method, params);
       this.sessionId = sessionId;
+      await this.setMode(result);
       this.options = readSessionOptions(result);
       return true;
     } catch (error) {
+      this.sessionId = undefined;
       if (error instanceof RpcError && error.code !== AUTH_REQUIRED) return false;
       throw error;
+    }
+  }
+
+  /** Whether it can say which conversations it has, and go on with one of them. */
+  get listsSessions(): boolean {
+    return isRecord(this.abilities.list) && (this.canLoad || isRecord(this.abilities.resume));
+  }
+
+  /** Conversations of the person's own account and computer, in the agent's own order. */
+  async listSessions(limit: number): Promise<{ sessions: ListedSession[]; more: boolean }> {
+    const sessions: ListedSession[] = [];
+    let cursor = "";
+    for (let page = 0; page < MAX_LIST_PAGES; page += 1) {
+      const answer = await this.openSession("session/list", cursor ? { cursor } : {});
+      const listed = isRecord(answer) ? answer : {};
+      for (const entry of Array.isArray(listed.sessions) ? listed.sessions : []) {
+        if (!isRecord(entry) || !text(entry.sessionId)) continue;
+        if (sessions.length >= limit) return { sessions, more: true };
+        const updatedAt = Date.parse(text(entry.updatedAt));
+        sessions.push({
+          id: text(entry.sessionId),
+          cwd: text(entry.cwd),
+          title: text(entry.title),
+          updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0,
+        });
+      }
+      const next = text(listed.nextCursor);
+      if (!next || next === cursor) return { sessions, more: false };
+      cursor = next;
+    }
+    return { sessions, more: true };
+  }
+
+  /**
+   * Opens an earlier conversation only to hear its messages again. False when the agent can go
+   * on with one but not repeat it. What the agent asks for meanwhile is declined.
+   */
+  async replaySession(
+    sessionId: string,
+    onUpdate: (update: Record<string, unknown>) => void,
+  ): Promise<boolean> {
+    if (!this.canLoad) return false;
+    this.sessionId = sessionId;
+    this.turn = {
+      onUpdate,
+      onPermission: async () => ({ outcome: "cancelled" }),
+      onActivity: () => {},
+    };
+    try {
+      await this.openSession("session/load", { sessionId, cwd: this.cwd, mcpServers: [] });
+      return true;
+    } finally {
+      this.turn = undefined;
     }
   }
 
@@ -256,6 +496,7 @@ export class AgentConnection {
             },
             SETTING_TIMEOUT_MS,
           );
+    this.requireAskFirst(result);
     // A model can change which other options there are.
     const next = readSessionOptions(result);
     if (next.length > 0) this.options = next;
@@ -274,7 +515,7 @@ export class AgentConnection {
 
   private async answer(method: string, params: RpcParams): Promise<unknown> {
     if (method !== "session/request_permission") {
-      throw new RpcError(METHOD_NOT_FOUND, "CoWork does not offer this.");
+      throw new RpcError(METHOD_NOT_FOUND, "CoWork OS does not offer this.");
     }
     if (!this.turn || params.sessionId !== this.sessionId) {
       return { outcome: { outcome: "cancelled" } };
@@ -289,11 +530,29 @@ export class AgentConnection {
   }
 }
 
-/** Two connections with the same key are interchangeable. */
-export function connectionKey(agent: SavedAgent, cwd: string): string {
+/**
+ * Two connections with the same key are interchangeable. A conversation keeps the servers it was
+ * opened with, so one without the Studio, or with an address that ended, is not used again.
+ */
+export function connectionKey(
+  agent: SavedAgent,
+  cwd: string,
+  studio?: StudioMcpAccess,
+  access: ConnectedAgentAccess = "full",
+): string {
   const variables = Object.entries(agent.variables).sort(([a], [b]) => (a < b ? -1 : 1));
   return createHash("sha256")
-    .update(JSON.stringify([agent.id, agent.program, cwd, variables]))
+    .update(
+      JSON.stringify([
+        agent.id,
+        agent.program,
+        agent.launch ?? null,
+        cwd,
+        variables,
+        ...(studio ? [studio] : []),
+        ...(access === "ask" ? [access] : []),
+      ]),
+    )
     .digest("hex");
 }
 

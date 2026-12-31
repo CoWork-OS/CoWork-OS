@@ -17,6 +17,7 @@ export const CLAUDE_CODE_IPC_CHANNELS = {
   GET_LIMITS: "claudeCode:getLimits",
   SET_TASK_OPTIONS: "claudeCode:setTaskOptions",
   SET_NEW_SESSION: "claudeCode:setNewSession",
+  SET_SHARES_TOOLS: "claudeCode:setSharesTools",
   SEND_QUEUED_NOW: "claudeCode:sendQueuedNow",
   /** Main process to the window: limits changed during a run. */
   LIMITS_UPDATED: "claudeCode:limitsUpdated",
@@ -33,9 +34,9 @@ export const CLAUDE_CODE_SIGN_OUT_COMMAND = "claude auth logout";
 export const CLAUDE_CODE_DISCLOSURE_VERSION = 2;
 
 export const CLAUDE_CODE_DISCLOSURE: readonly string[] = [
-  "CoWork starts the Claude Code you installed yourself. Claude Code keeps its own sign-in; CoWork never reads or stores it.",
+  "CoWork OS starts the Claude Code you installed yourself. Claude Code keeps its own sign-in; CoWork OS never reads or stores it.",
   "Usage counts against your own account and follows Anthropic's terms. Anthropic may bill it as extra usage, limit it or block it. Anthropic has not approved this integration.",
-  "Claude Code runs outside CoWork's sandbox. Ask for approval shows you every change, command and web request first. With Approve for me, Claude Code's own auto mode decides. With Full access, it does not ask.",
+  "Claude Code runs outside CoWork OS's sandbox. Ask for approval shows you every change, command and web request first. With Approve for me, Claude Code's own auto mode decides. With Full access, it does not ask.",
   "Only tasks and messages you send yourself in this app can use it. For anything unattended or shared, use an API key under AI provider settings instead.",
 ];
 
@@ -116,6 +117,8 @@ export interface ClaudeCodeState {
   /** It was on, and is off until the person accepts the current notice. */
   noticeChanged?: boolean;
   newSession: ClaudeCodeNewSession;
+  /** It may use the person's connectors and skills. */
+  sharesTools?: boolean;
   /** Null until the first check. */
   status: ClaudeCodeStatus | null;
   limits: ClaudeCodeLimits;
@@ -227,15 +230,15 @@ export function claudeCodeAccessFor(profile: {
 /** What the access menu says about a choice while Claude Code is selected. */
 export const CLAUDE_CODE_ACCESS_DESCRIPTIONS: Record<ClaudeCodeAccess, string> = {
   ask: "Claude Code asks you before every change, command and web request. Reading in the workspace doesn't ask.",
-  auto: "Claude Code's own auto mode checks each action and decides, without asking you. CoWork's protected locations and blocked commands stay off limits.",
-  full: "Claude Code changes files, runs commands and uses the network without asking. CoWork's protected locations and blocked commands stay off limits.",
+  auto: "Claude Code's own auto mode checks each action and decides, without asking you. CoWork OS's protected locations and blocked commands stay off limits.",
+  full: "Claude Code changes files, runs commands and uses the network without asking. CoWork OS's protected locations and blocked commands stay off limits.",
 };
 
 export const CLAUDE_CODE_NOTICE_CHANGED_MESSAGE =
   "The Claude Code notice changed. Read and accept it in Settings to turn Claude Code on again.";
 
 export const CLAUDE_CODE_ACCESS_MESSAGE =
-  "Claude Code runs outside CoWork's sandbox, so it can't keep to this access profile's limits. Choose Ask for approval, Approve for me or Full access, or pick another model.";
+  "Claude Code runs outside CoWork OS's sandbox, so it can't keep to this access profile's limits. Choose Ask for approval, Approve for me or Full access, or pick another model.";
 
 export const CLAUDE_CODE_REVIEW_ACCESS_MESSAGE =
   "This session's access has folder or site rules, or your administrator limits it, and Claude Code can't be held to that. Ask another model.";

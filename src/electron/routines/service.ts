@@ -331,6 +331,7 @@ export class RoutineService {
       approved: request.approved,
       approvalId: request.approvalId,
       reviewDigest: request.reviewDigest,
+      linkedReviewUpdatedAt: request.linkedReviewUpdatedAt,
     });
     await this.refreshRoutineRunFromWorkflow(updated.id);
     return updated;
@@ -2433,7 +2434,7 @@ function buildRoutinePrompt(
     ].join("\n");
   }
   const sections = [
-    "You are running a saved CoWork Routine.",
+    "You are running a saved CoWork OS Routine.",
     `Routine: ${routine.name}`,
     routine.description ? `Description: ${routine.description}` : null,
     `Trigger: ${triggerLabel}`,

@@ -80,7 +80,7 @@ export function ChronicleSettingsCard() {
       <DesktopOnlyCard
         icon={<History size={18} strokeWidth={1.5} />}
         title="Chronicle"
-        description="Chronicle captures recent screen context on the desktop running CoWork. Configure it in the desktop app."
+        description="Chronicle captures recent screen context on the desktop running CoWork OS. Configure it in the desktop app."
       />
     );
   }
@@ -294,7 +294,7 @@ function ChronicleSettingsPanel() {
           </div>
         </div>
 
-        <div className="settings-grid">
+        <div className="settings-form-grid two-columns">
           <label className="settings-field">
             <span>Capture interval</span>
             <select
@@ -357,7 +357,7 @@ function ChronicleSettingsPanel() {
           </label>
         </div>
 
-        <div className="settings-grid" style={{ marginTop: "12px" }}>
+        <div className="settings-form-grid" style={{ marginTop: "12px" }}>
           <label className="settings-checkbox">
             <input
               type="checkbox"

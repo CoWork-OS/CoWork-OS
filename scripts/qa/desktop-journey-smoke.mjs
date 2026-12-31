@@ -14,12 +14,15 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright";
 import { launchCoworkDesktop, closeDisposableDesktop } from "./electron-launch.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const require = createRequire(import.meta.url);
 const [visualTheme = "warm", themeMode = "light", scenario = "returning", density = "focused"] =
   process.argv.slice(2);
-assert(["warm", "calm", "terminal"].includes(visualTheme));
+assert(["warm", "calm"].includes(visualTheme));
 assert(["light", "dark"].includes(themeMode));
 assert(["returning", "empty", "edges"].includes(scenario));
 assert(["focused", "full"].includes(density));
@@ -40,6 +43,7 @@ const env = {
   COWORK_STARTUP_QUIET: "1",
   COWORK_TEST_HIDE_MAIN_WINDOW: "1",
   COWORK_IMPORT_ENV_SETTINGS: "0",
+  COWORK_SKIP_ENV_FILE: "1",
   COWORK_CONTROL_PLANE_HOST: "127.0.0.1",
 };
 Object.assign(process.env, env);
@@ -52,7 +56,6 @@ const prefix = [visualTheme, themeMode, scenario, ...(density === "full" ? ["ful
 const extended = process.env.COWORK_QA_EXTENDED === "1";
 const examples = process.env.COWORK_QA_FINISHED_WORK === "1";
 if (examples) assert.equal(scenario, "empty", "Check examples against an empty profile");
-const revisedHome = visualTheme !== "terminal";
 async function capture(page, name) {
   if (!screenshotDir) return;
   await page.evaluate(() => document.fonts.ready.then(() => {}));
@@ -315,33 +318,36 @@ async function verifyEntryPoints() {
     await press(notice);
     await page.locator(".sidebar-notice-card").first().waitFor({ state: "hidden" });
   }
-  if (revisedHome) {
-    await press(page.getByRole("button", { name: "Browse examples" }));
-    await page.locator(".use-cases-dialog").waitFor();
-    await page.locator(".use-cases-close").click();
-    if (!ids.report) {
-      await press(page.locator(".work-home-starter").first());
-      await page.locator(".welcome-input").filter({ hasText: "Compare the periods" }).waitFor();
-      assert.equal(await page.locator("[data-task-id]").count(), 0);
-      assert(
-        await page.locator(".welcome-input").evaluate((el) => el.contains(document.activeElement)),
-      );
-      await capture(page, "draft");
-      // Reopening the gallery through What's new must not silently replace the draft.
-      await page.evaluate(() => {
-        window.__replaceDraft = [];
-        window.confirm = (question) => {
-          window.__replaceDraft.push(question);
-          return false;
-        };
-        window.dispatchEvent(new Event("cowork:open-use-cases", { cancelable: true }));
-      });
-      await press(page.getByRole("tab", { name: "Tasks", exact: true }));
-      await press(page.locator(".use-cases-card").first());
-      await page.waitForFunction(() => window.__replaceDraft.length === 1);
-      await page.locator(".welcome-input").filter({ hasText: "Compare the periods" }).waitFor();
-      assert.equal(await page.locator("[data-task-id]").count(), 0);
-    }
+  if (ids.report) {
+    // With sessions to go back to, Home shows only the message box: examples are in its menu.
+    assert.equal(await page.locator(".work-home-starter").count(), 0);
+    await press(page.locator(".welcome-view").getByRole("button", { name: "More options" }));
+    await press(page.getByRole("menuitem", { name: "Browse examples" }));
+  } else await press(page.getByRole("button", { name: "Browse examples" }));
+  await page.locator(".use-cases-dialog").waitFor();
+  await page.locator(".use-cases-close").click();
+  if (!ids.report) {
+    await press(page.locator(".work-home-starter").first());
+    await page.locator(".welcome-input").filter({ hasText: "Compare the periods" }).waitFor();
+    assert.equal(await page.locator("[data-task-id]").count(), 0);
+    assert(
+      await page.locator(".welcome-input").evaluate((el) => el.contains(document.activeElement)),
+    );
+    await capture(page, "draft");
+    // Reopening the gallery through What's new must not silently replace the draft.
+    await page.evaluate(() => {
+      window.__replaceDraft = [];
+      window.confirm = (question) => {
+        window.__replaceDraft.push(question);
+        return false;
+      };
+      window.dispatchEvent(new Event("cowork:open-use-cases", { cancelable: true }));
+    });
+    await press(page.getByRole("tab", { name: "Tasks", exact: true }));
+    await press(page.locator(".use-cases-card").first());
+    await page.waitForFunction(() => window.__replaceDraft.length === 1);
+    await page.locator(".welcome-input").filter({ hasText: "Compare the periods" }).waitFor();
+    assert.equal(await page.locator("[data-task-id]").count(), 0);
   }
 }
 
@@ -393,6 +399,16 @@ async function verifyEditProtection() {
   await page.locator(".artifact-refresh-notice").waitFor({ state: "hidden" });
 }
 
+/** Its project can be collapsed in the sidebar; a search shows the session either way. */
+async function openReport() {
+  const row = page.locator('[data-task-id="' + ids.report + '"]').first();
+  if (await row.isVisible()) return row.click();
+  const search = page.locator('input[aria-label="Search sessions"]');
+  await search.fill(reportTitle);
+  await row.click();
+  await search.fill("");
+}
+
 async function verifyProjectDraft() {
   const taskDraft = "Double-check the inventory before I send the figures.";
   await page.locator(".input-field.input-textarea").fill(taskDraft);
@@ -442,13 +458,7 @@ async function verifyProjectDraft() {
     await startInProject("Field notes");
     await page.locator(".welcome-input").filter({ hasText: otherDraft }).waitFor();
   }
-  // The inactive project is collapsed. Reopen its session directly from Home.
-  if (revisedHome) await press(page.locator(".work-home-row").filter({ hasText: reportTitle }));
-  else
-    await page
-      .locator('[data-task-id="' + ids.report + '"]')
-      .first()
-      .click();
+  await openReport();
   await page.locator(".input-field.input-textarea").filter({ hasText: taskDraft }).waitFor();
   if (visualTheme === "warm") {
     // Focus the waiting session as soon as Home mounts, before its deferred autofocus.
@@ -561,15 +571,13 @@ try {
   if (extended) await page.emulateMedia({ reducedMotion: "reduce" });
   await resize(1400, 880);
   await page.locator(".welcome-view").waitFor();
-  if (ids.report && revisedHome)
-    await page.locator(".work-home-row").filter({ hasText: reportTitle }).waitFor();
-  if (!ids.report && revisedHome) await page.locator(".work-home-starter").first().waitFor();
+  if (!ids.report) await page.locator(".work-home-starter").first().waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => {}));
   await capture(page, "home");
   if (scenario === "edges") await verifyTextPreviews();
   if (scenario === "edges" && visualTheme === "calm") {
     const folderMenu = page.locator(".workspace-dropdown");
-    const trigger = page.locator(".calm-folder-button");
+    const trigger = page.locator(".launch-folder .launch-menu-button");
     await trigger.click();
     await folderMenu.waitFor();
     await page.keyboard.press("ArrowDown");
@@ -612,49 +620,37 @@ try {
   }
   if (examples) {
     const { verifyFinishedWork } = await import("./finished-work-smoke.mjs");
-    await verifyFinishedWork({ app, page, base, capture, resize, press, revisedHome });
+    await verifyFinishedWork({ app, page, base, capture, resize, press });
   } else if (extended) {
     await resize(1200, 800);
     await capture(page, "home-compact");
-    if (revisedHome) {
-      const actions = await page
-        .locator(".welcome-input-footer button:visible")
-        .evaluateAll((buttons) =>
-          buttons.map((button) => {
-            const box = button.getBoundingClientRect();
-            return {
-              label: button.getAttribute("aria-label") || button.title,
-              reachable:
-                box.width > 0 &&
-                box.left >= 0 &&
-                box.right <= innerWidth &&
-                box.top >= 0 &&
-                box.bottom <= innerHeight &&
-                button.contains(
-                  document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2),
-                ),
-            };
-          }),
-        );
-      assert.equal(
-        actions.filter((action) => action.label?.startsWith("Change model source")).length,
-        1,
+    const actions = await page
+      .locator(".welcome-input-footer button:visible")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const box = button.getBoundingClientRect();
+          return {
+            label: button.getAttribute("aria-label") || button.title,
+            reachable:
+              box.width > 0 &&
+              box.left >= 0 &&
+              box.right <= innerWidth &&
+              box.top >= 0 &&
+              box.bottom <= innerHeight &&
+              button.contains(
+                document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2),
+              ),
+          };
+        }),
       );
-      assert.equal(actions.filter((action) => action.label === "Send message").length, 1);
-      assert.deepEqual(
-        actions.filter((action) => !action.reachable),
-        [],
-      );
-    }
-    if (ids.another && revisedHome) {
-      const longRow = page.locator(".work-home-row").filter({ hasText: longTitle });
-      assert(await longRow.evaluate((row) => row.scrollWidth <= row.clientWidth + 1));
-      assert(
-        await longRow
-          .locator(".work-home-title")
-          .evaluate((title) => title.scrollWidth > title.clientWidth),
-      );
-    }
+    // This disposable profile has no provider. Neither control should imply
+    // that a model is connected or a draft can be sent yet.
+    assert.equal(actions.filter((action) => action.label === "Connect AI").length, 1);
+    assert.equal(actions.filter((action) => action.label === "Connect AI to send").length, 1);
+    assert.deepEqual(
+      actions.filter((action) => !action.reachable),
+      [],
+    );
     const box = await page.locator(".welcome-input").boundingBox();
     assert(box && box.y > 0 && box.y + box.height < 720);
     await verifyEntryPoints();
@@ -666,11 +662,13 @@ try {
         .locator('[data-task-id="' + id + '"]')
         .first()
         .click();
-    if (revisedHome) await press(page.locator(".work-home-row").filter({ hasText: reportTitle }));
-    else await select(ids.report);
+    await openReport();
     const outputs = page.locator(".turn-outputs-file");
     const disclosure = page.locator(".turn-outputs-more");
     await outputs.first().waitFor();
+    const filesHeading = page.locator(".right-panel .cli-section-header").filter({ hasText: /Files/i }).first();
+    await filesHeading.waitFor();
+    if ((await filesHeading.getAttribute("aria-expanded")) === "false") await press(filesHeading);
     await page.locator(".cli-file-name").first().waitFor();
     await delay(300);
     assert.deepEqual(await outputs.allTextContents(), [
@@ -852,10 +850,7 @@ try {
       await page.locator(".spreadsheet-viewer-close").click();
       await verifyProjectDraft();
       // Project draft checks finish on Home. The fork action belongs to the report.
-      if (scenario === "edges") {
-        if (revisedHome) await press(page.locator(".work-home-row").filter({ hasText: reportTitle }));
-        else await select(ids.report);
-      }
+      if (scenario === "edges") await openReport();
     }
     if (scenario === "edges") {
       const link = page.getByRole("link", { name: "Sales report", exact: true }).first();
@@ -868,7 +863,7 @@ try {
       assert(tasks.some((task) => task.id === ids.report));
       assert(tasks.some((task) => task.branchFromTaskId === ids.report && task.branchFromEventId === eventId));
     }
-    if (revisedHome && visualTheme === "warm") {
+    if (visualTheme === "warm") {
       if (!extended || scenario === "edges")
         await page.getByRole("button", { name: "New session", exact: true }).first().click();
       await press(page.locator(".work-home-row").filter({ hasText: pauseTitle }));

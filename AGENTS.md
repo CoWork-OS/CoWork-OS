@@ -74,6 +74,9 @@ For faster loops use `npx vitest run <file>`, `npm run test:watch` (no skills pr
 the whole suite. For changes to tool policy, approvals, sandboxing, IPC or credentials, also run
 `npm run qa:security:harness` (advisory; see `docs/security/security-harness.md`).
 
+A `fix:` pull request needs a test that fails without the fix; `npm run qa:fix-has-test` checks it.
+If a lint message names a guardrail, see `docs/guardrails.md`.
+
 ## Code conventions
 
 These are not checked mechanically. Follow them in new and changed code.
@@ -137,7 +140,16 @@ These are not checked mechanically. Follow them in new and changed code.
   sign-in for it, or start it without `admitClaudeCodeTurn`.
 - Agents the person added run only through `src/electron/agent/connected-agents/`. Never take a
   command for one from the renderer, answer it with an "always allow", or start it without
-  `admitConnectedAgentTurn` and the Full access check.
+  `admitConnectedAgentTurn` and `resolveConnectedAgentAccess`. Only a program in
+  `ASK_FIRST_PROGRAMS` (`src/shared/connected-agents.ts`) runs without Full access. Add one there
+  only when the real program was seen to ask before every change, also against settings that allow
+  everything (`scripts/qa/ask-first-agent.mjs`), because nothing holds it to that. An agent from the
+  public registry starts only from a launch that passed `launchSchema` in `registry.ts` there, and only when it is installed.
+- Claude Code and Codex on the person's servers run only through `src/electron/studio/servers/`. A turn
+  spends one `PersonPermit` from a click in the main window. Never read or copy a sign-in there, pass
+  an API key, or switch accounts automatically.
+- Only `src/electron/studio/rentals/` may order or end a paid machine, and only for a request from the
+  main window, or the ending the person agreed to when renting. Never give an agent a tool for it.
 
 ## IPC and the renderer
 
@@ -161,8 +173,10 @@ These are not checked mechanically. Follow them in new and changed code.
   in `src/shared/`, not in main-process modules.
 - Styles are plain CSS: a stylesheet imported by its component, plus the theme in
   `src/renderer/styles/`; no CSS modules. Take colors from the custom properties in
-  `src/renderer/styles/index.css` (for example `--color-bg-primary`). UI text is plain English in
-  JSX; there is no translation layer.
+  `src/renderer/styles/index.css` (for example `--color-bg-primary`).
+- A screen that has moved to the text catalogs in `src/renderer/i18n/en/` reads its text with
+  `useText`: change or add its text there, not in the component. Other screens still have plain
+  English in JSX. See "Interface text and languages" in `docs/development.md`.
 - Sidebar notices (tips, feature discovery, setup nudges) go in `SIDEBAR_NOTICES` in
   `src/renderer/components/sidebar/SidebarNotices.tsx` (see `docs/sidebar-notices.md`). Don't add
   other sidebar banners.
@@ -208,6 +222,11 @@ These apply to every agent working on this repository, including delegated ones.
   authorization for the specific security test and its scope. On a managed device, use an
   IT-approved environment or test window for tests intended to trigger security detections. A
   general request to fix or test code does not authorize these exceptions.
+- On a Mac, never put a program, a generated script or an agent's throwaway home in the system's
+  temporary folder (`$TMPDIR`, `/var/folders`, `/tmp`): antivirus software stops at files that are
+  written and run there. Vitest already uses `cowork-qa-tmp` beside the main checkout. A Node
+  test or script calls `useQaTemp()` from `scripts/qa/qa-temp.mjs` first. For a one-off command,
+  set `TMPDIR` to that folder.
 - Record the readable command and server bind address in verification evidence, and clean up only
   the test processes started for the task.
 

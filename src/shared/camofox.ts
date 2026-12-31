@@ -1,6 +1,6 @@
 /**
  * Camofox browser provider: the renderer-facing shapes. Camofox is a Firefox-based browser
- * server the user runs on this Mac; CoWork only drives it when the agent asks for
+ * server the user runs on this computer; CoWork only drives it when the agent asks for
  * `browser_provider: "camofox"`. Its keys stay in the main process; the renderer only
  * learns whether one is stored.
  */
@@ -47,14 +47,14 @@ export const CAMOFOX_PROXY_USERNAME = "cowork";
 
 /**
  * Camoufox's Firefox connects to 127.0.0.1 and localhost directly even with a proxy set, so
- * a page could reach services on this Mac around CoWork's policy proxy, and CoWork refuses
+ * a page could reach services on this computer around CoWork's policy proxy, and CoWork refuses
  * it. Camofox has no setting for Firefox prefs; this plugin, saved in the Camofox folder and
  * enabled in its camofox.config.json, turns the pref on at every browser launch.
  */
 export const CAMOFOX_LOOPBACK_PLUGIN_NAME = "cowork-loopback";
 export const CAMOFOX_LOOPBACK_PLUGIN_PATH = `plugins/${CAMOFOX_LOOPBACK_PLUGIN_NAME}/index.js`;
 export const CAMOFOX_LOOPBACK_PLUGIN_CONFIG = `"${CAMOFOX_LOOPBACK_PLUGIN_NAME}": { "enabled": true }`;
-export const CAMOFOX_LOOPBACK_PLUGIN_SOURCE = `// CoWork: send 127.0.0.1 and localhost through the configured proxy like every other address.
+export const CAMOFOX_LOOPBACK_PLUGIN_SOURCE = `// CoWork OS: send 127.0.0.1 and localhost through the configured proxy like every other address.
 export function register(app, ctx) {
   ctx.events.on("browser:launching", ({ options }) => {
     options.firefoxUserPrefs = {

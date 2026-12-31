@@ -47,7 +47,7 @@ export function AlwaysAllowedAppsList({ disabled = false }: { disabled?: boolean
         <div className="builtin-tool-advanced-label">Always allowed apps</div>
         <div className="builtin-tool-advanced-hint">
           Controlled without asking, in the background and visibly, in sessions you start. Bots and
-          automated sessions still ask. Add an app by choosing Always allow when CoWork asks to
+          automated sessions still ask. Add an app by choosing Always allow when CoWork OS asks to
           control it.
         </div>
       </div>

@@ -129,7 +129,7 @@ async function buildExecutionPrompt(
 ): Promise<{ prompt: string; systemBlocks: Array<{ stableKey: string; text: string }> }> {
   return executor.buildExecutionSystemPrompt({
     taskPrompt: executor.getExecutionTaskPrompt(),
-    identityPrompt: "YOUR IDENTITY:\nYou are CoWork.",
+    identityPrompt: "YOUR IDENTITY:\nYou are CoWork OS.",
     executionMode: executor.getEffectiveExecutionMode(),
     taskDomain: executor.getEffectiveTaskDomain(),
     memoryFeatures: MEMORY_FEATURES_OFF,
@@ -219,7 +219,6 @@ function makeStepExecutor(options: ExecutorOptions) {
     _suppressNextUserMessageEvent: false,
     planRevisionCount: 0,
     maxPlanRevisions: 5,
-    failedApproaches: new Set(),
     totalInputTokens: 0,
     totalOutputTokens: 0,
     totalCost: 0,

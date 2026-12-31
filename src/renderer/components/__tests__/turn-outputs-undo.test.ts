@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { TaskEvent } from "../../../shared/types";
 import { FIRST_TURN_KEY, type TurnChangeSet } from "../../../shared/turn-changes";
+import { DockContext } from "../BranchReview/dock-controls";
 import { collectTurnOutputSummaries } from "../MainContent/turn-outputs";
 import {
   TurnOutputsRow,
@@ -101,6 +102,55 @@ describe("TurnOutputsRow with recorded changes", () => {
     });
     expect(markup).toContain("Undone");
     expect(markup).not.toContain('class="turn-outputs-undo"');
+  });
+
+  it("limits Undo to journalled files when a command produced another output", () => {
+    const markup = render({
+      files: [
+        { path: "a.ts", action: "updated" },
+        { path: "delivery.csv", action: "updated" },
+      ],
+      changeSet: changeSet({ files: [changeSet().files[0]] }),
+      onUndo: async () => ({ ok: true, restored: [] }),
+    });
+    expect(markup).toContain("Undo 1 file");
+    expect(markup).not.toContain("turn-outputs-lines");
+  });
+
+  it("leads to the changes pane where the turn has no full review of its own", () => {
+    const review = { onLoadFileDiff: vi.fn(), onRevertFile: vi.fn() };
+    const row = (
+      props: Partial<React.ComponentProps<typeof TurnOutputsRow>>,
+      dock: React.ContextType<typeof DockContext> = {
+        taskId: "t",
+        visible: false,
+        toggle: vi.fn(),
+      },
+    ) =>
+      renderToStaticMarkup(
+        React.createElement(
+          DockContext.Provider,
+          { value: dock },
+          React.createElement(TurnOutputsRow, {
+            files: [{ path: "a.ts", action: "updated" }],
+            workspacePath: "/w",
+            onOpenFile: () => {},
+            changesTaskId: "t",
+            ...props,
+          }),
+        ),
+      );
+    expect(row({})).toContain("See changes");
+    expect(row({ changesTaskId: undefined })).not.toContain("See changes");
+    expect(row({}, null)).not.toContain("See changes");
+    expect(row({}, { taskId: "t", visible: true, toggle: vi.fn() })).not.toContain("See changes");
+    // "Review" shows the same, unless a command made one of the files.
+    expect(row({ changeSet: changeSet(), ...review })).not.toContain("See changes");
+    const files = [
+      { path: "a.ts", action: "updated" as const },
+      { path: "made.csv", action: "created" as const },
+    ];
+    expect(row({ files, changeSet: changeSet(), ...review })).toContain("See changes");
   });
 
   it("stays the plain file line without recorded changes", () => {

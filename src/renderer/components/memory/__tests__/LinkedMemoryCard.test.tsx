@@ -141,7 +141,7 @@ describe("Linked memory view", () => {
       ],
     });
     expect(html).not.toContain("Linked memory needs");
-    expect(html).toContain("CoWork never");
+    expect(html).toContain("CoWork OS never");
     expect(html).toContain("Work vault");
     expect(html).toContain("Obsidian vault");
     expect(html).toContain("1,204 notes · indexed");
@@ -373,7 +373,7 @@ describe("Linked Git repositories", () => {
   it("says CoWork's copy is deleted and the repository is not changed on remove", async () => {
     const outcome = await removeLinkedSource(api(), git());
     expect(outcome.feedback?.text).toBe(
-      'Unlinked "Team notes". CoWork\'s copy was deleted; the repository was not changed.',
+      'Unlinked "Team notes". CoWork OS\'s copy was deleted; the repository was not changed.',
     );
   });
 });
@@ -438,7 +438,9 @@ describe("Linked remote sources", () => {
     const off = view({ initialAddKind: "notion", notionConnected: false });
     expect(off).toContain('data-testid="linked-memory-notion-form"');
     expect(off).toContain("Searches send your query to Notion.");
-    expect(off).toContain("Connect it in Settings &gt; Integrations &gt; Notion");
+    expect(off).toContain(
+      "Connect it in Settings &gt; Tools &amp; Integrations &gt; Connectors &gt; Notion",
+    );
     expect(off).toMatch(/disabled=""[^>]*>Link Notion/);
     expect(off).not.toContain(">Add…</button>");
     const on = view({ initialAddKind: "notion", notionConnected: true });

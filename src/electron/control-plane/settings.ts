@@ -113,10 +113,9 @@ export const DEFAULT_CONTROL_PLANE_SETTINGS: ControlPlaneSettings = {
 export const DEFAULT_REMOTE_GATEWAY_CONFIG: RemoteGatewayConfig = {
   url: "ws://127.0.0.1:18789",
   token: "",
-  deviceName: "CoWork Remote Client",
+  deviceName: "CoWork OS Remote Client",
   autoReconnect: true,
   reconnectIntervalMs: 5000,
-  maxReconnectAttempts: 10,
 };
 
 function inferTransport(config: RemoteGatewayConfig): ManagedDeviceTransport {
@@ -418,7 +417,9 @@ export class ControlPlaneSettingsManager {
     // Handle nested remote config updates
     const remote = updates.remote
       ? { ...DEFAULT_REMOTE_GATEWAY_CONFIG, ...settings.remote, ...updates.remote }
-      : settings.remote;
+      : this.isRemovedDevice(settings.remote, settings.managedDevices, updates.managedDevices)
+        ? undefined
+        : settings.remote;
 
     const updated = {
       ...settings,
@@ -437,6 +438,38 @@ export class ControlPlaneSettingsManager {
     };
     this.saveSettings(updated);
     return updated;
+  }
+
+  /**
+   * `remote` repeats the address of the last selected device. When that device is removed it has
+   * to go too, or the device comes back into the list from there.
+   */
+  private static isRemovedDevice(
+    remote: RemoteGatewayConfig | undefined,
+    before: ManagedDevice[] | undefined,
+    after: ManagedDevice[] | undefined,
+  ): boolean {
+    if (!remote || !before || !after) return false;
+    const has = (devices: ManagedDevice[]) =>
+      devices.some((device) => device.config?.url === remote.url);
+    return has(before) && !has(after);
+  }
+
+  /** Remember whether the person wants this computer connected, also after a restart. */
+  static setRemoteDeviceAutoConnect(device: ManagedDevice, autoConnect: boolean): void {
+    const settings = this.loadSettings();
+    const managed = settings.managedDevices ?? [];
+    const saved = managed.find((entry) => entry.id === device.id);
+    if (saved && (saved.autoConnect === true) === autoConnect) return;
+    const next = { ...(saved ?? device), autoConnect };
+    this.updateSettings({
+      managedDevices: saved
+        ? managed.map((entry) => (entry.id === device.id ? next : entry))
+        : [...managed, next],
+      savedRemoteDevices: (settings.savedRemoteDevices ?? []).map((entry) =>
+        entry.id === device.id ? { ...entry, autoConnect } : entry,
+      ),
+    });
   }
 
   /**

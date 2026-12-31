@@ -1,0 +1,98 @@
+/* Match the existing Studio pane and use the panel width when the channel sits beside it. */
+html:root .film-studio .fs-project-kind {
+  display: flex;
+  align-items: center;
+  gap: var(--fs-3);
+  padding: 0 var(--fs-4);
+  min-height: 72px;
+  color: var(--calm-text);
+  background: var(--fs-blank);
+  border-radius: var(--calm-radius-item);
+  font-size: var(--fs-text-l);
+  font-weight: 550;
+}
+
+html:root .film-studio .fs-project-card:hover .fs-project-kind {
+  background: var(--fs-selected);
+}
+html:root .film-studio .fs-project-kind svg {
+  color: var(--calm-accent);
+  flex-shrink: 0;
+}
+html:root .film-studio .fs-project-kind span {
+  color: var(--calm-text-secondary);
+  margin-inline-start: auto;
+  font-size: var(--fs-text-s);
+  font-weight: 400;
+}
+html:root .film-studio .fs-project-brief,
+html:root .film-studio .fs-work-notes {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--calm-text-secondary);
+  line-height: 1.55;
+  max-height: 12em;
+  overflow: auto;
+}
+html:root .film-studio .fs-work-summary {
+  display: grid;
+  align-items: center;
+  gap: var(--fs-3);
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  font-size: var(--fs-text-m);
+  color: var(--calm-text-secondary);
+}
+html:root .film-studio .fs-work-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--fs-3);
+  padding-block: var(--fs-4);
+}
+html:root .film-studio .fs-work-info {
+  flex: 1 1 270px;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: var(--fs-1);
+  overflow-wrap: anywhere;
+}
+html:root .film-studio .fs-work-info h3 {
+  font-size: var(--fs-text-l);
+  font-weight: 550;
+  margin: 0;
+}
+html:root .film-studio .fs-work-info .fs-row,
+html:root .film-studio .fs-work-entry .fs-row {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+html:root .film-studio .fs-work-info .fs-quiet,
+html:root .film-studio .fs-work-path {
+  font-size: var(--fs-text-s);
+}
+html:root .film-studio .fs-work-file-pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--fs-2);
+}
+html:root .film-studio .fs-work-preview {
+  max-width: 100%;
+  min-width: 0;
+  min-height: 80px;
+  max-height: 32vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--fs-blank);
+  border-radius: var(--calm-radius-item);
+  padding: var(--fs-4);
+  font: 400 var(--fs-text-l)/1.6 var(--font-ui);
+  margin: 0;
+}
+html:root .film-studio pre.fs-work-preview {
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+}

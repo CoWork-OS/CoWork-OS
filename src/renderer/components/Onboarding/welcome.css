@@ -16,7 +16,7 @@
   max-width: 720px;
   /* Centered while it fits, and scrolling from the top when it doesn't. */
   margin: auto;
-  padding: 48px 0 16px;
+  padding: 48px 0 0;
   font-size: 14px;
   line-height: 1.45;
   color: var(--color-text-primary);
@@ -55,6 +55,7 @@
 }
 
 .welcome .found-accounts,
+.welcome .installed-agents,
 .welcome .found-accounts-checking {
   --found-text: var(--color-text-primary);
   --found-muted: var(--color-text-secondary);
@@ -99,6 +100,19 @@
 
 .welcome strong {
   font-weight: 500;
+}
+
+.installed-agents {
+  padding: 0;
+  list-style: none;
+}
+
+/* An agent's own message can be long. The rest of it is in Settings. */
+.installed-agents .welcome-row-text > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .welcome .found-accounts-text span,
@@ -306,12 +320,17 @@
   color: var(--color-error);
 }
 
+/* Start stays in view when many agents make the page longer than the window. */
 .welcome footer {
+  position: sticky;
+  bottom: -36px;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 16px;
-  padding-top: 16px;
+  padding-block: 16px;
   border-top: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-primary);
 }
 
 .welcome footer p {
@@ -334,6 +353,24 @@
   cursor: pointer;
 }
 
+@media (max-height: 880px) {
+  .welcome {
+    padding-block: 18px 0;
+  }
+
+  .welcome header {
+    margin-bottom: 16px;
+  }
+
+  .welcome-section {
+    padding-block: 11px;
+  }
+
+  .welcome footer {
+    padding-block: 12px;
+  }
+}
+
 @media (max-width: 640px) {
   .welcome-section {
     grid-template-columns: minmax(0, 1fr);
@@ -347,4 +384,83 @@
   .welcome footer {
     flex-wrap: wrap;
   }
+}
+
+.welcome-sample {
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.welcome-sample summary {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.welcome-sample[open] summary > svg {
+  transform: rotate(90deg);
+}
+
+.welcome-sample-content {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  margin-top: 9px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-bg-secondary);
+}
+
+.welcome .welcome-sample-content p {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.welcome .welcome-sample-content [aria-live] {
+  color: var(--color-text-primary);
+}
+
+.welcome-sample-choices {
+  display: flex;
+  gap: 4px;
+}
+
+.welcome-sample-choices button {
+  padding: 5px 12px;
+  font: inherit;
+  color: var(--color-text-secondary);
+  background: transparent;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+
+.welcome-sample-choices [aria-pressed="true"] {
+  border-color: var(--color-border);
+  color: var(--color-text-primary);
+  background: var(--color-bg-primary);
+}
+
+.welcome-sample-content .onboarding-route-link {
+  justify-self: start;
+  text-align: left;
+}
+
+.welcome-sample :is(button, summary):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.welcome .welcome-connection-kind {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  margin: 10px 0 4px;
+}
+
+.welcome .welcome-first-route,
+.welcome .welcome-helpers {
+  margin: 5px 0 12px;
 }

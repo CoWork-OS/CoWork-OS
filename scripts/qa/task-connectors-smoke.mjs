@@ -16,6 +16,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright";
 import { launchCoworkDesktop } from "./electron-launch.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -35,6 +38,7 @@ Object.assign(process.env, {
   COWORK_USER_DATA_DIR: profile,
   COWORK_DISABLE_OS_KEYCHAIN: "1",
   COWORK_IMPORT_ENV_SETTINGS: "0",
+  COWORK_SKIP_ENV_FILE: "1",
 });
 delete process.env.COWORK_PROFILE;
 delete process.env.COWORK_PROFILE_ID;
@@ -228,6 +232,7 @@ async function launch() {
       COWORK_BACKGROUND_AUTOSTART: "0",
       COWORK_DISABLE_UPDATE_CHECK: "1",
       COWORK_IMPORT_ENV_SETTINGS: "0",
+      COWORK_SKIP_ENV_FILE: "1",
       COWORK_TEST_HIDE_MAIN_WINDOW: "1",
       COWORK_DEV_BRAND_APP: "0",
     },
@@ -412,6 +417,8 @@ try {
   await page.locator(`[data-task-id="${task.id}"]`).first().click();
   const reopened = await page.evaluate((id) => window.electronAPI.getTask(id), task.id);
   assert.deepEqual(reopened.agentConfig?.connectorsOff, [servers[1].id]);
+  // The panel shows one Connectors row; its switches are behind it.
+  await page.getByRole("button", { name: /^Connectors/ }).first().click();
   const betaSwitch = page.getByRole("switch", { name: "Beta Files in this conversation" });
   await betaSwitch.first().waitFor({ timeout: 30000 });
   assert.equal(await betaSwitch.first().getAttribute("aria-checked"), "false");

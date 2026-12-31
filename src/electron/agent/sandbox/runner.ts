@@ -34,6 +34,7 @@ import * as os from "os";
 import * as crypto from "crypto";
 import { Workspace } from "../../../shared/types";
 import { macOSFilesystemRestrictions } from "./macos-filesystem-policy";
+import { macOSTraversalRules } from "./macos-toolchain-access";
 import {
   evaluateWorkspaceFilesystemAccess,
   hasEffectiveFilesystemScope,
@@ -697,7 +698,8 @@ ${tempWriteRules}
   private appendReadRules(profile: string, pathsToAllow: string[]): string {
     return pathsToAllow.reduce((next, value) => {
       validatePathForSandboxProfile(value);
-      return `${next}(allow file-read* (subpath "${escapeSandboxProfileString(value)}"))\n`;
+      // Node looks up every folder above a script before it runs the script.
+      return `${next}${macOSTraversalRules([value])}(allow file-read* (subpath "${escapeSandboxProfileString(value)}"))\n`;
     }, profile);
   }
 

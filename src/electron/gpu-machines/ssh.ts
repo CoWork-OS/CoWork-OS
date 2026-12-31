@@ -184,7 +184,7 @@ export function explainSshFailure(machine: GpuMachine, stderr: string): GpuMachi
   const where = "Settings > Integrations > GPU Machines";
   if (issue === "changed") {
     return new GpuMachineSshError(
-      `${machine.name} did not present the host key that was trusted before, so CoWork did not ` +
+      `${machine.name} did not present the host key that was trusted before, so CoWork OS did not ` +
         `connect. Rented machines often reuse addresses. If this is a new machine, the person can ` +
         `check it and trust its key in ${where}.`,
       issue,
@@ -290,6 +290,9 @@ export const runRemote: RemoteRunner = async (machine, command, options) => {
   const release = await acquireConnection(machine.id, options.signal);
   let knownHosts: string | null = null;
   try {
+    // The view may have closed while the connection slot was being granted. A listener
+    // installed by spawnSsh after that cancellation would never receive the abort.
+    if (options.signal?.aborted) throw new GpuMachineSshError("Cancelled.");
     knownHosts = writeKnownHosts(machine);
     return await spawnSsh(machine, buildSshArguments(machine, command, knownHosts), options);
   } finally {
@@ -414,7 +417,7 @@ export async function scanMachineHostKey(machine: GpuMachine): Promise<SSHHostKe
   const address = await resolveSshAddress(machine);
   if (address.proxied || !isSafeSshHost(address.host)) {
     throw new GpuMachineSshError(
-      `CoWork can't read the host key of ${machine.name} through your SSH config. Run "ssh ${machine.host}" once in a terminal to check and accept it.`,
+      `CoWork OS can't read the host key of ${machine.name} through your SSH config. Run "ssh ${machine.host}" once in a terminal to check and accept it.`,
     );
   }
   return scanSshHostKey({ host: address.host, sshPort: address.port });

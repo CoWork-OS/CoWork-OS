@@ -286,29 +286,27 @@ function initials(name?: string, email?: string): string {
 
 /** Strip RFC 2822 angle-bracket URLs and collapse long link text for readable display. */
 function formatEmailBody(raw: string): string {
-  return (
-    raw
-      // Replace <https://...> with just the domain + ellipsis for readability
-      .replace(/<(https?:\/\/[^>]+)>/g, (_match, url: string) => {
-        try {
-          const { hostname, pathname } = new URL(url);
-          const short = pathname.length > 1 ? `${hostname}/\u2026` : hostname;
-          return short;
-        } catch {
-          return url;
-        }
-      })
-      // Collapse any remaining bare long URLs (no angle brackets)
-      .replace(/(https?:\/\/\S{80,})/g, (url: string) => {
-        try {
-          const { hostname, pathname } = new URL(url);
-          const short = pathname.length > 1 ? `${hostname}/\u2026` : hostname;
-          return short;
-        } catch {
-          return url;
-        }
-      })
-  );
+  return raw
+    // Replace <https://...> with just the domain + ellipsis for readability
+    .replace(/<(https?:\/\/[^>]+)>/g, (_match, url: string) => {
+      try {
+        const { hostname, pathname } = new URL(url);
+        const short = pathname.length > 1 ? `${hostname}/\u2026` : hostname;
+        return short;
+      } catch {
+        return url;
+      }
+    })
+    // Collapse any remaining bare long URLs (no angle brackets)
+    .replace(/(https?:\/\/\S{80,})/g, (url: string) => {
+      try {
+        const { hostname, pathname } = new URL(url);
+        const short = pathname.length > 1 ? `${hostname}/\u2026` : hostname;
+        return short;
+      } catch {
+        return url;
+      }
+    });
 }
 
 function htmlToEmailPreviewText(html: string): string {
@@ -1117,9 +1115,9 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
   const gmailModifyScopeGranted =
     !gmailScopesKnown || hasScope(googleWorkspaceScopes ?? undefined, GOOGLE_SCOPE_GMAIL_MODIFY);
   const gmailCleanupDisabledReason = !googleWorkspaceEnabled
-    ? "Enable Google Workspace in Settings > Integrations > Google Workspace to use Gmail cleanup actions."
+    ? "Enable Google Workspace in Settings > Tools & Integrations > Connectors > Google Workspace to use Gmail cleanup actions."
     : !googleWorkspaceConfigured
-      ? "Reconnect Google Workspace in Settings > Integrations > Google Workspace to use Gmail cleanup actions."
+      ? "Reconnect Google Workspace in Settings > Tools & Integrations > Connectors > Google Workspace to use Gmail cleanup actions."
       : gmailScopesKnown && !gmailModifyScopeGranted
         ? "Reconnect Google Workspace with the Gmail modify scope to archive, trash, or mark Gmail threads."
         : null;
@@ -1771,7 +1769,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
     const actionLabel = type === "archive" ? "archive" : "trash";
     const targetLabel = threadCount === 1 ? "this email thread" : `${threadCount} email threads`;
     const confirmed = window.confirm(
-      `This will ${actionLabel} ${targetLabel} on the mail server, not just inside CoWork.\n\nUse Apply cleanup to hide threads only in CoWork.\n\nContinue?`,
+      `This will ${actionLabel} ${targetLabel} on the mail server, not just inside CoWork OS.\n\nUse Apply cleanup to hide threads only in CoWork OS.\n\nContinue?`,
     );
     if (!confirmed) {
       return false;
@@ -3197,7 +3195,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                   </div>
                   <div className="ibx-empty-text">
                     {status && status.accounts.length === 0
-                      ? "Connect AgentMail, Gmail, or the Email channel in Settings → Integrations, then sync."
+                      ? "Connect AgentMail, Gmail, or the Email channel in Settings → Tools & Integrations → Connectors, then sync."
                       : listIsNarrowed
                         ? "Try a different filter or search."
                         : listTriageTab && listTriageTab !== "primary"
@@ -3835,9 +3833,9 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                   {selectedThread.provider === "agentmail" && (
                     <span
                       className="ibx-tag"
-                      title="Manage AgentMail pods, domains, lists, and inbox keys in Settings > Integrations > AgentMail."
+                      title="Manage AgentMail pods, domains, lists, and inbox keys in Settings > Tools & Integrations > Connectors > AgentMail."
                     >
-                      Settings → Integrations → AgentMail
+                      Settings → Tools & Integrations → Connectors → AgentMail
                     </span>
                   )}
                 </div>

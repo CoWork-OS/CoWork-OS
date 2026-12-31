@@ -15,6 +15,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright";
 import { launchCoworkDesktop } from "./electron-launch.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -31,6 +34,7 @@ Object.assign(process.env, {
   COWORK_USER_DATA_DIR: profile,
   COWORK_DISABLE_OS_KEYCHAIN: "1",
   COWORK_IMPORT_ENV_SETTINGS: "0",
+  COWORK_SKIP_ENV_FILE: "1",
 });
 delete process.env.COWORK_PROFILE;
 delete process.env.COWORK_PROFILE_ID;

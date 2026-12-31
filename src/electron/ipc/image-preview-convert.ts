@@ -1,4 +1,5 @@
 import * as path from "path";
+import type { VersionFacts } from "../utils/file-version";
 import { cachedPreviewCopy } from "./preview-copy";
 import { runPreviewCommand, type PreviewCommand } from "./preview-command";
 
@@ -27,7 +28,7 @@ async function convertWithSharp(filePath: string, outputPath: string): Promise<v
 /** A copy of a HEIC or TIFF picture that the app can show. Throws when none could be made. */
 export async function prepareImagePreviewCopy(
   filePath: string,
-  stats: { size: number; mtimeMs: number },
+  stats: VersionFacts,
   {
     run = runPreviewCommand,
     platform = process.platform,

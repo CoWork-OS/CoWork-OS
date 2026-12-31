@@ -11,6 +11,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright";
 import { launchCoworkDesktop, closeDisposableDesktop } from "./electron-launch.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -40,6 +43,7 @@ const env = {
   COWORK_USER_DATA_DIR: profile,
   COWORK_DISABLE_OS_KEYCHAIN: "1",
   COWORK_IMPORT_ENV_SETTINGS: "0",
+  COWORK_SKIP_ENV_FILE: "1",
   COWORK_DISABLE_UPDATE_CHECK: "1",
   COWORK_STARTUP_QUIET: "1",
   COWORK_TEST_HIDE_MAIN_WINDOW: "1",
@@ -554,6 +558,9 @@ async function showCheck(run, label, detail, scene) {
     .filter({ has: page.locator(".turn-outputs-file", { hasText: run.file }) })
     .last();
   const button = row.getByRole("button", { name: label, exact: true });
+  // A clean check waits behind "…"; every other label is in view.
+  if (label === "File checks")
+    await row.getByRole("button", { name: "More file actions", exact: true }).click();
   await button.waitFor({ state: "visible" });
   const details = row.getByRole("region", { name: "File checks at delivery" });
   await button.focus();

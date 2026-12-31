@@ -306,6 +306,299 @@ describeWithSqlite("MailboxService", () => {
     ).toBe(false);
   });
 
+  describe("creating a calendar event that a person approved", () => {
+    const threadId = "gmail-thread:alpha";
+    let calendarSpy: ReturnType<typeof vi.spyOn>;
+    let settingsSpy: ReturnType<typeof vi.spyOn>;
+    let busy: Array<{ start: { dateTime: string } }>;
+
+    beforeEach(async () => {
+      busy = [];
+      calendarSpy = vi
+        .spyOn(await import("../../utils/google-calendar-api"), "googleCalendarRequest")
+        .mockImplementation((async () => ({ data: { items: busy } })) as never);
+      const { GoogleWorkspaceSettingsManager } =
+        await import("../../settings/google-workspace-manager");
+      settingsSpy = vi
+        .spyOn(GoogleWorkspaceSettingsManager, "loadSettings")
+        .mockReturnValue({ enabled: true } as never);
+    });
+    afterEach(() => {
+      calendarSpy.mockRestore();
+      settingsSpy.mockRestore();
+    });
+
+    const createdEvents = () =>
+      calendarSpy.mock.calls
+        .map(([, request]: Any[]) => request)
+        .filter((request: Any) => request.method === "POST");
+    const proposal = async () => {
+      await service.scheduleReply(threadId);
+      const detail = await service.getThread(threadId);
+      return detail!.proposals.find((entry) => entry.type === "schedule")!;
+    };
+
+    it("creates the event that was previewed, without changing anything before", async () => {
+      const { id: proposalId, preview } = await proposal();
+      const [slot] = preview!.slotOptions as Array<{ label: string; start: string; end: string }>;
+      const scheduled = await service.previewScheduleEvent({ proposalId });
+      expect(scheduled).toEqual({
+        threadId,
+        calendarId: "primary",
+        event: {
+          summary: "Q2 launch review",
+          description: `Scheduled from Inbox Agent. Suggested slot: ${slot.label}`,
+          start: { dateTime: slot.start },
+          end: { dateTime: slot.end },
+          attendees: [{ email: "alex@acme.com" }],
+        },
+      });
+      expect(createdEvents()).toEqual([]);
+
+      await service.applyAction({ threadId, proposalId, type: "schedule_event" }, scheduled);
+      expect(createdEvents()).toEqual([
+        { method: "POST", path: "/calendars/primary/events", body: scheduled.event },
+      ]);
+    });
+
+    it.each([
+      ["title", "UPDATE mailbox_threads SET subject = 'Other subject'"],
+      ["guest", `UPDATE mailbox_threads SET participants_json = '[{"email":"other@example.com"}]'`],
+      [
+        "proposed time",
+        `UPDATE mailbox_action_proposals SET preview_json =
+          '{"slotOptions":[{"label":"Later","start":"2030-01-07T10:00:00.000Z","end":"2030-01-07T10:30:00.000Z"}]}'`,
+      ],
+    ])("creates nothing when the %s changed after approval", async (_name, change) => {
+      const { id: proposalId } = await proposal();
+      const scheduled = await service.previewScheduleEvent({ proposalId });
+      db.exec(change);
+
+      await expect(
+        service.applyAction({ threadId, proposalId, type: "schedule_event" }, scheduled),
+      ).rejects.toThrow("changed after approval");
+      expect(createdEvents()).toEqual([]);
+    });
+
+    it("creates nothing when the slot was taken while the person decided", async () => {
+      const scheduled = await service.previewScheduleEvent({ threadId });
+      busy = [{ start: scheduled.event.start }];
+
+      await expect(
+        service.applyAction({ threadId, type: "schedule_event" }, scheduled),
+      ).rejects.toThrow("changed after approval");
+      expect(createdEvents()).toEqual([]);
+    });
+
+    it("still creates an event from the inbox screen, which has no approval step", async () => {
+      await service.applyAction({ threadId, type: "schedule_event" });
+      expect(createdEvents()).toHaveLength(1);
+    });
+  });
+
+  describe("previewing an inbox change for approval", () => {
+    const threadId = "gmail-thread:alpha";
+
+    it("finds the thread through a proposal", async () => {
+      await service.scheduleReply(threadId);
+      const [{ id: proposalId }] = (await service.getThread(threadId))!.proposals;
+      expect(await service.previewInboxChange({ type: "trash", proposalId })).toEqual({
+        threadId,
+        subject: "Q2 launch review",
+      });
+    });
+
+    it("names a label by its name in the thread's own account", async () => {
+      const { account_id: accountId } = db
+        .prepare("SELECT account_id FROM mailbox_threads WHERE id = ?")
+        .get(threadId) as { account_id: string };
+      const other = "gmail:other@example.com";
+      db.prepare(
+        `INSERT INTO mailbox_accounts (id, provider, address, display_name, status, capabilities_json, created_at, updated_at)
+         VALUES (?, 'gmail', 'other@example.com', 'Other', 'connected', '[]', ?, ?)`,
+      ).run(other, now, now);
+      const insert = db.prepare(
+        `INSERT INTO mailbox_labels (id, account_id, provider_label_id, name, created_at, updated_at)
+         VALUES (?, ?, 'Label_7', ?, ?, ?)`,
+      );
+      insert.run("other-label", other, "A label elsewhere", now, now);
+      insert.run("label", accountId, "Later", now, now);
+
+      const preview = (label?: string) =>
+        service.previewInboxChange({ type: "label", threadId, label });
+      expect(await preview("Label_7")).toMatchObject({ threadId, labelName: "Later" });
+      expect(await preview("Unknown")).toMatchObject({ threadId, labelName: "Unknown" });
+      await expect(preview()).rejects.toThrow("Missing label");
+    });
+
+    it("names labels that are stored as folders, by their latest name", async () => {
+      const { account_id: accountId } = db
+        .prepare("SELECT account_id FROM mailbox_threads WHERE id = ?")
+        .get(threadId) as { account_id: string };
+      db.prepare(
+        `INSERT INTO mailbox_folders (id, account_id, provider_folder_id, name, role, created_at, updated_at)
+         VALUES ('folder', ?, 'Label_8', 'Presentations', 'sent', ?, ?)`,
+      ).run(accountId, now, now);
+      db.prepare(
+        `INSERT INTO mailbox_labels (id, account_id, provider_label_id, name, created_at, updated_at)
+         VALUES ('label', ?, 'Label_8', 'Old name', ?, ?)`,
+      ).run(accountId, now - 1_000, now - 1_000);
+
+      expect(
+        await service.previewInboxChange({ type: "label", threadId, label: "Label_8" }),
+      ).toEqual({ threadId, subject: "Q2 launch review", labelName: "Presentations" });
+    });
+
+    it.each([
+      ["TRASH", "trash"],
+      ["SPAM", "spam"],
+    ])("says that Gmail moves a thread labelled %s", async (label, movesTo) => {
+      expect(await service.previewInboxChange({ type: "label", threadId, label })).toMatchObject({
+        movesTo,
+      });
+      db.exec("UPDATE mailbox_threads SET provider = 'agentmail'");
+      expect(
+        await service.previewInboxChange({ type: "label", threadId, label }),
+      ).not.toHaveProperty("movesTo");
+    });
+
+    it("names the draft that is discarded, also when a newer one follows", async () => {
+      const insertDraft = (id: string, updatedAt: number) =>
+        db
+          .prepare(
+            `INSERT INTO mailbox_drafts
+              (id, thread_id, subject, body_text, tone, rationale, schedule_notes, metadata_json, created_at, updated_at)
+             VALUES (?, ?, ?, 'Text', 'concise', 'Test', NULL, '{}', ?, ?)`,
+          )
+          .run(id, threadId, `Subject of ${id}`, updatedAt, updatedAt);
+      insertDraft("draft-1", now);
+      const change = await service.previewInboxChange({ type: "discard_draft", threadId });
+      expect(change).toEqual({ threadId, draftId: "draft-1", subject: "Subject of draft-1" });
+
+      insertDraft("draft-2", now + 1_000);
+      await service.applyAction({ type: "discard_draft", ...change });
+      expect(db.prepare("SELECT id FROM mailbox_drafts").all()).toEqual([{ id: "draft-2" }]);
+    });
+  });
+
+  describe("sending a draft that a person approved", () => {
+    const threadId = "gmail-thread:alpha";
+    let gmailRequestSpy: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(async () => {
+      gmailRequestSpy = vi
+        .spyOn(await import("../../utils/gmail-api"), "gmailRequest")
+        .mockResolvedValue({ data: {} } as never);
+    });
+    afterEach(() => gmailRequestSpy.mockRestore());
+
+    function insertDraft(id: string, body: string, updatedAt: number) {
+      db.prepare(
+        `INSERT INTO mailbox_drafts
+          (id, thread_id, subject, body_text, tone, rationale, schedule_notes, metadata_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'concise', 'Test', NULL, '{}', ?, ?)`,
+      ).run(id, threadId, `Subject of ${id}`, body, updatedAt, updatedAt);
+    }
+    const sentMessages = () =>
+      gmailRequestSpy.mock.calls.map(([, request]: Any[]) =>
+        Buffer.from(request.body.raw, "base64url").toString(),
+      );
+
+    it("sends the email that was previewed", async () => {
+      insertDraft("draft-1", "Approved text", now);
+      const email = await service.previewDraftSend({ threadId });
+      expect(email).toEqual({
+        threadId,
+        draftId: "draft-1",
+        provider: "gmail",
+        to: ["alex@acme.com"],
+        subject: "Subject of draft-1",
+        body: "Approved text",
+      });
+
+      await service.applyAction({ threadId, type: "send_draft", draftId: email.draftId }, email);
+      expect(sentMessages()).toEqual([
+        expect.stringMatching(
+          /^To: alex@acme\.com\r\nSubject: Subject of draft-1\r\n[^]*\r\n\r\nApproved text$/,
+        ),
+      ]);
+    });
+
+    it.each([
+      ["text", "UPDATE mailbox_drafts SET body_text = 'Other text'"],
+      ["subject", "UPDATE mailbox_drafts SET subject = 'Other subject'"],
+      [
+        "recipient",
+        `UPDATE mailbox_threads SET participants_json = '[{"email":"other@example.com"}]'`,
+      ],
+    ])("sends nothing when the %s changed after approval", async (_name, change) => {
+      insertDraft("draft-1", "Approved text", now);
+      const email = await service.previewDraftSend({ threadId });
+      db.exec(change);
+
+      await expect(
+        service.applyAction({ threadId, type: "send_draft", draftId: email.draftId }, email),
+      ).rejects.toThrow("changed after approval");
+      expect(gmailRequestSpy).not.toHaveBeenCalled();
+    });
+
+    it("sends the approved draft when the thread has a newer one", async () => {
+      insertDraft("draft-1", "Approved text", now);
+      const email = await service.previewDraftSend({ threadId });
+      insertDraft("draft-2", "Newer text", now + 1_000);
+
+      await service.applyAction({ threadId, type: "send_draft", draftId: email.draftId }, email);
+      expect(sentMessages()).toEqual([expect.stringContaining("Approved text")]);
+    });
+
+    it("still sends an edited draft for the inbox screen, which has no approval step", async () => {
+      insertDraft("draft-1", "Stored text", now);
+      await service.applyAction({
+        threadId,
+        type: "send_draft",
+        draftId: "draft-1",
+        draftBody: "Edited text",
+      });
+      expect(sentMessages()).toEqual([expect.stringContaining("Edited text")]);
+    });
+
+    it("ties an AgentMail reply to the message whose recipients were shown", async () => {
+      insertDraft("draft-1", "Approved text", now);
+      db.exec(
+        `INSERT INTO mailbox_accounts
+          (id, provider, address, status, capabilities_json, created_at, updated_at)
+         VALUES ('agentmail:pod-1:inbox-1', 'agentmail', 'test@example.com', 'connected', '[]', 1, 1);
+         UPDATE mailbox_threads SET provider = 'agentmail', account_id = 'agentmail:pod-1:inbox-1'`,
+      );
+      db.prepare("UPDATE mailbox_messages SET cc_json = ?").run(
+        JSON.stringify([{ email: "copy@example.com" }]),
+      );
+      const replyAllMessage = vi.fn().mockResolvedValue({});
+      const clientSpy = vi
+        .spyOn(service as Any, "getAgentMailClient")
+        .mockReturnValue({ replyAllMessage } as never);
+      try {
+        const email = await service.previewDraftSend({ threadId });
+        expect(email.to).toEqual(["alex@acme.com", "test@example.com", "copy@example.com"]);
+        const send = () =>
+          service.applyAction({ threadId, type: "send_draft", draftId: email.draftId }, email);
+
+        db.exec("UPDATE mailbox_messages SET direction = 'incoming'");
+        await expect(send()).rejects.toThrow("changed after approval");
+        expect(replyAllMessage).not.toHaveBeenCalled();
+
+        db.exec("UPDATE mailbox_messages SET direction = 'outgoing' WHERE from_name = 'Test User'");
+        await send();
+        expect(replyAllMessage).toHaveBeenCalledWith("inbox-1", "m-1", {
+          text: "Approved text",
+          subject: "Subject of draft-1",
+        });
+      } finally {
+        clientSpy.mockRestore();
+      }
+    });
+  });
+
   it("queues compose sends, preserves the undo window, and drains Gmail sends with attachments", async () => {
     const gmailApi = await import("../../utils/gmail-api");
     const gmailRequestSpy = vi

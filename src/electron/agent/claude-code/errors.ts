@@ -27,6 +27,8 @@ export class ClaudeCodeError extends Error {
   constructor(
     readonly reason: ClaudeCodeFailure,
     message: string,
+    /** For `limit_reached`: when Claude Code says the limit resets. */
+    readonly limitResetsAt?: number,
   ) {
     super(message);
     this.name = "ClaudeCodeError";
@@ -42,24 +44,24 @@ export const claudeCodeErrors = {
   notPersonStarted: () =>
     new ClaudeCodeError(
       "not_person_started",
-      "Claude Code runs only for a task or message you send yourself in the CoWork app. Scheduled, automatic, remote and resumed runs are refused. To continue, press Resume or send a message in this task.",
+      "Claude Code runs only for a task or message you send yourself in the CoWork OS app. Scheduled, automatic, remote and resumed runs are refused. To continue, press Resume or send a message in this task.",
     ),
   mode: (what: string) =>
     new ClaudeCodeError(
       "mode",
-      `Claude Code can't run ${what}, because CoWork can't enforce that limit on it. Start a regular task instead.`,
+      `Claude Code can't run ${what}, because CoWork OS can't enforce that limit on it. Start a regular task instead.`,
     ),
   notInstalled: () =>
     new ClaudeCodeError(
       "not_installed",
-      "Claude Code isn't installed, or CoWork can't find it. Install it from Anthropic, then choose Check again in Settings > AI & Models > Claude Code.",
+      "Claude Code isn't installed, or CoWork OS can't find it. Install it from Anthropic, then choose Check again in Settings > AI & Models > Claude Code.",
     ),
   version: (version: string | undefined) =>
     new ClaudeCodeError(
       "version",
       version
-        ? `Claude Code ${version} is too old for CoWork. Update it to ${CLAUDE_CODE_MIN_VERSION} or later by running \`claude update\` in a terminal, then try again.`
-        : "CoWork couldn't confirm which version of Claude Code is installed, so it didn't start it. Run `claude --version` in a terminal to check it.",
+        ? `Claude Code ${version} is too old for CoWork OS. Update it to ${CLAUDE_CODE_MIN_VERSION} or later by running \`claude update\` in a terminal, then try again.`
+        : "CoWork OS couldn't confirm which version of Claude Code is installed, so it didn't start it. Run `claude --version` in a terminal to check it.",
     ),
   signedOut: () =>
     new ClaudeCodeError(
@@ -71,19 +73,20 @@ export const claudeCodeErrors = {
       "limit_reached",
       `Your Claude account has reached a usage limit.${
         resetsAt ? ` It resets at ${new Date(resetsAt).toLocaleString()}.` : ""
-      } CoWork did not switch to another provider. Send your message again after the reset.`,
+      } CoWork OS did not switch to another provider. Send your message again after the reset.`,
+      resetsAt,
     ),
   startup: (detail: string) =>
     new ClaudeCodeError("startup", `Claude Code didn't start: ${detail}`),
   unsafeStart: (detail: string) =>
     new ClaudeCodeError(
       "unsafe_start",
-      `CoWork stopped Claude Code because its permission checks were not in place (${detail}). Nothing was run.`,
+      `CoWork OS stopped Claude Code because its permission checks were not in place (${detail}). Nothing was run.`,
     ),
   timeout: () =>
     new ClaudeCodeError(
       "timeout",
-      "Claude Code stopped responding, so CoWork ended it. Send a message to continue the conversation.",
+      "Claude Code stopped responding, so CoWork OS ended it. Send a message to continue the conversation.",
     ),
   crashed: () =>
     new ClaudeCodeError(

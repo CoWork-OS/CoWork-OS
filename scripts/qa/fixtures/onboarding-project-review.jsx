@@ -127,6 +127,14 @@ const sha = async (text) =>
 const history = [];
 const runId = "7d5059ff-d72a-4362-b58f-02f6493b98b7";
 window.projectCalls = [];
+const installedClaude = route === "/installed" ? {
+  enabled: true, newSession: { chosen: true },
+  status: { installed: true, supported: true, signedIn: true, method: "claude_account", checkedAt: Date.now() },
+  limits: {
+    state: "available", checkedAt: Date.now() - 120000,
+    windows: [{ kind: "session", percent: 86, severity: "warning", resetsAt: Date.now() + 3600000 }],
+  },
+} : null;
 window.electronAPI = {
   getLLMConfigStatus: async () => {
     if (route === "/slow") await access.promise;
@@ -136,11 +144,16 @@ window.electronAPI = {
       currentModel: "fixture-model",
     };
   },
-  // No AI subscription is signed in on this pretend computer.
-  getClaudeCodeState: async () => null,
-  checkClaudeCode: async () => null,
-  checkCodexSignIn: async () => (route === "/projects" ? "chatgpt" : "none"),
-  listInstalledAgents: async () => (route === "/projects" ? ["claude", "codex"] : []),
+  getClaudeCodeState: async () => installedClaude,
+  checkClaudeCode: async () => installedClaude,
+  setClaudeCodeEnabled: async () => { throw new Error("Unexpected agent change"); },
+  getConnectedAgents: async () => ({
+    agents: [],
+    chosen: null,
+    programs: installedClaude ? [{ program: "opencode", installed: true }] : [],
+  }),
+  checkCodexSignIn: async () => (route === "/projects" || installedClaude ? "chatgpt" : "none"),
+  listInstalledAgents: async () => (route === "/projects" || installedClaude ? ["claude", "codex"] : []),
   findProjects: async (request) => {
     window.projectCalls.push(request);
     return {

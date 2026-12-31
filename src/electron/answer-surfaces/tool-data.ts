@@ -146,5 +146,5 @@ export function toolDataNote(handle: string, table: AnswerDataTable): string {
   const rows = table.truncated
     ? `${table.rows.length} of ${table.totalRows}`
     : `${table.rows.length}`;
-  return `[CoWork data: this result is available to answer components as {"tool": "${handle}"} (${rows} rows; columns: ${JSON.stringify(columns)}${more})]`;
+  return `[CoWork OS data: this result is available to answer components as {"tool": "${handle}"} (${rows} rows; columns: ${JSON.stringify(columns)}${more})]`;
 }

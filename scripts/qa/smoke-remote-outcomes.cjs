@@ -14,6 +14,8 @@ const path = require("node:path");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { BoundedControlPlaneClient } = require("./run_battery.cjs");
 
+require("./qa-temp.mjs").useQaTemp();
+
 const stored = process.argv.includes("--stored");
 const runtime = path.resolve(
   process.argv.slice(2).find((arg) => arg !== "--stored") || path.join(__dirname, "../.."),
@@ -450,6 +452,7 @@ async function main() {
       COWORK_CONTROL_PLANE_HOST: host,
       COWORK_CONTROL_PLANE_PORT: String(port),
       COWORK_IMPORT_ENV_SETTINGS: "1",
+      COWORK_SKIP_ENV_FILE: "1",
       COWORK_LLM_PROVIDER: "ollama",
       OLLAMA_BASE_URL: "http://" + host + ":" + modelPort,
       OLLAMA_MODEL: "fixture-model",

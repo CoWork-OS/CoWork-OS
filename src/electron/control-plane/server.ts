@@ -9,6 +9,7 @@ import http from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import crypto from "crypto";
 import {
+  CONTROL_PLANE_PROTOCOL_VERSION,
   Frame as _Frame,
   RequestFrame,
   FrameType,
@@ -159,6 +160,19 @@ export class ControlPlaneServer {
    */
   get isRunning(): boolean {
     return this.httpServer !== null && this.wss !== null;
+  }
+
+  /** Checkout acceptance belongs to the local CLI, never to a web or proxy session. */
+  isLocalCheckoutClient(client: ControlPlaneClient): boolean {
+    const host = this.getAddress()?.host;
+    return (
+      !!host &&
+      isLoopbackBindHost(host) &&
+      !this.config.trustProxy &&
+      !getExposureStatus().active &&
+      !client.info.origin &&
+      ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(client.info.remoteAddress)
+    );
   }
 
   /**
@@ -766,6 +780,7 @@ export class ControlPlaneServer {
         clientId: client.id,
         role: "operator",
         scopes,
+        protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION,
       }),
     );
 

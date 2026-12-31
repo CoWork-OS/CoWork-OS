@@ -14,7 +14,9 @@ export function getConfiguredMcpToolPolicy(toolName: string): MCPToolPolicy | un
     const manager = MCPClientManager.getInstance();
     const serverId = manager.getServerIdForTool(rawName);
     const server = settings.servers.find((entry) => entry.id === serverId);
-    const tool = manager.getAllTools().find((entry) => entry.name === rawName);
+    const tool =
+      manager.getAllTools().find((entry) => entry.name === rawName) ??
+      manager.findScreenOnlyTool?.(rawName);
     if (!server || !tool) return undefined;
     const policy = resolveMcpToolPolicy(tool, server);
     if (

@@ -6,7 +6,7 @@ import type { LLMProvider, LLMProviderType } from "../llm/types";
  * anyway fails here instead of quietly sending the conversation somewhere else.
  */
 export function createNoProvider(type: LLMProviderType, name = "Claude Code"): LLMProvider {
-  const refusal = `This session runs in ${name}, so CoWork doesn't use another model for it.`;
+  const refusal = `This session runs in ${name}, so CoWork OS doesn't use another model for it.`;
   return {
     type,
     createMessage: async () => {

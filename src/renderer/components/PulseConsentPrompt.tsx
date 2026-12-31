@@ -55,11 +55,11 @@ export function PulseConsentPrompt({ tasks }: { tasks: Task[] }) {
   return (
     <div
       role="dialog"
-      aria-label="Help improve CoWork"
+      aria-label="Help improve CoWork OS"
       // Top right, where app toasts appear: at the bottom it covered the composer's Send button.
       style={{
         position: "fixed",
-        top: 48,
+        top: 56,
         right: 16,
         zIndex: 1000,
         maxWidth: 360,
@@ -72,12 +72,12 @@ export function PulseConsentPrompt({ tasks }: { tasks: Task[] }) {
       }}
     >
       <strong style={{ display: "block", marginBottom: 6, fontSize: 13 }}>
-        Nice, your first task is done. Help improve CoWork?
+        Nice, your first task is done. Help improve CoWork OS?
       </strong>
       <p style={{ margin: "0 0 10px", fontSize: 12, color: "var(--color-text-secondary)" }}>
         Share content-free daily counts (tasks started and completed, tool categories, errors).
         Never prompts, responses, files, commands, URLs or account data. You can change this any
-        time in Settings → CoWork Pulse.
+        time in Settings → Usage & Diagnostics → CoWork OS Pulse.
       </p>
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
         <button

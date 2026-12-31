@@ -1,0 +1,204 @@
+/* The choices on the line under the message box (LaunchMenu.tsx), on Home and in Build. The menu
+   follows the folder menu next to it: a raised card with inset rows. */
+.launch-menu-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 240px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: 500 13px/1 var(--font-ui);
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.launch-menu-button:hover:not(:disabled),
+.launch-menu-button[aria-expanded="true"] {
+  background: var(--color-bg-hover);
+  color: var(--color-text);
+}
+
+.launch-menu-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.launch-menu-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.launch-menu-button[data-invalid] {
+  color: var(--color-error);
+}
+
+.launch-menu-button > svg {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+}
+
+.launch-menu-label {
+  min-width: 0;
+  overflow: hidden;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.launch-menu {
+  position: fixed;
+  z-index: var(--layer-popover);
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 220px;
+  max-width: min(340px, calc(100vw - 16px));
+  padding: 6px;
+  overflow: hidden;
+  /* Opaque: some themes use see-through surfaces. */
+  background: rgb(from var(--color-bg-elevated) r g b / 1);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg);
+  font-family: var(--font-ui);
+  text-align: left;
+  animation: launch-menu-in 0.14s var(--ease-out);
+  -webkit-app-region: no-drag;
+}
+
+html.visual-calm .launch-menu {
+  border-color: var(--calm-border);
+  box-shadow: var(--calm-shadow-pop);
+}
+
+@keyframes launch-menu-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.launch-menu-list {
+  min-height: 0;
+  max-height: 336px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.launch-menu-list > [role="group"] + [role="group"] {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.launch-menu-heading {
+  padding: 4px 8px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.launch-menu-item {
+  display: flex;
+  align-items: center;
+  /* The global button rule centers content. */
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--color-text);
+  font: 500 13px/18px var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.launch-menu-item:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--color-bg-hover);
+  outline: none;
+}
+
+.launch-menu-item:disabled {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.launch-menu-item > svg {
+  flex-shrink: 0;
+  color: var(--color-text);
+}
+
+.launch-menu-copy {
+  display: grid;
+  min-width: 0;
+}
+
+.launch-menu-title {
+  overflow-wrap: anywhere;
+}
+
+.launch-menu-detail {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+}
+
+.launch-menu-filter {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  margin: -6px -6px 6px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.launch-menu-filter > svg {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+}
+
+.launch-menu .launch-menu-filter input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-text);
+  font-size: 13px;
+}
+
+/* Enter in the filter picks the first match. Not lit next to a row under the pointer. */
+.launch-menu-filter:focus-within
+  ~ .launch-menu-list:not(:has(.launch-menu-item:hover))
+  .first-match {
+  background: var(--color-bg-hover);
+}
+
+.launch-menu-empty {
+  margin: 0;
+  padding: 7px 8px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .launch-menu {
+    animation: none;
+  }
+}

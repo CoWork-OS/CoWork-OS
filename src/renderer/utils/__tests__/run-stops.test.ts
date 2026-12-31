@@ -38,7 +38,7 @@ describe("deriveRunStops", () => {
       event("task_resumed", 61_000),
     ];
     expect(deriveRunStops(events)).toMatchObject([{ stoppedAt: 5_000, resumedAt: 61_000 }]);
-    expect(runStopLabel(events[1])).toBe("Stopped because CoWork quit unexpectedly");
+    expect(runStopLabel(events[1])).toBe("Stopped because CoWork OS quit unexpectedly");
   });
 
   it("ignores the step from a wait to a run, and a new message", () => {

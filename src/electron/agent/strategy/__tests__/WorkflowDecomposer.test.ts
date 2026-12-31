@@ -103,7 +103,7 @@ describe("WorkflowDecomposer", () => {
 
   it("does not split a 'then' that separates literal lines from a later verification action", () => {
     const prompt =
-      "Use write_file to create qa-roundtrip.txt with exactly two lines: CoWork task round-trip, then profile-safe QA. Use read_file on the same path to verify it.";
+      "Use write_file to create qa-roundtrip.txt with exactly two lines: CoWork OS task round-trip, then profile-safe QA. Use read_file on the same path to verify it.";
 
     expect(WorkflowDecomposer.decompose(prompt, defaultRoute)).toBeNull();
   });

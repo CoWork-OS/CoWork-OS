@@ -73,7 +73,7 @@ describe("MemorySourcesView", () => {
     expect(html).toContain("Facts by source");
     expect(html).toContain('data-source="user_stated"');
     expect(html).toContain("You said");
-    expect(html).toContain("Facts you told CoWork directly");
+    expect(html).toContain("Facts you told CoWork OS directly");
     // user_stated and third_party have a list filter; system does not.
     expect((html.match(/>Show</g) ?? []).length).toBe(2);
     expect(html).toContain("Memory Hub");

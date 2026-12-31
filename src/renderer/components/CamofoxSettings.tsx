@@ -25,7 +25,7 @@ function originOf(url: string | undefined): string | null {
 }
 
 /**
- * Settings > Browser > Camofox: an opt-in browser the user runs on this Mac. The key fields
+ * Settings > Browser > Camofox: an opt-in browser the user runs on this computer. The key fields
  * are write-only; the main process reports only whether a key is stored.
  */
 export function CamofoxSettingsGroup() {
@@ -102,10 +102,10 @@ export function CamofoxSettingsGroup() {
     <div className="settings-group" aria-label="Camofox">
       <h3 className="settings-label">Camofox</h3>
       <p className="settings-description">
-        An optional Firefox-based browser with fingerprint spoofing that you run on this Mac
-        (github.com/jo-inc/camofox-browser). CoWork uses it only when you ask for Camofox, and only
-        while its traffic goes through CoWork&apos;s network policy. Respect each site&apos;s terms
-        when you use it.
+        An optional Firefox-based browser with fingerprint spoofing that you run on this computer
+        (github.com/jo-inc/camofox-browser). CoWork OS uses it only when you ask for Camofox, and
+        only while its traffic goes through CoWork OS&apos;s network policy. Respect each
+        site&apos;s terms when you use it.
       </p>
       {error ? (
         <div className="settings-error" role="alert">
@@ -125,7 +125,7 @@ export function CamofoxSettingsGroup() {
           disabled={busy || !settings}
           onChange={(e) => setServerUrl(e.target.value)}
         />
-        <p className="settings-description">Must be on this Mac (127.0.0.1 or [::1]).</p>
+        <p className="settings-description">Must be on this computer (127.0.0.1 or [::1]).</p>
       </div>
       <div className="settings-field">
         <label className="settings-label" htmlFor="camofox-proxy-port">
@@ -142,12 +142,12 @@ export function CamofoxSettingsGroup() {
           onChange={(e) => setProxyPort(e.target.value)}
         />
         <p className="settings-description">
-          CoWork checks every request Camofox makes on this port. Start Camofox with:
+          CoWork OS checks every request Camofox makes on this port. Start Camofox with:
         </p>
         {command ? <pre className="browser-settings-code">{command}</pre> : null}
         <p className="settings-description">
-          The proxy password is made by CoWork and only Camofox should know it. Copy the command to
-          get it, then fill in your access key.
+          The proxy password is made by CoWork OS and only Camofox should know it. Copy the command
+          to get it, then fill in your access key.
         </p>
         {canCopy ? (
           <div className="computer-use-active-actions">
@@ -177,7 +177,7 @@ export function CamofoxSettingsGroup() {
         <span className="settings-label">Loopback plugin</span>
         <p className="settings-description">
           Camofox&apos;s Firefox connects to 127.0.0.1 and localhost directly, around the proxy, so
-          CoWork refuses it until you add this plugin. Save it as{" "}
+          CoWork OS refuses it until you add this plugin. Save it as{" "}
           <code>{CAMOFOX_LOOPBACK_PLUGIN_PATH}</code> in the Camofox folder, add{" "}
           <code>{CAMOFOX_LOOPBACK_PLUGIN_CONFIG}</code> to &quot;plugins&quot; in its
           camofox.config.json, then restart Camofox.
@@ -237,15 +237,15 @@ export function CamofoxSettingsGroup() {
         Keep one Camofox identity per workspace (cookies and sign-ins carry across tasks)
       </label>
       <p className="settings-description">
-        Saved cookies you let CoWork load never go into this shared identity. They load into one for
-        that task only, so each task asks again.
+        Saved cookies you let CoWork OS load never go into this shared identity. They load into one
+        for that task only, so each task asks again.
       </p>
       <p className="settings-description">
         Camofox keeps each identity&apos;s cookies unencrypted in ~/.camofox/profiles unless you set{" "}
         <code>
           &quot;persistence&quot;: {"{"} &quot;enabled&quot;: false {"}"}
         </code>{" "}
-        in its camofox.config.json. Saved cookies you let CoWork load are deleted from there when
+        in its camofox.config.json. Saved cookies you let CoWork OS load are deleted from there when
         their task ends.
       </p>
       <label className="settings-description">
@@ -259,7 +259,7 @@ export function CamofoxSettingsGroup() {
           }
           onChange={(e) => void save({ enabled: e.target.checked })}
         />{" "}
-        Let CoWork use Camofox when you ask for it
+        Let CoWork OS use Camofox when you ask for it
       </label>
       <div className="computer-use-active-actions">
         <button
@@ -296,7 +296,7 @@ export function CamofoxSettingsGroup() {
       {test ? (
         test.reachable && test.proxied ? (
           <p className="settings-description" role="status">
-            Camofox is running and browsing through CoWork&apos;s network policy.
+            Camofox is running and browsing through CoWork OS&apos;s network policy.
           </p>
         ) : (
           <div className="settings-error" role="alert">

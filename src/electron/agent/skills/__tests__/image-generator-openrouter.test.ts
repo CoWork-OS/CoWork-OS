@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import type { Workspace } from "../../../../shared/types";
 import { LLMProviderFactory } from "../../llm/provider-factory";
 import { ImageGenerator } from "../image-generator";
@@ -17,7 +19,7 @@ describe("ImageGenerator OpenRouter image API", () => {
   });
 
   it("uses the dedicated API and sends only parameters supported by Muse Image", async () => {
-    const outputDir = await mkdtemp("/tmp/cowork-image-");
+    const outputDir = await mkdtemp(path.join(os.tmpdir(), "cowork-image-"));
     temporaryDirectories.push(outputDir);
     const png = Buffer.from("png").toString("base64");
     const fetchMock = vi
@@ -88,7 +90,7 @@ describe("ImageGenerator OpenRouter image API", () => {
   });
 
   it("maps supported resolution/count capabilities and preserves vector media types", async () => {
-    const outputDir = await mkdtemp("/tmp/cowork-image-");
+    const outputDir = await mkdtemp(path.join(os.tmpdir(), "cowork-image-"));
     temporaryDirectories.push(outputDir);
     const svg = Buffer.from("<svg/>").toString("base64");
     const fetchMock = vi
@@ -164,7 +166,7 @@ describe("ImageGenerator OpenRouter image API", () => {
   });
 
   it("passes supported options and workspace-safe reference images to one endpoint", async () => {
-    const outputDir = await mkdtemp("/tmp/cowork-image-");
+    const outputDir = await mkdtemp(path.join(os.tmpdir(), "cowork-image-"));
     temporaryDirectories.push(outputDir);
     await writeFile(`${outputDir}/reference.png`, Buffer.from("reference"));
     const png = Buffer.from("png").toString("base64");
@@ -236,7 +238,7 @@ describe("ImageGenerator OpenRouter image API", () => {
   });
 
   it("rejects references outside the workspace before generation", async () => {
-    const outputDir = await mkdtemp("/tmp/cowork-image-");
+    const outputDir = await mkdtemp(path.join(os.tmpdir(), "cowork-image-"));
     temporaryDirectories.push(outputDir);
     const fetchMock = vi
       .fn()
@@ -280,7 +282,7 @@ describe("ImageGenerator OpenRouter image API", () => {
   });
 
   it("allows remote references without local read permission and honors an unavailable provider tag", async () => {
-    const outputDir = await mkdtemp("/tmp/cowork-image-");
+    const outputDir = await mkdtemp(path.join(os.tmpdir(), "cowork-image-"));
     temporaryDirectories.push(outputDir);
     const png = Buffer.from("png").toString("base64");
     const supportedParameters = { input_references: { type: "range", min: 1, max: 2 } };
@@ -334,7 +336,7 @@ describe("ImageGenerator OpenRouter image API", () => {
   });
 
   it("rejects oversized data URL references before generation", async () => {
-    const outputDir = await mkdtemp("/tmp/cowork-image-");
+    const outputDir = await mkdtemp(path.join(os.tmpdir(), "cowork-image-"));
     temporaryDirectories.push(outputDir);
     const supportedParameters = { input_references: { type: "range", min: 1, max: 2 } };
     const fetchMock = vi
@@ -377,7 +379,7 @@ describe("ImageGenerator OpenRouter image API", () => {
   });
 
   it("falls back from a transient OpenRouter failure when provider selection is automatic", async () => {
-    const outputDir = await mkdtemp("/tmp/cowork-image-");
+    const outputDir = await mkdtemp(path.join(os.tmpdir(), "cowork-image-"));
     temporaryDirectories.push(outputDir);
     const png = Buffer.from("png").toString("base64");
     const fetchMock = vi
@@ -433,7 +435,7 @@ describe("ImageGenerator OpenRouter image API", () => {
   });
 
   it("does not fall back and silently drop OpenRouter-specific options", async () => {
-    const outputDir = await mkdtemp("/tmp/cowork-image-");
+    const outputDir = await mkdtemp(path.join(os.tmpdir(), "cowork-image-"));
     temporaryDirectories.push(outputDir);
     const supportedParameters = { input_references: { type: "range", min: 1, max: 2 } };
     const fetchMock = vi

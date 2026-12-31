@@ -31,7 +31,8 @@ export interface ApprovalReceiptState {
   receiptByEventId: Map<string, ApprovalReceipt>;
   /**
    * Rows a receipt stands in for: the "choose below" prompt that introduced the card, the
-   * "asked for your input" row, and the outcome row that would repeat the receipt.
+   * "asked for your input" row, and the outcome row that would repeat the receipt. The first two
+   * also go while the card is open, because it says the same right below.
    */
   foldedEventIds: Set<string>;
   /**
@@ -42,7 +43,7 @@ export interface ApprovalReceiptState {
 }
 
 const SUBJECT_LIMIT = 140;
-const CONTINUE_SUFFIX = /\s*Do you want CoWork to continue\?\s*$/i;
+const CONTINUE_SUFFIX = /\s*Do you want CoWork(?: OS)? to continue\?\s*$/i;
 /**
  * The ids the main process gives an approval card's question: `ASSISTANT_APPROVAL_QUESTION_ID`
  * and `RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID` in
@@ -102,6 +103,8 @@ interface ApprovalCard {
   preview?: ApprovalReceipt["preview"];
   optionLabels: string[];
   header: string;
+  /** Drawn as an app to open or use, which its prompt names. */
+  isAppCard: boolean;
   promptEventId?: string;
   cardEventId?: string;
 }
@@ -138,6 +141,7 @@ function readApprovalCard(event: TaskEvent): { requestId: string; card: Approval
         ? question.options.map((option) => text(asRecord(option).label)).filter(Boolean)
         : [],
       header: text(question.header),
+      isAppCard: Boolean(question.appCard),
     },
   };
 }
@@ -208,6 +212,7 @@ function readQueuedApprovalCard(event: TaskEvent): ApprovalCard | null {
     ...(command ? { preview: { label: "Command", text: command } } : {}),
     optionLabels: [],
     header: "",
+    isAppCard: false,
   };
 }
 
@@ -242,6 +247,7 @@ export function deriveApprovalReceipts(events: readonly TaskEvent[]): ApprovalRe
   const openPromptByTask = new Map<string, TaskEvent>();
   const cardByRequestId = new Map<string, ApprovalCard>();
   const answerEventIdByRequestId = new Map<string, string>();
+  const closedRequestIds = new Set<string>();
   const queuedRequestByKey = new Map<string, TaskEvent>();
 
   for (const event of events) {
@@ -308,8 +314,13 @@ export function deriveApprovalReceipts(events: readonly TaskEvent[]): ApprovalRe
     }
 
     // "You answered" repeats what the receipt says.
+    if (type === "input_request_dismissed") {
+      closedRequestIds.add(text(payload.requestId));
+      continue;
+    }
     if (type === "input_request_resolved") {
       const resolvedId = text(payload.requestId);
+      closedRequestIds.add(resolvedId);
       if (event.id && answerEventIdByRequestId.has(resolvedId)) foldedEventIds.add(event.id);
       continue;
     }
@@ -361,6 +372,12 @@ export function deriveApprovalReceipts(events: readonly TaskEvent[]): ApprovalRe
           : { outcome: "denied", label: "Denied" },
       ),
     );
+  }
+
+  for (const [requestId, card] of cardByRequestId) {
+    if (card.isAppCard || closedRequestIds.has(requestId)) continue;
+    if (card.promptEventId) foldedEventIds.add(card.promptEventId);
+    if (card.cardEventId) foldedEventIds.add(card.cardEventId);
   }
 
   return { receiptByEventId, foldedEventIds, askedToolUseIds };

@@ -9,6 +9,8 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { _electron } = require("playwright");
 const { closeDisposableDesktop } = require("./electron-launch.mjs");
 
+require("./qa-temp.mjs").useQaTemp();
+
 const root = path.resolve(__dirname, "../..");
 const packagedExecutable = process.env.COWORK_QA_DESKTOP_EXECUTABLE;
 if (packagedExecutable)
@@ -31,6 +33,7 @@ const env = {
   COWORK_STARTUP_QUIET: "1",
   COWORK_TEST_HIDE_MAIN_WINDOW: "1",
   COWORK_IMPORT_ENV_SETTINGS: "1",
+  COWORK_SKIP_ENV_FILE: "1",
   COWORK_LLM_PROVIDER: "ollama",
   OLLAMA_MODEL: "fixture-model",
   COWORK_CONTROL_PLANE_HOST: "127.0.0.1",

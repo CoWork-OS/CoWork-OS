@@ -1,10 +1,12 @@
 /** What a task's saved events say about its Claude Code conversation. */
+import { FIRST_TURN_KEY } from "../../../shared/turn-changes";
 import type { Task, TaskEvent } from "../../../shared/types";
+import { CLAUDE_CODE_SESSION_FIELD } from "../saved-session-fields";
 import { isClaudeSessionId } from "./runner";
 
 /** The conversation id is Claude Code's own; CoWork keeps it in the task's history. */
 export const SESSION_EVENT_TYPE = "log";
-export const SESSION_FIELD = "claudeCodeSession";
+export const SESSION_FIELD = CLAUDE_CODE_SESSION_FIELD;
 /** Marks the point where a session that ran on one of CoWork's own models moved to Claude Code. */
 export const ENTERED_CLAUDE_CODE_FIELD = "enteredClaudeCode";
 
@@ -34,6 +36,18 @@ export function findSavedSession(events: readonly TaskEvent[], cwd: string): str
   }
   return newest?.id;
 }
+
+/**
+ * The session a forked task's opening message came from. A session that runs an edited opening
+ * message has its own: the first one's was replaced, so it is not part of the conversation.
+ */
+export const openingSourceOf = (
+  task: Task,
+  getTask: ((taskId: string) => Task | undefined) | undefined,
+): Task | undefined =>
+  task.branchFromTaskId && task.branchFromEventId !== FIRST_TURN_KEY
+    ? getTask?.(task.branchFromTaskId)
+    : undefined;
 
 /** The task's first message as the person wrote it. */
 export const firstPromptOf = (task: Task | undefined): string | undefined =>

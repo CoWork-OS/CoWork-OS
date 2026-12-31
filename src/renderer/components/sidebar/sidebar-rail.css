@@ -232,6 +232,17 @@ html.visual-calm .sidebar-rail-btn[data-tooltip]::before {
   position: relative;
 }
 
+/* In a short window the tiles close up, so Settings stays on screen. */
+@media (max-height: 640px) {
+  .sidebar-rail {
+    gap: 0;
+  }
+
+  .sidebar-rail-icon {
+    height: 28px;
+  }
+}
+
 .sidebar-rail-menu.task-item-menu {
   top: 0;
   right: auto;
@@ -408,7 +419,7 @@ html.visual-calm .title-bar-context {
   border-left: 0;
 }
 
-html.platform-win32 .title-bar-context.title-bar-context-collapsed {
+html:is(.platform-win32, .platform-native-frame) .title-bar-context.title-bar-context-collapsed {
   left: 120px;
 }
 

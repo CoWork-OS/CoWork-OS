@@ -55,7 +55,7 @@ const COWORK_USE_CASES: UseCase[] = [
     emoji: "🧊",
     prompt:
       "Make a low-poly treasure chest for my Godot game with Meshy, tell me the credit cost first, and show me the 3D model.",
-    run: "Use the meshy-3d skill. Make a low-poly treasure chest for a Godot game (a small prop, about 1,500 triangles). Tell me the tool and its credit cost and wait for my yes before any paid call. Save the GLB in models/ and show it with a ::model card. If the Meshy connector isn't set up, tell me how to add it in Settings → Connectors → Meshy.",
+    run: "Use the meshy-3d skill. Make a low-poly treasure chest for a Godot game (a small prop, about 1,500 triangles). Tell me the tool and its credit cost and wait for my yes before any paid call. Save the GLB in models/ and show it with a ::model card. If the Meshy connector isn't set up, tell me how to add it in Settings → Tools & Integrations → Connectors → Meshy.",
   },
   {
     emoji: "☀️",

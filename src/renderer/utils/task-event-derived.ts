@@ -1,4 +1,5 @@
 import { normalizeWorkspacePathKey } from "./artifact-revisions";
+import { committedOutputs, internalReport } from "./commit-outputs";
 import type {
   ActivityGroupViewModel,
   PlanStep,
@@ -520,21 +521,19 @@ function getCompletionSummaryText(event: TaskEvent): string {
 }
 
 function normalizeCompletionTextForComparison(value: string): string {
-  return (
-    value
-      .replace(/\r\n?/g, "\n")
-      // Completion summaries are persisted after a separate LLM pass. Markdown
-      // renderers may re-indent fenced code blocks (for example, two spaces in
-      // the assistant event versus four in resultSummary) without changing the
-      // actual response. Collapse all whitespace for the duplicate check so the
-      // same answer is not rendered once as the assistant message and again as
-      // the persisted completion summary.
-      .replace(/\s+/g, " ")
-      .trim()
-  );
+  return value
+    .replace(/\r\n?/g, "\n")
+    // Completion summaries are persisted after a separate LLM pass. Markdown
+    // renderers may re-indent fenced code blocks (for example, two spaces in
+    // the assistant event versus four in resultSummary) without changing the
+    // actual response. Collapse all whitespace for the duplicate check so the
+    // same answer is not rendered once as the assistant message and again as
+    // the persisted completion summary.
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
-function getCompletionDeduplicationKey(event: TaskEvent, summary: string): string {
+function getCompletionDeduplicationKey(event: TaskEvent, summary: string, turnKey: string): string {
   if (!summary) return "";
 
   const payload = asObject(event.payload);
@@ -550,7 +549,7 @@ function getCompletionDeduplicationKey(event: TaskEvent, summary: string): strin
         .join("|")
     : "";
 
-  return [event.taskId, terminalStatus, pendingChecklist, summary].join("\u0000");
+  return [turnKey, terminalStatus, pendingChecklist, summary].join("\u0000");
 }
 
 function getCompletionRetentionScore(event: TaskEvent, eventIndex: number): number {
@@ -566,10 +565,55 @@ function getCompletionRetentionScore(event: TaskEvent, eventIndex: number): numb
   return (hasOutputSummary ? 1_000_000 : 0) + (hasTerminalStatus ? 1_000 : 0) + eventIndex;
 }
 
+/**
+ * The turn each answer belongs to, as a key per event index. A user message opens a turn. A
+ * completion normally closes the latest one, but a message sent just before a run ended opens a
+ * turn first, so that completion still closes the turn whose answer it repeats. A run can store
+ * its completion twice; both close the same turn.
+ */
+function indexAnswerTurns(events: TaskEvent[]): Map<number, string> {
+  const turnKeys = new Map<number, string>();
+  const byTask = new Map<
+    string,
+    { turn: number; answered: number; completed: number; justCompleted: boolean }
+  >();
+  events.forEach((event, index) => {
+    const type = getEffectiveTaskEventType(event);
+    if (type !== "user_message" && type !== "assistant_message" && type !== "task_completed") {
+      return;
+    }
+    const state = byTask.get(event.taskId) ?? {
+      turn: 0,
+      answered: -1,
+      completed: -1,
+      justCompleted: false,
+    };
+    byTask.set(event.taskId, state);
+    const repeatsCompletion = state.justCompleted && type === "task_completed";
+    state.justCompleted = type === "task_completed";
+    if (type === "user_message") {
+      state.turn += 1;
+      return;
+    }
+    let turn = state.turn;
+    if (type === "assistant_message") {
+      if (asObject(event.payload).internal !== true) state.answered = turn;
+    } else {
+      if (repeatsCompletion) turn = state.completed;
+      else if (state.answered > state.completed) turn = state.answered;
+      state.completed = turn;
+    }
+    turnKeys.set(index, `${event.taskId}\u0000${turn}`);
+  });
+  return turnKeys;
+}
+
 function indexCompletions(filteredEvents: TaskEvent[]) {
   const retainedByKey = new Map<string, { index: number; score: number }>();
   const suppressedIndexes = new Set<number>();
-  const latestByTask = new Map<string, Map<string, number>>();
+  // Two turns can have the same answer, so a completion only stands in for its own turn's.
+  const turnKeys = indexAnswerTurns(filteredEvents);
+  const latestByTurn = new Map<string, Map<string, number>>();
   const normalizedSummaries = new Map<string, string>();
   const normalizeSummary = (text: string) => {
     const cached = normalizedSummaries.get(text);
@@ -581,20 +625,21 @@ function indexCompletions(filteredEvents: TaskEvent[]) {
 
   filteredEvents.forEach((event, index) => {
     if (getEffectiveTaskEventType(event) !== "task_completed") return;
+    const turnKey = turnKeys.get(index) ?? event.taskId;
     const result = asObject(event.payload).resultSummary;
     const summary = normalizeSummary(getCompletionSummaryText(event));
     // Both the raw answer and the version with verification details can match an
     // assistant bubble. Only a completion at or after the bubble can replace it.
-    const texts = latestByTask.get(event.taskId) ?? new Map<string, number>();
+    const texts = latestByTurn.get(turnKey) ?? new Map<string, number>();
     for (const text of [
       summary,
       typeof result === "string" ? normalizeSummary(result.trim()) : "",
     ]) {
       if (text) texts.set(text, Math.max(event.timestamp, texts.get(text) ?? -Infinity));
     }
-    if (texts.size) latestByTask.set(event.taskId, texts);
+    if (texts.size) latestByTurn.set(turnKey, texts);
 
-    const key = getCompletionDeduplicationKey(event, summary);
+    const key = getCompletionDeduplicationKey(event, summary, turnKey);
     if (!key) return;
 
     const score = getCompletionRetentionScore(event, index);
@@ -612,8 +657,8 @@ function indexCompletions(filteredEvents: TaskEvent[]) {
     }
   });
 
-  function coversAssistant(event: TaskEvent): boolean {
-    const texts = latestByTask.get(event.taskId);
+  function coversAssistant(event: TaskEvent, index: number): boolean {
+    const texts = latestByTurn.get(turnKeys.get(index) ?? event.taskId);
     if (!texts || getEffectiveTaskEventType(event) !== "assistant_message") return false;
     const message = asObject(event.payload).message;
     if (typeof message !== "string") return false;
@@ -720,6 +765,14 @@ function deriveFiles(
     const effectiveType = getEffectiveTaskEventType(event);
     const payload = asObject(event.payload);
     const undone = getUndoneFilePaths(event);
+    if (effectiveType === "worktree_committed" && !guestComputer) {
+      for (const name of committedOutputs(event)) {
+        const key = normalizeWorkspacePathKey(workspace?.path, name);
+        if (!fileMap.has(key) && !undoneKeys.has(key))
+          fileMap.set(key, { path: key, action: "modified", timestamp: event.timestamp });
+      }
+      continue;
+    }
     if (undone) {
       for (const undonePath of undone.paths) {
         const key = normalizeWorkspacePathKey(workspace?.path, undonePath);
@@ -793,6 +846,7 @@ function deriveFiles(
   }
 
   return [...fileMap.values()]
+    .filter((file) => !internalReport(file.path))
     .filter((file) => !file.path.endsWith("/") && !file.path.endsWith("\\"))
     .sort((a, b) => b.timestamp - a.timestamp);
 }
@@ -1076,7 +1130,7 @@ function deriveBaseTimelineItems(filteredEvents: TaskEvent[]): BaseTimelineItem[
     if (completions.suppressedIndexes.has(index)) continue;
     const event = filteredEvents[index];
     if (isBoundaryEvent(event)) {
-      if (completions.coversAssistant(event)) continue;
+      if (completions.coversAssistant(event, index)) continue;
       flushBlock();
       eventItems.push({
         kind: "event",
@@ -1185,12 +1239,17 @@ export function deriveSharedTaskEventUiState(
       index >= currentTurnIndex &&
       LIVE_PROJECTION_FORCE_VISIBLE_TYPES.has(effectiveType) &&
       !(effectiveType === "assistant_message" && asObject(event.payload).internal === true);
-    const visibility = forceLive
-      ? "live"
-      : classifyTaskEventForRenderer(event, {
-          taskStatus: params.task?.status,
-          verboseSteps: params.verboseSteps,
-        });
+    const visibility =
+      !params.verboseSteps &&
+      effectiveType === "artifact_created" &&
+      internalReport(event.payload?.path)
+        ? "inspect-only"
+        : forceLive
+          ? "live"
+          : classifyTaskEventForRenderer(event, {
+              taskStatus: params.task?.status,
+              verboseSteps: params.verboseSteps,
+            });
     if (visibility === "live") {
       liveEvents.push(event);
     } else if (visibility === "inspect-only") {

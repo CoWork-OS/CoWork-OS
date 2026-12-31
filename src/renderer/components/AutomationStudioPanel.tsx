@@ -12,6 +12,8 @@ import type {
   WorkflowValidationResult,
 } from "../../shared/routine-workflow";
 import { ROUTINE_WORKFLOW_VERSION } from "../../shared/routine-workflow";
+import { WorkflowReviewFacts, WORKFLOW_REVIEW_UPDATED } from "./workflow-review/WorkflowReview";
+import { hasHostMethod } from "../host/browser-capabilities";
 import type { CronJob, CronRunHistoryEntry } from "../../electron/cron/types";
 import type { EventTrigger, TriggerHistoryEntry } from "../../electron/triggers/types";
 import type { Routine, RoutineRun } from "../../electron/routines/types";
@@ -280,7 +282,9 @@ export default function AutomationStudioPanel({
         window.electronAPI.listRoutineRuns(undefined, 200),
         window.electronAPI.listCronJobs({ includeDisabled: true }),
         eventTriggerApi.listTriggers(""),
-        window.electronAPI.getHooksSettings(),
+        hasHostMethod("getHooksSettings")
+          ? window.electronAPI.getHooksSettings()
+          : { mappings: [] },
       ]);
       const labels = ["Routine activity", "Scheduled tasks", "Event triggers", "Webhooks"];
       setUnavailable([
@@ -506,6 +510,16 @@ export default function AutomationStudioPanel({
   useEffect(() => {
     void loadOverview();
   }, [loadOverview]);
+
+  useEffect(() => {
+    const refresh = (event: Event) => {
+      const { runId } = (event as CustomEvent<{ runId: string }>).detail;
+      if (runId === selectedRunId) setWorkflowRunRefresh({ runId });
+      void loadOverview();
+    };
+    window.addEventListener(WORKFLOW_REVIEW_UPDATED, refresh);
+    return () => window.removeEventListener(WORKFLOW_REVIEW_UPDATED, refresh);
+  }, [selectedRunId, loadOverview]);
 
   useEffect(() => {
     setRunSteps(null);
@@ -1168,8 +1182,8 @@ export default function AutomationStudioPanel({
               <span className="studio-section-index">01</span>
               <h3>Describe the outcome</h3>
               <p>
-                CoWork creates an editable draft. It stays off until validation and scope review are
-                complete.
+                CoWork OS creates an editable draft. It stays off until validation and scope review
+                are complete.
               </p>
             </div>
             <div className="studio-prompt-input">
@@ -1779,7 +1793,7 @@ export default function AutomationStudioPanel({
                         <span>
                           <small>{node.kind}</small>
                           <strong>{node.name}</strong>
-                          <em>{operation?.provider || "CoWork"}</em>
+                          <em>{operation?.provider || "CoWork OS"}</em>
                           {incomingEdge?.sourcePort === "true" && (
                             <b className="studio-branch-label branch-true">Yes branch</b>
                           )}
@@ -2251,6 +2265,7 @@ export default function AutomationStudioPanel({
                             Approval applies to this exact action input. If it changes, the flow
                             will ask you to review it again.
                           </p>
+                          <WorkflowReviewFacts step={step} />
                           <pre>{JSON.stringify(step.input || {}, null, 2)}</pre>
                         </details>
                       )}

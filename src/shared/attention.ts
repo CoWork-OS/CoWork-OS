@@ -14,6 +14,7 @@ import type { TodayPrepState } from "./today-prep";
 import type { MemoryCurationChange } from "./memory-review-types";
 import { AWAITING_EVENT_REASON, classifyRunOutcome } from "./run-outcome";
 import { describeOutcomeFollowUp } from "./run-outcome-presentation";
+import { sessionTitle } from "./session-title";
 import { deriveCanonicalTaskStatus, isIdleFork } from "./task-status";
 import { LOCAL_MANAGED_DEVICE_NODE_ID } from "./types";
 import type {
@@ -168,6 +169,8 @@ export interface TaskActivity {
  * The sidebar rows, its "Needs you" filter and the attention queue all use this.
  */
 export function classifyTaskActivity(task: Task): TaskActivity | null {
+  // Its last known state says nothing about now.
+  if (task.pairedComputer?.online === false) return null;
   const status = deriveCanonicalTaskStatus(task);
   const outcome = classifyRunOutcome({ ...task, status });
   if (outcome.kind === "waiting" && task.outcomeReason === "cancelling")
@@ -218,6 +221,8 @@ export interface AttentionDevice {
   taskNodeId?: string | null;
   /** The gateway client id, which older tasks can carry instead. */
   clientId?: string;
+  /** It can't be reached now, so nothing on it can be answered from here. */
+  offline?: boolean;
 }
 
 /** A remote device's id and name. */
@@ -253,6 +258,38 @@ export function indexDevicesByNode(
     }
   }
   return byNode;
+}
+
+/**
+ * The sessions that wait for the person. One started by another session is represented by that
+ * session, as in the sidebar; its requests are listed on their own. Requests on a paired computer
+ * are not known here, so there a waiting sub-agent has the session it works for wait instead.
+ * What waits on a computer that can't be reached isn't counted until it can, and neither is what
+ * is left of one that is no longer paired. Without `devices`, nothing is known about either.
+ */
+export function sessionsWaitingOnPerson(
+  tasks: readonly Task[],
+  devices?: readonly AttentionDevice[],
+): Task[] {
+  const reachable = devices && indexDevicesByNode(devices.filter((device) => !device.offline));
+  const canAnswer = (nodeId: string | null | undefined) =>
+    !nodeId || isLocalTaskNode(nodeId) || !reachable || reachable.has(nodeId);
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  const waiting = new Map<string, Task>();
+  for (const task of tasks) {
+    if (classifyTaskActivity(task)?.category !== "needs-you") continue;
+    if (!task.parentTaskId) {
+      if (canAnswer(task.targetNodeId)) waiting.set(task.id, task);
+      continue;
+    }
+    if (isLocalTaskNode(task.targetNodeId) || !canAnswer(task.targetNodeId)) continue;
+    let root: Task | undefined = task;
+    for (let depth = 0; root?.parentTaskId && depth < 10; depth += 1)
+      root = byId.get(root.parentTaskId);
+    if (root && !root.parentTaskId && !waiting.has(root.id))
+      waiting.set(root.id, { ...task, id: root.id, title: root.title, parentTaskId: undefined });
+  }
+  return [...waiting.values()];
 }
 
 /** Names the queue needs to describe a task: agent roles by id and remote devices by node id. */
@@ -334,7 +371,7 @@ function clip(text: string | undefined, max: number): string {
 }
 
 function taskName(task: Task | undefined): string {
-  return clip(task?.title, 120) || "A session";
+  return (task && clip(sessionTitle(task), 120)) || "A session";
 }
 
 function taskFields(task: Task | undefined, taskId: string, context: AttentionTaskContext) {
@@ -683,7 +720,7 @@ export function attentionMailReplyOffer(now: number, context: AttentionTaskConte
     state: "Suggested",
     title: "Draft replies to mail that needs you?",
     detail:
-      "CoWork can draft up to 3 replies a day to threads waiting on you. Your AI provider " +
+      "CoWork OS can draft up to 3 replies a day to threads waiting on you. Your AI provider " +
       "reads those threads to write them. Nothing is sent until you press Send.",
     createdAt: now,
     urgent: false,

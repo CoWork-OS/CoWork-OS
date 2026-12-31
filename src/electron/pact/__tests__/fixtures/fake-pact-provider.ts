@@ -686,7 +686,7 @@ export class FakeNetwork implements PolicyCheckedHttp {
       }
       const body = response.body ?? "";
       if (Buffer.byteLength(body) > input.maxBytes) {
-        throw new PactTransportError("too_large", "The response is larger than CoWork accepts");
+        throw new PactTransportError("too_large", "The response is larger than CoWork OS accepts");
       }
       return {
         status: response.status,

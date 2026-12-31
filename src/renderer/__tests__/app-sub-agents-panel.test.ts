@@ -15,7 +15,7 @@ describe("App sub-agent panel wiring", () => {
     expect(body).toContain("setSpawnedAgentSidebar(null);");
     expect(body).toContain("closeSidePanels();");
     expect(source).toMatch(
-      /const closeSidePanels = useCallback\(\(\) => \{\s*if \(sideChatOpenRef\.current\) onCloseSideChat\(\);\s*closeSecondOpinionRef/,
+      /const closeSidePanels = useCallback\(\(\) => \{\s*closeDiff\(\);\s*closePhone\(\);\s*if \(sideChatOpenRef\.current\) onCloseSideChat\(\);\s*closeSecondOpinionRef/,
     );
     expect(body).toMatch(
       /if \(!canReplaceArtifact\(\)\) return;\s*setSpreadsheetArtifact\(null\);/,

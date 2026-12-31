@@ -231,7 +231,7 @@ export function WeComSettings({ onStatusChange }: WeComSettingsProps) {
         <div className="settings-section">
           <h3>Connect WeCom Bot</h3>
           <p className="settings-description">
-            Configure an enterprise application and point its callback URL to CoWork. Replies are
+            Configure an enterprise application and point its callback URL to CoWork OS. Replies are
             sent through the WeCom application messaging API.
           </p>
 

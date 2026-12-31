@@ -2,7 +2,7 @@ import "../../utils/startup-pack-bootstrap";
 import Database from "better-sqlite3";
 import { performance } from "perf_hooks";
 import { type MessagePort, parentPort, workerData } from "worker_threads";
-import { applyConnectionPragmas } from "../connection";
+import { applyConnectionPragmas, keepTemporaryDataInMemory } from "../connection";
 import { instrumentDatabase } from "../sqlite-instrumentation";
 import {
   DATABASE_COMMANDS,
@@ -88,7 +88,7 @@ function execute(request: DatabaseRequestMessage): "done" | "parked" {
     });
     return "done";
   }
-  if (data.readonly && command.kind === "write") {
+  if (data.readonly && command.kind !== "read") {
     reject(request, {
       code: "invalid_request",
       message: `${request.command} is a write command; this worker is read-only`,
@@ -105,7 +105,7 @@ function execute(request: DatabaseRequestMessage): "done" | "parked" {
         ? connection.transaction(() => command.run(connection, request.args)).immediate()
         : command.run(connection, request.args);
   } catch (error) {
-    if (command.kind === "write" && isBusyError(error)) return "parked";
+    if (command.kind !== "read" && isBusyError(error)) return "parked";
     reject(request, {
       code: error instanceof InvalidCommandArgumentsError ? "invalid_request" : "command_failed",
       message: error instanceof Error ? error.message : String(error),
@@ -129,7 +129,7 @@ function execute(request: DatabaseRequestMessage): "done" | "parked" {
     reject(request, {
       code: "command_failed",
       message: `Result of ${request.command} could not be sent: ${error instanceof Error ? error.message : String(error)}`,
-      outcome: command.kind === "write" ? "unknown" : "not_committed",
+      outcome: command.kind === "read" ? "not_committed" : "unknown",
     });
   }
   return "done";
@@ -161,7 +161,7 @@ function nextRunnable(now: number): { index: number; probe: boolean } | null {
   const blockedKeys = new Set<string>();
   for (let index = 0; index < queue.length; index += 1) {
     const request = queue[index];
-    if (request.kind === "write") {
+    if (request.kind !== "read") {
       if (request.orderingKey) blockedKeys.add(request.orderingKey);
       continue;
     }
@@ -294,6 +294,7 @@ function start(): void {
     } else {
       applyConnectionPragmas(connection, { busyTimeoutMs: data.busyTimeoutMs });
       connection.pragma("foreign_keys = ON");
+      keepTemporaryDataInMemory(connection);
     }
     const present = new Set(
       (

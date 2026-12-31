@@ -3370,11 +3370,13 @@ export class MCPRegistryManager {
     }
 
     // Create server config from registry entry
-    const enabledByDefault = entry.installMethod !== "manual";
+    const signsInWithOAuth = entry.transport !== "stdio" && entry.remoteAuth === "oauth";
+    // Manual entries stay off until their credentials are entered. A hosted server that signs in
+    // has none to enter, and it can't be signed in while it is off.
+    const enabledByDefault = entry.installMethod !== "manual" || signsInWithOAuth;
     const config: Omit<MCPServerConfig, "id"> = {
       name,
       description: entry.description,
-      // Manual/local connectors usually require credentials first.
       enabled: enabledByDefault,
       transport: entry.transport,
       ...(entry.transport === "stdio"
@@ -3391,7 +3393,7 @@ export class MCPRegistryManager {
       ...(requestTimeoutDefault ? { requestTimeout: requestTimeoutDefault } : {}),
       // Hosted servers that sign in with MCP OAuth register their own client on
       // the first sign-in (see prepareDynamicClient).
-      ...(entry.transport !== "stdio" && entry.remoteAuth === "oauth"
+      ...(signsInWithOAuth
         ? {
             auth: {
               type: "bearer" as const,

@@ -46,3 +46,26 @@ describe.skipIf(process.platform === "win32")("SignalClient command execution", 
     expect(fs.existsSync(marker)).toBe(false);
   });
 });
+
+describe("SignalClient default paths", () => {
+  const options = (platform: NodeJS.Platform) => {
+    const real = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...real, value: platform });
+    try {
+      const client = new SignalClient({ phoneNumber: "+15550000000" });
+      return (client as unknown as { options: { dataDir: string; socketPath: string } }).options;
+    } finally {
+      Object.defineProperty(process, "platform", real);
+    }
+  };
+
+  it("uses folders that exist on Windows", () => {
+    expect(options("win32").socketPath).toBe(path.join(os.tmpdir(), "signal-cli.socket"));
+    expect(options("win32").dataDir).not.toContain(".local");
+  });
+
+  it("uses the usual folders elsewhere", () => {
+    expect(options("linux").socketPath).toBe("/tmp/signal-cli.socket");
+    expect(options("linux").dataDir).toContain(path.join(".local", "share", "signal-cli"));
+  });
+});

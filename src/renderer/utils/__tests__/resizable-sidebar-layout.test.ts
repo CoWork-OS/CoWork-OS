@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  canResizeSidebar,
   clampResizableSidebarWidth,
   getResizableSidebarWidthConstraints,
   getWorkbenchSidebarWidth,
@@ -26,9 +27,18 @@ describe("resizable sidebar layout", () => {
     expect(getWorkbenchSidebarWidth(1112, 0, 640, "calm")).toBe(640);
   });
 
-  it("keeps the main column at its minimum when the container is narrow", () => {
-    expect(getResizableSidebarWidthConstraints(700)).toEqual({ minWidth: 302, maxWidth: 302 });
-    expect(clampResizableSidebarWidth(420, 700)).toBe(302);
+  it("shrinks both columns in proportion when their minimums don't fit", () => {
+    expect(getResizableSidebarWidthConstraints(817)).toEqual({ minWidth: 419, maxWidth: 419 });
+    // The smallest window: 680px less the 48px rail.
+    expect(getResizableSidebarWidthConstraints(632)).toEqual({ minWidth: 324, maxWidth: 324 });
+    expect(clampResizableSidebarWidth(720, 632)).toBe(324);
+  });
+
+  it("lets the divider move only when a column has room to spare", () => {
+    expect(canResizeSidebar(632)).toBe(false);
+    expect(canResizeSidebar(818)).toBe(false);
+    expect(canResizeSidebar(819)).toBe(true);
+    expect(canResizeSidebar(1100, 292)).toBe(false);
   });
 
   it("retains the standard sidebar minimum when the container has room", () => {
@@ -36,9 +46,9 @@ describe("resizable sidebar layout", () => {
     expect(clampResizableSidebarWidth(720, 1200)).toBe(720);
   });
 
-  it("does not allocate width to the sidebar when the main column and divider cannot fit", () => {
-    expect(getResizableSidebarWidthConstraints(390)).toEqual({ minWidth: 0, maxWidth: 0 });
-    expect(clampResizableSidebarWidth(420, 390)).toBe(0);
+  it("does not allocate width to the sidebar when only the divider fits", () => {
+    expect(getResizableSidebarWidthConstraints(8)).toEqual({ minWidth: 0, maxWidth: 0 });
+    expect(clampResizableSidebarWidth(420, 0)).toBe(0);
   });
 });
 
@@ -53,8 +63,8 @@ describe("resizable sidebar layout beside a docked panel", () => {
 
   it("lets the minimum shrink with the maximum when the reserved column leaves little room", () => {
     expect(getResizableSidebarWidthConstraints(1000, 292)).toEqual({
-      minWidth: 310,
-      maxWidth: 310,
+      minWidth: 363,
+      maxWidth: 363,
     });
   });
 

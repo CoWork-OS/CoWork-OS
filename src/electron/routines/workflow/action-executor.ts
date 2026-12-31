@@ -216,7 +216,7 @@ export function createRoutineWorkflowActionExecutor(deps: RoutineWorkflowActionE
     }
 
     throw new Error(
-      `${definition?.name || params.node.operation} is not available in this CoWork runtime.`,
+      `${definition?.name || params.node.operation} is not available in this CoWork OS runtime.`,
     );
   };
   return async (params: RoutineWorkflowActionExecutorParams) => {
@@ -336,7 +336,7 @@ async function executeAgentBackedAction(
 function buildAgentActionPrompt(operation: string, input: Record<string, unknown>): string {
   const payload = JSON.stringify(input, null, 2);
   const common = [
-    "You are executing one deterministic CoWork workflow step.",
+    "You are executing one deterministic CoWork OS workflow step.",
     "Do not perform external writes or call external services.",
     "Return only the requested result; do not explain the workflow.",
   ];

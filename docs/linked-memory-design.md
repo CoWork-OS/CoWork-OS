@@ -121,7 +121,7 @@ round trip, stdout reserved for protocol lines) and
   matched against a strict pattern; names that suggest a write, such as create, update,
   delete, write, append, send or post, are refused on save and on load). `notion` keeps only its
   name. Both may set `allowInChannels`. There is no `remote.secretRef`: Notion uses the Notion
-  integration's own key (Settings > Integrations), an MCP server its own MCP settings. One
+  integration's own key (Settings > Tools & Integrations > Connectors), an MCP server its own MCP settings. One
   Notion source per profile.
 - **Adapter.** `McpLinkedSource` and `NotionLinkedSource` implement the step 1
   `LinkedNotesSource` interface (search, readSection, snapshot) instead of the §2.2 contract.
@@ -139,7 +139,7 @@ round trip, stdout reserved for protocol lines) and
   that cannot be used, with the reason, instead of offering them.
 - **Read-only required.** Both mapped tools must be read-only under the MCP tool policy
   (`resolveMcpToolPolicy(...).readOnly`: the server annotates `readOnlyHint: true`, or the user
-  listed the tool under "Reviewed tools for Plan and Analyze" in Settings > MCP Servers, kept
+  listed the tool under "Reviewed tools for Plan and Analyze" in Settings > Tools & Integrations > MCP Servers, kept
   only while the reviewed launch route is the connected one). This is checked when the source
   is added and from the live tool list before every call, so a tool that disappears or loses
   the mark is refused. A connector with the person's own rules counts as asking first unless
@@ -199,7 +199,7 @@ round trip, stdout reserved for protocol lines) and
   the row's `lastError`; what reaches the agent in `laneErrors` holds only the service name
   and the HTTP status or CoWork's own words, never text the server wrote.
 - **GBrain as a preset.** No `gbrain` kind: an `mcp` source with `preset: "gbrain"` (a label).
-  The add form explains how to add the server in Settings > MCP Servers, offers only servers
+  The add form explains how to add the server in Settings > Tools & Integrations > MCP Servers, offers only servers
   whose id or name contains "gbrain", and pre-selects `query` or `search` when the server
   offers it as a usable read-only tool. Every step 3 MCP rule applies unchanged.
 - **Secrets.** Not `remote.secretRef` in the settings row: the key (or a vault reference such

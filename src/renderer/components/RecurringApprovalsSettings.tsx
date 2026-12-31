@@ -54,7 +54,7 @@ export async function revokeRecurringApproval(
     const revoked = await api.revokeRecurringApprovalRule(ruleId);
     return {
       message: revoked
-        ? "Revoked. CoWork asks again the next time."
+        ? "Revoked. CoWork OS asks again the next time."
         : "This recurring approval was already revoked.",
       error: false,
     };
@@ -108,7 +108,7 @@ export function RecurringApprovalsList({
         </p>
       )}
       {listing.state === "loading" ? (
-        <p className="settings-hint" role="status">
+        <p className="settings-hint loading-note" role="status">
           Loading recurring approvals...
         </p>
       ) : listing.state === "error" ? (
@@ -173,7 +173,7 @@ export function RecurringApprovalsList({
   );
 }
 
-/** Settings > System & Security > Permissions: the standing answers to exact requests. */
+/** Settings > Security > Permissions: the standing answers to exact requests. */
 export function RecurringApprovalsSettings() {
   const [listing, setListing] = useState<RecurringApprovalsListing>({ state: "loading" });
   const [loadAttempt, setLoadAttempt] = useState(0);

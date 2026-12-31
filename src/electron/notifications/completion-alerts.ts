@@ -1,3 +1,4 @@
+import { startedFromOf } from "../../shared/child-sessions";
 import { classifyRunOutcome } from "../../shared/run-outcome";
 import { describeOutcomeFollowUp, matchesRunEvent } from "../../shared/run-outcome-presentation";
 import { isAutomatedTaskLike, isSpeculativeTask } from "../../shared/automated-task-detection";
@@ -31,7 +32,9 @@ export function isCompletionAlertCandidate(task: CompletionTask | null | undefin
   return (
     task.promptProvenance === "user_typed" ||
     task.promptProvenance === "user_spoken" ||
-    task.source === "suggested_task"
+    task.source === "suggested_task" ||
+    // The person asked for this session from another one.
+    startedFromOf(task) !== undefined
   );
 }
 
@@ -102,6 +105,19 @@ export function createCompletionAlertDeduper(windowMs = 3_000, now: () => number
   };
 }
 
+/** A session stopped at a usage limit is waiting, not broken: say that instead of "Failed". */
+export function limitAlertContent(
+  task: Pick<Task, "title">,
+  limit: { label: string; message: string },
+): { type: NotificationType; title: string; message: string } {
+  const name = task.title?.trim();
+  return {
+    type: "warning",
+    title: name ? `${limit.label} · ${name}` : limit.label,
+    message: limit.message,
+  };
+}
+
 interface CompletionAlertDeps {
   daemon: {
     on(event: string, listener: (payload: unknown) => void): unknown;
@@ -111,6 +127,8 @@ interface CompletionAlertDeps {
   isAppFocused: () => boolean;
   /** True when this task's notifications are delivered by another path (a bot's route). */
   isRoutedElsewhere?: (task: Task) => boolean | Promise<boolean>;
+  /** Set while the session is stopped at a plan's usage limit. */
+  usageLimit?: (taskId: string) => { label: string; message: string } | undefined;
   notify: (notification: {
     type: NotificationType;
     title: string;
@@ -161,8 +179,11 @@ export function attachCompletionAlerts(deps: CompletionAlertDeps): void {
     )
       return;
     if (!firstInWindow(`${taskId}:${current.runId ?? ""}:${current.runRevision ?? ""}`)) return;
+    const limit = deps.usageLimit?.(taskId);
     await deps.notify({
-      ...completionAlertContent(current, outcome, payload),
+      ...(limit
+        ? limitAlertContent(current, limit)
+        : completionAlertContent(current, outcome, payload)),
       taskId,
       workspaceId: task.workspaceId,
     });

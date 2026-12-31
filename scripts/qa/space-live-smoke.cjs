@@ -6,6 +6,8 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 const { SpaceSandbox } = require("../../dist/daemon/electron/agent/sandbox/space-sandbox.js");
 
+require("./qa-temp.mjs").useQaTemp();
+
 async function main() {
   const template = process.env.COWORK_SPACE_TEMPLATE;
   assert(template, "Set COWORK_SPACE_TEMPLATE to a published, credential-free template");

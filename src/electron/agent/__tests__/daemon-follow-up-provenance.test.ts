@@ -66,6 +66,36 @@ function createDaemon(options: { busy: boolean; openAnnotations?: Any[] }) {
 }
 
 describe("AgentDaemon follow-up text provenance", () => {
+  it("reuses the started receipt when a queued correction drains after a turn", async () => {
+    const { daemon, executor, send } = createDaemon({ busy: false });
+    const queuedFollowUp = {
+      deliveryMode: "follow_up",
+      message: "Use the final planting date",
+      messageId: "queued-correction",
+      messageSource: "user",
+    };
+    daemon.getTaskEvents = () => [
+      {
+        id: "original-receipt",
+        taskId: TASK_ID,
+        type: "user_message",
+        timestamp: 1,
+        payload: { ...queuedFollowUp, deliveryStatus: "started" },
+      },
+    ];
+    await send(queuedFollowUp.message, {
+      ...queuedFollowUp,
+      queuedFollowUp,
+      suppressUserMessageEvent: true,
+    });
+    expect(executor.sendMessage).toHaveBeenCalledOnce();
+    expect(daemon.logEvent).not.toHaveBeenCalledWith(
+      TASK_ID,
+      "user_message",
+      expect.objectContaining({ messageId: queuedFollowUp.messageId }),
+    );
+  });
+
   it("hands the executor the user's provenance and typed words", async () => {
     const { executor, send } = createDaemon({ busy: false });
     await send(RULE_REQUEST, { textProvenance: "user_typed" });

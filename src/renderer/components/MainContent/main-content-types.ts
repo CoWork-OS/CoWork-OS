@@ -22,21 +22,12 @@ export type SettingsTab =
   | "integrations"
   | "updates"
   | "system"
+  | "guardrails"
   | "queue"
   | "skills"
   | "voice"
   | "scheduled"
   | "mcp";
-
-export interface FocusedCard {
-  id: string;
-  emoji: string;
-  iconName: string;
-  title: string;
-  desc: string;
-  action: { type: "prompt"; prompt: string } | { type: "settings"; tab: SettingsTab };
-  category: "task" | "setup" | "discover";
-}
 
 export interface CreateTaskOptions {
   /** Ask the desktop task runner to replace the initial prompt-derived title asynchronously. */

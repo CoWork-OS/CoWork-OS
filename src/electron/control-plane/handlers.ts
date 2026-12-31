@@ -95,6 +95,7 @@ import {
 } from "../acp";
 
 import { TailscaleSettingsManager } from "../tailscale/settings";
+import { REMOTE_OFFLINE_LABEL } from "../../shared/remote-connection";
 import { RemoteGatewayClient } from "./remote-client";
 import {
   SSHTunnelManager,
@@ -386,7 +387,6 @@ function normalizeManagedRemoteDevice(device: ManagedDevice): ManagedDevice {
       ? {
           autoReconnect: true,
           reconnectIntervalMs: 5000,
-          maxReconnectAttempts: 10,
           deviceName: "CoWork OS Remote Client",
           ...device.config,
         }
@@ -872,18 +872,22 @@ function buildAlertsFromSummaryParts(params: {
   if (params.device.role === "remote" && connectionState !== "connected") {
     alerts.push({
       id: `${params.device.id}:connection`,
-      level:
-        connectionState === "error"
-          ? "critical"
-          : connectionState === "reconnecting"
-            ? "warning"
-            : "info",
+      // A computer that is simply off is normal, not something to act on.
+      level: connectionState === "error" ? "critical" : "info",
       title:
-        connectionState === "disconnected" ? "Device offline" : `Connection ${connectionState}`,
+        connectionState === "error"
+          ? params.device.connectionError || "Connection stopped"
+          : connectionState === "disconnected"
+            ? "Not connected"
+            : connectionState === "reconnecting"
+              ? REMOTE_OFFLINE_LABEL
+              : "Connecting",
       description:
         connectionState === "disconnected"
           ? "Saved for later. Connect this device to run or inspect live work."
-          : undefined,
+          : connectionState === "reconnecting"
+            ? "CoWork OS connects again as soon as this computer can be reached."
+            : undefined,
       kind: "connection",
     });
   }
@@ -1188,6 +1192,7 @@ async function buildRemoteManagedDeviceSummary(
     device: {
       ...device,
       status: status.state,
+      connectionError: status.error,
       lastSeenAt: status.lastActivityAt || device.lastSeenAt,
     },
     recentTasks: taskSnapshot,
@@ -1199,6 +1204,7 @@ async function buildRemoteManagedDeviceSummary(
   const hydratedDevice: ManagedDevice = {
     ...device,
     status: status.state,
+    connectionError: status.error,
     clientId: status.clientId || device.clientId,
     connectedAt: status.connectedAt || device.connectedAt,
     lastSeenAt: status.lastActivityAt || status.connectedAt || device.lastSeenAt,
@@ -1277,6 +1283,7 @@ async function listManagedDevicesForRenderer(): Promise<ManagedDevice[]> {
       return {
         ...device,
         status: status.state,
+        connectionError: status.error,
         clientId: status.clientId || device.clientId,
         connectedAt: status.connectedAt || device.connectedAt,
         lastSeenAt: status.lastActivityAt || status.connectedAt || device.lastSeenAt,
@@ -1377,6 +1384,8 @@ async function connectManagedRemoteDevice(deviceId: string): Promise<RemoteGatew
     throw new Error(`Managed device not found: ${deviceId}`);
   }
   const fleetManager = ensureFleetManager();
+  // Wanted from now on, even when the first try fails: the computer may only be off.
+  ControlPlaneSettingsManager.setRemoteDeviceAutoConnect(device, true);
   const status = await fleetManager.connectDevice(device);
   ControlPlaneSettingsManager.updateSettings({
     activeManagedDeviceId: device.id,
@@ -1386,9 +1395,29 @@ async function connectManagedRemoteDevice(deviceId: string): Promise<RemoteGatew
   return status;
 }
 
+/**
+ * At startup: connect the computers the person left connected. Does not wait for them, since one
+ * that is off answers nothing for many seconds, and does not change which one is selected.
+ */
+function connectWantedRemoteDevices(deviceIds: Iterable<string>): void {
+  const fleetManager = ensureFleetManager();
+  for (const deviceId of deviceIds) {
+    const device = findManagedDeviceById(deviceId);
+    if (!device || device.role !== "remote") continue;
+    if (fleetManager.getStatus(deviceId).state !== "disconnected") continue;
+    void fleetManager.connectDevice(device).catch((error) => {
+      console.warn(`[ControlPlane] ${deviceId} is not connected yet: ${errorMessage(error)}`);
+    });
+  }
+}
+
 function disconnectManagedRemoteDevice(deviceId: string): RemoteGatewayStatus {
   const fleetManager = ensureFleetManager();
   fleetManager.disconnectDevice(deviceId);
+  const device = findManagedDeviceById(deviceId);
+  if (device?.role === "remote") {
+    ControlPlaneSettingsManager.setRemoteDeviceAutoConnect(device, false);
+  }
   return fleetManager.getStatus(deviceId);
 }
 
@@ -2507,16 +2536,7 @@ export async function startControlPlaneFromSettings(
     }
 
     if (settings.enabled && controlPlaneServer?.isRunning) {
-      for (const deviceId of autoConnectDeviceIds) {
-        try {
-          const status = ensureFleetManager().getStatus(deviceId);
-          if (status.state !== "connected") {
-            await connectManagedRemoteDevice(deviceId);
-          }
-        } catch (error) {
-          console.warn(`[ControlPlane] Failed to auto-connect ${deviceId}:`, error);
-        }
-      }
+      connectWantedRemoteDevices(autoConnectDeviceIds);
       const addr = controlPlaneServer.getAddress();
       const tailscale = getExposureStatus();
       writeLocalControlPlaneConnectionFile({
@@ -2617,16 +2637,7 @@ export async function startControlPlaneFromSettings(
       }
     }
 
-    for (const deviceId of autoConnectDeviceIds) {
-      try {
-        const status = ensureFleetManager().getStatus(deviceId);
-        if (status.state !== "connected") {
-          await connectManagedRemoteDevice(deviceId);
-        }
-      } catch (error) {
-        console.warn(`[ControlPlane] Failed to auto-connect ${deviceId}:`, error);
-      }
-    }
+    connectWantedRemoteDevices(autoConnectDeviceIds);
 
     const address = controlPlaneServer?.getAddress();
     if (address && settings.enabled) {
@@ -4135,6 +4146,7 @@ export function setupControlPlaneHandlers(
     ): Promise<{ ok: boolean; error?: string }> => {
       try {
         ControlPlaneSettingsManager.updateSettings(settings);
+        getFleetConnectionManager()?.syncDevices(listStoredManagedDevices());
         return { ok: true };
       } catch (error) {
         return { ok: false, error: errorMessage(error) };
@@ -4685,6 +4697,7 @@ export function setupControlPlaneHandlers(
           activeManagedDeviceId: targetDeviceId,
           activeRemoteDeviceId: targetDeviceId,
         });
+        getFleetConnectionManager()?.syncDevices(listStoredManagedDevices());
         return { ok: true };
       } catch (error) {
         return { ok: false, error: errorMessage(error) };
@@ -5066,8 +5079,18 @@ export function setupControlPlaneHandlers(
       const status = await connectManagedRemoteDevice(deviceId);
       return { ok: true, status };
     } catch (error) {
-      return { ok: false, error: errorMessage(error) };
+      return {
+        ok: false,
+        error: errorMessage(error),
+        // "reconnecting" here means that it is still being tried.
+        status: getFleetConnectionManager()?.getStatus(deviceId),
+      };
     }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.DEVICE_RETRY_CONNECTIONS, async () => {
+    getFleetConnectionManager()?.retryNow();
+    return { ok: true };
   });
 
   ipcMain.handle(IPC_CHANNELS.DEVICE_DISCONNECT, async (_, deviceId: string) => {

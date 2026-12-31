@@ -29,7 +29,9 @@ import {
   type FleetConnectionManager,
 } from "../../electron/control-plane/fleet-manager";
 import { RemoteGatewayClient } from "../../electron/control-plane/remote-client";
+import { ConnectionStoppedError } from "../../electron/control-plane/reconnector";
 import { SSHHostKeyError } from "../../electron/control-plane/ssh-tunnel";
+import { remoteConnectionStopAdvice } from "../../shared/remote-connection";
 import { isValidSshHostKey } from "../../shared/ssh-host-key";
 import {
   isTempWorkspaceId,
@@ -377,6 +379,13 @@ function redactManagedDevice(device: ManagedDevice): ManagedDevice {
   };
 }
 
+/** What to do about it, without the host names and paths the full message can hold. */
+function browserConnectionError(status: RemoteGatewayStatus): string {
+  return status.stopReason
+    ? remoteConnectionStopAdvice(status.stopReason)
+    : "Connection failed. Check the saved device configuration.";
+}
+
 function displayStatus(status: RemoteGatewayStatus): RemoteGatewayStatus {
   let url: string | undefined;
   if (status.url) {
@@ -394,7 +403,8 @@ function displayStatus(status: RemoteGatewayStatus): RemoteGatewayStatus {
     ...(status.scopes
       ? { scopes: status.scopes.filter((scope) => /^[A-Za-z0-9._:-]{1,100}$/.test(scope)) }
       : {}),
-    ...(status.error ? { error: "Connection failed. Check the saved device configuration." } : {}),
+    ...(status.error ? { error: browserConnectionError(status) } : {}),
+    ...(status.stopReason ? { stopReason: status.stopReason } : {}),
     ...(status.reconnectAttempts !== undefined
       ? { reconnectAttempts: status.reconnectAttempts }
       : {}),
@@ -986,6 +996,12 @@ function requireRemoteDevice(settings: ControlPlaneSettings, deviceId: string): 
   return device;
 }
 
+/** Connect, and keep the computer connected until someone disconnects it. */
+function connectAndKeep(device: ManagedDevice): Promise<RemoteGatewayStatus> {
+  ControlPlaneSettingsManager.setRemoteDeviceAutoConnect(device, true);
+  return (getFleet(true) as FleetConnectionManager).connectDevice(device);
+}
+
 function safeError(): { ok: false; error: string } {
   return { ok: false, error: "The device operation failed. Check the saved device configuration." };
 }
@@ -1000,6 +1016,9 @@ function hostKeyIssueBrowserMessage(issue: "unknown" | "changed"): string {
 function connectError(error: unknown): { ok: false; error: string } {
   if (error instanceof SSHHostKeyError) {
     return { ok: false, error: hostKeyIssueBrowserMessage(error.issue) };
+  }
+  if (error instanceof ConnectionStoppedError) {
+    return { ok: false, error: remoteConnectionStopAdvice(error.reason) };
   }
   return safeError();
 }
@@ -1106,6 +1125,7 @@ function saveRemoteDevice(
     activeManagedDeviceId: id,
     activeRemoteDeviceId: id,
   });
+  getFleet()?.syncDevices(managedDevices);
   return device;
 }
 
@@ -1319,6 +1339,7 @@ export function createBrowserDeviceDefinitions(options: BrowserDeviceOptions): {
     const hydrated: ManagedDevice = {
       ...redactManagedDevice(device),
       status: status.state,
+      ...(status.error ? { connectionError: browserConnectionError(status) } : {}),
       ...(status.clientId ? { clientId: status.clientId } : {}),
       ...(status.connectedAt ? { connectedAt: status.connectedAt } : {}),
       ...(status.lastActivityAt ? { lastSeenAt: status.lastActivityAt } : {}),
@@ -1394,7 +1415,8 @@ export function createBrowserDeviceDefinitions(options: BrowserDeviceOptions): {
       handler: ([input]) => {
         const current = getSettings();
         const updates = mergeSettingsDevices(input as Record<string, unknown>, current);
-        ControlPlaneSettingsManager.updateSettings(updates);
+        const saved = ControlPlaneSettingsManager.updateSettings(updates);
+        getFleet()?.syncDevices(listStoredDevices(saved));
         return { ok: true };
       },
     },
@@ -1410,6 +1432,7 @@ export function createBrowserDeviceDefinitions(options: BrowserDeviceOptions): {
             ...(state
               ? {
                   status: state.state,
+                  ...(state.error ? { connectionError: browserConnectionError(state) } : {}),
                   ...(state.clientId ? { clientId: state.clientId } : {}),
                   ...(state.connectedAt ? { connectedAt: state.connectedAt } : {}),
                   ...(state.lastActivityAt ? { lastSeenAt: state.lastActivityAt } : {}),
@@ -1459,7 +1482,7 @@ export function createBrowserDeviceDefinitions(options: BrowserDeviceOptions): {
         try {
           const settings = getSettings();
           const device = requireRemoteDevice(settings, deviceId as string);
-          const status = await (getFleet(true) as FleetConnectionManager).connectDevice(device);
+          const status = await connectAndKeep(device);
           return { ok: true, status: displayStatus(status) };
         } catch (error) {
           return connectError(error);
@@ -1477,6 +1500,7 @@ export function createBrowserDeviceDefinitions(options: BrowserDeviceOptions): {
           const device = requireRemoteDevice(getSettings(), deviceId as string);
           const manager = getFleet();
           manager?.disconnectDevice(device.id);
+          ControlPlaneSettingsManager.setRemoteDeviceAutoConnect(device, false);
           return {
             ok: true,
             status: displayStatus(manager?.getStatus(device.id) ?? { state: "disconnected" }),
@@ -1484,6 +1508,13 @@ export function createBrowserDeviceDefinitions(options: BrowserDeviceOptions): {
         } catch {
           return safeError();
         }
+      },
+    },
+    retryDeviceConnections: {
+      capability: "devices.manage",
+      handler: () => {
+        getFleet()?.retryNow();
+        return { ok: true };
       },
     },
     getRemoteGatewayStatus: {
@@ -1559,7 +1590,7 @@ export function createBrowserDeviceDefinitions(options: BrowserDeviceOptions): {
             : requireRemoteDevice(settings, activeId || "");
           if (!device.config?.token)
             return { ok: false, error: "A remote authentication token is required." };
-          const status = await (getFleet(true) as FleetConnectionManager).connectDevice(device);
+          const status = await connectAndKeep(device);
           ControlPlaneSettingsManager.updateSettings({
             connectionMode: "remote",
             activeManagedDeviceId: device.id,
@@ -1579,7 +1610,11 @@ export function createBrowserDeviceDefinitions(options: BrowserDeviceOptions): {
         try {
           const settings = getSettings();
           const deviceId = getActiveRemoteDeviceId(settings);
-          if (deviceId) getFleet()?.disconnectDevice(deviceId);
+          const device = deviceId ? findDevice(settings, deviceId) : undefined;
+          if (device?.role === "remote") {
+            getFleet()?.disconnectDevice(device.id);
+            ControlPlaneSettingsManager.setRemoteDeviceAutoConnect(device, false);
+          }
           ControlPlaneSettingsManager.updateSettings({ connectionMode: "local" });
           return { ok: true };
         } catch {

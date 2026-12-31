@@ -63,6 +63,8 @@ interface Control {
   role: number;
   name?: string;
   hidden?: boolean;
+  /** A question about it that the app answers with an error. */
+  fails?: string;
   height?: number;
   children?: Control[];
   /** More than it has, as a spreadsheet may say. */
@@ -103,7 +105,7 @@ async function desktop(windows: Control[]): Promise<NodeJS.ProcessEnv> {
       return answer(serial, "u", (b) => b.u(body[0] === ":1.7" ? PID : 1));
     }
     if (at.endsWith("/accessible/root")) return references(["/app"]);
-    if (!control) return answer(serial, "s", (b) => b.s("gone"), 3);
+    if (!control || control.fails === member) return answer(serial, "s", (b) => b.s("gone"), 3);
     const children = control.children ?? [];
     if (member === "Get") {
       return answer(serial, "v", (b) => b.g("i").u(control.count ?? children.length));
@@ -189,10 +191,39 @@ describe.skipIf(process.platform === "win32")("readTextFields", () => {
   });
 
   it("doesn't read the rows of a long list", async () => {
-    const env = await desktop([{ role: 69, children: [{ role: 55, count: 1_000_000 }] }]);
-    await expect(readTextFields(PID, env)).resolves.toEqual([[]]);
-    expect(asked).not.toContain("GetChildren /app/0/0");
+    const list = { role: 55, count: 1_000_000 };
+    const env = await desktop([{ role: 69, children: [{ role: 61, name: "text box" }, list] }]);
+    const windows = await readTextFields(PID, env);
+    // The field beside the list is known. Fields that the reading doesn't hold are not.
+    const beside = { role: "text box", size: { w: 200, h: 30 } };
+    const known = [{ ...beside }];
+    markPasswordFields(known, windows);
+    expect(known).toEqual([beside]);
+    const more = [{ ...beside }, { ...beside }];
+    markPasswordFields(more, windows);
+    expect(more.map((entry) => (entry as { password?: string }).password)).toEqual([
+      "maybe",
+      "maybe",
+    ]);
+    expect(asked).not.toContain("GetChildren /app/0/1");
   });
+
+  it.each(["GetRole", "Get", "GetChildren", "GetRoleName", "GetState", "GetExtents"])(
+    "takes a field for a possible password when %s fails on the way to it",
+    async (fails) => {
+      const secret = { role: 40, name: "text box" };
+      const onField = ["GetRole", "GetRoleName", "GetState", "GetExtents"].includes(fails);
+      const env = await desktop([
+        {
+          role: 69,
+          children: [onField ? { ...secret, fails } : { role: 39, fails, children: [secret] }],
+        },
+      ]);
+      const listed = [{ role: "text box", size: { w: 200, h: 30 } }];
+      markPasswordFields(listed, await readTextFields(PID, env));
+      expect(listed).toEqual([expect.objectContaining({ password: "maybe" })]);
+    },
+  );
 
   it("says that it doesn't know when the app or the desktop doesn't answer", async () => {
     const env = await desktop([]);

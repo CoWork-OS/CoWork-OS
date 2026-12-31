@@ -33,6 +33,9 @@ export interface AppTextField {
   height: number;
 }
 
+/** Stands for a part of the window that could not be read, so a password field may be in it. */
+const UNREAD: AppTextField = { role: "", password: true, width: 0, height: 0 };
+
 /** A text field as the driver lists it. */
 export interface ListedField {
   role: string;
@@ -97,7 +100,8 @@ async function readWindows(bus: MessageBus, pid: number): Promise<AppTextField[]
       interface: "org.freedesktop.DBus.Properties",
       args: ["org.a11y.atspi.Accessible", "ChildCount"],
     });
-    if (typeof count !== "number" || count < 1 || count > MAX_CHILDREN) return [];
+    if (typeof count !== "number" || count > MAX_CHILDREN) throw new Error("Not a form.");
+    if (count < 1) return [];
     return (await ask(node, "GetChildren")) as Reference[];
   };
   const field = async (node: Reference, role: number): Promise<AppTextField[]> => {
@@ -114,17 +118,17 @@ async function readWindows(bus: MessageBus, pid: number): Promise<AppTextField[]
   const visit = async (node: Reference): Promise<AppTextField[]> => {
     controls += 1;
     if (controls > MAX_CONTROLS) throw new Error("The window has too many controls.");
-    // A control can go away while this runs. Then it is no field anymore.
-    const role = await ask(node, "GetRole").catch(() => 0);
+    const role = await ask(node, "GetRole").catch(() => null);
     const [own, inside] = await Promise.all([
-      TEXT_ROLES.has(role as number)
-        ? field(node, role as number).catch(() =>
-            role === PASSWORD_ROLE ? [{ role: "", password: true, width: 0, height: 0 }] : [],
-          )
-        : [],
-      children(node)
-        .catch((): Reference[] => [])
-        .then(async (nodes) => await Promise.all(nodes.map(visit))),
+      typeof role !== "number"
+        ? [UNREAD]
+        : TEXT_ROLES.has(role)
+          ? field(node, role).catch(() => [UNREAD])
+          : [],
+      children(node).then(
+        async (nodes) => await Promise.all(nodes.map(visit)),
+        () => [[UNREAD]],
+      ),
     ]);
     return [...own, ...inside.flat()];
   };
@@ -170,14 +174,15 @@ export async function readTextFields(
 
 /**
  * Marks the password fields in the driver's list of one window. Both lists have the same order,
- * so equal lists show which field is which. When they differ and the app has a password field,
- * any of the unclear ones may be it.
+ * so equal lists show which field is which. When they differ and the app has a password field, or
+ * a part that could not be read, any of the unclear ones may be it.
  */
 export function markPasswordFields(listed: ListedField[], windows: AppTextField[][] | null): void {
   const unclear = listed.filter(isUnclear);
   if (windows && !windows.flat().some(({ password }) => password)) return;
   const near = (a: number, b: number) => Math.abs(a - b) <= 2;
-  const same = (windows ?? []).filter(
+  const read = (windows ?? []).map((fields) => fields.filter((field) => field !== UNREAD));
+  const same = read.filter(
     (fields) =>
       fields.length === unclear.length &&
       fields.every(({ role, width, height }, index) => {

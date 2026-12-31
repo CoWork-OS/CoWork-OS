@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Workspace } from "../../shared/types";
 import { WORKSPACE_PERMISSIONS_CHANGED } from "../hooks/useFileDeletionDisabledWorkspaces";
+import { useText } from "../i18n";
+import { fileDeletion } from "../i18n/en/fileDeletion";
 import "./space-sandbox-settings.css";
 
 type WorkspacePermissionsApi = Pick<Window["electronAPI"], "updateWorkspacePermissions">;
@@ -9,17 +11,18 @@ type WorkspacePermissionsApi = Pick<Window["electronAPI"], "updateWorkspacePermi
  * Save the workspace's `delete` permission. Workspaces created before file deletion
  * became the default keep a stored `delete: false`, and this is how the user changes it.
  * The daemon persists the value and refreshes running tasks in this workspace.
+ * Throws `unavailableMessage` when the workspace is gone.
  */
 export async function saveWorkspaceFileDeletion(
   api: WorkspacePermissionsApi,
   workspaceId: string,
   allowed: boolean,
+  unavailableMessage: string,
 ): Promise<Workspace> {
   const updated = (await api.updateWorkspacePermissions(workspaceId, {
     delete: allowed,
   })) as Workspace | undefined;
-  if (!updated || updated.id !== workspaceId)
-    throw new Error("This workspace is no longer available.");
+  if (!updated || updated.id !== workspaceId) throw new Error(unavailableMessage);
   return updated;
 }
 
@@ -38,7 +41,8 @@ export function WorkspaceFileDeletionControl({
   message?: string;
   onChange: (allowed: boolean) => void;
 }) {
-  const label = `Allow file deletion in ${workspaceName}`;
+  const t = useText(fileDeletion);
+  const label = t("allow", { workspace: workspaceName });
   return (
     <div className="settings-section space-sandbox-settings">
       <div className="space-sandbox-enable">
@@ -55,25 +59,21 @@ export function WorkspaceFileDeletionControl({
         </label>
       </div>
       <p className="settings-description">
-        {allowed
-          ? "The agent may delete, move, and replace files in this workspace."
-          : "The agent can't delete files in this workspace, and commands that remove or replace files (rm, mv, build tools cleaning their output) are refused."}{" "}
-        .git and .cowork/policy stay protected either way, and delete actions still follow the
-        active access profile's approval policy. Changes apply to running tasks right away.
+        {t(allowed ? "allowedHint" : "refusedHint")}{" "}
+        {t("protectedHint", { gitFolder: ".git", policyFolder: ".cowork/policy" })}{" "}
+        {t("runningTasksHint")}
       </p>
-      {readOnly && (
-        <p className="settings-description">
-          Change file deletion in the desktop app on the host that runs commands.
-        </p>
-      )}
+      {readOnly && <p className="settings-description">{t("readOnlyHint")}</p>}
       {message && <p role="status">{message}</p>}
     </div>
   );
 }
 
 export function WorkspaceFileDeletionSettings({ workspaceId }: { workspaceId?: string }) {
+  const t = useText(fileDeletion);
   const selection = useRef(0);
   const [workspace, setWorkspace] = useState<Workspace>();
+  const [loadFailed, setLoadFailed] = useState(false);
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const readOnly = window.coworkBrowserHost === true;
@@ -83,6 +83,7 @@ export function WorkspaceFileDeletionSettings({ workspaceId }: { workspaceId?: s
     let active = true;
     setWorkspace(undefined);
     setSaving(false);
+    setLoadFailed(false);
     setMessage("");
     if (workspaceId)
       void window.electronAPI
@@ -92,7 +93,7 @@ export function WorkspaceFileDeletionSettings({ workspaceId }: { workspaceId?: s
           setWorkspace(workspaces.find((item) => item.id === workspaceId));
         })
         .catch(() => {
-          if (active) setMessage("Could not load this workspace.");
+          if (active) setLoadFailed(true);
         });
     return () => {
       active = false;
@@ -105,16 +106,19 @@ export function WorkspaceFileDeletionSettings({ workspaceId }: { workspaceId?: s
     setSaving(true);
     setMessage("");
     try {
-      const updated = await saveWorkspaceFileDeletion(window.electronAPI, workspace.id, allowed);
+      const updated = await saveWorkspaceFileDeletion(
+        window.electronAPI,
+        workspace.id,
+        allowed,
+        t("workspaceUnavailable"),
+      );
       if (selection.current !== generation) return;
       setWorkspace(updated);
       window.dispatchEvent(new CustomEvent(WORKSPACE_PERMISSIONS_CHANGED));
-      setMessage(
-        updated.permissions.delete ? "File deletion allowed." : "File deletion turned off.",
-      );
+      setMessage(t(updated.permissions.delete ? "allowed" : "turnedOff"));
     } catch (error) {
       if (selection.current === generation)
-        setMessage(error instanceof Error ? error.message : "Could not save file deletion.");
+        setMessage(error instanceof Error ? error.message : t("saveFailed"));
     } finally {
       if (selection.current === generation) setSaving(false);
     }
@@ -123,7 +127,7 @@ export function WorkspaceFileDeletionSettings({ workspaceId }: { workspaceId?: s
   if (!workspace || workspace.id !== workspaceId)
     return (
       <p className="settings-description">
-        Select a saved workspace to choose whether the agent may delete its files. {message}
+        {t("selectWorkspace")} {loadFailed && t("loadFailed")}
       </p>
     );
   return (

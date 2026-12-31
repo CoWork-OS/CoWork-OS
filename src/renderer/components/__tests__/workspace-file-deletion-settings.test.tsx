@@ -1,7 +1,8 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../../../shared/types";
+import { showLanguage } from "../../i18n/language";
 import {
   WorkspaceFileDeletionControl,
   saveWorkspaceFileDeletion,
@@ -56,23 +57,44 @@ describe("WorkspaceFileDeletionControl", () => {
   });
 });
 
+describe("the text", () => {
+  afterEach(() => showLanguage("en"));
+
+  it("follows the language and keeps the names", async () => {
+    await showLanguage("en-XA");
+    for (const allowed of [true, false]) {
+      const html = render({ allowed, readOnly: true });
+      expect(html).toContain("Old project");
+      expect(html).toContain(".git");
+      expect(html).toContain(".cowork/policy");
+      const texts = [
+        ...[...html.matchAll(/aria-label="([^"]+)"/g)].map((label) => label[1]),
+        ...html.split(/<[^>]+>/).filter((text) => text.trim()),
+      ];
+      expect(texts).toHaveLength(4);
+      expect(texts.filter((text) => !/^\s*\[.*~\]\s*$/s.test(text))).toEqual([]);
+      expect(html).not.toMatch(/file deletion|running tasks/i);
+    }
+  });
+});
+
 describe("saveWorkspaceFileDeletion", () => {
   it("sends only the delete permission and returns the saved workspace", async () => {
     const updateWorkspacePermissions = vi.fn(async () => workspace(true));
     await expect(
-      saveWorkspaceFileDeletion({ updateWorkspacePermissions }, "ws-old", true),
+      saveWorkspaceFileDeletion({ updateWorkspacePermissions }, "ws-old", true, "Gone."),
     ).resolves.toEqual(workspace(true));
     expect(updateWorkspacePermissions).toHaveBeenCalledWith("ws-old", { delete: true });
 
     updateWorkspacePermissions.mockResolvedValueOnce(workspace(false));
-    await saveWorkspaceFileDeletion({ updateWorkspacePermissions }, "ws-old", false);
+    await saveWorkspaceFileDeletion({ updateWorkspacePermissions }, "ws-old", false, "Gone.");
     expect(updateWorkspacePermissions).toHaveBeenLastCalledWith("ws-old", { delete: false });
   });
 
   it("fails when the workspace is gone", async () => {
     const updateWorkspacePermissions = vi.fn(async () => undefined);
     await expect(
-      saveWorkspaceFileDeletion({ updateWorkspacePermissions } as never, "ws-old", true),
-    ).rejects.toThrow("This workspace is no longer available.");
+      saveWorkspaceFileDeletion({ updateWorkspacePermissions } as never, "ws-old", true, "Gone."),
+    ).rejects.toThrow("Gone.");
   });
 });

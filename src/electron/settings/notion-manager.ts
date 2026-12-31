@@ -3,6 +3,9 @@
  *
  * Stores Notion integration settings in encrypted database.
  */
+import { createLogger } from "../utils/logger";
+
+const logger = createLogger("NotionSettingsManager");
 
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { NotionSettingsData } from "../../shared/types";
@@ -33,7 +36,7 @@ export class NotionSettingsManager {
         }
       }
     } catch (error) {
-      console.error("[NotionSettingsManager] Failed to load settings:", error);
+      logger.error("Failed to load settings:", error);
     }
 
     this.cachedSettings = settings;
@@ -48,9 +51,9 @@ export class NotionSettingsManager {
       const repository = SecureSettingsRepository.getInstance();
       repository.save("notion", settings);
       this.cachedSettings = settings;
-      console.log("[NotionSettingsManager] Settings saved");
+      logger.info("Settings saved");
     } catch (error) {
-      console.error("[NotionSettingsManager] Failed to save settings:", error);
+      logger.error("Failed to save settings:", error);
     }
   }
 

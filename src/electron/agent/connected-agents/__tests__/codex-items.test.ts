@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   earlierUpdates,
+  isOwnServer,
   itemUpdates,
   plainCommand,
   readHunks,
@@ -10,6 +11,12 @@ import {
 import { readToolCall } from "../tool-calls";
 
 describe("what Codex reports", () => {
+  it("tells its own helpers from a person's server with the same name", () => {
+    expect(isOwnServer({ server: "codex", tool: "read_mcp_resource" })).toBe(true);
+    expect(isOwnServer({ server: "codex", tool: "write" })).toBe(false);
+    expect(isOwnServer({ server: "notes", tool: "read_mcp_resource" })).toBe(false);
+  });
+
   it("splits a line as a shell does", () => {
     expect(splitWords(`a 'b c' "d \\"e\\" \\n" f\\ g ''`)).toEqual([
       "a",

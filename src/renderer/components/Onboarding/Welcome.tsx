@@ -143,6 +143,7 @@ export function Welcome({
       accounts.found?.chatGptReady,
       chosenAgent?.id,
       chosenAgent?.status.state,
+      chosenAgent?.status.cannotAsk,
     ].join(),
   );
   const found = accounts.found && { ...accounts.found, agentChosen: access?.agent !== undefined };

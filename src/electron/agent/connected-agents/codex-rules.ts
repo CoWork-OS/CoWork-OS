@@ -21,7 +21,7 @@ const NO_DECISION = "host_executable";
 /** Words, strings and signs, without comments. A string starts with a quote. */
 function readTokens(source: string): string[] {
   const token =
-    /#[^\n]*|("""|''')(?:\\[\s\S]|(?!\1)[\s\S])*\1|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\w+|\S/g;
+    /#[^\n]*|("""|''')(?:\\[\s\S]|(?!\1)[^\\])*\1|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\w+|\S/g;
   return (source.match(token) ?? []).filter((found) => !found.startsWith("#"));
 }
 

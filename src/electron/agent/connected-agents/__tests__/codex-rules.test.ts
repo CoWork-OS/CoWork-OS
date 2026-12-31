@@ -21,6 +21,12 @@ describe("Codex's saved rules", () => {
     expect(allowsWithoutAsking(source)).toBe(true);
   });
 
+  it("reads a file made to take forever at once", () => {
+    const started = performance.now();
+    expect(allowsWithoutAsking(`"""${"\\\\a".repeat(5_000)}`)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   it.each([
     ["an empty file", "\n"],
     ["comments", '# prefix_rule(pattern=["ls"], decision="allow")\n'],

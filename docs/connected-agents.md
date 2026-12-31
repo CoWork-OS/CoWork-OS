@@ -111,7 +111,7 @@ With **Ask for approval**, Codex works in its own read-only sandbox without netw
 - **It needs Codex 0.180** or a later 0.x version.
 - **Approve for me** and access profiles with folder or site rules don't work with it.
 
-With Full access Codex reports every command and changed file before it acts. Your permission rules answer, usually without a card, and CoWork's blocked commands are refused. A server's tools run without a question unless you set that server to ask in Codex.
+With Full access Codex reports every command and changed file before it acts. Your permission rules answer, usually without a card, and CoWork's blocked commands are refused. The exception is a command that a rule saved in Codex allows: Codex runs it without a question, so CoWork's blocked commands don't stop it. A server's tools run without a question unless you set that server to ask in Codex.
 
 You can change the access between two messages. Codex then starts again and goes on with the same conversation. When you stop a turn, CoWork ends Codex too, because it would let the command go on that was running.
 

@@ -125,8 +125,13 @@ function fileChanges(id: string, changes: Fields[]): Fields[] {
   });
 }
 
-/** Codex's own helpers for reading what a server offers are reported as a server of this name. */
-export const isOwnServer = (item: Fields): boolean => text(item.server) === "codex";
+/**
+ * Codex's own helpers for reading what a server offers are reported as a server named "codex". A
+ * person's server can have that name too.
+ */
+export const isOwnServer = (item: Fields): boolean =>
+  text(item.server) === "codex" &&
+  /^(?:list_mcp_resources|list_mcp_resource_templates|read_mcp_resource)$/.test(text(item.tool));
 
 export const serverToolTitle = (server: string, tool: string): string => `mcp__${server}__${tool}`;
 

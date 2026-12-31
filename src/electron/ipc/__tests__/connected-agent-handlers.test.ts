@@ -128,7 +128,7 @@ describe("the IPC of added agents", () => {
   it("offers Codex's adapter only to those who need it", async () => {
     const offered = async () =>
       ((await call(CHANNELS.GET_STATE)) as ConnectedAgentsState).programs.flatMap(
-        ({ program, installed }) => (/^codex/.test(program) ? [[program, installed]] : []),
+        ({ program, installed }) => (program.startsWith("codex") ? [[program, installed]] : []),
       );
     const only = (...found: string[]) =>
       locate.mockImplementation(async (program: string) =>

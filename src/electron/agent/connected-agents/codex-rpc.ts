@@ -12,6 +12,7 @@
  * changed files, typed input and server tools each asked, also in a conversation that was first in
  * Full access. With Full access Codex still asks about every command and changed file, so that
  * CoWork's blocked commands and the person's rules count. CoWork answers those without a card.
+ * What a rule saved in Codex allows is the exception: Codex runs it there without a question.
  */
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import * as os from "node:os";

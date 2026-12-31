@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { CLAUDE_CODE_RUNTIME_CONFIG } from "../../../shared/claude-code-runtime";
+import type { ConnectedAgentKind } from "../../../shared/connected-agents";
 import { ONBOARDING_FIRST_TASK_OPTIONS } from "../../../shared/onboarding";
 import type { Task } from "../../../shared/types";
 import { TaskQueueManager } from "../../agent/queue-manager";
@@ -205,13 +206,36 @@ describe("first task IPC owner", () => {
       { ...claude, agent: "codex" },
       { ...claude, permissionMode: "approve-all" },
       { ...claude, ttlSeconds: 60 },
-      { kind: "agent", agentId: randomUUID() },
     ]) {
       expect(() => admit({ externalRuntime })).toThrow("access settings");
     }
     expect(() => admit({ externalRuntime: claude, modelKey: "x" })).toThrow("access settings");
     expect(() => admit({ externalRuntime: claude, collaborativeMode: true })).toThrow("team");
     expect(repo.createOnce).toHaveBeenCalledOnce();
+  });
+
+  it("admits an added agent only when it can keep to Ask for approval", () => {
+    const repo = { createOnce: vi.fn() };
+    const { providerType: _provider, modelKey: _model, ...access } = config;
+    const externalRuntime = { kind: "agent" as const, agentId: randomUUID(), name: "Added" };
+    const admit = (program: ConnectedAgentKind | undefined, patch: object = {}) =>
+      admitFirstTask(
+        repo,
+        randomUUID(),
+        { ...request(randomUUID()), agentConfig: { ...access, externalRuntime, ...patch } },
+        route,
+        (agentId) => (agentId === externalRuntime.agentId ? program : undefined),
+      );
+    for (const program of ["codex-acp", "registry", undefined] as const) {
+      expect(() => admit(program)).toThrow("access settings");
+    }
+    expect(() => admit("opencode", { modelKey: "x" })).toThrow("access settings");
+    expect(() => admit("opencode", { accessProfileId: "full_access" })).toThrow("access settings");
+    expect(() => admit("opencode", { collaborativeMode: true })).toThrow("Added can't run a team");
+    expect(repo.createOnce).not.toHaveBeenCalled();
+    admit("opencode");
+    admit("codex");
+    expect(repo.createOnce).toHaveBeenCalledTimes(2);
   });
 
   it("admits only text onboarding submissions from the renderer", () => {

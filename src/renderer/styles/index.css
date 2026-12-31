@@ -9105,6 +9105,14 @@ a,
   margin: 4px 0 0;
 }
 
+.form-group.skill-suggestions-setting {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin: 16px 0 20px;
+}
+
 .form-section {
   display: flex;
   flex-direction: column;

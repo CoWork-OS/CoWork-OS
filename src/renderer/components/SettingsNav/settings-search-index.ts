@@ -370,6 +370,10 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     },
   ]),
   ...at({ tab: "skills", sub: "custom" }, [
+    {
+      title: "Suggest skills from my work",
+      keywords: ["learn from corrections", "skill drafts", "save as a skill", "repeated tasks"],
+    },
     { title: "External Skill Directories", keywords: ["shared skills folder", "skill path"] },
   ]),
   ...at({ tab: "skills", sub: "store" }, [

@@ -145,8 +145,8 @@ export default async function ({ profile, relaunch, shot }) {
     await openList();
     await dialog.getByText("Turn on Claude Code in Settings").waitFor();
     await program("Codex").click();
-    await dialog.getByText("through the separate Codex ACP adapter").waitFor();
-    await shot("codex-needs-adapter");
+    await dialog.getByText("Add Codex in Settings to continue its chats here.").waitFor();
+    await shot("codex-not-added");
     await program("Claude Code").click();
     await dialog.getByRole("button", { name: "Open Settings" }).click();
     await page.getByText("What CoWork OS reads, asks and refuses").first().waitFor();

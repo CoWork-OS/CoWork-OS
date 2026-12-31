@@ -115,6 +115,8 @@ import {
   type SidebarSessionFilter,
 } from "../utils/sidebar-session-state";
 import { deriveSlashCommandTaskTitle } from "../utils/slash-command-title";
+import { computerOfSession, hiddenComputers, THIS_COMPUTER } from "../utils/paired-sessions";
+import type { PairedComputer } from "../../shared/remote-sessions";
 import { BotsPane, type BotRole } from "./BotsPane";
 import { useIsCalmTheme } from "../hooks/useIsCalmTheme";
 import { BUILD_FOCUS_COMPOSER_EVENT } from "./calm/build-events";
@@ -173,6 +175,8 @@ function getBotProjectionSignature(
 interface SidebarProps {
   workspace: Workspace | null;
   tasks: Task[];
+  /** Their sessions are in `tasks`, each with its computer's name. */
+  pairedComputers?: readonly PairedComputer[];
   botTasks?: Task[];
   selectedTaskId: string | null;
   /**
@@ -290,7 +294,7 @@ export function shouldShowTaskInSidebarSessions(task: Task): boolean {
   // A project run's record only lists the run; its tasks are the sessions, and the run is
   // followed on the project's page.
   if (task.agentConfig?.workspaceProjectRun) return false;
-  return !task.targetNodeId;
+  return !task.targetNodeId || Boolean(task.pairedComputer);
 }
 
 export function isUserCreatedBotRole(
@@ -852,6 +856,8 @@ export interface SidebarWorkspaceSettings {
   sections?: SidebarSectionsState["sections"];
   taskSections?: SidebarSectionsState["taskSections"];
   collapsedSectionIds?: string[];
+  /** Computers whose sessions the list leaves out. */
+  hiddenComputerIds?: string[];
 }
 
 const EMPTY_SIDEBAR_WORKSPACE_SETTINGS: SidebarWorkspaceSettings = {
@@ -894,6 +900,9 @@ export function readSidebarWorkspaceSettings(): SidebarWorkspaceSettings {
         ? parsed.collapsedRecentGroups.filter((value): value is string => typeof value === "string")
         : [],
       groupByActivity: parsed.groupByActivity === true,
+      hiddenComputerIds: Array.isArray(parsed.hiddenComputerIds)
+        ? parsed.hiddenComputerIds.filter((value): value is string => typeof value === "string")
+        : [],
       ...normalizeSidebarSections(parsed),
       labels:
         parsed.labels && typeof parsed.labels === "object"
@@ -995,6 +1004,7 @@ export function areSidebarPropsEqual(prev: SidebarProps, next: SidebarProps): bo
     prev.isLoadingMoreTasks === next.isLoadingMoreTasks &&
     prev.hasMoreTasks === next.hasMoreTasks &&
     prev.uiDensity === next.uiDensity &&
+    prev.pairedComputers === next.pairedComputers &&
     (prev.tasks === next.tasks ||
       getSidebarTaskListSignature(prev.tasks) === getSidebarTaskListSignature(next.tasks)) &&
     (prev.botTasks === next.botTasks ||
@@ -1022,9 +1032,12 @@ export function areSidebarPropsEqual(prev: SidebarProps, next: SidebarProps): bo
   );
 }
 
+const NO_COMPUTERS: readonly PairedComputer[] = [];
+
 function SidebarComponent({
   workspace,
   tasks,
+  pairedComputers = NO_COMPUTERS,
   botTasks: botTasksOverride,
   selectedTaskId,
   highlightSelection = true,
@@ -1099,7 +1112,8 @@ function SidebarComponent({
     typeof window !== "undefined" &&
     hasHostMethod("unarchiveTask") &&
     typeof window.electronAPI?.unarchiveTask === "function";
-  const sessionFilterPanelAvailable = uiDensity === "focused" || isCalm || canShowArchivedSessions;
+  const sessionFilterPanelAvailable =
+    uiDensity === "focused" || isCalm || canShowArchivedSessions || pairedComputers.length > 0;
   const [showArchivedSessions, setShowArchivedSessions] = useState(false);
   const [archiveUndo, setArchiveUndo] = useState<{ taskId: string; wasSelected: boolean } | null>(
     null,
@@ -1613,6 +1627,21 @@ function SidebarComponent({
     [workspaceNavSettings],
   );
 
+  const hiddenComputerIds = useMemo(
+    () => hiddenComputers(workspaceNavSettings.hiddenComputerIds, pairedComputers),
+    [pairedComputers, workspaceNavSettings.hiddenComputerIds],
+  );
+  const listsComputerOf = useCallback(
+    (task: Task) => !hiddenComputerIds.has(computerOfSession(task)),
+    [hiddenComputerIds],
+  );
+  const handleToggleComputer = (id: string) =>
+    updateWorkspaceNavSettings((current) => {
+      const hidden = new Set(hiddenComputers(current.hiddenComputerIds, pairedComputers));
+      if (!hidden.delete(id)) hidden.add(id);
+      return { ...current, hiddenComputerIds: [...hidden] };
+    });
+
   // Build task tree from flat list
   const taskTree = useMemo(() => {
     const childrenMap = new Map<string, Task[]>();
@@ -1661,7 +1690,7 @@ function SidebarComponent({
 
     // Get root tasks (no parent) and sort by creation time (newest first)
     let rootTasks = tasks
-      .filter((t) => !t.parentTaskId && shouldShowTaskInSidebarSessions(t))
+      .filter((t) => !t.parentTaskId && shouldShowTaskInSidebarSessions(t) && listsComputerOf(t))
       .filter(
         (t) =>
           // Stopped at a usage limit, it still goes on, so it stays in view.
@@ -1686,6 +1715,7 @@ function SidebarComponent({
         const candidateMatch = candidate.title.match(/^Improve \(([^)]+)\):\s*(.+)$/);
         if (!candidateMatch) return false;
         if (candidateMatch[2].trim() !== suffix) return false;
+        if (candidate.targetNodeId !== task.targetNodeId) return false;
         return Math.abs(candidate.createdAt - task.createdAt) <= 60_000;
       });
       if (siblings.length < 2) continue;
@@ -1727,7 +1757,7 @@ function SidebarComponent({
       canHold: (task) => !snoozed.asleep.has(task.id) && !isAutomatedSession(task),
     });
     return nested.sort(compareTaskTreeNodes);
-  }, [tasks, uiDensity, showFailedSessions, limitWaits, snoozed, sidebarSections]);
+  }, [tasks, uiDensity, showFailedSessions, limitWaits, snoozed, sidebarSections, listsComputerOf]);
 
   // Split root tasks into user-created vs automated sessions.
   // Automated sessions (improvement, cron, hook, api, heartbeat) are rendered
@@ -1751,10 +1781,10 @@ function SidebarComponent({
   // Count hidden failed sessions for the toggle label
   const failedSessionCount = useMemo(() => {
     return countHiddenFailedSessions(
-      tasks.filter((task) => !limitWaits.has(task.id)),
+      tasks.filter((task) => !limitWaits.has(task.id) && listsComputerOf(task)),
       uiDensity,
     );
-  }, [tasks, uiDensity, limitWaits]);
+  }, [tasks, uiDensity, limitWaits, listsComputerOf]);
 
   const searchedTaskTree = useMemo(
     () => searchUserTasks(normalizedSessionSearch),
@@ -1943,6 +1973,8 @@ function SidebarComponent({
       const knownWorkspace = workspaceById.get(workspaceId);
       if (
         !knownWorkspace ||
+        // A project is a folder of this computer.
+        node.task.pairedComputer ||
         isSidebarRecentWorkspace(knownWorkspace) ||
         !sidebarWorkspaceIds.has(workspaceId)
       ) {
@@ -2786,15 +2818,9 @@ function SidebarComponent({
 
   const remoteAttentionCount = useMemo(
     () =>
-      remoteTasks.filter(
-        (task) =>
-          task.status === "blocked" ||
-          task.status === "failed" ||
-          task.terminalStatus === "awaiting_approval" ||
-          task.terminalStatus === "awaiting_verification" ||
-          task.terminalStatus === "needs_user_action",
-      ).length,
-    [remoteTasks],
+      remoteTasks.filter((task) => !task.parentTaskId && activityOf(task)?.category === "needs-you")
+        .length,
+    [activityOf, remoteTasks],
   );
 
   // Render a task node and its children recursively
@@ -2829,12 +2855,19 @@ function SidebarComponent({
     const detailLine = [activity && !activityBesideTitle && activity.label, identity, resultSnippet]
       .filter(Boolean)
       .join(" · ");
+    // Rename, archive, tabs and windows belong to sessions of this computer.
+    const onPairedComputer = Boolean(task.pairedComputer);
+    const lastKnownStatus =
+      task.pairedComputer?.online === false &&
+      (isActiveSessionStatus(task.status) || isAwaitingSessionStatus(task.status))
+        ? "completed"
+        : task.status;
     const rowStatus =
       activity?.category === "needs-you"
         ? "paused"
         : activity?.category === "running"
           ? "executing"
-          : task.status;
+          : lastKnownStatus;
     const limitWait = rowStatus === "failed" ? limitWaits.get(task.id) : undefined;
     // The main process refuses to archive a session with running work (it would keep going unseen).
     const archiveBlockedByRunningWork =
@@ -2880,7 +2913,7 @@ function SidebarComponent({
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
             >
-              {onOpenTaskInNewTab && (
+              {onOpenTaskInNewTab && !onPairedComputer && (
                 <button
                   type="button"
                   className="sidebar-workspace-menu-option"
@@ -2896,7 +2929,7 @@ function SidebarComponent({
                   <span>Open in new tab</span>
                 </button>
               )}
-              {!task.parentTaskId && !task.agentConfig?.temporary && (
+              {!task.parentTaskId && !task.agentConfig?.temporary && !onPairedComputer && (
                 <SessionWindowMenuItem
                   taskId={task.id}
                   itemClassName="sidebar-workspace-menu-option"
@@ -2904,17 +2937,19 @@ function SidebarComponent({
                   onDone={() => setMenuOpenTaskId(null)}
                 />
               )}
-              <button
-                type="button"
-                className="sidebar-workspace-menu-option"
-                role="menuitem"
-                data-menu-option="rename"
-                disabled={!hasHostMethod("renameTask")}
-                onClick={(event) => handleRenameClick(event, task)}
-              >
-                <Pencil size={16} />
-                <span>Rename</span>
-              </button>
+              {!onPairedComputer && (
+                <button
+                  type="button"
+                  className="sidebar-workspace-menu-option"
+                  role="menuitem"
+                  data-menu-option="rename"
+                  disabled={!hasHostMethod("renameTask")}
+                  onClick={(event) => handleRenameClick(event, task)}
+                >
+                  <Pencil size={16} />
+                  <span>Rename</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="sidebar-workspace-menu-option"
@@ -2956,19 +2991,23 @@ function SidebarComponent({
                   }}
                 />
               )}
-              <div className="sidebar-workspace-menu-separator" role="separator" />
-              <button
-                type="button"
-                className="sidebar-workspace-menu-option sidebar-workspace-menu-option-danger"
-                role="menuitem"
-                data-menu-option="archive"
-                disabled={!hasHostMethod("archiveTask") || archiveBlockedByRunningWork}
-                title={archiveBlockedByRunningWork ? ARCHIVE_RUNNING_HINT : undefined}
-                onClick={(event) => void handleArchiveClick(event, task.id)}
-              >
-                <Archive size={16} />
-                <span>Archive</span>
-              </button>
+              {!onPairedComputer && (
+                <>
+                  <div className="sidebar-workspace-menu-separator" role="separator" />
+                  <button
+                    type="button"
+                    className="sidebar-workspace-menu-option sidebar-workspace-menu-option-danger"
+                    role="menuitem"
+                    data-menu-option="archive"
+                    disabled={!hasHostMethod("archiveTask") || archiveBlockedByRunningWork}
+                    title={archiveBlockedByRunningWork ? ARCHIVE_RUNNING_HINT : undefined}
+                    onClick={(event) => void handleArchiveClick(event, task.id)}
+                  >
+                    <Archive size={16} />
+                    <span>Archive</span>
+                  </button>
+                </>
+              )}
             </div>,
             document.body,
           )}
@@ -4108,7 +4147,7 @@ function SidebarComponent({
                     {sessionFilterPanelAvailable && (
                       <button
                         type="button"
-                        className={`sidebar-panel-icon-btn sidebar-search-filter-btn${showSessionFilters || showArchivedSessions ? " active" : ""}`}
+                        className={`sidebar-panel-icon-btn sidebar-search-filter-btn${showSessionFilters || showArchivedSessions || hiddenComputerIds.size > 0 ? " active" : ""}`}
                         onClick={() => setShowSessionFilters((value) => !value)}
                         aria-pressed={showSessionFilters}
                         aria-label="Filter sessions"
@@ -4233,6 +4272,27 @@ function SidebarComponent({
                     >
                       <span>Group by activity</span>
                     </button>
+                    {pairedComputers.length > 0 &&
+                      [
+                        { id: THIS_COMPUTER, name: "this computer" },
+                        ...pairedComputers.map(({ id, name }) => ({ id, name })),
+                      ].map(({ id, name }) => {
+                        const shown = !hiddenComputerIds.has(id);
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            className={`sidebar-session-filter-option ${shown ? "active" : ""}`}
+                            aria-pressed={shown}
+                            // One computer's sessions always stay listed.
+                            disabled={shown && hiddenComputerIds.size === pairedComputers.length}
+                            onClick={() => handleToggleComputer(id)}
+                            title={`Show the sessions on ${name}`}
+                          >
+                            <span className="sidebar-session-filter-computer">On {name}</span>
+                          </button>
+                        );
+                      })}
                     {canShowArchivedSessions && (
                       <button
                         type="button"

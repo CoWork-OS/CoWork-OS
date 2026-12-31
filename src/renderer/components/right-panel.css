@@ -995,6 +995,12 @@ button {
   align-items: center;
 }
 
+/* A request of a paired computer stands in its session's chat, above the composer. */
+.session-approval-inline > .session-approval-card {
+  max-width: none;
+  box-shadow: none;
+}
+
 .browser-use-approval-checkbox {
   display: inline-flex;
   align-items: center;

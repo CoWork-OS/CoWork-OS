@@ -185,12 +185,18 @@ interface GenericApprovalDialogProps {
   approval: ApprovalRequest;
   onRespond: (action: ApprovalResponseAction, expectedRevisionHash?: string) => void;
   onApproveAllSession?: () => void;
+  /**
+   * The paired computer that asks. The card then stands in that session's chat instead of over
+   * the app, and a long command shows whole.
+   */
+  computerName?: string;
 }
 
 export function GenericApprovalDialog({
   approval,
   onRespond,
   onApproveAllSession,
+  computerName,
 }: GenericApprovalDialogProps) {
   const [draftPreviews, setDraftPreviews] = useState<ApprovalDraftPreview[]>([]);
   const [draftPreviewLoading, setDraftPreviewLoading] = useState(false);
@@ -240,7 +246,11 @@ export function GenericApprovalDialog({
       (approval.type === "data_export" || readParamString(details, "runtime") === "acpx"));
   const oneTimeReview = externalHandoff || responsibilityActionReview.state !== "absent";
   const command = typeof details.command === "string" ? details.command : null;
-  const commandPreview = command ? buildApprovalCommandPreview(command) : null;
+  const commandPreview = !command
+    ? null
+    : computerName
+      ? { text: command, truncated: false }
+      : buildApprovalCommandPreview(command);
   const cwd = typeof details.cwd === "string" ? details.cwd : null;
   const timeoutMs =
     typeof details.timeout === "number" && Number.isFinite(details.timeout)
@@ -379,9 +389,7 @@ export function GenericApprovalDialog({
     }
     rows.push({
       label: "What happens",
-      value: appName
-        ? `CoWork OS launches ${appName} on this computer. It may open or focus a window outside the workspace.`
-        : "CoWork OS launches an application on this computer. It may open or focus a window outside the workspace.",
+      value: `CoWork OS launches ${appName || "an application"} on ${computerName || "this computer"}. It may open or focus a window outside the workspace.`,
     });
   }
 
@@ -711,7 +719,12 @@ export function GenericApprovalDialog({
     ) : null;
 
   return (
-    <div className="session-approval-overlay" role="dialog" aria-modal="true" aria-label={title}>
+    <div
+      className={computerName ? "session-approval-inline" : "session-approval-overlay"}
+      role={computerName ? "group" : "dialog"}
+      aria-modal={computerName ? undefined : true}
+      aria-label={title}
+    >
       <div
         className={
           commandPreview

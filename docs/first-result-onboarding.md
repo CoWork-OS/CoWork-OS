@@ -1,9 +1,10 @@
 # First-result onboarding and contextual connections
 
-New users see one page, **Welcome to CoWork**, with up to three sections:
+New users see one page, **Welcome to CoWork OS**, with up to three sections:
 
-- **AI** shows accounts and programs found on this computer. Open **Connect an account, API or
-  local model** for other options, or **More ways to connect** when a sign-in is listed.
+- **AI** gives each account and agent found on this computer one row and one button. Open
+  **Connect an account, API or local model** for other options, or **More ways to connect** when
+  something is listed.
 - **Projects**: shown when Claude Code or Codex is installed. **Find my projects** looks for the
   folders you already work in.
 - **First task**: optional. **Try an example** offers a project update, inbox triage, a local
@@ -11,7 +12,7 @@ New users see one page, **Welcome to CoWork**, with up to three sections:
 
 Every section can be left alone. **Start** opens the app; it reads **Start without AI** until an
 AI is connected, and **Start task** once the box holds a request. With a request in the box,
-**Explore CoWork** opens the app without starting it. **Personalize first** opens the optional
+**Explore CoWork OS** opens the app without starting it. **Personalize first** opens the optional
 guided setup, which also offers the import from another assistant.
 
 **Try an offline sample** shows a short release note and two prepared drafts. Switch between
@@ -39,20 +40,37 @@ workspaces is never started. The browser app doesn't look for accounts. Tests:
 
 If Claude Code was picked but is signed out by the time the task starts, the task doesn't move to
 another provider: you stay on the page and choose. Picking a provider there ends the choice
-of Claude Code for new sessions.
+of Claude Code or another agent for new sessions.
+
+## Other agents on this computer
+
+Every agent program CoWork OS can start, such as OpenCode or Codex, has its own row. Finding it
+only looks for the program and starts none. **Use** shows what applies to this agent. After **Turn
+on**, CoWork OS starts it once in an empty folder to check its account; no task is sent. The row then
+says **Ready**, and new sessions start in that agent until you use something else on this page.
+Otherwise the row says the one thing to do next, such as the command that signs in, with **Check
+again**, **Sign in** or **Turn on**.
+
+| Agent | First task on this page |
+| --- | --- |
+| Codex | Runs in it with Ask for approval, because it asks before every change. With saved rules in Codex that allow commands, it needs Full access, and the page says which file holds them |
+| OpenCode | Runs in it with Ask for approval, because it asks before every change |
+| Every other one | Needs Full access, which you choose in the workspace. The page says so, and the request doesn't move to another AI |
+
+Claude Code that is installed but not signed in, or too old, has a row that says what to do.
+Programs that can only take over work inside a session, such as Gemini CLI, are named in one line.
+See [Running a session in another agent](connected-agents.md). Tests:
+`src/renderer/components/Onboarding/__tests__/installed-agents.test.ts`,
+`src/electron/ipc/__tests__/first-task-admission.test.ts` and
+`src/electron/onboarding/__tests__/installed-agents.test.ts`.
 
 ## Other ways to connect
 
 Open the connection list to sign in to OpenRouter, ChatGPT or Grok, use a local Ollama or
 LM Studio that is already running, or paste an API key. A
-key is tested before it is saved, and a refused key says why. When Claude Code is not signed in,
-the section says how to install it or sign in, with **Check again**.
-
-**Installed helpers** names other coding agents installed here, such as Codex or OpenCode. A
-helper can be used for delegated work with Full access. Its presence does not connect an account
-for the first task. The first task shows its selected route and permissions above the prompt.
-The installed helper check only looks for the program. It starts none of them. Test:
-`src/electron/onboarding/__tests__/installed-agents.test.ts`.
+key is tested before it is saved, and a refused key says why. When Claude Code isn't installed,
+the list says where to get it. The first task shows what it runs in and its permissions above the
+prompt.
 
 ## Find my projects
 

@@ -82,7 +82,7 @@ describe("the IPC of added agents", () => {
     await expect(add("droid")).rejects.toThrow("isn't installed");
     for (const raw of [
       { program: "sh" },
-      { program: "codex" },
+      { program: "codex", command: "codex-acp" },
       { program: "muse", args: ["--trust-workspace"] },
       { program: "agy", command: "agy" },
       { program: "codex-acp", env: {} },
@@ -124,6 +124,33 @@ describe("the IPC of added agents", () => {
       });
     },
   );
+
+  it("offers Codex's adapter only to those who need it", async () => {
+    const offered = async () =>
+      ((await call(CHANNELS.GET_STATE)) as ConnectedAgentsState).programs.flatMap(
+        ({ program, installed }) => (program.startsWith("codex") ? [[program, installed]] : []),
+      );
+    const only = (...found: string[]) =>
+      locate.mockImplementation(async (program: string) =>
+        found.includes(program) ? "/bin/x" : null,
+      );
+    only();
+    expect(await offered()).toEqual([["codex", false]]);
+    only("codex-acp");
+    expect(await offered()).toEqual([
+      ["codex", false],
+      ["codex-acp", true],
+    ]);
+    await add("codex-acp");
+    only("codex", "codex-acp");
+    expect(await offered()).toEqual([
+      ["codex", true],
+      ["codex-acp", true],
+    ]);
+    const { agents } = (await call(CHANNELS.GET_STATE)) as ConnectedAgentsState;
+    await call(CHANNELS.REMOVE, { id: agents[0].id });
+    expect(await offered()).toEqual([["codex", true]]);
+  });
 
   it("adds a registry entry by its id, with the start the main process looked up", async () => {
     const launch = { id: "goose", command: "goose", args: ["acp"], env: {} };

@@ -43,7 +43,7 @@ import { MemoryWriteGate, type MemoryWriteOrigin } from "./MemoryWriteGate";
 import { MemoryFeaturesManager } from "../settings/memory-features-manager";
 import { allowsAutomaticMemoryCapture } from "./memory-capture-policy-sql";
 import { createLogger } from "../utils/logger";
-import { containsNoMemoryDirective } from "./no-memory-directive";
+import { containsNoMemoryDirective, withoutPrivateBlocks } from "./no-memory-directive";
 import { REDACTED_SECRET, redactSecrets } from "./sensitive-content";
 import type { MemoryItemKind } from "./memory-items-types";
 import {
@@ -1618,12 +1618,8 @@ export class MemoryService {
     content: string;
     hadPrivateBlock: boolean;
   } {
-    let hadPrivateBlock = false;
-    const redacted = content.replace(/<\s*private\s*>[\s\S]*?<\s*\/\s*private\s*>/gi, () => {
-      hadPrivateBlock = true;
-      return "[private content redacted]";
-    });
-    return { content: redacted, hadPrivateBlock };
+    const redacted = withoutPrivateBlocks(content);
+    return { content: redacted, hadPrivateBlock: redacted !== content };
   }
 
   /**

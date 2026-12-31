@@ -916,6 +916,9 @@ export type EventType =
   // Suggested tasks (propose_task): payload TaskProposalEventPayload
   | "task_proposal_created"
   | "task_proposal_updated"
+  // Skill drafts offered in the conversation: payload SkillDraftEventPayload
+  | "skill_draft_created"
+  | "skill_draft_updated"
   // Child sessions (start_session): payload ChildSessionEventPayload
   | "child_session_started"
   // Connector screens (MCP Apps): payload ConnectorScreenEventPayload
@@ -3186,6 +3189,8 @@ export interface Task {
   userPrompt?: string; // Original user prompt (before agent dispatch formatting)
   sidebarPromptPreview?: string; // Bounded prompt preview for sidebar title/search summaries
   sidebarAgentLabel?: string; // Display only. Never used to select or start an agent.
+  /** The paired computer it runs on. Set only in the window that lists it, never stored. */
+  pairedComputer?: { id: string; name: string; online: boolean };
   status: TaskStatus;
   pinned?: boolean;
   workspaceId: string;
@@ -8816,6 +8821,10 @@ export const IPC_CHANNELS = {
   TASK_PROPOSAL_START_ALL: "taskProposal:startAll",
   TASK_PROPOSAL_DO_HERE: "taskProposal:doHere",
   TASK_PROPOSAL_DISMISS: "taskProposal:dismiss",
+  // Skill drafts offered in a conversation (docs/skill-suggestions.md)
+  SKILL_DRAFT_LIST: "skillDraft:list",
+  SKILL_DRAFT_SAVE: "skillDraft:save",
+  SKILL_DRAFT_DECLINE: "skillDraft:decline",
   TASK_RENAME: "task:rename",
   TASK_ARCHIVE: "task:archive",
   TASK_UNARCHIVE: "task:unarchive",
@@ -9250,6 +9259,7 @@ export const IPC_CHANNELS = {
   CUSTOM_SKILL_OPEN_FOLDER: "customSkill:openFolder",
   CUSTOM_SKILL_GET_SETTINGS: "customSkill:getSettings",
   CUSTOM_SKILL_SET_EXTERNAL_DIRS: "customSkill:setExternalDirs",
+  CUSTOM_SKILL_SET_SUGGESTIONS: "customSkill:setSuggestions",
   CUSTOM_SKILL_OPEN_EXTERNAL_FOLDER: "customSkill:openExternalFolder",
 
   // Skill Registry (SkillHub)
@@ -12184,6 +12194,7 @@ export interface SkillsConfig {
   autoUpdate?: boolean; // Auto-update managed skills
   allowlist?: string[]; // Only allow these skill IDs (if set)
   denylist?: string[]; // Block these skill IDs
+  suggestSkillsFromWork?: boolean; // Offer skill drafts in conversations (default: on)
 }
 
 // ============ Notification Types ============

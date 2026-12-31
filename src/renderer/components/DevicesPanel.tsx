@@ -50,6 +50,7 @@ import type {
   PermissionSettingsData,
 } from "../../shared/types";
 import { isTempWorkspaceId, LOCAL_MANAGED_DEVICE_ID } from "../../shared/types";
+import { remoteTaskId } from "../../shared/remote-sessions";
 import {
   BUILTIN_ACCESS_PROFILE_IDS,
   BUILTIN_ACCESS_PROFILES,
@@ -1437,7 +1438,7 @@ export function DevicesPanel({
                     className="dp-task-card"
                     onClick={() =>
                       onOpenTask(
-                        task.id,
+                        remoteTaskId(task),
                         taskDevice
                           ? { deviceId: taskDevice.id, deviceName: taskDevice.name }
                           : undefined,

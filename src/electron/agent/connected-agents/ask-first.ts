@@ -10,12 +10,14 @@
  * Tried with OpenCode 1.18.20 and a scripted model: write, edit, delete, shell, web page and
  * server tool each asked once, against settings of the person and of the project that allow
  * everything, a default agent of their own, a disabled "build", and a plugin that answers "allow".
+ * OpenCode 2 has other settings: ask-first-v2.ts.
  */
 import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ClaudeLauncher } from "../claude-code/locate";
 import { runClaudeOnce } from "../claude-code/process";
+import { problemWithSettingsV2, readRulesV2, settingsV2 } from "./ask-first-v2";
 import { connectedAgentErrors } from "./errors";
 import { isRecord, text } from "./rpc";
 import type { AgentToolCall } from "./tool-calls";
@@ -25,6 +27,7 @@ const PREFIX = "cowork-ask-";
 const TOOL_FOLDERS = ["tool", "tools"];
 
 const SETTINGS_TIMEOUT_MS = 15_000;
+const DESCRIPTION = "Asks CoWork OS before every change.";
 
 /** What no rule of the person changes. The last rule that matches counts, so these come last. */
 const RULES = {
@@ -40,6 +43,8 @@ export interface AskFirstStart {
   /** The name of the agent in OpenCode that the conversation must use. */
   profile: string;
   env: NodeJS.ProcessEnv;
+  /** The version these settings are for. */
+  version: string;
 }
 
 async function ownToolFolder(env: NodeJS.ProcessEnv): Promise<string | undefined> {
@@ -96,31 +101,40 @@ const endingWith = (first: Rules, last: Rules): Rules => ({
   ...last,
 });
 
+type Ask = (args: string[]) => Promise<string | undefined>;
+
+/** Runs OpenCode for one answer. Nothing when it failed. */
+const asker =
+  (launcher: ClaudeLauncher, cwd: string, env: NodeJS.ProcessEnv): Ask =>
+  async (args) => {
+    const { code, stdout } = await runClaudeOnce(launcher, args, {
+      cwd,
+      env,
+      timeoutMs: SETTINGS_TIMEOUT_MS,
+      maxBytes: 8 * 1024 * 1024,
+    });
+    return code === 0 ? stdout : undefined;
+  };
+
 /** OpenCode's settings as it reads them itself: comments, older keys and all their files. */
-async function readRules(
-  name: string,
-  launcher: ClaudeLauncher,
-  cwd: string,
-  env: NodeJS.ProcessEnv,
-): Promise<Rules> {
-  const { code, stdout } = await runClaudeOnce(launcher, ["debug", "config"], {
-    cwd,
-    env,
-    timeoutMs: SETTINGS_TIMEOUT_MS,
-    maxBytes: 8 * 1024 * 1024,
-  });
-  let settings: unknown;
+async function askJson(ask: Ask, args: string[]): Promise<unknown> {
   try {
-    settings = code === 0 ? JSON.parse(stdout) : undefined;
+    return JSON.parse((await ask(args)) ?? "");
   } catch {
     // Its text can hold keys, so it is not repeated anywhere.
+    return undefined;
   }
-  if (!isRecord(settings)) {
-    throw connectedAgentErrors.cannotAskFirst(
-      name,
-      "CoWork OS could not read which actions its settings forbid. Check that OpenCode starts in a terminal, or choose Full access.",
-    );
-  }
+}
+
+const unreadableSettings = (name: string) =>
+  connectedAgentErrors.cannotAskFirst(
+    name,
+    "CoWork OS could not read which actions its settings forbid. Check that OpenCode starts in a terminal, or choose Full access.",
+  );
+
+async function readRules(name: string, ask: Ask): Promise<Rules> {
+  const settings = await askJson(ask, ["debug", "config"]);
+  if (!isRecord(settings)) throw unreadableSettings(name);
   const own = text(settings.default_agent) || "build";
   const ofAgent = (agents: unknown) => {
     const agent = isRecord(agents) ? agents[own] : undefined;
@@ -135,8 +149,24 @@ export async function askFirstStart(
   launcher: ClaudeLauncher,
   cwd: string,
   env: NodeJS.ProcessEnv,
+  /** Name of the server CoWork adds to the conversation. */
+  server?: string,
 ): Promise<AskFirstStart> {
-  const tools = await ownToolFolder(env);
+  // First of all, because the same words can do something else in another version: "debug config"
+  // starts the person's shared server in OpenCode 2.
+  const printed = await asker(launcher, cwd, env)(["--version"]);
+  const version = /\d+\.\d+\.\d+[\w.+-]*/.exec(printed ?? "")?.[0];
+  if (!version) {
+    throw connectedAgentErrors.cannotAskFirst(
+      name,
+      "CoWork OS could not read its version. Check that OpenCode starts in a terminal, or choose Full access.",
+    );
+  }
+  const problem = askFirstVersionProblem(version);
+  if (problem) throw connectedAgentErrors.cannotAskFirst(name, problem);
+  const second = majorOf(version) === 2;
+  // OpenCode 2 no longer loads these.
+  const tools = second ? undefined : await ownToolFolder(env);
   if (tools) {
     throw connectedAgentErrors.cannotAskFirst(
       name,
@@ -156,8 +186,12 @@ export async function askFirstStart(
     );
   }
   // A project could bring tools and plugins, which are code that runs without asking.
-  const alone = { ...env, OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_PURE: "1" };
-  const own = await readRules(name, launcher, cwd, alone);
+  const alone = {
+    ...env,
+    OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+    ...(second ? { OPENCODE_CONFIG_PROJECT_DISABLE: "1" } : { OPENCODE_PURE: "1" }),
+  };
+  const ask = asker(launcher, cwd, alone);
   const profile = `${PREFIX}${crypto.randomBytes(8).toString("hex")}`;
   // Without the project's settings OpenCode doesn't read its instructions either.
   const instructions = [];
@@ -172,33 +206,60 @@ export async function askFirstStart(
       break;
     }
   }
-  const config = {
+  const common = {
     ...given,
     default_agent: profile,
-    agent: {
-      ...(isRecord(given.agent) ? given.agent : {}),
-      [profile]: {
-        mode: "primary",
-        description: "Asks CoWork OS before every change.",
-        permission: endingWith(own, RULES),
-      },
-    },
     instructions: [
       ...(Array.isArray(given.instructions) ? given.instructions : []),
       ...instructions,
     ],
   };
-  return {
+  const start = (config: Record<string, unknown>): AskFirstStart => ({
     profile,
+    version,
     env: { ...alone, OPENCODE_CONFIG_CONTENT: JSON.stringify(config) },
-  };
+  });
+  if (!second) {
+    const permission = endingWith(await readRules(name, ask), RULES);
+    return start({
+      ...common,
+      agent: {
+        ...(isRecord(given.agent) ? given.agent : {}),
+        [profile]: { mode: "primary", description: DESCRIPTION, permission },
+      },
+    });
+  }
+  // "--standalone" is a server of its own that ends with the command.
+  const permissions = readRulesV2(
+    await askJson(ask, ["debug", "config", "--standalone"]),
+    await askJson(ask, ["debug", "agents", "--standalone"]),
+    server,
+  );
+  if (!permissions) throw unreadableSettings(name);
+  const result = start({ ...common, ...settingsV2(given, profile, DESCRIPTION, permissions) });
+  const refused = problemWithSettingsV2(
+    await askJson(asker(launcher, cwd, result.env), ["debug", "config", "--standalone"]),
+    profile,
+    permissions,
+  );
+  if (refused) throw connectedAgentErrors.cannotAskFirst(name, refused);
+  return result;
 }
 
+const majorOf = (version: string | undefined): number =>
+  Number(/^v?(\d+)\./.exec(version ?? "")?.[1]);
+
 /** Another version may read these settings differently, and then would not ask. */
-export function askFirstVersionProblem(version: string | undefined): string | undefined {
-  const [, major, minor] = /^v?(\d+)\.(\d+)\./.exec(version ?? "") ?? [];
-  if (Number(major) === 1 && Number(minor) >= 18) return undefined;
-  return `CoWork OS knows how to make it ask in version 1.18 and later 1.x versions, not in ${version || "one without a number"}. Update it, or choose Full access.`;
+export function askFirstVersionProblem(
+  version: string | undefined,
+  /** The version the settings were made for. */
+  settingsFor = version,
+): string | undefined {
+  const major = majorOf(version);
+  const minor = Number(/^v?\d+\.(\d+)\./.exec(version ?? "")?.[1]);
+  const known = (major === 1 && minor >= 18) || (major === 2 && minor >= 7);
+  if (known && major === majorOf(settingsFor)) return undefined;
+  return `CoWork OS knows how to make it ask in version 1.18 and later 1.x versions, and in version 2.7 and later 2.x versions, not in ${version || "one without a number"}. Update ${major > 2 ? "CoWork OS" : "it"}, or choose Full access.`;
 }
 
 export interface SessionMode {

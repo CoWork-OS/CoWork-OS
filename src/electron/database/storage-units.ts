@@ -1421,9 +1421,9 @@ export const STORAGE_UNITS = {
     "findByTargetNodeIds",
     { readonly: true },
   ),
-  task_pruneByTargetNodeIds: storeUnit(
+  task_deleteByTargetNodeIds: storeUnit(
     (db: Database.Database) => new TaskStore(db),
-    "pruneByTargetNodeIds",
+    "deleteByTargetNodeIds",
     { readonly: false },
   ),
   task_findIdsByCompany: storeUnit(

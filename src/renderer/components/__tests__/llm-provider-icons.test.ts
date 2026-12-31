@@ -39,7 +39,9 @@ describe("LLM provider icons", () => {
       expect(isNeutral(markup), CONNECTED_AGENT_PROGRAMS[index]).toBe(false);
       expect(markup).toMatch(/<svg|<img[^>]* src="data:image/);
     }
-    expect(new Set(logos).size).toBe(logos.length);
+    // Codex's adapter is the same product, so only these two share a logo.
+    expect(agent("codex-acp")).toBe(agent("codex"));
+    expect(new Set(logos).size).toBe(logos.length - 1);
     expect(isNeutral(agent("registry"))).toBe(true);
   });
 

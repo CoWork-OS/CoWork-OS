@@ -126,7 +126,7 @@ export function localSources({ claude, agents, providers }: AgentSources): Local
   }
   for (const { program, installed } of agents?.programs ?? []) {
     if (agents?.agents.some((agent) => agent.program === program)) continue;
-    if (!installed && program !== "codex-acp") continue;
+    if (!installed && program !== "codex") continue;
     sources.push({
       id: `add:${program}`,
       icon: program,

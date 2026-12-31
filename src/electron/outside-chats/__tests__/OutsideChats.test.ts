@@ -128,19 +128,19 @@ describe("the programs to pick from", () => {
     await expect(make().chats.sources()).resolves.toMatchObject({
       sources: [
         { id: "claude", needs: "turning_on" },
-        { id: "codex", name: "Codex", needs: "adding" },
+        { id: "codex", name: "Codex", program: "codex", needs: "adding" },
         { id: AGENT, needs: "turning_on" },
       ],
     });
   });
 
-  it("offers Codex through its adapter once that is added", async () => {
+  it.each(["codex", "codex-acp"] as const)("offers Codex once %s is added", async (program) => {
     fs.mkdirSync(path.join(codexHome, "sessions"), { recursive: true });
-    agents = [agent({ program: "codex-acp", name: "Codex" })];
+    agents = [agent({ program, name: "Codex" })];
     const { sources } = await make({ startsWithAccessFor: () => true }).chats.sources();
     expect(sources).toEqual([
       { id: "claude", name: "Claude Code", program: "claude" },
-      { id: AGENT, name: "Codex", program: "codex-acp" },
+      { id: AGENT, name: "Codex", program },
     ]);
   });
 

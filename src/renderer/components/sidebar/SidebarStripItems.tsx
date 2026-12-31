@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { Plus } from "lucide-react";
+import type { PairedComputer } from "../../../shared/remote-sessions";
 import type { SidebarIconId } from "../../../shared/sidebar-icons";
 import { isTempWorkspaceId, type Task, type Workspace } from "../../../shared/types";
 import { bindMenuKeyboard } from "../calm/useMenuKeyboard";
@@ -28,6 +29,7 @@ export interface SidebarStripItemsProps {
   selectedTaskId: string | null;
   attentionWaiting?: ReadonlyMap<string, string>;
   unseenCompletedTaskIds: readonly string[];
+  pairedComputers?: readonly PairedComputer[];
   onSelectTask: (id: string) => void;
   onNewProjectSession: (workspace: Workspace) => void;
   /** The panel reports these while it is open; the strip does while it is hidden. */
@@ -115,6 +117,7 @@ function SidebarStripItemsComponent({
   selectedTaskId,
   attentionWaiting,
   unseenCompletedTaskIds,
+  pairedComputers,
   onSelectTask,
   onNewProjectSession,
   onProjectWorkspaceIdsChange,
@@ -174,8 +177,17 @@ function SidebarStripItemsComponent({
         selectedTaskId,
         attentionWaiting,
         unseenCompletedTaskIds,
+        pairedComputers,
       }),
-    [attentionWaiting, selectedTaskId, settings, tasks, unseenCompletedTaskIds, workspaces],
+    [
+      attentionWaiting,
+      pairedComputers,
+      selectedTaskId,
+      settings,
+      tasks,
+      unseenCompletedTaskIds,
+      workspaces,
+    ],
   );
   const iconItems = useMemo(
     () => [

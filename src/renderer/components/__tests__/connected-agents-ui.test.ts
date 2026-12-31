@@ -88,29 +88,8 @@ describe("the settings of added agents", () => {
     vi.stubGlobal("window", { coworkBrowserHost: true });
     expect(renderToStaticMarkup(createElement(ConnectedAgentsSettings))).toContain("desktop app");
   });
-  it("explains the installed adapters and keeps sign-in and environment configuration with them", () => {
+  it("keeps sign-in and environment configuration with the installed adapters", () => {
     const programs = ["codex-acp", "agy", "muse"] as const;
-    const onboarding = renderToStaticMarkup(
-      createElement(ConnectedAgentsSettings, {
-        onboarding: {
-          agents: [],
-          chosen: null,
-          programs: programs.map((program) => ({ program, installed: true })),
-        },
-      }),
-    );
-    for (const word of [
-      "Full access",
-      "No task is sent",
-      "Add Codex ACP",
-      "Add Antigravity",
-      "Add Muse Code",
-      "separate codex-acp adapter",
-      "agy acp",
-      "Experimental",
-      "muse acp",
-    ])
-      expect(onboarding).toContain(word);
     for (const program of programs) {
       const markup = card({
         program,
@@ -120,6 +99,19 @@ describe("the settings of added agents", () => {
       expect(markup).not.toContain("Environment variables");
       expect(markup).not.toContain(">Sign in</button>");
     }
+  });
+
+  it("says how to sign in to Codex, and why it can't ask first", () => {
+    const signIn = [{ id: "terminal", name: "Sign in from a terminal", command: "codex login" }];
+    const signedOut = card({ program: "codex", status: status({ state: "sign_in", signIn }) });
+    expect(signedOut).toContain("codex login");
+    // Another CODEX_HOME is another account.
+    expect(signedOut).toContain("Environment variables");
+    const cannotAsk = "rules saved in ~/.codex/rules/default.rules let commands run.";
+    expect(card({ program: "codex", status: status({ state: "ready", cannotAsk }) })).toContain(
+      cannotAsk,
+    );
+    expect(card({ program: "codex" })).not.toContain("With Ask for approval:");
   });
 
   it("offers a registry agent only where it is installed, with what would start", () => {
@@ -257,7 +249,7 @@ describe("added agents in the model menu", () => {
   });
 
   it("explains which access and which drafts it takes", () => {
-    const access = (id: string, program?: "opencode") =>
+    const access = (id: string, program?: "opencode" | "codex") =>
       describeAgentAccess(
         "Work agent",
         BUILTIN_ACCESS_PROFILES.find((item) => item.id === id)!,
@@ -267,6 +259,9 @@ describe("added agents in the model menu", () => {
     expect(access("ask_for_approval")).toContain("works only with Full access");
     expect(access("approve_for_me")).toContain("works only with Full access");
     expect(access("ask_for_approval", "opencode")).toContain("asks you before every change");
+    const codex = access("ask_for_approval", "codex");
+    expect(codex).toContain("asks you before every change");
+    expect(codex).toContain("can read files, also outside the workspace, without asking");
     expect(access("approve_for_me", "opencode")).toContain("only with Ask for approval or Full");
     expect(access("full_access", "opencode")).toContain("decides itself what to ask");
     expect(describeUnsupportedDraft("Work agent", {})).toBeNull();

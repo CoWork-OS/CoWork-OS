@@ -42,6 +42,7 @@ describe("settings search", () => {
   it("finds installed programs by their display name or fixed command", () => {
     for (const query of [
       "installed programs",
+      "Codex",
       "Codex ACP",
       "codex-acp",
       "Antigravity",

@@ -65,6 +65,28 @@ describe("buildSidebarStrip", () => {
     expect(strip.sessions.map((session) => session.id)).toEqual(["out"]);
   });
 
+  it("lists a paired computer's sessions apart from the projects of this one", () => {
+    const pairedComputers = [{ id: "studio", name: "Studio", nodeId: "node", online: true }];
+    const there = task("there", {
+      workspaceId: "a",
+      targetNodeId: "node",
+      pairedComputer: { id: "studio", name: "Studio", online: true },
+    });
+    const patch = {
+      workspaces: [workspace("a", "Site")],
+      tasks: [task("in", { workspaceId: "a" }), there],
+      pairedComputers,
+    };
+    const strip = build({ ...patch, settings: settings({ visibleWorkspaceIds: ["a"] }) });
+    expect(strip.projects[0].sessions.map((session) => session.id)).toEqual(["in"]);
+    expect(strip.sessions.map((session) => session.id)).toEqual(["there"]);
+    const hidden = build({
+      ...patch,
+      settings: settings({ visibleWorkspaceIds: ["a"], hiddenComputerIds: ["studio"] }),
+    });
+    expect(hidden.sessions).toEqual([]);
+  });
+
   it("shows on the project the most pressing state of its sessions", () => {
     const strip = build({
       workspaces: [workspace("a", "Site")],

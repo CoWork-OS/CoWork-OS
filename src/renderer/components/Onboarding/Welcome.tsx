@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Mic, Square } from "lucide-react";
 import {
   ONBOARDING_FIRST_TASK_OPTIONS,
@@ -10,7 +10,6 @@ import {
   type LLMProviderType,
 } from "../../../shared/types";
 import { hasHostMethods } from "../../host/browser-capabilities";
-import { CONNECTED_AGENT_PROGRAM_LABELS } from "../../../shared/connected-agents";
 import { useConnectedAgents } from "../../connected-agents/use-connected-agents";
 import type { useOnboardingFlow } from "../../hooks/useOnboardingFlow";
 import { LLMProviderIcon } from "../llm-provider-icons";
@@ -18,19 +17,16 @@ import { FindProjects } from "./FindProjects";
 import { describeUsage, useFindProjects } from "./find-projects-state";
 import { readFirstTaskAccess } from "./first-task-access";
 import { FoundAccountRows, listFoundAccounts, useFoundAccounts } from "./FoundAccounts";
-import { MoreAgents } from "./MoreAgents";
+import { InstalledAgents, listAgentRows } from "./InstalledAgents";
+import { claudeCodeSetupHint, MoreAgents } from "./MoreAgents";
 import { OfflineExample } from "./OfflineExample";
 import { getBuiltinAccessProfile } from "../../../shared/access-profiles";
+import { capitalized } from "../../../shared/code-host";
+import { askFirstWords } from "../../../shared/connected-agents";
 import { describeClaudeCodeAccess } from "../../claude-code/composer";
 import { providerAccess } from "../MainContent/ProviderCapacity";
 import { checkoutAccessDescription } from "../MainContent/repository-launch";
 import "./welcome.css";
-
-const ConnectedAgentsSettings = lazy(() =>
-  import("../ConnectedAgentsSettings").then((module) => ({
-    default: module.ConnectedAgentsSettings,
-  })),
-);
 
 interface WelcomeProps {
   onboarding: ReturnType<typeof useOnboardingFlow>;
@@ -49,7 +45,11 @@ interface WelcomeProps {
 
 interface CurrentAccess {
   ready: boolean;
-  /** The connected provider, unless it is Claude Code. */
+  /** The person's own agent, when one was chosen instead of a provider. */
+  agent?: string;
+  /** Why the chosen agent can't take the first task. */
+  problem?: string;
+  /** The connected provider, also while an agent is used instead. */
   provider?: { type: LLMProviderType; name: string; model: string; access: string };
 }
 
@@ -59,16 +59,17 @@ function useCurrentAccess(changed: string): CurrentAccess | null {
   useEffect(() => {
     let current = true;
     void Promise.all([readFirstTaskAccess(), window.electronAPI.getLLMConfigStatus()])
-      .then(([{ ready, route }, config]) => {
+      .then(([{ ready, agent, problem }, config]) => {
         if (!current) return;
-        const provider =
-          "providerType" in route
-            ? config.providers.find((entry) => entry.type === route.providerType)
-            : undefined;
+        const provider = config.providers.find(
+          (entry) => entry.type === config.currentProvider && entry.configured,
+        );
         const model = config.models?.find((entry) => entry.key === config.currentModel);
         setAccess({
           ready,
-          ...(ready && provider
+          agent,
+          problem,
+          ...(provider
             ? {
                 provider: {
                   type: provider.type,
@@ -128,35 +129,58 @@ export function Welcome({
 }: WelcomeProps) {
   const signingIn = onboarding.accountSignInLoading;
   const accounts = useFoundAccounts(signingIn !== null);
-  const { found } = accounts;
-  const listed = listFoundAccounts(found);
-  const access = useCurrentAccess(
-    [signingIn, onboarding.connecting, listed.claudeInUse, listed.chatGptInUse].join(),
-  );
-  const installed = useInstalledAgents();
   const connected = useConnectedAgents();
-  const direct =
-    connected?.programs.filter((entry) => entry.installed).map((entry) => entry.program) ?? [];
-  const readyProgram = connected?.agents.some(
-    (agent) =>
-      agent.enabled &&
-      agent.status.state === "ready" &&
-      direct.some((program) => program === agent.program),
+  const agents = listAgentRows(connected);
+  const chosenAgent = connected?.agents.find(
+    (agent) => agent.id === connected.chosen && agent.enabled,
   );
-  const [programsOpen, setProgramsOpen] = useState(false);
+  const access = useCurrentAccess(
+    [
+      signingIn,
+      onboarding.connecting,
+      accounts.found?.claude?.newSession.chosen,
+      accounts.found?.claude?.status?.signedIn,
+      accounts.found?.chatGptReady,
+      chosenAgent?.id,
+      chosenAgent?.status.state,
+      chosenAgent?.status.cannotAsk,
+    ].join(),
+  );
+  const found = accounts.found && { ...accounts.found, agentChosen: access?.agent !== undefined };
+  const listed = listFoundAccounts(found);
+  // Claude Code goes first when both were chosen, also while it is signed out: tasks go to it.
+  const claudeChosen = found?.claude?.enabled && found.claude.newSession.chosen;
+  const agentInUse = claudeChosen ? undefined : chosenAgent;
+  const installed = useInstalledAgents();
   const search = useFindProjects();
   const [moreOpen, setMoreOpen] = useState<boolean | null>(null);
 
   const settled = found !== null && access !== null;
-  const nothingFound = settled && !listed.claude && !listed.chatGpt && !access.provider;
-  const connectFirst = onboarding.currentText !== "" && access?.ready === false;
+  const claudeHint =
+    settled && installed.includes("claude") && !listed.claude
+      ? (claudeCodeSetupHint(found.claude) ?? "It could not be checked.")
+      : null;
+  const nothingFound =
+    settled &&
+    !listed.claude &&
+    !listed.chatGpt &&
+    !claudeHint &&
+    !access.provider &&
+    agents.length === 0;
+  const connectFirst = onboarding.currentText !== "" && access?.ready === false && !access.problem;
   const starting = onboarding.preparingFirstResult || onboarding.state !== "first_result";
   const busy = starting || signingIn !== null || onboarding.connecting || search.busy === "adding";
   const hasText = text.trim() !== "";
-  const otherProvider = access?.provider && !listed.chatGptInUse ? access.provider : undefined;
+  // The reason is shown above the request. A retry repeats a start that was already admitted.
+  const cannotStart = hasText && action !== "retry" && Boolean(access?.problem);
+  // ChatGPT has its own row above.
+  const otherProvider = found?.chatGptReady ? undefined : access?.provider;
 
   const helpers = installed.filter(
-    (agent) => agent !== "claude" && !direct.some((program) => program === agent),
+    (agent) =>
+      agent !== "claude" &&
+      !(agent === "codex" && listed.chatGpt) &&
+      !agents.some(({ program }) => program === agent),
   );
   const accessProfile = getBuiltinAccessProfile(ONBOARDING_FIRST_TASK_OPTIONS.accessProfileId);
   const sources = [
@@ -186,13 +210,15 @@ export function Welcome({
       <Section title="AI">
         <FoundAccountRows
           {...accounts}
+          found={found}
           bare
           signingIn={signingIn === "chatgpt"}
           disabled={busy}
           usage={usage}
           onConnectChatGPT={() => void onboarding.signInWithAccount("chatgpt", { stay: true })}
+          onUseChatGPT={() => void onboarding.returnToProvider("openai")}
           onCancelSignIn={onboarding.cancelAccountSignIn}
-          onClaudeCode={onboarding.confirmClaudeCode}
+          onClaudeCode={() => onboarding.confirmOwnAgent("Claude Code")}
         />
         {otherProvider && (
           <div className="welcome-row">
@@ -203,64 +229,56 @@ export function Welcome({
                 {otherProvider.access} · {otherProvider.model}
               </span>
             </div>
-            <span className="found-accounts-ready">
-              <span aria-hidden="true">✓</span> Ready
-            </span>
-          </div>
-        )}
-        {settled &&
-          installed.includes("claude") &&
-          !listed.claude &&
-          !(moreOpen ?? connectFirst) && (
-            <p className="welcome-note welcome-helpers">
-              <strong>Claude Code</strong> is installed and needs setup.{" "}
+            {access?.agent !== undefined ? (
               <button
                 type="button"
-                className="onboarding-route-link"
+                className="welcome-button"
+                aria-label={`Use ${otherProvider.name}`}
                 disabled={busy}
-                onClick={() => setMoreOpen(true)}
+                onClick={() => void onboarding.returnToProvider(otherProvider.type)}
               >
-                Review setup
+                Use
               </button>
-            </p>
-          )}
+            ) : (
+              <span className="found-accounts-ready">
+                <span aria-hidden="true">✓</span> Ready
+              </span>
+            )}
+          </div>
+        )}
+        {claudeHint && (
+          <div className="welcome-row">
+            <LLMProviderIcon provider="claude-code" size={18} />
+            <div className="welcome-row-text">
+              <strong>Claude Code</strong>
+              <span>{claudeHint}</span>
+            </div>
+            <button
+              type="button"
+              className="welcome-button"
+              aria-label="Check again: Claude Code"
+              disabled={busy}
+              onClick={accounts.checkAgain}
+            >
+              Check again
+            </button>
+          </div>
+        )}
+        {connected && agents.length > 0 && (
+          <InstalledAgents
+            state={connected}
+            inUse={agentInUse?.id ?? null}
+            choice={claudeChosen ? "claude-code" : (chosenAgent?.id ?? "")}
+            disabled={busy}
+            onChosen={onboarding.confirmOwnAgent}
+          />
+        )}
         {helpers.length > 0 && (
           <p className="welcome-note welcome-helpers">
-            <strong>Installed helpers</strong> ·{" "}
-            {helpers.map((agent) => EXTERNAL_RUNTIME_AGENT_LABELS[agent]).join(", ")}. Helpers use
-            their own sign-ins for delegated work with Full access.
-            {helpers.includes("codex") &&
-              !direct.includes("codex-acp") &&
-              " A direct Codex session requires the separate Codex ACP adapter."}
+            Also installed:{" "}
+            {helpers.map((agent) => EXTERNAL_RUNTIME_AGENT_LABELS[agent]).join(", ")}. Your sessions
+            can hand work to {helpers.length > 1 ? "them" : "it"}.
           </p>
-        )}
-        {Boolean(direct.length) && connected && (
-          <div className="welcome-installed-programs">
-            <p className="welcome-note">
-              <strong>Installed programs</strong> ·{" "}
-              {direct.map((program) => CONNECTED_AGENT_PROGRAM_LABELS[program]).join(", ")}{" "}
-              <button
-                type="button"
-                className="onboarding-route-link"
-                disabled={busy}
-                aria-expanded={programsOpen}
-                onClick={() => setProgramsOpen((open) => !open)}
-              >
-                {programsOpen ? "Close setup" : "Review programs"}
-              </button>
-            </p>
-            {readyProgram && !access?.ready && !hasText && (
-              <p className="welcome-note">
-                Open the workspace to choose a program in New session or Build. Each requires your
-                confirmation of Full access.
-              </p>
-            )}
-            {programsOpen && (
-              <Suspense fallback={<p role="status">Loading program setup…</p>}>
-                <ConnectedAgentsSettings onboarding={connected} />
-              </Suspense>
-            )}
-          </div>
         )}
         {settled && (
           <MoreAgents
@@ -268,7 +286,7 @@ export function Welcome({
             open={moreOpen ?? connectFirst}
             onOpen={setMoreOpen}
             title={nothingFound ? "Connect an account, API or local model" : "More ways to connect"}
-            claude={found.claude}
+            claude={claudeHint ? null : found.claude}
             chatGptListed={listed.chatGpt}
             disabled={busy}
             onCheckAgain={accounts.checkAgain}
@@ -293,20 +311,18 @@ export function Welcome({
             {access.ready && accessProfile ? (
               <>
                 <strong>
-                  {listed.claudeInUse
-                    ? "Claude Code"
-                    : listed.chatGptInUse
-                      ? "ChatGPT"
-                      : access.provider?.name}
+                  {access.agent ?? (listed.chatGptInUse ? "ChatGPT" : access.provider?.name)}
                 </strong>
                 {" · "}
                 {accessProfile.label} ·{" "}
                 {listed.claudeInUse
                   ? describeClaudeCodeAccess(accessProfile)
-                  : checkoutAccessDescription(accessProfile)}
+                  : agentInUse
+                    ? capitalized(askFirstWords(agentInUse.program))
+                    : checkoutAccessDescription(accessProfile)}
               </>
-            ) : readyProgram ? (
-              "Use your added programs in the workspace. In New session, choose a program and confirm Full access. This first task needs a model or Claude Code."
+            ) : access.problem ? (
+              access.problem
             ) : (
               "No AI connected. You can explore now and choose Connect AI in the message box later."
             )}
@@ -323,7 +339,7 @@ export function Welcome({
             onKeyDown={(event) => {
               if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
               event.preventDefault();
-              if (hasText && !busy) leave(onStartTask);
+              if (hasText && !busy && !cannotStart) leave(onStartTask);
             }}
           />
           {voice && (
@@ -364,7 +380,9 @@ export function Welcome({
         >
           Personalize first
         </button>
-        <p role="status">{starting ? "" : onboarding.currentText}</p>
+        <p role="status">
+          {starting || onboarding.currentText === access?.problem ? "" : onboarding.currentText}
+        </p>
         {onboarding.preparingFirstResult ? (
           <button type="button" className="onboarding-route-link" onClick={onCancelTask}>
             Cancel task
@@ -385,7 +403,7 @@ export function Welcome({
         <button
           type="button"
           className="welcome-start"
-          disabled={busy}
+          disabled={busy || cannotStart}
           onClick={() => leave(hasText ? onStartTask : onExplore)}
         >
           {onboarding.preparingFirstResult
@@ -398,7 +416,7 @@ export function Welcome({
                   ? action === "retry"
                     ? "Retry task"
                     : "Start task"
-                  : access?.ready === false && readyProgram
+                  : access?.ready === false && agentInUse
                     ? "Open workspace"
                     : access?.ready === false
                       ? "Start without AI"

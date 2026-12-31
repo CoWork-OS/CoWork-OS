@@ -1,7 +1,8 @@
 /** node scripts/qa/drive-desktop.mjs scripts/qa/ask-first-agent.mjs --sessions=0 --theme=calm --mode=light --size=1280x900 --shots=out/ask-first
  * The installed OpenCode in a session with Ask for approval. Its settings allow everything, and a
  * scripted model on 127.0.0.1 tells it what to do, so no account is used. Every change has to
- * show a card. Run it for each new version of OpenCode. */
+ * show a card. Run it for each new version of OpenCode. COWORK_QA_OPENCODE names another copy than the
+ * installed one. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -12,11 +13,12 @@ import path from "node:path";
 const STEP = /STEP:(\{.*\}):END/s;
 const findProgram = () =>
   [
+    process.env.COWORK_QA_OPENCODE,
     // The driver gives this process another home folder.
     path.join(os.userInfo().homedir, ".opencode/bin/opencode"),
     "/opt/homebrew/bin/opencode",
     "/usr/local/bin/opencode",
-  ].find((file) => fs.existsSync(file));
+  ].find((file) => file && fs.existsSync(file));
 
 /** Answers with the tool call the message names, once, and with "Finished" after that. */
 function startModel() {
@@ -76,7 +78,11 @@ export default async function ({ profile, relaunch, shot }) {
     console.log("SKIPPED: OpenCode is not installed.");
     return;
   }
-  console.log("OpenCode", execFileSync(program, ["--version"], { encoding: "utf8" }).trim());
+  const version = execFileSync(program, ["--version"], { encoding: "utf8" }).trim();
+  console.log("OpenCode", version);
+  // Version 2 has other names for its tools and their input.
+  const second = /^(?:opencode )?v?2\./.test(version);
+  const at = (file) => (second ? { path: file } : { filePath: file });
   assert.ok(path.basename(profile).startsWith("cowork-drive-"));
   const home = path.join(profile, "home");
   const bin = path.join(home, ".local", "bin");
@@ -103,7 +109,8 @@ export default async function ({ profile, relaunch, shot }) {
       },
       permission: allow,
       agent: { build: { permission } },
-      mode: { build: { permission: allow } },
+      // Version 2 itself drops the rules of "agent" when the older "mode" names the same agent.
+      ...(second ? {} : { mode: { build: { permission: allow } } }),
       command: { go: { template: "$ARGUMENTS", agent: "build" } },
     }),
   );
@@ -162,8 +169,8 @@ export default async function ({ profile, relaunch, shot }) {
     const folder = /Working directory: ([^\n]+)/.exec(model.instructions)?.[1].trim();
     assert.ok(folder && fs.existsSync(folder), "OpenCode names the folder it works in");
     const file = (name) => path.join(folder, name);
-    const write = (name) => step("write", { filePath: file(name), content: "pear" });
-    const run = (command) => step("bash", { command, description: "A step of this check" });
+    const write = (name) => step("write", { ...at(file(name)), content: "pear" });
+    const run = (command) => step(second ? "shell" : "bash", { command, description: "A step of this check" });
     const cases = [
       ["a new file", write("no-file.txt"), "no-file.txt", false],
       ["a command", run("touch no-command.txt"), "no-command.txt", false],
@@ -193,10 +200,10 @@ export default async function ({ profile, relaunch, shot }) {
       if (index === 0) await shot("declined");
     }
     // Reading in the folder needs no card: the turn ends by itself.
-    await send(step("read", { filePath: file("yes-file.txt") }));
+    await send(step("read", at(file("yes-file.txt"))));
     await finished(answers + 1);
     fs.writeFileSync(file("key.secret"), "plum-stone");
-    await send(step("read", { filePath: file("key.secret") }));
+    await send(step("read", at(file("key.secret"))));
     await finished(answers + 2);
     assert.ok(!model.heard.includes("plum-stone"), "A file the person's settings deny was read");
     assert.ok(model.heard.includes("pear"), "The allowed file was read");

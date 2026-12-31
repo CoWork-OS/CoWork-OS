@@ -178,7 +178,7 @@ import { formatChatTranscriptForPrompt, prefetchTranscriptUsers } from "./gatewa
 import { getUpdatePrompt, setUpdatePromptAnchor, updateManager } from "./updater";
 import { importProcessEnvToSettings, migrateEnvToSettings } from "./utils/env-migration";
 import { TEMP_WORKSPACE_ID, IPC_CHANNELS, isTempWorkspaceId } from "../shared/types";
-import type { Task, TaskStatus } from "../shared/types";
+import { wantsAttentionAlert, type Task, type TaskStatus } from "../shared/types";
 import { isAutomatedTaskLike } from "../shared/automated-task-detection";
 import { hasAnyLlmCredentials } from "../shared/llm-credentials";
 import { shouldUseNativeWindowFrame } from "../shared/native-window-frame";
@@ -274,7 +274,7 @@ import {
   startControlPlaneFromSettings,
   getControlPlaneServer,
 } from "./control-plane";
-import { getAttentionService } from "./ipc/attention-handlers";
+import { getAttentionService, notifyAttentionChanged } from "./ipc/attention-handlers";
 import type { WebApplication } from "../host/web/WebApplication";
 import {
   createBrowserAppSignInLink,
@@ -3647,7 +3647,9 @@ if (isMacSafeStorageMigrationWorker) {
             // The scheduler's own definition: a match it would reject must not hide an
             // executing task listed after it.
             const activeStatuses = CRON_ACTIVE_TASK_STATUSES;
-            const tasks = taskRepo.findByWorkspace(params.workspaceId, 50, 0);
+            const tasks = taskRepo.findByWorkspace(params.workspaceId, 50, 0, {
+              localOnly: true,
+            });
             const exactJobMatch = tasks.find(
               (task) =>
                 task.source === "cron" &&
@@ -4385,6 +4387,21 @@ if (isMacSafeStorageMigrationWorker) {
           dbManager,
           channelGateway,
           getRoutineService: () => routineService,
+          onRemoteSessions: {
+            changed: notifyAttentionChanged,
+            waiting: (taskId, kind, notice) => {
+              const notifications = getNotificationService();
+              notifications?.inputRequested(taskId);
+              void notifications?.add({
+                type: "input_required",
+                ...notice,
+                taskId,
+                // The inbox item is always added; the settings only decide the desktop alert.
+                desktopAlert: wantsAttentionAlert(trayManager.getSettings(), kind),
+              });
+            },
+            settled: (taskId) => void getNotificationService()?.inputSettled(taskId),
+          },
         });
         // Auto-start control plane if enabled (and register methods/bridge)
         await startControlPlaneFromSettings({
@@ -4827,7 +4844,9 @@ if (isMacSafeStorageMigrationWorker) {
             getRecentTasks: (_workspaceId, _sinceMs) => {
               try {
                 const taskRepo = new TaskStore(db);
-                return (taskRepo.findByWorkspace(_workspaceId, 200) || []).filter(
+                return (
+                  taskRepo.findByWorkspace(_workspaceId, 200, 0, { localOnly: true }) || []
+                ).filter(
                   (task) => typeof task.createdAt === "number" && task.createdAt >= _sinceMs,
                 );
               } catch {
@@ -4986,7 +5005,7 @@ if (isMacSafeStorageMigrationWorker) {
           handleIpcInvoke: async (channel: string, ...args: Any[]) => {
             switch (channel) {
               case "task:list":
-                return webAccessTaskRepo.findAll();
+                return webAccessTaskRepo.findAll(100, 0, { localOnly: true });
               case "task:create": {
                 const payload = args[0] && typeof args[0] === "object" ? args[0] : {};
                 const prompt = typeof payload.prompt === "string" ? payload.prompt.trim() : "";

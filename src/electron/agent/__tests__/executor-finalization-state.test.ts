@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
+import { TypedMessageLog } from "../executor-skill-drafts";
 import { FinishHookGate } from "../executor-finish-hooks";
 import { CitationTracker } from "../citation/CitationTracker";
 import { createTimelineEmitter } from "../timeline-emitter";
@@ -316,6 +317,30 @@ describe("TaskExecutor terminal finalization state", () => {
       expect(executor.capturePlaybookOutcome).not.toHaveBeenCalledWith("success");
     },
   );
+  it("takes the turn for a skill draft before the completion is stored", async () => {
+    const executor = createExecutorForFinalization();
+    executor.typedMessages = new TypedMessageLog();
+    executor.typedMessages.startTurn("No, use day first", { continues: false });
+    executor.appliedSkills = [];
+    executor.conversationHistory = [];
+    executor.getEffectiveExecutionMode = vi.fn().mockReturnValue("execute");
+    executor.getFinalResponseGuardError = vi.fn().mockReturnValue(null);
+    executor.getResolvedRecoveredFailureStepIds = vi.fn().mockReturnValue([]);
+    const task = executor.task;
+    let correctionLeft: string | undefined = "not asked";
+    executor.daemon.completeTask = vi.fn(async () => {
+      correctionLeft = executor.typedMessages.takeTurn().correction;
+      return { id: task.id, runId: task.runId, status: "completed", terminalStatus: "ok" };
+    });
+    (TaskExecutor as Any).prototype.finalizeTask.call(executor, "The report is ready.");
+    await vi.waitFor(() => expect(executor.capturePlaybookOutcome).toHaveBeenCalled());
+    expect(correctionLeft).toBeUndefined();
+    expect(executor.capturePlaybookOutcome).toHaveBeenCalledWith(
+      "success",
+      undefined,
+      expect.objectContaining({ correction: "No, use day first" }),
+    );
+  });
   it("persists the substantive response candidate validated by the completion guard", () => {
     const answer =
       "Shared team inbox ranked first with 42 votes; total feature votes were 132. Active teams rose from 128 to 149, a change of 21 or 16.4% based on the observed baseline and latest week.";
@@ -743,7 +768,7 @@ describe("TaskExecutor terminal finalization state", () => {
           semanticSummary: "Verified completion projection",
         }),
       );
-      expect(executor.capturePlaybookOutcome).toHaveBeenCalledWith("success");
+      expect(executor.capturePlaybookOutcome.mock.calls[0][0]).toBe("success");
       expect(executor.stopProgressJournal).toHaveBeenCalledOnce();
       expect(executor.saveConversationSnapshot).toHaveBeenCalledOnce();
       expect(executor.closeAcpxRuntimeSession).toHaveBeenCalledWith("completion");

@@ -333,6 +333,20 @@ describe("CustomSkillLoader precedence", () => {
       expect(view.getSkill("plugin-skill")).toBeDefined();
     });
 
+    it("keeps feature pack skills when a workspace skill is saved", async () => {
+      const loader = await loadSkills();
+      const view = loader.forWorkspace(workspaceA);
+      loader.registerPluginSkill(skill("pack-skill", { metadata: { pluginSource: "pack" } }));
+
+      await view.createWorkspaceSkill(skill("saved-from-a-draft"));
+      expect(loader.getSkill("pack-skill")).toBeDefined();
+      expect(view.getSkill("pack-skill")).toBeDefined();
+
+      loader.unregisterPluginSkills("pack");
+      await loader.reloadSkills();
+      expect(loader.getSkill("pack-skill")).toBeUndefined();
+    });
+
     it("resolves {baseDir} to the workspace skill's own folder", async () => {
       const skillsDir = path.join(workspaceA, "skills");
       writeSkill(

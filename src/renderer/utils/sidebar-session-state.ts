@@ -7,16 +7,26 @@ import { taskAgentLabel } from "../../shared/task-agent-label";
 export function sidebarSessionIdentity(task: Task): string {
   const variant = task.agentConfig?.compareVariant;
   const branch = sessionBranchName(task);
+  const computer = task.pairedComputer;
   // Keep ordinary chats to a single line.
   if (
     !branch &&
     !variant &&
+    !computer &&
     !task.worktreePath &&
     !task.agentConfig?.externalRuntime &&
     !task.sidebarAgentLabel
   )
     return "";
-  return [variant && `#${variant}`, branch, taskAgentLabel(task)].filter(Boolean).join(" · ");
+  return [
+    computer?.name,
+    computer?.online === false && "Offline",
+    variant && `#${variant}`,
+    branch,
+    taskAgentLabel(task),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export type SidebarSessionFilter = "all" | "running" | "needs-you";
@@ -48,7 +58,10 @@ export function withAttentionOverlay(
 ): SidebarSessionActivityResolver {
   if (!waiting || waiting.size === 0) return getSidebarSessionActivity;
   return (task) => {
-    const label = canRespondToTaskRequest(task) ? waiting.get(task.id) : undefined;
+    const label =
+      canRespondToTaskRequest(task) && task.pairedComputer?.online !== false
+        ? waiting.get(task.id)
+        : undefined;
     const until = deferred?.get(task.id);
     if (until && label === "Response needed" && task.terminalStatus !== "awaiting_approval") {
       return {

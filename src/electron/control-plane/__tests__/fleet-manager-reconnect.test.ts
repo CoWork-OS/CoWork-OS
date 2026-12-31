@@ -91,12 +91,16 @@ const overSsh = (id: string, localPort: number) =>
 
 let states: Array<RemoteGatewayStatus["state"]>;
 let manager: FleetConnectionManager;
+const onDevicesChanged = vi.fn();
 
 beforeEach(() => {
   vi.useFakeTimers();
   Object.assign(remote, { gatewayError: null, tunnelError: null, clients: [], tunnels: [] });
   states = [];
-  manager = new FleetConnectionManager({ onStateChange: ({ state }) => states.push(state) });
+  manager = new FleetConnectionManager({
+    onStateChange: ({ state }) => states.push(state),
+    onDevicesChanged,
+  });
 });
 afterEach(() => {
   manager.disconnectAll();
@@ -213,8 +217,11 @@ describe("Disconnect and Remove", () => {
   it("ends a removed computer and keeps the others", async () => {
     await manager.connectDevice(device("studio"));
     await manager.connectDevice(device("laptop"));
+    onDevicesChanged.mockClear();
     manager.syncDevices([device("laptop")]);
     expect(manager.listDeviceIds()).toEqual(["laptop"]);
+    // Its sessions leave the list whichever app removed it, also when it was already off.
+    expect(onDevicesChanged).toHaveBeenCalledOnce();
     expect(remote.clients.map((client) => client.state)).toEqual(["disconnected", "connected"]);
   });
 

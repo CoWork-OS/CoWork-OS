@@ -1326,16 +1326,14 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
           ? "LM Studio"
           : PROVIDERS.find((provider) => provider.id === onboarding.data.selectedProvider)?.name ||
             getModelAccessDescriptor(onboarding.data.selectedProvider).name
-      : onboarding.usesClaudeCode
-        ? "Claude Code"
-        : "Not configured yet";
+      : (onboarding.ownAgent ?? "Not configured yet");
     const providerAccess = onboarding.data.selectedProvider
       ? onboarding.data.selectedProvider === "openai" && !onboarding.data.apiKey
         ? "Account sign-in"
         : isLmStudio
           ? "Local"
           : getModelAccessDescriptor(onboarding.data.selectedProvider).label
-      : onboarding.usesClaudeCode
+      : onboarding.ownAgent
         ? "Its own sign-in"
         : "Connect later";
     const workStyleLabel =
@@ -1430,8 +1428,8 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
                 <p>
                   {onboarding.data.selectedProvider
                     ? `${providerAccess}. This route powers the same CoWork OS tools, memory, and workflows.`
-                    : onboarding.usesClaudeCode
-                      ? "New sessions run in your own Claude Code."
+                    : onboarding.ownAgent
+                      ? `New sessions run in your own ${onboarding.ownAgent}.`
                       : "Connect an account, API, gateway, cloud route, or local model later in Settings."}
                 </p>
               </div>
@@ -1653,9 +1651,11 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
           signingIn={false}
           disabled={signingIn !== null}
           onConnectChatGPT={() => void onboarding.signInWithAccount("chatgpt")}
-          onClaudeCode={onboarding.confirmClaudeCode}
+          onClaudeCode={() => onboarding.confirmOwnAgent("Claude Code")}
           onContinue={(account) =>
-            account === "claude" ? onboarding.confirmClaudeCode() : onboarding.confirmChatGPT()
+            account === "claude"
+              ? onboarding.confirmOwnAgent("Claude Code")
+              : onboarding.confirmChatGPT()
           }
         />
         <button

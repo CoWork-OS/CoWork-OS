@@ -143,8 +143,8 @@ These are not checked mechanically. Follow them in new and changed code.
   `admitConnectedAgentTurn` and `resolveConnectedAgentAccess`. Only a program in
   `ASK_FIRST_PROGRAMS` (`src/shared/connected-agents.ts`) runs without Full access. Add one there
   only when the real program was seen to ask before every change, also against settings that allow
-  everything (`scripts/qa/ask-first-agent.mjs`), because nothing holds it to that. An agent from the
-  public registry starts only from a launch that passed `launchSchema` in `registry.ts` there, and only when it is installed.
+  everything (`scripts/qa/ask-first-agent.mjs`, `scripts/qa/ask-first-codex.mjs`), because nothing
+  holds it to that. An agent from the public registry starts only from a launch that passed `launchSchema` in `registry.ts` there, and only when it is installed.
 - Claude Code and Codex on the person's servers run only through `src/electron/studio/servers/`. A turn
   spends one `PersonPermit` from a click in the main window. Never read or copy a sign-in there, pass
   an API key, or switch accounts automatically.

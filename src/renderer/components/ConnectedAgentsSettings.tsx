@@ -249,6 +249,11 @@ export function AgentCard({
           : `${agent.enabled ? "" : "Turned off. "}${describeAgentStatus(status)}`}
         {!checking && status.message ? ` It said: ${status.message}` : ""}
       </p>
+      {status.cannotAsk && !checking && (
+        <p className="settings-description">
+          It needs Full access here. With Ask for approval: {status.cannotAsk}
+        </p>
+      )}
       {setup && (
         <p className="settings-description">
           {setup.description} {status.state === "sign_in" && !checking ? setup.signIn : ""}
@@ -311,16 +316,14 @@ export function AgentCard({
 function ProgramRow({
   program,
   installed,
-  onboarding,
   children,
 }: {
   program: ConnectedAgentProgram;
   installed: boolean;
-  onboarding?: boolean;
   children?: ReactNode;
 }) {
   const needs = INSTALLED_AGENT_SETUP[program]?.description ?? CONNECTED_AGENT_NEEDS[program];
-  const found = installed && !onboarding ? "Found on this computer" : "";
+  const found = installed ? "Found on this computer" : "";
   return (
     <li>
       <AgentIcon program={program} size={18} />
@@ -337,9 +340,9 @@ function ProgramRow({
  * Settings > AI & Models > Agents: other agents the person installed, each with its own sign-in.
  * A session can then run in one of them, like in Claude Code.
  */
-export function ConnectedAgentsSettings({ onboarding }: { onboarding?: ConnectedAgentsState }) {
+export function ConnectedAgentsSettings() {
   const available = connectedAgentsAvailable();
-  const [state, setState] = useState<ConnectedAgentsState | null>(onboarding ?? null);
+  const [state, setState] = useState<ConnectedAgentsState | null>(null);
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const problem = useRef<HTMLParagraphElement>(null);
@@ -369,8 +372,8 @@ export function ConnectedAgentsSettings({ onboarding }: { onboarding?: Connected
   );
 
   useEffect(() => {
-    if (available && !onboarding) void act("list", () => window.electronAPI.getConnectedAgents?.());
-  }, [available, act, onboarding]);
+    if (available) void act("list", () => window.electronAPI.getConnectedAgents?.());
+  }, [available, act]);
 
   if (!available) {
     return (
@@ -403,77 +406,45 @@ export function ConnectedAgentsSettings({ onboarding }: { onboarding?: Connected
 
   const isAdded = (program: ConnectedAgentProgram) =>
     state?.agents.some((agent) => agent.program === program) ?? false;
-  const programs = state?.programs.filter(
-    ({ program, installed }) => installed && !(onboarding && isAdded(program)),
-  );
-  const missing = onboarding ? [] : (state?.programs.filter(({ installed }) => !installed) ?? []);
+  const programs = state?.programs.filter(({ installed }) => installed);
+  const missing = state?.programs.filter(({ installed }) => !installed) ?? [];
   return (
-    <div className={onboarding ? "installed-agent-setup" : "settings-section claude-code-settings"}>
-      {!onboarding && (
-        <>
-          <h3>Agents</h3>
-          <p className="settings-description">
-            Use installed programs in New session or Build comparisons. Adding one starts it in an
-            empty folder to check its account and models. No task is sent.
-          </p>
-        </>
-      )}
+    <div className="settings-section claude-code-settings">
+      <h3>Agents</h3>
+      <p className="settings-description">
+        Use installed programs in New session or Build comparisons. Adding one starts it in an empty
+        folder to check its account and models. No task is sent.
+      </p>
       <ul className="claude-code-notice">
         {CONNECTED_AGENT_NOTICE.map((line) => (
           <li key={line}>{line}</li>
         ))}
       </ul>
-      {!onboarding && (
-        <p className="settings-description">
-          <a href={DOCS_URL} target="_blank" rel="noreferrer">
-            What CoWork OS starts, asks and refuses
-          </a>
-        </p>
-      )}
+      <p className="settings-description">
+        <a href={DOCS_URL} target="_blank" rel="noreferrer">
+          What CoWork OS starts, asks and refuses
+        </a>
+      </p>
       {error && (
         <p ref={problem} className="claude-code-warning" role="alert">
           {error}
         </p>
       )}
-      {state?.agents.map((agent) =>
-        onboarding ? (
-          <div key={agent.id} className="installed-agent-result" role="status">
-            <strong>{agent.name}</strong>
-            {" · "}
-            {busy[agent.id]
-              ? "Checking…"
-              : !agent.enabled
-                ? "Turned off in Settings."
-                : describeAgentStatus(agent.status)}
-            {agent.status.state === "sign_in" &&
-              " " +
-                (INSTALLED_AGENT_SETUP[agent.program]?.signIn ??
-                  "Sign in under Settings → Agents.")}
-          </div>
-        ) : (
-          <AgentCard key={agent.id} agent={agent} busy={busy[agent.id]} act={act} />
-        ),
-      )}
-      {!onboarding && (
-        <div className="claude-code-row">
-          <h4>Add an agent</h4>
-          <button
-            type="button"
-            className="button-secondary button-small"
-            disabled={Boolean(busy.list)}
-            onClick={() => void act("list", () => window.electronAPI.getConnectedAgents?.())}
-          >
-            {busy.list ? "Refreshing…" : "Refresh programs"}
-          </button>
-        </div>
-      )}
-      {onboarding && Boolean(programs?.length) && (
-        <p className="settings-description">
-          Add starts the program in an empty folder to check its account and models. No task is
-          sent.
-        </p>
-      )}
-      {!onboarding && programs?.length === 0 && (
+      {state?.agents.map((agent) => (
+        <AgentCard key={agent.id} agent={agent} busy={busy[agent.id]} act={act} />
+      ))}
+      <div className="claude-code-row">
+        <h4>Add an agent</h4>
+        <button
+          type="button"
+          className="button-secondary button-small"
+          disabled={Boolean(busy.list)}
+          onClick={() => void act("list", () => window.electronAPI.getConnectedAgents?.())}
+        >
+          {busy.list ? "Refreshing…" : "Refresh programs"}
+        </button>
+      </div>
+      {programs?.length === 0 && (
         <p className="settings-description">
           None of the programs below was found on this computer. Install one, then choose{" "}
           <strong>Refresh programs</strong>.
@@ -481,7 +452,7 @@ export function ConnectedAgentsSettings({ onboarding }: { onboarding?: Connected
       )}
       <ul className="connected-agent-programs">
         {programs?.map(({ program }) => (
-          <ProgramRow key={program} program={program} installed onboarding={Boolean(onboarding)}>
+          <ProgramRow key={program} program={program} installed>
             <button
               type="button"
               className="button-secondary"
@@ -513,7 +484,7 @@ export function ConnectedAgentsSettings({ onboarding }: { onboarding?: Connected
           </ul>
         </details>
       )}
-      {!onboarding && state && (
+      {state && (
         <AgentRegistry
           busy={Object.keys(busy).length > 0}
           onAdd={(registryId, starts) => void add({ registryId, starts })}

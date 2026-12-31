@@ -221,4 +221,66 @@ describe("document writer", () => {
     ]);
     expect(saved).toBe(section + p("Added") + "<w:sectPr/>");
   });
+
+  it("keeps pictures and section settings when every paragraph gets a new style", async () => {
+    // Choosing a text style replaces the paragraph in the editor, and the new one has no id.
+    const picture = "<w:p><w:r><w:drawing/></w:r></w:p>";
+    const withPicture = "<w:p><w:r><w:drawing/><w:t>Offer</w:t></w:r></w:p>";
+    const saved = await saveEdited(picture + withPicture + "<w:sectPr/>", () => [
+      { type: "heading", level: 1, runs: [{ text: "Offer" }] },
+    ]);
+    expect(saved).toBe(
+      picture +
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>' +
+        '<w:r><w:t xml:space="preserve">Offer</w:t></w:r></w:p>' +
+        "<w:p><w:r><w:drawing/><w:t></w:t></w:r></w:p><w:sectPr/>",
+    );
+  });
+
+  it("adds the first text of a letterhead after its picture", async () => {
+    const picture = "<w:p><w:r><w:drawing/></w:r></w:p>";
+    for (const section of ["", "<w:sectPr/>", "<w:sectPr><w:pgSz/></w:sectPr>"]) {
+      const saved = await saveEdited(picture + section, () => [
+        { type: "paragraph", runs: [{ text: "Dear" }, { text: " Ann", bold: true }] },
+      ]);
+      expect(saved).toBe(
+        `${picture}<w:p><w:r><w:t xml:space="preserve">Dear</w:t></w:r>` +
+          `<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve"> Ann</w:t></w:r></w:p>${section}`,
+      );
+    }
+  });
+
+  it("keeps the header and the lists of a document when its text becomes a list", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "cowork-docx-list-"));
+    const outPath = path.join(tmpDir, "list.docx");
+    await writeEditableDocumentBlocksToDocxFile(outPath, [
+      { type: "paragraph", runs: [{ text: "Milk" }] },
+    ]);
+    const before = await JSZip.loadAsync(await fs.readFile(outPath));
+    before.file("word/header1.xml", "<w:hdr>Letterhead</w:hdr>");
+    await fs.writeFile(outPath, await before.generateAsync({ type: "nodebuffer" }));
+
+    await writeEditableDocumentBlocksToDocxFile(outPath, [
+      { type: "bullet", runs: [{ text: "Milk" }] },
+      { type: "numbered", runs: [{ text: "Pay" }] },
+    ]);
+
+    const after = await JSZip.loadAsync(await fs.readFile(outPath));
+    const read = async (name: string) => (await after.file(name)?.async("text")) ?? "";
+    expect(await read("word/header1.xml")).toBe("<w:hdr>Letterhead</w:hdr>");
+    const numbering = await read("word/numbering.xml");
+    const formats = Array.from(
+      (await read("word/document.xml")).matchAll(/<w:numId w:val="(\d+)"\/>/g),
+      ([, numId]) => {
+        const num = new RegExp(`<w:num w:numId="${numId}"[^>]*><w:abstractNumId w:val="(\\d+)"/>`);
+        const abstractId = numbering.match(num)?.[1];
+        return numbering
+          .split("<w:abstractNum ")
+          .find((part) => part.includes(`w:abstractNumId="${abstractId}"`))
+          ?.match(/<w:numFmt w:val="(\w+)"/)?.[1];
+      },
+    );
+    expect(formats).toEqual(["bullet", "decimal"]);
+    expect(numbering.lastIndexOf("<w:abstractNum ")).toBeLessThan(numbering.indexOf("<w:num "));
+  });
 });

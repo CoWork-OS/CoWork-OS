@@ -35,10 +35,10 @@ describe("the access of an added agent", () => {
     policy = runtime,
   ) => resolveConnectedAgentAccess({ name: "Agent", program }, permissions, policy);
 
-  it("takes every program with Full access, and only OpenCode with Ask for approval", () => {
+  it("takes every program with Full access, and only Codex and OpenCode with Ask for approval", () => {
     for (const program of [...CONNECTED_AGENT_PROGRAMS, "registry"] as const) {
       expect(resolve(program, FULL)).toBe("full");
-      if (program === "opencode") expect(resolve(program, ASK)).toBe("ask");
+      if (["codex", "opencode"].includes(program)) expect(resolve(program, ASK)).toBe("ask");
       else expect(() => resolve(program, ASK)).toThrow("only with Full access");
     }
   });
@@ -51,9 +51,11 @@ describe("the access of an added agent", () => {
     ["no network", { accessNetworkMode: "disabled" }],
     ["no commands", { shell: false }],
     ["an unavailable profile", { accessProfileUnavailable: true }],
-  ])("refuses OpenCode with %s", (_what, change) => {
+  ])("refuses Codex and OpenCode with %s", (_what, change) => {
     const permissions = { ...ASK, ...change } as WorkspacePermissions;
-    expect(() => resolve("opencode", permissions)).toThrow("Ask for approval or Full access");
+    for (const program of ["codex", "opencode"] as const) {
+      expect(() => resolve(program, permissions)).toThrow("Ask for approval or Full access");
+    }
   });
 
   it("refuses both where an administrator sets limits", () => {

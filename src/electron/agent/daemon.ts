@@ -2382,8 +2382,9 @@ export class AgentDaemon extends EventEmitter {
       this.vacuumRunning = true;
       try {
         const db = this.dbManager.getDatabase();
-        const vacuumed = (await getDatabaseClient())
-          ? await vacuumInWorker(db, thresholdMb)
+        const worker = await getDatabaseClient();
+        const vacuumed = worker
+          ? await vacuumInWorker(db, worker, thresholdMb)
           : new TaskEventRepository(db).vacuumIfNeeded(thresholdMb);
         if (vacuumed) log.info(`DB maintenance: vacuumed (freelist threshold ${thresholdMb} MB)`);
       } catch (error) {

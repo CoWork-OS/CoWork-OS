@@ -120,17 +120,18 @@ export async function pruneWorkSessionItems(
   return deleted;
 }
 
-/** How long a VACUUM may take, and how long the host's own writes wait for it. */
+/** How long a VACUUM may take, and how long the app's own writes wait for it. */
 const VACUUM_DEADLINE_MS = 10 * 60_000;
 
 /**
  * VACUUM in a worker started for it, when at least `thresholdMb` is free. The app's thread
  * and its reads keep running (measured: 1.6 s for 400 MB of data, 5 s for 1.5 GB). Writes
  * still wait for the lock, wherever VACUUM runs, so call this only while no task is active;
- * the host's busy timeout is raised so that a write in that window waits instead of failing.
+ * a write in that window, on the host or through `appClient`, waits instead of failing.
  */
 export async function vacuumInWorker(
   host: Database.Database,
+  appClient: DatabaseClient,
   thresholdMb: number,
   options: { workerPath?: string } = {},
 ): Promise<boolean> {
@@ -145,7 +146,9 @@ export async function vacuumInWorker(
   });
   try {
     host.pragma(`busy_timeout = ${VACUUM_DEADLINE_MS}`);
-    await client.execute("maintenance.vacuum", undefined, { deadlineMs: VACUUM_DEADLINE_MS });
+    await appClient.withMinimumDeadline(VACUUM_DEADLINE_MS, () =>
+      client.execute("maintenance.vacuum", undefined, { deadlineMs: VACUUM_DEADLINE_MS }),
+    );
     return true;
   } finally {
     if (host.open) host.pragma(`busy_timeout = ${HOST_BUSY_TIMEOUT_MS}`);

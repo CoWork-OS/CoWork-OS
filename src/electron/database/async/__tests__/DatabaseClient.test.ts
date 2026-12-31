@@ -247,6 +247,29 @@ describe("DatabaseClient with a real worker", () => {
     expect(markers()).toEqual([]);
   });
 
+  it("lets writes wait past the default deadline while the lock is held on purpose", async () => {
+    const client = await start({ writeDeadlineMs: 150 });
+    const holder = new Database(dbPath);
+    holder.exec("BEGIN IMMEDIATE");
+    try {
+      await client.withMinimumDeadline(60_000, async () => {
+        const write = client.executeCommand("test.insertMarker", { name: "waited" });
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        holder.exec("COMMIT");
+        await expect(write).resolves.toEqual({ inserted: "waited" });
+      });
+      holder.exec("BEGIN IMMEDIATE");
+      await expectDatabaseError(client.executeCommand("test.insertMarker", { name: "late" }), {
+        code: "busy_timeout",
+        outcome: "not_committed",
+      });
+      holder.exec("COMMIT");
+    } finally {
+      holder.close();
+    }
+    expect(markers()).toEqual(["waited"]);
+  });
+
   it("rejects queued work whose deadline passed before it started", async () => {
     const client = await start();
     const long = client.executeCommand("test.sleep", { ms: 300 });
@@ -530,6 +553,11 @@ describe("maintenance pilot through the worker", () => {
 
   it("vacuums in a worker of its own while the host keeps reading and writing", async () => {
     const db = manager.getDatabase();
+    client = await DatabaseClient.start({
+      dbPath: manager.getDatabasePath(),
+      requiredTables: [],
+      workerPath,
+    });
     db.exec("CREATE TABLE vacuum_test (id INTEGER PRIMARY KEY, body BLOB)");
     const fill = db.prepare("INSERT INTO vacuum_test (body) VALUES (zeroblob(4096))");
     db.transaction(() => {
@@ -540,7 +568,7 @@ describe("maintenance pilot through the worker", () => {
     const busyTimeout = db.pragma("busy_timeout", { simple: true });
     expect(freePages()).toBeGreaterThan(1_000);
 
-    await expect(vacuumInWorker(db, 500, { workerPath })).resolves.toBe(false);
+    await expect(vacuumInWorker(db, client, 500, { workerPath })).resolves.toBe(false);
     expect(freePages()).toBeGreaterThan(1_000);
 
     let turns = 0;
@@ -549,7 +577,7 @@ describe("maintenance pilot through the worker", () => {
       fill.run();
     }, 1);
     try {
-      await expect(vacuumInWorker(db, 1, { workerPath })).resolves.toBe(true);
+      await expect(vacuumInWorker(db, client, 1, { workerPath })).resolves.toBe(true);
     } finally {
       clearInterval(timer);
     }

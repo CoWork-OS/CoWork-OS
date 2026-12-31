@@ -150,6 +150,8 @@ export class DatabaseClient {
   private restarts = 0;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private drainWaiter: (() => void) | null = null;
+  /** The least any request may wait while `withMinimumDeadline` runs. */
+  private minimumDeadlineMs = 0;
 
   private constructor(options: DatabaseClientOptions) {
     this.options = {
@@ -207,6 +209,19 @@ export class DatabaseClient {
     return this.executeCommand(command, args, options) as Promise<DatabaseCommandResult<Name>>;
   }
 
+  /**
+   * Let requests sent during `run` wait at least `deadlineMs`: for a known long hold of the
+   * write lock (VACUUM), when a write must wait rather than be rejected. One hold at a time.
+   */
+  async withMinimumDeadline<T>(deadlineMs: number, run: () => Promise<T>): Promise<T> {
+    this.minimumDeadlineMs = deadlineMs;
+    try {
+      return await run();
+    } finally {
+      this.minimumDeadlineMs = 0;
+    }
+  }
+
   /** Untyped variant for commands registered outside `DATABASE_COMMANDS` (tests). */
   executeCommand(
     command: string,
@@ -256,7 +271,10 @@ export class DatabaseClient {
 
     const deadlineMs =
       options.deadlineMs ??
-      (kind === "read" ? this.options.readDeadlineMs : this.options.writeDeadlineMs);
+      Math.max(
+        this.minimumDeadlineMs,
+        kind === "read" ? this.options.readDeadlineMs : this.options.writeDeadlineMs,
+      );
     // The deadline starts now, so time spent waiting on the host counts toward it.
     const deadlineAt = Date.now() + deadlineMs;
 

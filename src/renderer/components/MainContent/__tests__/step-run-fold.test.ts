@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   collectStrandedCommandOutputs,
+  commandFailed,
   commandStepLabel,
   foldStepRuns,
   type StepRunPart,
@@ -110,6 +111,31 @@ it("names a command by what the agent said it is for", () => {
   const command = { command: "ls", description: "List the files", isRunning: false };
   expect(commandStepLabel(command)).toBe("List the files");
   expect(commandStepLabel({ ...command, stopped: true })).toBe("Stopped: List the files");
+});
+
+it("says that a command failed, but not when exit code 1 is its answer", () => {
+  const ended = (command: string, exitCode: number, more = {}) =>
+    commandStepLabel({ command, isRunning: false, exitCode, ...more });
+  expect(ended("npm test", 1)).toBe("Failed: npm test");
+  expect(ended("npm test", 1, { description: "Run the tests" })).toBe("Failed: Run the tests");
+  expect(ended("npm test", 0)).toBe("Ran npm test");
+  expect(ended("npm test", 130, { stopped: true })).toBe("Stopped npm test");
+  expect(commandStepLabel({ command: "npm test", isRunning: true, exitCode: null })).toBe(
+    "Running npm test",
+  );
+  for (const command of [
+    "grep -rn 'a | b' src",
+    "cd /w && git diff --quiet",
+    "cat a.txt | rg todo",
+    "test -f a.txt",
+  ])
+    expect(commandFailed({ command, isRunning: false, exitCode: 1 }), command).toBe(false);
+  expect(commandFailed({ command: "grep a missing.txt", isRunning: false, exitCode: 2 })).toBe(
+    true,
+  );
+  expect(commandFailed({ command: "grep a b && npm test", isRunning: false, exitCode: 1 })).toBe(
+    true,
+  );
 });
 
 it("puts a command whose event draws no row above the row that follows it", () => {

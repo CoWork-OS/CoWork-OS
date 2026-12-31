@@ -6,6 +6,12 @@ export interface RepositoryPreflightRequest {
   path?: string;
 }
 
+/** Lines added and removed since the last commit. */
+export interface ChangedLineCount {
+  added: number;
+  removed: number;
+}
+
 export interface RepositoryPreflight {
   workspaceId: string;
   /** Empty for a folder of several repositories, which has `repositories` instead. */
@@ -16,6 +22,11 @@ export interface RepositoryPreflight {
   paths: string[];
   /** One short Git status per visible path, in the same order. */
   statuses: string[];
+  /**
+   * One per visible path, in the same order. Null for a file that is not counted: a new one, which
+   * is read only once it is picked, or one that is no text. Absent when Git could not count.
+   */
+  lineCounts?: Array<ChangedLineCount | null>;
   limited: boolean;
   path?: string;
   diff?: string;

@@ -548,7 +548,7 @@ async function run({ relaunch, seeded, profile, model, shot: defaultShot }, loca
       .getByText(/local edit to keep/)
       .first()
       .waitFor();
-    assert.match(await pane.innerText(), /Shared checkout/);
+    assert.match(await pane.innerText(), /can include your own edits/);
     assert.equal(await pane.getByRole("button", { name: "Merge" }).count(), 0);
     await pane.getByRole("button", { name: "Reference orders.txt in your draft" }).press("Enter");
     await pane.getByText(/Added to your draft/).waitFor();
@@ -564,8 +564,7 @@ async function run({ relaunch, seeded, profile, model, shot: defaultShot }, loca
     const refresh = pane.getByRole("button", { name: "Refresh project changes" });
     await refresh.click();
     await pane.getByText("manual-review", { exact: true }).waitFor();
-    const file = pane.getByRole("combobox", { name: "Changed file" });
-    await file.selectOption("notes.md");
+    await pane.locator("summary", { hasText: "notes.md" }).click();
     await pane
       .getByText(/separate manual note/)
       .first()
@@ -581,7 +580,7 @@ async function run({ relaunch, seeded, profile, model, shot: defaultShot }, loca
     );
     assert.equal((await readTasks(prompt)).length, 1);
     console.log(
-      "Shared checkout labelled, changed branch and untracked preview confirmed, existing human edit and unsent reference intact.",
+      "Shared folder labelled, changed branch and untracked preview confirmed, existing human edit and unsent reference intact.",
     );
     return;
   }

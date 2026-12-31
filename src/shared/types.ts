@@ -4844,6 +4844,8 @@ export type TaskStatusStripState =
 
 export interface TaskStatusStripViewModel {
   visible: boolean;
+  /** The run ended well and the conversation, with its files line, says everything there is. */
+  saidByConversation?: boolean;
   state: TaskStatusStripState;
   tone: "neutral" | "active" | "success" | "warning" | "danger";
   primaryLabel: string;
@@ -5887,6 +5889,8 @@ export interface RequestUserInputPreview {
   text: string;
   /** Characters left out when the content was longer than the card shows. */
   omittedChars?: number;
+  /** The same change file by file, when all of it fits. `text` is for places that can't draw it. */
+  changes?: RequestUserInputFileChange[];
   /** For a command: what in it needs the person's yes. */
   risks?: CommandRisk[];
   /** Places beyond the listed ones. Each reason is listed at least once. */
@@ -5897,6 +5901,19 @@ export interface RequestUserInputPreview {
   purpose?: string;
   /** What happens when nobody answers, where that is not simply waiting. */
   unanswered?: string;
+}
+
+/** One file an approval would change. */
+export interface RequestUserInputFileChange {
+  /** As the person reads it, inside the workspace where that is possible. */
+  path: string;
+  /** The file as the request names it. The copy captured for this request has the same name. */
+  target: string;
+  /** The text that is replaced. Absent when the whole file is written. */
+  before?: string;
+  after: string;
+  /** Every match of `before` is replaced, not one. */
+  everyMatch?: boolean;
 }
 
 /** One reason a command needs consent, and the part of the command it is about. */

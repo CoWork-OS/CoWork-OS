@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, RefreshCw, X, GitBranch } from "lucide-react";
+import { ArrowUpRight, ChevronRight, RefreshCw, X, GitBranch } from "lucide-react";
+import { TruncatedText } from "../TruncatedText";
 import { CandidatePatch, PatchLines } from "./CandidatePatch";
 import { editStatus, useExistingEdits } from "../MainContent/ExistingEdits";
 import { usePatch } from "./use-branch-review";
@@ -8,6 +9,8 @@ import { refreshCheckout, useCheckoutState } from "./use-checkout-state";
 import { fileReference, FileReferenceButton, type ReferenceAction } from "./FileReferenceButton";
 import { openBranchReview } from "./open-review";
 import { describeRepositories, splitRepositoryPath } from "../../../shared/project-repositories";
+import type { ChangedLineCount, RepositoryPreflight } from "../../../shared/repository-preflight";
+import { splitPatch } from "../../../shared/review-patch";
 import type { WorktreeReviewResult } from "../../../shared/types";
 import "./branch-review.css";
 import "./changes-pane.css";
@@ -223,10 +226,40 @@ function IsolatedChanges({
   );
 }
 
+/** What happened to a file. That its lines changed is what the counts beside it say. */
+function changeWord(status: string): string {
+  return editStatus(status).replace(/^Modified(?: · )?/, "");
+}
+
+/** Nothing while a file is left out of the count, such as a new one: the sum would look complete. */
+function totalLineCount(counts: RepositoryPreflight["lineCounts"]): ChangedLineCount | undefined {
+  if (!counts || counts.length < 2) return undefined;
+  const total = { added: 0, removed: 0 };
+  for (const count of counts) {
+    if (!count) return undefined;
+    total.added += count.added;
+    total.removed += count.removed;
+  }
+  return total;
+}
+
+function LineCount({ count }: { count?: ChangedLineCount | null }) {
+  if (!count) return null;
+  return (
+    <span
+      className="br-changes-count"
+      aria-label={`${count.added} added, ${count.removed} removed`}
+    >
+      <b>+{count.added}</b> <b>−{count.removed}</b>
+    </span>
+  );
+}
+
 function ProjectChanges({ workspaceId, onClose, addToDraft }: ChangesProps) {
   const { snapshot, selection, select, pending, error, ready, reload } =
     useExistingEdits(workspaceId);
   const [split, setSplit] = useState(false);
+  const [folded, setFolded] = useState(false);
   const [message, setMessage] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -264,6 +297,7 @@ function ProjectChanges({ workspaceId, onClose, addToDraft }: ChangesProps) {
         <h2 tabIndex={-1} ref={heading}>
           Project changes
         </h2>
+        {!error && <LineCount count={totalLineCount(snapshot?.lineCounts)} />}
         <button
           type="button"
           className="br-pane-review"
@@ -279,6 +313,7 @@ function ProjectChanges({ workspaceId, onClose, addToDraft }: ChangesProps) {
           title="Refresh project changes"
           onClick={() => {
             setMessage("");
+            setFolded(false);
             reload();
           }}
         >
@@ -302,61 +337,66 @@ function ProjectChanges({ workspaceId, onClose, addToDraft }: ChangesProps) {
         </div>
       )}
       <div className="br-pane-body">
-        <p>Shared checkout. These edits can include your own work. Refresh to see later changes.</p>
-        {snapshot && !error && snapshot.paths.length > 0 && (
-          <label className="br-local-choice">
-            Changed file
-            <select
-              value={selection || ""}
-              onChange={(event) => {
-                setMessage("");
-                select(event.target.value);
-              }}
-            >
-              <option value="" disabled>
-                Choose a file…
-              </option>
-              {snapshot.paths.map((path, i) => (
-                <option key={path} value={path}>
-                  {path} · {editStatus(snapshot.statuses[i])}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {snapshot?.limited && <p>Some paths are hidden for privacy, access or size.</p>}
-        <p role="status" className={pending ? "loading-note" : undefined}>
-          {pending
-            ? "Reading project changes…"
-            : error
-              ? "The file or checkout changed. Refresh the list."
-              : !snapshot?.paths.length
-                ? snapshot?.limited
+        <p className="br-local-note">These can include your own edits in this folder.</p>
+        <p role="status" className={pending && !snapshot ? "loading-note" : undefined}>
+          {error
+            ? "The file or checkout changed. Refresh the list."
+            : !snapshot
+              ? "Reading project changes…"
+              : !snapshot.paths.length
+                ? snapshot.limited
                   ? "No files available to preview."
                   : "No pending edits in this folder."
-                : snapshot.notice || message}
+                : message}
         </p>
-        {ready && selection && snapshot?.diff && (
-          <details key={selection} open className="br-file">
-            <summary>
-              <span>{selection}</span>
-              <FileReferenceButton onReference={add} path={selection} pending />
-            </summary>
-            <div
-              className="br-code wrap"
-              tabIndex={0}
-              role="region"
-              aria-label={"Difference in " + selection}
-            >
-              <PatchLines
-                text={snapshot.diff}
-                path={selection}
-                split={split}
-                query=""
-                hideSpace={false}
-              />
-            </div>
-          </details>
+        {snapshot &&
+          !error &&
+          snapshot.paths.map((path, i) => {
+            const open = path === selection && !folded;
+            const patch = open && ready ? splitPatch(snapshot.diff ?? "")[0] : undefined;
+            return (
+              <details key={path} open={open} className="br-file br-local-file">
+                <summary
+                  title={`${path} · ${editStatus(snapshot.statuses[i])}`}
+                  onClick={(event) => {
+                    // One file is open at a time, and only that one is read.
+                    event.preventDefault();
+                    setMessage("");
+                    setFolded(open);
+                    if (!open) select(path);
+                  }}
+                >
+                  <ChevronRight size={13} aria-hidden="true" />
+                  <TruncatedText text={path} mode="start" title={null} />
+                  <small>{changeWord(snapshot.statuses[i])}</small>
+                  <LineCount count={snapshot.lineCounts?.[i]} />
+                  {patch && !patch.binary && (
+                    <FileReferenceButton onReference={add} path={path} pending />
+                  )}
+                </summary>
+                {open && !ready && <p className="loading-note">Reading this file…</p>}
+                {open && ready && snapshot.notice && <p>{snapshot.notice}</p>}
+                {patch && (
+                  <div
+                    className="br-code wrap"
+                    tabIndex={0}
+                    role="region"
+                    aria-label={"Difference in " + path}
+                  >
+                    <PatchLines
+                      text={patch.content}
+                      path={path}
+                      split={split}
+                      query=""
+                      hideSpace={false}
+                    />
+                  </div>
+                )}
+              </details>
+            );
+          })}
+        {snapshot?.limited && (
+          <p className="br-local-note">Some paths are hidden for privacy, access or size.</p>
         )}
       </div>
     </aside>

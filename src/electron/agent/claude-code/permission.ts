@@ -13,6 +13,7 @@ import { GuardrailManager } from "../../guardrails/guardrail-manager";
 import { evaluateWorkspaceFilesystemAccess } from "../../security/access-profile-paths";
 import { HOME_CREDENTIAL_STORE_PATHS } from "../../security/credential-store-paths";
 import { isPathInside } from "../../utils/path-containment";
+import { markLines } from "../approval-file-changes";
 
 /** The only tools the program is started with. Everything else is left out of the run. */
 export const CLAUDE_CODE_TOOLS = [
@@ -178,12 +179,7 @@ function editPreview(tool: string, input: Record<string, unknown>): string {
     const mode = text(input.edit_mode) || "replace";
     return `${mode} cell ${text(input.cell_id)}\n\n${text(input.new_source)}`;
   }
-  const lines = (value: unknown, mark: string) =>
-    text(value)
-      .split("\n")
-      .map((line) => `${mark} ${line}`)
-      .join("\n");
-  return `${input.replace_all === true ? "Replace every match\n\n" : ""}${lines(input.old_string, "-")}\n${lines(input.new_string, "+")}`;
+  return `${input.replace_all === true ? "Replace every match\n\n" : ""}${markLines(input.old_string, "-")}\n${markLines(input.new_string, "+")}`;
 }
 
 async function decideWrite(
@@ -207,10 +203,12 @@ async function decideWrite(
     );
   }
   const verb = tool === "Write" ? "write" : "edit";
+  const shown =
+    path.relative(deps.workspace.path, path.resolve(deps.workspace.path, target)) || target;
   const approved = await deps.ask({
     type: inside ? "workspace_write" : "external_file_access",
     description: inside
-      ? `Claude Code wants to ${verb} ${path.relative(deps.workspace.path, path.resolve(deps.workspace.path, target)) || target}.`
+      ? `Claude Code wants to ${verb} ${shown}.`
       : `Claude Code wants to ${verb} a file outside this workspace: ${access.path}.`,
     details: {
       tool: tool === "Write" ? "write_file" : "edit_file",
@@ -220,6 +218,19 @@ async function decideWrite(
       approvalPreview: {
         label: tool === "Write" ? "New content" : "Change",
         text: preview,
+        ...(tool === "NotebookEdit"
+          ? {}
+          : {
+              changes: [
+                {
+                  path: inside ? shown : access.path,
+                  target: access.path,
+                  ...(tool === "Edit" ? { before: text(input.old_string) } : {}),
+                  after: text(tool === "Write" ? input.content : input.new_string),
+                  ...(input.replace_all === true ? { everyMatch: true } : {}),
+                },
+              ],
+            }),
       },
     },
   });

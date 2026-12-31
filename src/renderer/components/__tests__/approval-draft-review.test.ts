@@ -22,7 +22,7 @@ it("escapes text and displays the version and truncation in the shared review", 
       ],
     }),
   );
-  expect(html).toContain("File version aaaaaaaaaaaa");
+  expect(html).toContain("Version aaaaaaaaaaaa");
   expect(html).toContain("&lt;script&gt;");
   expect(html).not.toContain("<script>");
   expect(html).toContain("Preview truncated");
@@ -39,7 +39,7 @@ describe("file revision matching", () => {
       }),
     );
     expect(html).not.toContain("WRONG REVISION");
-    expect(html).toContain("Text preview unavailable");
+    expect(html).toContain("Its text can&#x27;t be shown here");
   });
   it("shows no draft before a local linked review resolves", () => {
     const request = {

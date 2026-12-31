@@ -21,6 +21,7 @@ describe("approval wording", () => {
     expect(describeToolApprovalRequest("canvas_create")).toBe(
       "Allow CoWork OS to open a live canvas?",
     );
+    expect(describeToolApprovalRequest("write_file")).toBe("Allow CoWork OS to write a file?");
     expect(describeToolApprovalRequest("send_fax")).toBe(
       "Allow CoWork OS to use the send fax tool?",
     );

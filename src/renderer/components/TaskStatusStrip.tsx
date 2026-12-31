@@ -70,6 +70,8 @@ interface TaskStatusStripProps {
   onViewSubAgents?: () => void;
   /** A question or approval card is open under the strip, whatever the run itself is doing. */
   asking?: boolean;
+  /** The open card is an approval that says by itself that the task waits. */
+  approvalCardOpen?: boolean;
   /** The conversation is at its newest line, which says what happens now. */
   liveLineInView?: boolean;
 }
@@ -143,6 +145,7 @@ export function TaskStatusStrip({
   onViewSubAgents,
   notice,
   asking = false,
+  approvalCardOpen = false,
   liveLineInView = false,
 }: TaskStatusStripProps) {
   const [open, setOpen] = useState(false);
@@ -235,6 +238,15 @@ export function TaskStatusStrip({
           ),
         }
       : undefined);
+  // Only a screen reader is told then: whoever sees the window reads it right above or below.
+  const saidElsewhere =
+    !card && !leading && !actions && (approvalCardOpen || Boolean(model.saidByConversation));
+  const announcer = (
+    <span className="sr-only" aria-live="polite" aria-atomic="true">
+      {announcement}
+    </span>
+  );
+  if (saidElsewhere && !livePlan) return announcer;
   // The card shows a short message in full, so only a cut or reworded one is worth repeating.
   const failureText = failed ? (model.failureLabel ?? "") : "";
   const showFailureText =
@@ -327,9 +339,7 @@ export function TaskStatusStrip({
       className={`task-status-strip-shell tone-${model.tone}${card ? " task-notice-card" : ""}`}
       onKeyDown={handleDrawerKeyDown}
     >
-      <span className="sr-only" aria-live="polite" aria-atomic="true">
-        {announcement}
-      </span>
+      {announcer}
       <LivePlan
         plan={livePlan}
         scopeKey={livePlanScopeKey}
@@ -367,7 +377,7 @@ export function TaskStatusStrip({
           {card.message}
         </NoticeLayout>
       )}
-      {open && hasDetails && (
+      {open && hasDetails && !saidElsewhere && (
         <div id="task-status-drawer" className="task-status-drawer">
           {showFailureText && (
             <section className="task-status-drawer-section" aria-labelledby="task-status-error">
@@ -475,7 +485,7 @@ export function TaskStatusStrip({
         </div>
       )}
 
-      {!card && (
+      {!card && !saidElsewhere && (
         <div className="task-status-strip-row">
           {hasDetails ? (
             <button

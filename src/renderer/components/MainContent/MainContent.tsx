@@ -386,7 +386,7 @@ import {
   type PromptComposerInputHandle,
 } from "../PromptComposerInput";
 import { sessionMentionCandidates, sessionMentionWhen } from "../../utils/session-mentions";
-import { isPermissionCard } from "../../utils/input-request-visibility";
+import { isPermissionCard, isPlainApprovalCard } from "../../utils/input-request-visibility";
 import { SubAgentsStripButton, TaskStatusStrip } from "../TaskStatusStrip";
 import { InlineIcon } from "../InlineIcon";
 import { BotMascot } from "../bot-mascot/BotMascot";
@@ -8243,6 +8243,10 @@ function MainContentComponent({
     onSubmitInputRequest &&
     onDismissInputRequest,
   );
+  // Its card says who asks for what, so nothing above it repeats that the task waits.
+  const approvalCardOpen = Boolean(
+    hasActiveStructuredInputRequest && inputRequest && isPlainApprovalCard(inputRequest),
+  );
   const pauseMessageInChat = Boolean(
     lastAssistantMessage &&
     effectivePauseMessage &&
@@ -9331,6 +9335,7 @@ function MainContentComponent({
         onOpenSettings={onOpenSettings}
         activityGroupsById={statusActivityGroupsById}
         nowLabel={taskStatusStripModel.nowLabel}
+        waitsForApproval={approvalCardOpen}
         childEvents={childEvents}
         childTasks={childTasks}
         collaborativeRun={collaborativeRun}
@@ -10834,6 +10839,7 @@ function MainContentComponent({
           >
             <TaskStatusStrip
               asking={hasActiveStructuredInputRequest}
+              approvalCardOpen={approvalCardOpen}
               liveLineInView={showLiveProgress && autoScroll}
               notice={statusNotice}
               model={taskStatusStripModel}
@@ -10896,7 +10902,9 @@ function MainContentComponent({
           onSubmitInputRequest &&
           onDismissInputRequest && (
             <div className="input-request-stage">
-              {!showTaskStrip && <NeedsInputStatus label={NEEDS_INPUT_LABEL} />}
+              {!showTaskStrip && !approvalCardOpen && (
+                <NeedsInputStatus label={NEEDS_INPUT_LABEL} />
+              )}
               {isProtectedCredentialInputRequest(inputRequest) ? (
                 // A secret the task needs: saving it to the vault answers the card.
                 <ProtectedCredentialCard

@@ -207,6 +207,12 @@ async function decideUnknown(
   return approved ? YES : NOT_APPROVED;
 }
 
+/**
+ * OpenCode 2 has tools that make and remove worktrees. They name only a folder, and "wants to
+ * change this folder" would not say that one of them deletes it.
+ */
+const OPENCODE_TOOL = /^opencode_\w+$/;
+
 const SEARCH_WORDS = new Set(["pattern", "query", "include", "glob"]);
 /** An absolute path, a home folder or a step up, also inside a pattern such as {a,/b}. */
 const LEADS_ELSEWHERE = /(?:^|[{,])\s*(?:[/~]|\\\\|[A-Za-z]:[\\/])|\.\./;
@@ -291,6 +297,9 @@ export async function decideAgentPermission(
       const files = call.paths.length > 0;
       // The path or the address that comes with these does not tell what they do.
       const unclear = ["execute", "switch_mode"].includes(call.kind) || (files && call.url);
+      if (files && call.kind === "other" && OPENCODE_TOOL.test(call.title)) {
+        return decideUnknown(call, deps, call.paths);
+      }
       if (files && !unclear) return decideFiles(call, deps);
       if (call.url && !unclear) return decideWeb(call, deps);
       if (searchesOwnFolder(call)) {

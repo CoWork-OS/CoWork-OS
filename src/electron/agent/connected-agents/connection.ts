@@ -203,7 +203,9 @@ export class AgentConnection {
     const { args, savedSignIn, folderTrust } = programOf(agent);
     const plain = buildAgentEnvironment(source, launcher, agent);
     const askFirst: AskFirstStart | undefined =
-      input.access === "ask" ? await askFirstStart(agent.name, launcher, cwd, plain) : undefined;
+      input.access === "ask"
+        ? await askFirstStart(agent.name, launcher, cwd, plain, input.studio?.name)
+        : undefined;
     const child = spawnClaude(launcher, (input.emptyFolder && folderTrust?.args) || args, {
       cwd,
       env: {
@@ -217,7 +219,7 @@ export class AgentConnection {
     input.onStarted?.(connection);
     try {
       await connection.initialize();
-      const problem = askFirst && askFirstVersionProblem(connection.version);
+      const problem = askFirst && askFirstVersionProblem(connection.version, askFirst.version);
       if (problem) throw connectedAgentErrors.cannotAskFirst(agent.name, problem);
       return connection;
     } catch (error) {

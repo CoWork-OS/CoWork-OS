@@ -1,4 +1,4 @@
-import type { Task, TaskEvent } from "../../shared/types";
+import { EXTERNAL_RUNTIME_AGENTS, type Task, type TaskEvent } from "../../shared/types";
 import { getEffectiveTaskEventType, getTimelineErrorText } from "./task-event-compat";
 
 /**
@@ -134,6 +134,73 @@ function versionLabel(app: DiagnosticsAppInfo): string {
   return `${app.version ?? "unknown"}${app.isDev ? " (development build)" : ""}`;
 }
 
+/** The latest errors of the session, masked and each named once. */
+export function sessionErrors(task: Task, events: readonly TaskEvent[]): string[] {
+  const errors: string[] = [];
+  const seen = new Set<string>();
+  const addError = (text: string) => {
+    const cleaned = clip(redactDiagnosticsText(text));
+    if (!cleaned || seen.has(cleaned)) return;
+    seen.add(cleaned);
+    errors.push(cleaned);
+  };
+  if (task.error) addError(task.error);
+  for (let index = events.length - 1; index >= 0 && errors.length < MAX_ERRORS; index -= 1) {
+    const event = events[index];
+    if (!event) continue;
+    const type = getEffectiveTaskEventType(event);
+    if (type === "timeline_error") addError(getTimelineErrorText(event));
+    else if (type === "error" || type === "step_failed") addError(eventErrorText(event));
+  }
+  return errors;
+}
+
+/** Codes that a system or a server gives an error, such as ENOENT or 429. They quote no work. */
+function errorCodes(errors: readonly string[]): string {
+  const codes = new Set<string>();
+  for (const error of errors) {
+    for (const [code] of error.matchAll(
+      /\b(?:E(?:ACCES|ADDRINUSE|BUSY|CONNREFUSED|CONNRESET|EXIST|HOSTUNREACH|INVAL|ISDIR|MFILE|NETUNREACH|NOENT|NOSPC|NOTDIR|NOTEMPTY|NOTFOUND|PERM|PIPE|TIMEDOUT)|EAI_AGAIN|UND_ERR_[A-Z_]{3,30}|SQLITE_[A-Z_]{3,30}|ERR_(?:DLOPEN_FAILED|MODULE_NOT_FOUND|INTERNET_DISCONNECTED|NAME_NOT_RESOLVED|NETWORK|(?:CERT|CONNECTION|INVALID|SOCKET|STREAM)_[A-Z_]{3,30}))\b/g,
+    ))
+      codes.add(code);
+    for (const [, status] of error.matchAll(
+      /\b(?:status(?: code)?|http|error|returned)[ :=]{1,3}([45]\d\d)\b/gi,
+    ))
+      codes.add(status);
+  }
+  return [...codes].slice(0, 6).join(", ");
+}
+
+/** How far the session came before its last error. */
+function lastStage(events: readonly TaskEvent[]): string {
+  let running = false;
+  let stage = "before the first reply";
+  for (const event of events) {
+    const type = getEffectiveTaskEventType(event);
+    if (type === "user_message") {
+      running = false;
+      stage = "before the first reply";
+    } else if (type === "tool_call") {
+      running = true;
+      stage = "while a tool ran";
+    } else if (type === "tool_result" || type === "tool_error") {
+      running = false;
+      stage = "after a tool ran";
+    } else if (type === "assistant_message" && !running) {
+      stage = "after a reply";
+    }
+  }
+  return stage;
+}
+
+function agentLabel(task: Task): string {
+  const runtime = task.agentConfig?.externalRuntime;
+  if (!runtime) return "CoWork OS";
+  // The name of an agent that the person added is their own text.
+  if (runtime.kind === "agent") return "added agent";
+  return EXTERNAL_RUNTIME_AGENTS.find((name) => name === runtime.agent) ?? "other";
+}
+
 export function buildTaskDiagnostics(
   task: Task,
   events: readonly TaskEvent[],
@@ -146,7 +213,13 @@ export function buildTaskDiagnostics(
     lines.push(`${label}: ${value}`);
   };
 
-  lines.push("## App");
+  // First, so the person sees what they would share before they choose to.
+  const errors = sessionErrors(task, events);
+  lines.push("## Errors (latest first)");
+  if (errors.length === 0) lines.push("None recorded");
+  for (const error of errors) lines.push("", "```", error, "```");
+
+  lines.push("", "## App");
   add("Version", `${versionLabel(app)}${app.gitCommit ? ` @ ${app.gitCommit.slice(0, 9)}` : ""}`);
   add("System", osLabel());
 
@@ -167,25 +240,8 @@ export function buildTaskDiagnostics(
   );
   add("Compactions", task.compactionCount);
 
-  const errors: string[] = [];
-  const seen = new Set<string>();
-  const addError = (text: string) => {
-    const cleaned = clip(redactDiagnosticsText(text));
-    if (!cleaned || seen.has(cleaned)) return;
-    seen.add(cleaned);
-    errors.push(cleaned);
-  };
-  if (task.error) addError(task.error);
-  for (let index = events.length - 1; index >= 0 && errors.length < MAX_ERRORS; index -= 1) {
-    const event = events[index];
-    if (!event) continue;
-    const type = getEffectiveTaskEventType(event);
-    if (type === "timeline_error") addError(getTimelineErrorText(event));
-    else if (type === "error" || type === "step_failed") addError(eventErrorText(event));
-  }
-  lines.push("", "## Errors (latest first)");
-  if (errors.length === 0) lines.push("None recorded");
-  for (const error of errors) lines.push("", "```", error, "```");
+  add("Agent", agentLabel(task));
+  add("Stopped", lastStage(events));
 
   return lines.join("\n");
 }
@@ -201,13 +257,30 @@ function fixedCodes(...values: (string | null | undefined)[]): string[] {
   );
 }
 
+export interface IssueReportDetails {
+  events?: readonly TaskEvent[];
+  /** What the person wrote about it. */
+  note?: string;
+  /** The person ticked that the masked error text may go into the public issue. */
+  includeErrors?: boolean;
+}
+
+/** Browsers and GitHub refuse much longer addresses. */
+const MAX_ISSUE_URL_CHARS = 7_000;
+export const MAX_ISSUE_NOTE_CHARS = 1_000;
+
 /**
  * The new-issue page with a title, an outline, and the version, system and status codes, so a
- * report sent without pasting still says something. The diagnostics themselves (error text,
- * model, session ID) are not put in the link: the dialog copies them to the clipboard for the
- * reader to check and paste.
+ * report sent without pasting still says something. The error text is in the link only when the
+ * person chose that. The model and the session ID never are: the dialog copies the whole
+ * diagnostics to the clipboard for the reader to check and paste.
  */
-export function buildIssueReportUrl(task: Task, app: DiagnosticsAppInfo = {}): string {
+export function buildIssueReportUrl(
+  task: Task,
+  app: DiagnosticsAppInfo = {},
+  { events = [], note = "", includeErrors = false }: IssueReportDetails = {},
+): string {
+  const errors = sessionErrors(task, events);
   const [failureClass] = fixedCodes(task.failureClass);
   let title = "Session failed";
   if (failureClass && failureClass !== "unknown") title += `: ${failureClass}`;
@@ -217,27 +290,48 @@ export function buildIssueReportUrl(task: Task, app: DiagnosticsAppInfo = {}): s
     ["Version", versionLabel(app)],
     ["System", osLabel()],
     ["Status", [...new Set(fixedCodes(task.status, task.terminalStatus))].join(", ")],
+    ["Agent", agentLabel(task)],
+    ["Stopped", events.length > 0 ? lastStage(events) : ""],
+    ["Error codes", errorCodes(errors)],
     ["Failure class", failureClass ?? ""],
     ["Recovery class", fixedCodes(task.recoveryClass).join(", ")],
     ["Failure areas", fixedCodes(...(task.failureDomains ?? [])).join(", ")],
     ["Stop reasons", fixedCodes(...(task.stopReasons ?? [])).join(", ")],
   ];
-  const body = [
-    "## What happened",
-    "",
-    "(Replace this line: what did you ask for, and what went wrong?)",
-    "",
-    "## Diagnostics",
-    "",
-    "(Replace this line: CoWork copied the diagnostics to your clipboard. Paste them here with Cmd+V or Ctrl+V, and check them before you submit.)",
-    "",
-    "## Filled in by CoWork",
-    "",
-    ...details.filter(([, value]) => value).map(([label, value]) => `- ${label}: ${value}`),
-    "",
-  ].join("\n");
-  const params = new URLSearchParams({ title, body });
-  return `${ISSUE_TRACKER_NEW_ISSUE_URL}?${params.toString()}`;
+  let written = [...note.trim()].slice(0, MAX_ISSUE_NOTE_CHARS);
+  const link = (shown: readonly string[]) => {
+    const body = [
+      "## What happened",
+      "",
+      written.join("") || "(Replace this line: what did you ask for, and what went wrong?)",
+      "",
+      "## Diagnostics",
+      "",
+      ...shown.flatMap((error) => ["```", error.replace(/```/g, "'''"), "```", ""]),
+      shown.length > 0
+        ? "(CoWork also copied the full diagnostics to your clipboard. You can replace this line with them.)"
+        : "(Replace this line: CoWork copied the diagnostics to your clipboard. Paste them here with Cmd+V or Ctrl+V, and check them before you submit.)",
+      "",
+      "## Filled in by CoWork",
+      "",
+      ...details.filter(([, value]) => value).map(([label, value]) => `- ${label}: ${value}`),
+      "",
+    ].join("\n");
+    return `${ISSUE_TRACKER_NEW_ISSUE_URL}?${new URLSearchParams({ title, body }).toString()}`;
+  };
+  const shown = includeErrors ? errors : [];
+  const tooLong = () => link(shown).length > MAX_ISSUE_URL_CHARS;
+  const shorter = (text: readonly string[]) => [
+    ...text.slice(0, Math.floor(text.length * 0.8)),
+    "…",
+  ];
+  // Letters outside the Latin alphabet take up to nine characters each in an address. Older
+  // errors go first, then the end of the note. The latest error says the most, so some of it
+  // always stays: the person chose to share it.
+  while (shown.length > 1 && tooLong()) shown.pop();
+  while (written.length > 100 && tooLong()) written = shorter(written);
+  while (shown[0] && shown[0].length > 100 && tooLong()) shown[0] = shorter([...shown[0]]).join("");
+  return link(shown);
 }
 
 export const TASK_DIAGNOSTICS_EVENT = "cowork:task-diagnostics";

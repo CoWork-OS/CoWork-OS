@@ -191,4 +191,79 @@ describe("session diagnostics", () => {
     expect(link).not.toContain("Failure class:");
     expect(link).not.toContain("Recovery class:");
   });
+
+  describe("what an issue says by itself", () => {
+    const body = (...args: Parameters<typeof buildIssueReportUrl>) =>
+      new URL(buildIssueReportUrl(...args)).searchParams.get("body") ?? "";
+    const events = [
+      event("user_message", { message: "my private request" }, 1),
+      event("tool_call", { tool: "run_command", input: { command: "private command" } }, 2),
+      event("error", { error: "connect ECONNREFUSED for /Users/jane/plan, status 502" }, 3),
+    ];
+
+    it("names the agent, how far it came and the error's codes, but not its words", () => {
+      const text = body(task({ failureClass: "unknown" }), { version: "0.5.70" }, { events });
+      expect(text).toContain("- Agent: CoWork OS\n");
+      expect(text).toContain("- Stopped: while a tool ran\n");
+      expect(text).toContain("- Error codes: ECONNREFUSED, 502\n");
+      expect(text).not.toMatch(/private|jane|connect |run_command/);
+    });
+
+    it("never takes a code from someone's own words", () => {
+      const own = [event("error", { error: "ERR_ACME_MERGER in EPSILON, 404 pages, EACME" })];
+      expect(body(task(), {}, { events: own })).not.toContain("Error codes");
+    });
+
+    it("keeps the name of an added agent out", () => {
+      const agentConfig = {
+        externalRuntime: { kind: "agent", agentId: "a1", name: "Acme bot" },
+      } as Task["agentConfig"];
+      const text = body(task({ agentConfig }), {}, { events });
+      expect(text).toContain("- Agent: added agent\n");
+      expect(text).not.toContain("Acme");
+    });
+
+    it("carries the person's words, and the masked error only when they chose that", () => {
+      const note = "  I asked it to rename files.  ";
+      const without = body(task(), {}, { events, note });
+      expect(without).toContain("## What happened\n\nI asked it to rename files.\n");
+      expect(without).toContain("Paste them here");
+      const included = body(task(), {}, { events, note, includeErrors: true });
+      expect(included).toContain("connect ECONNREFUSED for /Users/…/plan, status 502");
+      expect(included).not.toContain("jane");
+      expect(included).not.toContain("Paste them here");
+    });
+
+    it("stays short enough to open, and keeps the latest error longest", () => {
+      const long = (name: string, at: number) =>
+        event("error", { error: `${name} ${"字 ".repeat(400)}` }, at);
+      const url = buildIssueReportUrl(
+        task(),
+        {},
+        { events: [long("first", 1), long("next", 2), long("last", 3)], includeErrors: true },
+      );
+      expect(url.length).toBeLessThanOrEqual(7_000);
+      const text = new URL(url).searchParams.get("body") ?? "";
+      expect(text).toContain("last 字");
+      expect(text).not.toContain("first 字");
+
+      const wordy = buildIssueReportUrl(task(), {}, { note: "字".repeat(1_000) });
+      expect(wordy.length).toBeLessThanOrEqual(7_000);
+      expect(new URL(wordy).searchParams.get("body")).toMatch(/字{300,}…/);
+
+      const both = buildIssueReportUrl(
+        task(),
+        {},
+        {
+          events: [event("error", { error: "错".repeat(600) })],
+          note: "字".repeat(1_000),
+          includeErrors: true,
+        },
+      );
+      expect(both.length).toBeLessThanOrEqual(7_000);
+      const bothText = new URL(both).searchParams.get("body") ?? "";
+      expect(bothText).toMatch(/字{50,}…/);
+      expect(bothText).toMatch(/错{300,}/);
+    });
+  });
 });

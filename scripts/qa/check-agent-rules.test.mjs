@@ -13,6 +13,9 @@ import {
   globToRegExp,
   npmScriptReferences,
 } from "./check-agent-rules.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const FILES = [
   "package.json",

@@ -34,6 +34,8 @@ Use CoWork's own agent with a cloud or local model, or bring [an agent you alrea
   <img src="resources/branding/images/readme-demo.gif" alt="A session in CoWork OS: someone asks for a spreadsheet of their invoices, the agent asks before running a command, and the finished spreadsheet opens beside the chat" width="860">
 </p>
 
+<p align="center"><a href="https://coworkosapp.com/clips/night-shift-film.mp4"><strong>Watch the film: The night shift</strong></a> (1:09, with sound)</p>
+
 <p align="center"><sub>Free and MIT licensed · no CoWork account · your model provider may charge you · 29,000+ automated tests · <a href="ZeroLeaks-Report-jn70f56art03m4rj7fp4b5k9p180aqfd.pdf">independent security assessment</a></sub></p>
 
 **New in 0.5.70** · [Linux desktop](docs/linux-installation.md) · [Project crews](#studio) · [Email and calendar approvals](#email-and-calendar-approvals) · [Pull request review](#github) · [All changes and upgrade notes](docs/release-notes-0.5.70.md)

@@ -20,6 +20,9 @@ import {
   run,
   sha256File,
 } from "./linux-package-files.mjs";
+import { useQaTemp } from "./qa/qa-temp.mjs";
+
+useQaTemp();
 
 /** Named by the CLI build, but only used by the desktop app and the browser host. */
 const DESKTOP_ONLY_DEPENDENCIES = new Set([

@@ -5,6 +5,8 @@ import { hasHostMethod } from "../../host/browser-capabilities";
 import {
   buildIssueReportUrl,
   buildTaskDiagnostics,
+  MAX_ISSUE_NOTE_CHARS,
+  sessionErrors,
   type DiagnosticsAppInfo,
 } from "../../utils/task-diagnostics";
 import { ModalDialog } from "../ModalDialog";
@@ -19,8 +21,11 @@ interface TaskDiagnosticsDialogProps {
 /** What went wrong in a session, to copy or paste into a bug report. */
 export function TaskDiagnosticsDialog({ task, events, onClose }: TaskDiagnosticsDialogProps) {
   const titleId = useId();
+  const noteId = useId();
   const [app, setApp] = useState<DiagnosticsAppInfo>({});
   const [status, setStatus] = useState("");
+  const [note, setNote] = useState("");
+  const [includeErrors, setIncludeErrors] = useState(false);
   const canReport = hasHostMethod("openExternal");
 
   useEffect(() => {
@@ -39,6 +44,7 @@ export function TaskDiagnosticsDialog({ task, events, onClose }: TaskDiagnostics
   }, []);
 
   const report = useMemo(() => buildTaskDiagnostics(task, events, app), [app, events, task]);
+  const hasErrors = useMemo(() => sessionErrors(task, events).length > 0, [events, task]);
 
   const copy = async (): Promise<boolean> => {
     try {
@@ -67,15 +73,37 @@ export function TaskDiagnosticsDialog({ task, events, onClose }: TaskDiagnostics
           Error text is shown as the model or tool wrote it and can quote parts of your work, so
           read it before you share it.
         </p>
-        {canReport && (
-          <p className="confirm-dialog-message">
-            <strong>Report an issue</strong> copies this text and opens a GitHub issue with only the
-            app version, system and status codes filled in. Paste the text there yourself.
-          </p>
-        )}
         <pre className="task-diagnostics-report" tabIndex={0} aria-label="Diagnostics">
           {report}
         </pre>
+        {canReport && (
+          <div className="task-diagnostics-form">
+            <label htmlFor={noteId}>What were you doing when it failed?</label>
+            <textarea
+              id={noteId}
+              rows={2}
+              maxLength={MAX_ISSUE_NOTE_CHARS}
+              value={note}
+              placeholder="For example: I asked it to rename the files in a folder."
+              onChange={(event) => setNote(event.target.value)}
+            />
+            {hasErrors && (
+              <label className="task-diagnostics-include">
+                <input
+                  type="checkbox"
+                  checked={includeErrors}
+                  onChange={(event) => setIncludeErrors(event.target.checked)}
+                />
+                Include the error text shown above
+              </label>
+            )}
+            <p>
+              <strong>Report an issue</strong> opens a public GitHub issue with what you wrote, the
+              app version, system, and status and error codes. You can check it there before you
+              submit it. The full text above is copied, so you can paste it too.
+            </p>
+          </div>
+        )}
         {status && (
           <p className="task-diagnostics-status" role="status">
             {status}
@@ -101,9 +129,12 @@ export function TaskDiagnosticsDialog({ task, events, onClose }: TaskDiagnostics
               onClick={async () => {
                 if (!(await copy())) return;
                 setStatus(
-                  "Copied, but not in the issue yet. Paste it under Diagnostics on the GitHub page that just opened, then submit.",
+                  includeErrors
+                    ? "The GitHub page just opened. Check the text, then submit it there."
+                    : "The GitHub page just opened, without the errors. Paste them under Diagnostics if you want to share them, then submit.",
                 );
-                await window.electronAPI.openExternal(buildIssueReportUrl(task, app)).catch(() => {
+                const url = buildIssueReportUrl(task, app, { events, note, includeErrors });
+                await window.electronAPI.openExternal(url).catch(() => {
                   setStatus("Copied, but the browser did not open.");
                 });
               }}

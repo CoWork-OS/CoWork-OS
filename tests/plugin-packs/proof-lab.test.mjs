@@ -10,6 +10,9 @@ import {
   lockStatement,
   verifyCandidate,
 } from "../../resources/plugin-packs/proof-lab/skills/proof-lab/scripts/proof.mjs";
+import { useQaTemp } from "../../scripts/qa/qa-temp.mjs";
+
+useQaTemp();
 
 const execute = promisify(execFile);
 const runner = fileURLToPath(

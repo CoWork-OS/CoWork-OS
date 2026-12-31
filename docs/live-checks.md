@@ -4,7 +4,7 @@
 
 Except for `npm run dev`, every check here uses a throwaway profile and local stand-ins for models and services. None needs an account, and none touches your own CoWork OS data.
 
-On a Mac, checks that start the app or an agent program keep their throwaway files in `.cowork-qa-tmp`, beside your main checkout instead of in the system's temporary folder. They write and run small scripts, and Microsoft Defender can stop at those there and ask you to send one in. If your antivirus software excludes the folder that holds your projects, this folder is covered too. A new script of that kind calls `useQaTemp()` from `scripts/qa/qa-temp.mjs`.
+On a Mac, checks that start the app or an agent program keep their throwaway files in `cowork-qa-tmp`, beside your main checkout instead of in the system's temporary folder. They write and run small scripts, and Microsoft Defender can stop at those there and ask you to send one in. If your antivirus software excludes the folder that holds your projects, this folder is covered too. A new script of that kind calls `useQaTemp()` from `scripts/qa/qa-temp.mjs`.
 
 ## 1. Build what you changed
 

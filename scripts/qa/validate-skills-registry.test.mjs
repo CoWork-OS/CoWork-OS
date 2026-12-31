@@ -5,6 +5,9 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { findRegistryDrift } from "./validate-skills-registry.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const skill = {
   id: "demo",

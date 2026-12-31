@@ -6,6 +6,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { useQaTemp } from "../qa/qa-temp.mjs";
+
+useQaTemp();
 
 // Unit tests for scripts/install-macos.sh. The script is sourced (which skips
 // main) so individual functions can be exercised on any platform with bash;

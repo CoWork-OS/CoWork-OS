@@ -15,6 +15,9 @@ import {
   prepareBundle,
   restoreBundle,
 } from "./package-bundle.mjs";
+import { useQaTemp } from "../qa/qa-temp.mjs";
+
+useQaTemp();
 
 const execFile = promisify(execFileCallback);
 const required = [

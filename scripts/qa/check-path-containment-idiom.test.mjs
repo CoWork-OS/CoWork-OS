@@ -8,6 +8,9 @@ import {
   findIdiomMatches,
   matchesIdiom,
 } from "./check-path-containment-idiom.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 // Positive samples are assembled at run time so this file does not trip the check it tests.
 const prefixCheck = (receiver, quote, padding = "") =>

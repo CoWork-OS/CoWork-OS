@@ -312,6 +312,49 @@ describe("External integration approval workflows", () => {
     );
   });
 
+  async function sentCalendarEvent(input: Record<string, unknown>) {
+    vi.mocked(googleCalendarRequest).mockClear();
+    const tools = new GoogleCalendarTools(workspace, buildDaemon() as Any, taskId);
+    await tools.executeAction(input as Any);
+    return JSON.parse(JSON.stringify(vi.mocked(googleCalendarRequest).mock.calls[0][1].body));
+  }
+
+  it("sends only the changed fields of a Google Calendar update", async () => {
+    expect(
+      await sentCalendarEvent({ action: "update_event", event_id: "e1", location: "Room 4" }),
+    ).toEqual({ location: "Room 4" });
+    expect(
+      await sentCalendarEvent({
+        action: "update_event",
+        event_id: "e1",
+        end: "2026-02-05T11:00:00",
+        time_zone: "Europe/Berlin",
+      }),
+    ).toEqual({
+      end: { dateTime: "2026-02-05T11:00:00", timeZone: "Europe/Berlin", date: null },
+    });
+    await expect(sentCalendarEvent({ action: "update_event", event_id: "e1" })).rejects.toThrow(
+      "Nothing to update",
+    );
+    await expect(sentCalendarEvent({ action: "create_event", summary: "Sync" })).rejects.toThrow(
+      "Missing summary/start/end",
+    );
+  });
+
+  it("sends a plain date as an all-day Google Calendar event", async () => {
+    const allDay = { start: "2026-12-31", end: "2027-01-01", time_zone: "Europe/Berlin" };
+    expect(await sentCalendarEvent({ action: "create_event", summary: "Off", ...allDay })).toEqual({
+      summary: "Off",
+      start: { date: "2026-12-31" },
+      end: { date: "2027-01-01" },
+    });
+    // The event can have had times before, which the update has to clear.
+    expect(await sentCalendarEvent({ action: "update_event", event_id: "e1", ...allDay })).toEqual({
+      start: { date: "2026-12-31", dateTime: null },
+      end: { date: "2027-01-01", dateTime: null },
+    });
+  });
+
   it("rechecks Gmail send authority at the HTTP boundary", async () => {
     const daemon = buildDaemon();
     let authority = "authority";

@@ -4,6 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 test("setup completes after optional-dependency recovery replaces its installed directory", () => {
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cowork-setup-replaced-")));

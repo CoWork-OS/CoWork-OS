@@ -46,6 +46,12 @@ export interface ProjectPlan {
 let unfinished: ProjectPlan | null = null;
 
 export const hasUnfinishedProject = (): boolean => unfinished !== null;
+export const keepUnfinishedProject = (plan: ProjectPlan): void => {
+  unfinished = plan;
+};
+export const forgetUnfinishedProject = (): void => {
+  unfinished = null;
+};
 
 export function NewProjectDialog({
   initialFolder,
@@ -66,13 +72,13 @@ export function NewProjectDialog({
 }) {
   const [start] = useState(unfinished);
   const leave = (then: () => void) => {
-    unfinished = null;
+    forgetUnfinishedProject();
     then();
   };
   const [goal, setGoal] = useState(start?.goal ?? "");
   const [kind, setKind] = useState<StudioProjectKind>(start?.kind ?? "general");
   const [folder, setFolder] = useState<ProjectFolder | null>(
-    initialFolder ?? start?.folder ?? null,
+    start ? start.folder : (initialFolder ?? null),
   );
   const [sourceId, setSourceId] = useState<string | null>(null);
   const [options, setOptions] = useState(false);
@@ -108,7 +114,8 @@ export function NewProjectDialog({
   const ownAgent = localSources(sources).find(
     (entry) => !entry.problem && entry.id.startsWith("agent:"),
   );
-  const leadProblem = source ? (models.error ?? access.problem) : null;
+  const noModels = models.models && picked?.runtime === null ? picked.problem : null;
+  const leadProblem = source ? (models.error ?? noModels ?? access.problem) : null;
   const pending = actions.isPending(START_KEY) || actions.isPending(LEAD_KEY);
   const problem = [START_KEY, LEAD_KEY, PICK_KEY].map(actions.errorOf).find(Boolean);
   const empty = goal.trim() === "";
@@ -134,7 +141,7 @@ export function NewProjectDialog({
   const submit = () => {
     if (pending) return;
     if (connect) {
-      unfinished = { goal, kind, folder };
+      keepUnfinishedProject({ goal, kind, folder });
       openSettings(MODELS);
     } else if (empty) return;
     else if (none) void run();

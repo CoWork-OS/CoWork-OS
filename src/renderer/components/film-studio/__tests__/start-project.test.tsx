@@ -3,8 +3,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STUDIO_LEAD, type StudioProject } from "../../../../shared/studio";
 import type { StudioActions } from "../../../state/film-studio-store";
+import type { ProjectFolder } from "../NewFilmDialog";
 import { defaultLeadSource } from "../agent-runtime";
-import { NewProjectDialog } from "../NewProjectDialog";
+import {
+  forgetUnfinishedProject,
+  keepUnfinishedProject,
+  NewProjectDialog,
+} from "../NewProjectDialog";
 import { projectNameFrom, startProject, type ProjectStart } from "../start-project";
 import type { AgentSourcesRead } from "../use-agent-sources";
 
@@ -62,6 +67,8 @@ describe("projectNameFrom", () => {
     ["Write a guide to trains. Keep it short.", "Write a guide to trains"],
     ["  Compare batteries\nUse three sources", "Compare batteries"],
     ["Release v2.5 of the app", "Release v2.5 of the app"],
+    ["1. Write a guide\n2. Print it", "Write a guide"],
+    ["Dr. Smith needs a report. Two pages.", "Dr. Smith needs a report"],
     ["", ""],
   ])("%j", (goal, name) => expect(projectNameFrom(goal)).toBe(name));
 
@@ -131,6 +138,7 @@ describe("the lead's model", () => {
 });
 
 describe("New project", () => {
+  afterEach(() => forgetUnfinishedProject());
   beforeEach(() => {
     vi.stubGlobal("document", { body: null, visibilityState: "visible" });
   });
@@ -143,9 +151,10 @@ describe("New project", () => {
     errorOf: () => null,
     clearError: noop,
   } as unknown as StudioActions;
-  const dialog = () =>
+  const dialog = (initialFolder?: ProjectFolder) =>
     renderToStaticMarkup(
       <NewProjectDialog
+        initialFolder={initialFolder}
         actions={actions}
         openSettings={noop}
         onManual={noop}
@@ -171,6 +180,22 @@ describe("New project", () => {
     const html = dialog();
     expect(words(html)).toMatch(/An agent needs a model to work with\. .*Connect a model $/);
     expect(html).not.toMatch(/<button type="submit"[^>]*disabled/);
+  });
+
+  it("says why nothing can start when the provider has no models", () => {
+    reads.models = { models: [], error: null, retry: noop };
+    expect(words(dialog())).toContain("gemini offers no models. Look at it in Settings.");
+    reads.models = { models: null, error: null, retry: noop };
+    expect(words(dialog())).not.toContain("Reading the models");
+  });
+
+  it("keeps the folder that was chosen before a visit to Settings", () => {
+    const folder = (name: string) => ({ workspaceId: name, workspaceName: name, folder: "" });
+    expect(words(dialog(folder("Listed")))).toContain("In Listed");
+    keepUnfinishedProject({ goal: "Plan it", kind: "general", folder: folder("Chosen") });
+    const text = words(dialog(folder("Listed")));
+    expect(text).toContain("In Chosen");
+    expect(text).not.toContain("Listed");
   });
 
   it("does not say that a model is missing when an added agent is ready", () => {

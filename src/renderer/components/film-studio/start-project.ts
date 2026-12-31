@@ -17,7 +17,9 @@ export const PROJECT_NAME_LENGTH = 60;
 
 /** `Write a travel memoir` out of the whole request; the person can rename it later. */
 export function projectNameFrom(goal: string): string {
-  const first = goal.trim().split(/\n|(?<=[.!?。！？])\s/u, 1)[0] ?? "";
+  // Without the number or dash of a list. `Dr.` or `e.g.` is too short to be a sentence.
+  const text = goal.trim().replace(/^(?:\d+[.)]|[-*•])\s+/u, "");
+  const first = text.split(/\n|(?<=.{12}[.!?]|[。！？])\s/u, 1)[0] ?? "";
   const name = titleFromRequest(first, PROJECT_NAME_LENGTH).replace(/[.。]+$/u, "");
   return name || titleFromRequest(goal, PROJECT_NAME_LENGTH).slice(0, STUDIO_LIMITS.name);
 }

@@ -17,6 +17,10 @@ export const TARGETS = Object.freeze([
 const MAX_REDIRECTS = 3;
 const VERIFY_ATTEMPTS = 5;
 const VERIFY_DELAY_MS = 500;
+// 0.5.70 took about 15 minutes to appear after npm accepted the upload.
+const NPM_VISIBILITY_MS = 30 * 60_000;
+const NPM_POLL_MS = 30_000;
+class BundleMismatch extends Error {}
 const GITHUB_DOWNLOAD_HOSTS = new Set([
   "codeload.github.com",
   "github.com",
@@ -128,14 +132,18 @@ async function verifyTarball(entry, tarball, options) {
   } catch {
     throw new Error("Could not read registry tarball");
   }
-  if (bytes.byteLength !== entry.size) fail("Registry tarball size does not match bundle");
+  if (bytes.byteLength !== entry.size)
+    throw new BundleMismatch("Registry tarball size does not match bundle");
   const actual = createHash("sha512").update(bytes).digest("base64");
   if (actual !== parseIntegrity(entry.integrity))
-    fail("Registry tarball integrity does not match bundle");
+    throw new BundleMismatch("Registry tarball integrity does not match bundle");
 }
 
 /** Return only absent or matching; all uncertainty and malformed responses throw. */
-export async function inspectRegistry(entry, { token, fetchImpl = globalThis.fetch } = {}) {
+export async function inspectRegistry(
+  entry,
+  { token, fetchImpl = globalThis.fetch, requireLatest = false } = {},
+) {
   validateTarget(entry);
   if (typeof fetchImpl !== "function") fail("fetch implementation is required");
   const registry = trustedUrl(entry.registry);
@@ -170,8 +178,10 @@ export async function inspectRegistry(entry, { token, fetchImpl = globalThis.fet
     published.dist.integrity !== entry.integrity ||
     typeof published.dist.tarball !== "string"
   ) {
-    fail("Registry version does not match bundle");
+    throw new BundleMismatch("Registry version does not match bundle");
   }
+  if (requireLatest && packument["dist-tags"]?.latest !== entry.version)
+    fail(`npm latest does not point to ${entry.version}`);
   await verifyTarball(entry, published.dist.tarball, {
     token,
     fetchImpl,
@@ -217,7 +227,12 @@ export function publishAuthMode(entry, token, env = process.env) {
 
 async function defaultPublish({ entry, directory, token, distTag }) {
   const authMode = publishAuthMode(entry, token);
-  if (!authMode) fail("A registry publication token or GitHub OIDC is required");
+  if (!authMode)
+    fail(
+      entry.id === "npm"
+        ? "npm publishing requires GitHub OIDC (id-token: write)"
+        : "GitHub Packages requires a token",
+    );
   const file = join(resolve(directory), entry.filename);
   const args = [
     "publish",
@@ -296,6 +311,8 @@ export async function publishPackage(
     publishImpl = defaultPublish,
     sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
     distTag = "latest",
+    requireLatest = false,
+    log = () => {},
   } = {},
 ) {
   validateTarget(entry);
@@ -304,23 +321,62 @@ export async function publishPackage(
   const before = await inspectRegistry(entry, { token, fetchImpl });
   if (before === "matching") return { status: "skipped", id: entry.id, version: entry.version };
   let publishError;
-  try {
-    await publishImpl({ entry, directory, token, distTag });
-  } catch (error) {
-    publishError = error;
-  }
-  for (let attempt = 0; attempt < VERIFY_ATTEMPTS; attempt += 1) {
+  for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      if ((await inspectRegistry(entry, { token, fetchImpl })) === "matching")
-        return { status: "published", id: entry.id, version: entry.version };
-    } catch {
-      /* A transient lookup or delayed publication remains unverified. */
+      await publishImpl({ entry, directory, token, distTag });
+      break;
+    } catch (error) {
+      // ENEEDAUTH is npm's pre-upload authentication failure. Only this error
+      // allows a fresh OIDC exchange. A lost response must never trigger a second upload.
+      if (
+        entry.id !== "npm" ||
+        token ||
+        !/^npm error code ENEEDAUTH\s*$/m.test(error?.message ?? "")
+      ) {
+        publishError = error;
+        break;
+      }
+      if (attempt > 0) {
+        publishError = new Error(
+          `${error.message}\nCheck the npm trusted publisher for the exact workflow and id-token: write.`,
+        );
+        break;
+      }
+      log("npm returned ENEEDAUTH. Rechecking the registry before one fresh OIDC attempt.");
+      await sleep(30_000);
+      if ((await inspectRegistry(entry, { token, fetchImpl, requireLatest })) === "matching")
+        return { status: "skipped", id: entry.id, version: entry.version };
+      await verifyLocal(entry, directory);
     }
-    if (attempt + 1 < VERIFY_ATTEMPTS) await sleep(VERIFY_DELAY_MS * (attempt + 1));
+  }
+  // Only an accepted npm upload gets the long visibility window.
+  const waitForNpm = entry.id === "npm" && !publishError;
+  const attempts = waitForNpm ? 1 + NPM_VISIBILITY_MS / NPM_POLL_MS : VERIFY_ATTEMPTS;
+  const deadline = Date.now() + NPM_VISIBILITY_MS;
+  let lastError;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      if ((await inspectRegistry(entry, { token, fetchImpl, requireLatest })) === "matching")
+        return { status: "published", id: entry.id, version: entry.version };
+      lastError = undefined;
+    } catch (error) {
+      if (error instanceof BundleMismatch) throw error;
+      lastError = error;
+    }
+    if (attempt + 1 === attempts) break;
+    if (waitForNpm && attempt % 4 === 0)
+      log(`npm accepted ${entry.name}@${entry.version}. Waiting for public verification.`);
+    const delay = waitForNpm
+      ? Math.min(NPM_POLL_MS, deadline - Date.now())
+      : VERIFY_DELAY_MS * (attempt + 1);
+    if (delay <= 0) break;
+    await sleep(delay);
   }
   if (publishError)
     throw new Error(`Publication failed and could not be verified: ${publishError.message}`);
-  throw new Error("Publication could not be verified");
+  throw new Error(
+    `Publication could not be verified: ${lastError?.message ?? "version not visible"}`,
+  );
 }
 
 export async function verifyPackages(entries, options = {}) {
@@ -351,18 +407,26 @@ export async function runCli({
     fail("RELEASE_TARGET must be npm or github");
   const selected = manifest.packages.filter((entry) => entry.id === env.RELEASE_TARGET);
   if (!selected.length) fail("No release package matches RELEASE_TARGET");
-  const token = env.NODE_AUTH_TOKEN;
+  const token = env.RELEASE_TARGET === "github" ? env.NODE_AUTH_TOKEN : undefined;
   for (const entry of selected) {
     const result =
       command === "verify"
-        ? { status: await inspectRegistry(entry, { token, fetchImpl }) }
+        ? {
+            status: await inspectRegistry(entry, {
+              token,
+              fetchImpl,
+              requireLatest: entry.id === "npm" && env.RELEASE_DIST_TAG === "latest",
+            }),
+          }
         : await publishPackage(entry, {
             directory,
             token,
             fetchImpl,
             publishImpl,
             sleep,
+            log,
             distTag: env.RELEASE_DIST_TAG || "latest",
+            requireLatest: entry.id === "npm" && (env.RELEASE_DIST_TAG || "latest") === "latest",
           });
     if (command === "verify" && result.status !== "matching")
       fail(`Verification failed for ${entry.id}`);

@@ -344,6 +344,134 @@ test("eventual consistency verifies when matching version appears", async () => 
   });
 });
 
+test("npm retries only ENEEDAUTH once and checks the registry again first", async () => {
+  for (const scenario of ["transient", "persistent", "already published", "lookup failed"]) {
+    await withBundle(entry, bytes, async (directory) => {
+      let attempts = 0;
+      let lookups = 0;
+      const publish = () =>
+        publishPackage(entry, {
+          directory,
+          fetchImpl: (url, opts) => {
+            if (!String(url).endsWith(".tgz")) lookups++;
+            if (scenario === "lookup failed" && attempts) return response(503, {});
+            return registryFetch(
+              (attempts === 2 && scenario === "transient") ||
+                (attempts && scenario === "already published")
+                ? matchingPackument()
+                : packument(),
+            )(url, opts);
+          },
+          publishImpl: async () => {
+            attempts++;
+            if (attempts === 1 || scenario === "persistent")
+              throw new Error(
+                "npm publish failed (exit 1):\nnpm error code ENEEDAUTH\nnpm error need auth",
+              );
+          },
+          sleep: async () => {},
+        });
+      if (scenario === "persistent") await assert.rejects(publish, /trusted publisher/);
+      else if (scenario === "lookup failed") await assert.rejects(publish, /503/);
+      else
+        assert.equal((await publish()).status, scenario === "transient" ? "published" : "skipped");
+      assert.equal(attempts, ["transient", "persistent"].includes(scenario) ? 2 : 1);
+      assert.ok(lookups >= 2);
+    });
+  }
+});
+
+test("accepted npm upload waits for both metadata and latest without a second publish", async () => {
+  await withBundle(entry, bytes, async (directory) => {
+    let elapsed = 0;
+    let uploads = 0;
+    const calls = [];
+    await runCli({
+      argv: ["node", "registry-publication.mjs", "publish"],
+      env: { RELEASE_TARGET: "npm", RELEASE_BUNDLE_DIR: directory, NODE_AUTH_TOKEN: "unused" },
+      readBundleImpl: () => ({ packages: [entry] }),
+      fetchImpl: (url, opts) =>
+        registryFetch(
+          elapsed >= 16 * 60_000
+            ? {
+                ...matchingPackument(),
+                "dist-tags": { latest: elapsed >= 17 * 60_000 ? entry.version : "1.2.2" },
+              }
+            : packument(),
+          bytes,
+          calls,
+        )(url, opts),
+      publishImpl: async ({ token, distTag }) => {
+        uploads++;
+        assert.equal(token, undefined);
+        assert.equal(distTag, "latest");
+      },
+      sleep: async (ms) => {
+        elapsed += ms;
+      },
+      log: () => {},
+    });
+    assert.equal(uploads, 1);
+    assert.equal(elapsed, 17 * 60_000);
+    assert.ok(calls.every(({ options }) => !options.headers.authorization));
+    assert.equal(calls.filter(({ url }) => url.endsWith(".tgz")).length, 1);
+  });
+});
+
+test("an accepted upload that stays invisible times out without republishing", async () => {
+  await withBundle(entry, bytes, async (directory) => {
+    let elapsed = 0;
+    let uploads = 0;
+    await assert.rejects(
+      publishPackage(entry, {
+        directory,
+        fetchImpl: registryFetch(packument()),
+        publishImpl: async () => {
+          uploads++;
+        },
+        sleep: async (ms) => {
+          elapsed += ms;
+        },
+      }),
+      /version not visible/,
+    );
+    assert.equal(uploads, 1);
+    assert.equal(elapsed, 30 * 60_000);
+  });
+});
+
+test("mismatched published bytes fail immediately even inside the waiting period", async () => {
+  await withBundle(entry, bytes, async (directory) => {
+    let published = false;
+    await assert.rejects(
+      publishPackage(entry, {
+        directory,
+        fetchImpl: (url, opts) =>
+          registryFetch(published ? matchingPackument() : packument(), otherBytes)(url, opts),
+        publishImpl: async () => {
+          published = true;
+        },
+        sleep: async () => assert.fail("mismatched bytes must not be retried"),
+      }),
+      /does not match bundle/,
+    );
+  });
+});
+
+test("normal release verifies latest while historical recovery only verifies the exact version", async () => {
+  const verify = (tag, latest) =>
+    runCli({
+      argv: ["node", "registry-publication.mjs", "verify"],
+      env: { RELEASE_TARGET: "npm", RELEASE_DIST_TAG: tag },
+      readBundleImpl: () => ({ packages: [entry] }),
+      fetchImpl: registryFetch({ ...matchingPackument(), "dist-tags": { latest } }),
+      log: () => {},
+    });
+  await assert.rejects(verify("latest", "1.2.2"), /latest does not point/);
+  await verify("latest", "1.2.3");
+  await verify("recovery-1.2.3", "1.2.4");
+});
+
 test("auth is only sent to registry host and absent on off-host download redirect", async () => {
   const github = {
     ...entry,

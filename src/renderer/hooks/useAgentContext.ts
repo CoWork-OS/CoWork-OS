@@ -9,7 +9,6 @@ import {
 } from "../../shared/types";
 import {
   getMessage,
-  getRandomPlaceholder,
   getUiCopy,
   type MessageKey,
   type UiCopyKey,
@@ -36,7 +35,6 @@ export interface AgentContext {
 
   // Helper methods
   getMessage: (key: MessageKey, detail?: string) => string;
-  getPlaceholder: () => string;
   getUiCopy: (key: UiCopyKey, replacements?: Record<string, string | number>) => string;
   formatWithNames: (template: string) => string;
 
@@ -127,12 +125,6 @@ export function useAgentContext(): AgentContext {
     [messageContext],
   );
 
-  // getPlaceholder helper
-  const getPlaceholderFn = useCallback(
-    () => getRandomPlaceholder(messageContext),
-    [messageContext],
-  );
-
   // formatWithNames helper - replaces {agentName} and {userName} in templates
   const formatWithNames = useCallback(
     (template: string) => {
@@ -158,7 +150,6 @@ export function useAgentContext(): AgentContext {
       quirks,
       isLoading,
       getMessage: getMessageFn,
-      getPlaceholder: getPlaceholderFn,
       getUiCopy: getUiCopyFn,
       formatWithNames,
       refresh: loadSettings,
@@ -172,7 +163,6 @@ export function useAgentContext(): AgentContext {
       quirks,
       isLoading,
       getMessageFn,
-      getPlaceholderFn,
       getUiCopyFn,
       formatWithNames,
       loadSettings,

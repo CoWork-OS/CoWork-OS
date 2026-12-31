@@ -163,13 +163,7 @@ async function measureAction(
         raf = requestAnimationFrame(loop);
       };
       raf = requestAnimationFrame(loop);
-      const mo = new MutationObserver((list) => {
-        // The Home composer's rotating placeholder animates forever; it is not loading.
-        const relevant = list.some((m) => {
-          const el = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-          return !el?.closest?.(".cli-rotating-placeholder");
-        });
-        if (!relevant) return;
+      const mo = new MutationObserver(() => {
         const n = performance.now();
         if (first == null) first = n;
         last = n;

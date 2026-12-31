@@ -387,11 +387,6 @@
 
 /* Section headers and rows are in right-panel-sections.css. */
 
-.cli-section-prompt {
-  color: var(--color-accent);
-  font-weight: 600;
-}
-
 /* CLI Empty State */
 .cli-empty-state {
   padding: 8px 0;
@@ -439,13 +434,6 @@
   color: var(--color-text-muted);
   margin-top: 8px;
   opacity: 0.6;
-}
-
-.cli-tree {
-  font-size: 11px;
-  color: var(--color-text-muted);
-  margin: 0;
-  line-height: 1.4;
 }
 
 .right-panel-section {

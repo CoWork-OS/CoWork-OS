@@ -10305,20 +10305,6 @@ button.collab-timeline-thought-agent:hover {
   color: var(--color-accent-hover);
 }
 
-/* AI Disclosure Styling */
-.cli-line-disclosure {
-  margin: 4px 0;
-  padding: 4px 8px;
-  background: rgba(251, 191, 36, 0.08);
-  border-left: 2px solid var(--color-warning);
-  border-radius: 2px;
-}
-
-.cli-text-muted {
-  color: var(--color-text-muted);
-  font-size: 12px;
-}
-
 /* ==================== TASK SURFACE MODALS AND COMPOSER ==================== */
 /* ==================== REMOTE FILE PICKER ==================== */
 .remote-file-picker-overlay {
@@ -10664,94 +10650,6 @@ button.collab-timeline-thought-agent:hover {
   font-family: var(--font-mono);
 }
 
-/* Welcome Logo */
-.welcome-logo {
-  display: flex;
-  justify-content: center;
-  margin-bottom: 16px;
-}
-
-.welcome-logo-img {
-  width: 80px;
-  height: auto;
-  filter: drop-shadow(0 4px 16px rgba(0, 0, 0, 0.4));
-}
-
-.welcome-logo-img.welcome-brand-wordmark {
-  width: auto;
-  max-width: min(94vw, 700px);
-  height: auto;
-  max-height: 118px;
-  object-fit: contain;
-}
-
-.cli-header {
-  text-align: center;
-  margin-bottom: 20px;
-}
-
-.ascii-art {
-  font-size: 10px;
-  line-height: 1.2;
-  color: var(--color-accent);
-  margin: 0;
-  white-space: pre;
-  text-shadow: 0 0 10px var(--color-accent-subtle);
-}
-
-.cli-version {
-  margin-top: 12px;
-  font-size: 12px;
-  color: var(--color-text-muted);
-}
-
-.cli-info {
-  margin-bottom: 16px;
-  padding: 0 16px;
-}
-
-.cli-line {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 8px;
-  font-size: 13px;
-}
-
-.cli-line:last-child {
-  margin-bottom: 0;
-}
-
-.cli-prompt {
-  color: var(--color-accent);
-  font-weight: 600;
-  flex-shrink: 0;
-}
-
-.cli-text {
-  color: var(--color-text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cli-commands {
-  margin-bottom: 24px;
-}
-
-.cli-commands-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--color-text-muted);
-  text-transform: uppercase;
-  letter-spacing: 1px;
-  margin-bottom: 12px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--color-border-subtle);
-}
-
 .cli-command {
   display: flex;
   align-items: center;
@@ -10772,76 +10670,6 @@ button.collab-timeline-thought-agent:hover {
   background: rgba(0, 0, 0, 0.35);
   border-color: var(--color-accent);
   transform: translateY(-1px);
-}
-
-/* Quick Start Grid */
-.quick-start-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
-}
-
-@media (max-width: 900px) {
-  .quick-start-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-@media (max-width: 600px) {
-  .quick-start-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.quick-start-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 16px;
-  background: rgba(0, 0, 0, 0.25);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition:
-    background-color 0.15s var(--ease-out),
-    border-color 0.15s var(--ease-out),
-    transform 0.15s var(--ease-out);
-  text-align: left;
-}
-
-.quick-start-card:hover {
-  background: rgba(0, 0, 0, 0.4);
-  border-color: var(--color-border);
-  transform: translateY(-2px);
-}
-
-.quick-start-icon {
-  font-size: 28px;
-  line-height: 1;
-  margin-bottom: 4px;
-  color: var(--color-text-secondary);
-}
-
-.quick-start-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 100%;
-}
-
-.quick-start-desc {
-  font-size: 12px;
-  color: var(--color-text-muted);
-  line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
 }
 
 .vault-browser-panel {
@@ -11086,44 +10914,6 @@ button.collab-timeline-thought-agent:hover {
   }
 }
 
-/* Typewriter placeholder inside the CLI input */
-.cli-rotating-placeholder {
-  position: absolute;
-  left: 0;
-  top: 50%;
-  display: inline-flex;
-  align-items: center;
-  pointer-events: none;
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  font-size: 14px;
-  /* overflow is hidden for the ellipsis; the line box must be tall enough for descenders
-     (g, p, y) or they are clipped. */
-  line-height: 1.35;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: calc(100% - 8px);
-  padding-right: 4px;
-  border-right: 1px solid currentColor;
-  transform: translateY(-50%);
-  animation: placeholder-caret-blink 1s step-end infinite;
-}
-
-/* Native paste can briefly populate the contentEditable before React receives
- * the corresponding state update. Never let the rotating copy sit over real
- * editor content during that handoff. */
-.mention-autocomplete-wrapper:has(.prompt-composer-input:not(:empty, .input-whitespace-only))
-  > .cli-rotating-placeholder {
-  display: none;
-}
-
-.mention-autocomplete-wrapper:has(.prompt-composer-input:not(:empty, .input-whitespace-only))
-  ~ .cli-cursor {
-  display: none;
-  animation: none;
-}
-
 /* CLI Input Styles */
 .cli-input-container {
   background: var(--color-bg-primary);
@@ -11145,18 +10935,6 @@ button.collab-timeline-thought-agent:hover {
   min-width: 0;
   display: flex;
   align-items: center;
-}
-
-.mention-autocomplete-wrapper:focus-within ~ .cli-cursor {
-  opacity: 1;
-}
-
-.cli-input-prompt {
-  color: var(--color-accent);
-  font-family: var(--font-mono);
-  font-weight: 600;
-  font-size: 14px;
-  flex-shrink: 0;
 }
 
 .cli-input {
@@ -11385,36 +11163,6 @@ button.collab-timeline-thought-agent:hover {
   color: var(--color-text) !important;
 }
 
-.cli-cursor {
-  width: 8px;
-  height: 18px;
-  background: var(--color-accent);
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  opacity: 0;
-  pointer-events: none;
-}
-
-.cli-cursor.active {
-  animation: blink 1s step-end infinite;
-}
-
-.visual-warm .cli-cursor,
-.visual-oblivion .cli-cursor {
-  width: 1px;
-  height: 1.55em;
-  background: var(--color-text);
-}
-
-.cli-input:focus ~ .cli-cursor {
-  opacity: 1;
-}
-
-.cli-input.input-textarea-empty-placeholder {
-  caret-color: transparent;
-}
-
 @keyframes blink {
   0%,
   50% {
@@ -11424,25 +11172,6 @@ button.collab-timeline-thought-agent:hover {
   51%,
   100% {
     opacity: 0;
-  }
-}
-
-@keyframes placeholder-caret-blink {
-  0%,
-  50% {
-    border-color: currentColor;
-  }
-
-  51%,
-  100% {
-    border-color: transparent;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cli-rotating-placeholder {
-    animation: none;
-    border-right-color: transparent;
   }
 }
 

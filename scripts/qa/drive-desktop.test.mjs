@@ -17,7 +17,7 @@ test("reads the steps file and options, and explains a wrong one", () => {
   assert.equal(readOptions(["steps.mjs", "--notifications"]).notifications, true);
 
   assert.throws(() => readOptions([]), /Give one steps file/);
-  assert.throws(() => readOptions(["steps.mjs", "--theme=blue"]), /warm, calm or terminal/);
+  assert.throws(() => readOptions(["steps.mjs", "--theme=blue"]), /warm or calm/);
   assert.throws(() => readOptions(["steps.mjs", "--mode=blue"]), /light or dark/);
   assert.throws(() => readOptions(["steps.mjs", "--sessions=many"]), /is a number/);
   assert.throws(() => readOptions(["steps.mjs", "--size=big"]), /looks like/);

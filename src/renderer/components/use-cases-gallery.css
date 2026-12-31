@@ -242,8 +242,3 @@
 .use-cases-link:hover {
   color: var(--color-text-primary);
 }
-
-.use-cases-welcome-link {
-  display: block;
-  margin: 16px auto 0;
-}

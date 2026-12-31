@@ -105,7 +105,6 @@ export default defineConfig({
           { text: "Remote MCP OAuth", link: "/remote-mcp-oauth" },
           { text: "Integration + Skill Lifecycle", link: "/integration-skill-bootstrap-lifecycle" },
           { text: "Node Daemon", link: "/node-daemon" },
-          { text: "Placeholder Engine", link: "/placeholder-engine" },
           { text: "Context Compaction", link: "/context-compaction" },
         ],
       },

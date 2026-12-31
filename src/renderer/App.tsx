@@ -3304,7 +3304,7 @@ export function App() {
 
   // Theme state (loaded from main process on mount)
   const [themeMode, setThemeMode] = useState<ThemeMode>("dark");
-  const [visualTheme, setVisualTheme] = useState<VisualTheme>("warm");
+  const [visualTheme, setVisualTheme] = useState<VisualTheme>("calm");
   const [accentColor, setAccentColor] = useState<AccentColor>("cyan");
   const [transparencyEffectsEnabled, setTransparencyEffectsEnabled] = useState(true);
   const [uiDensity, setUiDensity] = useState<UiDensity>("focused");
@@ -4481,7 +4481,7 @@ export function App() {
       .then((settings) => {
         if (!settings || generation !== onboardingGeneration.current) return;
         setThemeMode(settings.themeMode);
-        setVisualTheme(settings.visualTheme || "warm");
+        setVisualTheme(settings.visualTheme || "calm");
         setAccentColor(settings.accentColor);
       })
       .catch((error) => {
@@ -4607,7 +4607,7 @@ export function App() {
           return;
         }
         setThemeMode(settings.themeMode);
-        setVisualTheme(settings.visualTheme || "warm");
+        setVisualTheme(settings.visualTheme || "calm");
         setAccentColor(settings.accentColor);
         setTransparencyEffectsEnabled(settings.transparencyEffectsEnabled !== false);
         setTypography(normalizeTypography(settings.typography));
@@ -4751,11 +4751,9 @@ export function App() {
     // dark is default, no class needed unless specified otherwise by visual styles
 
     // Remove existing visual theme classes
-    root.classList.remove("visual-terminal", "visual-warm", "visual-oblivion", "visual-calm");
+    root.classList.remove("visual-calm");
     // Calm layers its overrides on top of the modern (oblivion) styles.
-    const resolvedVisualTheme =
-      visualTheme === "warm" || visualTheme === "calm" ? "oblivion" : visualTheme;
-    root.classList.add(`visual-${resolvedVisualTheme}`);
+    root.classList.add("visual-oblivion");
     if (visualTheme === "calm") {
       root.classList.add("visual-calm");
     }

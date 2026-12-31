@@ -19,7 +19,7 @@ import { DEFAULT_OPENAI_SPEECH_VOICE, type OpenAISpeechVoice } from "./openai-vo
 
 // Theme and Appearance types
 export type ThemeMode = "light" | "dark" | "system";
-export type VisualTheme = "terminal" | "warm" | "oblivion" | "calm";
+export type VisualTheme = "warm" | "oblivion" | "calm";
 export type AccentColor =
   | "cyan"
   | "blue"

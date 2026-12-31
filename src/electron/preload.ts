@@ -8285,7 +8285,7 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   // Appearance Settings
   getAppearanceSettings: () => Promise<{
     themeMode: "light" | "dark" | "system";
-    visualTheme: "terminal" | "warm" | "oblivion" | "calm";
+    visualTheme: "warm" | "oblivion" | "calm";
     transparencyEffectsEnabled?: boolean;
     accentColor:
       | "cyan"
@@ -8323,7 +8323,7 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   logRendererPerf: (payload: unknown) => Promise<{ success: boolean }>;
   saveAppearanceSettings: (settings: {
     themeMode?: "light" | "dark" | "system";
-    visualTheme?: "terminal" | "warm" | "oblivion" | "calm";
+    visualTheme?: "warm" | "oblivion" | "calm";
     transparencyEffectsEnabled?: boolean;
     accentColor?:
       | "cyan"

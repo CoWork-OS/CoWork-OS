@@ -5,13 +5,11 @@ export const appearance = defineMessages("appearance", {
   colorMode: "Color mode",
   colorModeLight: "Light",
   colorModeDark: "Dark",
-  colorModeSystem: "System {auto}",
-  colorModeSystemAuto: "(Auto)",
+  colorModeSystem: "System",
 
   visualStyle: "Visual style",
-  visualStyleTerminal: "Terminal",
-  visualStyleModern: "Modern",
   visualStyleCalm: "Calm",
+  visualStyleModern: "Modern",
 
   accentColor: "Accent color",
   "accent.cyan": "Cyan",
@@ -25,7 +23,7 @@ export const appearance = defineMessages("appearance", {
   "accent.coral": "Coral",
 
   typography: "Typography",
-  typographyReset: "Reset typography",
+  typographyReset: "Reset to defaults",
   typographySaveFailed: "Couldn’t save typography. Changes apply to this window only.",
   interfaceFont: "Interface font",
   interfaceFontSize: "Interface font size",

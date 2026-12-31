@@ -911,7 +911,7 @@ const tools: MCPTool[] = [
         text: { type: "string", description: "Plain-text message content" },
         threadKey: {
           type: "string",
-          description: "Optional thread key to reply in an existing thread",
+          description: "Optional thread key: replies in that thread, or starts it if there is none",
         },
       },
       required: ["spaceName", "text"],
@@ -2176,7 +2176,9 @@ const handlers: Record<string, (args: Record<string, any>) => Promise<any>> = {
     const params: Record<string, string> = {};
 
     if (args.threadKey) {
-      params.threadKey = args.threadKey;
+      body.thread = { threadKey: args.threadKey };
+      // Without a reply option, Chat ignores the thread key and starts a new thread.
+      params.messageReplyOption = "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD";
     }
 
     const result = await googleRequest(

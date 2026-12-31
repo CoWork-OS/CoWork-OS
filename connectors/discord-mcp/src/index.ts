@@ -1006,7 +1006,8 @@ const handlers: Record<string, (args: Record<string, any>) => Promise<any>> = {
   [`${CONNECTOR_PREFIX}.list_members`]: async (args) => {
     const guildId = resolveGuildId(args.guild_id);
     try {
-      const result = await client.listMembers(guildId, args.limit, args.cursor);
+      // Discord returns a single member when no limit is given.
+      const result = await client.listMembers(guildId, args.limit ?? 100, args.cursor);
       return buildEnvelope(result, args.requestId);
     } catch (err: any) {
       const msg = err?.message || "";

@@ -17,9 +17,6 @@ interface Connector {
 const soql = (query: string) =>
   `GET https://qa.my.salesforce.com/services/data/v60.0/query?q=${encodeURIComponent(query)}`;
 
-/** Tools whose request is known to be wrong. Each has a test at the end of this file. */
-const KNOWN_WRONG = ["linear.list_projects"];
-
 // Checked against the published API definitions of Google, Discord, Vercel, Resend and Linear.
 // Look there, or in the service's docs, before you change a request here to match new code.
 const CONNECTORS: Connector[] = [
@@ -101,6 +98,7 @@ const CONNECTORS: Connector[] = [
         { limit: 5, cursor: "7" },
         "GET https://discord.com/api/v10/guilds/9/members?limit=5&after=7",
       ],
+      ["list_members", {}, "GET https://discord.com/api/v10/guilds/9/members?limit=100"],
       ["get_channel", { channel_id: "2" }, "GET https://discord.com/api/v10/channels/2"],
       [
         "edit_role",
@@ -426,8 +424,21 @@ const CONNECTORS: Connector[] = [
   {
     name: "Linear",
     connector: "linear",
-    env: { LINEAR_API_KEY: "synthetic" },
+    env: { LINEAR_API_KEY: "lin_api_synthetic" },
+    authorization: "lin_api_synthetic",
     calls: [
+      [
+        "list_projects",
+        { limit: 5, cursor: "C" },
+        [
+          "POST https://api.linear.app/graphql",
+          {
+            query:
+              "query Projects($first: Int, $after: String) { projects(first: $first, after: $after) { nodes { id name status { name } } pageInfo { hasNextPage endCursor } } }",
+            variables: { first: 5, after: "C" },
+          },
+        ],
+      ],
       [
         "health",
         {},
@@ -922,6 +933,14 @@ const CONNECTORS: Connector[] = [
         ["POST https://chat.googleapis.com/v1/spaces/A/messages", { text: "Hi" }],
       ],
       [
+        "chat_messages_create",
+        { spaceName: "spaces/A", text: "Hi", threadKey: "K" },
+        [
+          "POST https://chat.googleapis.com/v1/spaces/A/messages?messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD",
+          { text: "Hi", thread: { threadKey: "K" } },
+        ],
+      ],
+      [
         "drive_files_list",
         { query: "name = 'a'", pageSize: 5 },
         "GET https://www.googleapis.com/drive/v3/files?pageSize=5&fields=files%28id%2Cname%2CmimeType%2CmodifiedTime%2Csize%2CwebViewLink%29&orderBy=modifiedTime+desc&q=name+%3D+%27a%27",
@@ -1254,46 +1273,13 @@ describe("every connector tool sends the expected request", () => {
     }
     // A new tool needs a call above.
     const called = calls.map(([tool]) => `${connector}.${tool}`);
-    expect(tools.filter((tool) => !called.includes(tool) && !KNOWN_WRONG.includes(tool))).toEqual(
-      [],
-    );
+    expect(tools.filter((tool) => !called.includes(tool))).toEqual([]);
   });
 });
 
-// Each of these fails today. When you fix one, change `it.fails` to `it`.
-describe("known wrong requests", () => {
-  it.fails("Linear: a personal API key goes without Bearer, or Linear answers 400", () => {
-    const { headers } = run("linear", [["linear.health", {}]], {
-      env: { LINEAR_API_KEY: "synthetic" },
-    });
-    expect(headers[0].authorization).toBe("synthetic");
+it("Linear: an OAuth access token is sent with Bearer", () => {
+  const { headers } = run("linear", [["linear.health", {}]], {
+    env: { LINEAR_API_KEY: "synthetic" },
   });
-
-  it.fails("Linear: a project's state is text, so asking for its name answers 400", () => {
-    const { sent } = run("linear", [["linear.list_projects", {}]], {
-      env: { LINEAR_API_KEY: "synthetic" },
-    });
-    expect((sent[0].body as { query: string }).query).not.toMatch(/state\s*\{/);
-  });
-
-  it.fails("Google Chat: a thread key is ignored unless the reply option is set", () => {
-    const { sent } = run(
-      "google-workspace",
-      [
-        [
-          "google-workspace.chat_messages_create",
-          { spaceName: "spaces/A", text: "Hi", threadKey: "K" },
-        ],
-      ],
-      { env: { GOOGLE_ACCESS_TOKEN: "synthetic" } },
-    );
-    expect(new URL(sent[0].url).searchParams.get("messageReplyOption")).toMatch(/^REPLY_MESSAGE_/);
-  });
-
-  it.fails("Discord: listing members without a limit returns 100, not Discord's one", () => {
-    const { sent } = run("discord", [["discord.list_members", {}]], {
-      env: { DISCORD_BOT_TOKEN: "synthetic", DISCORD_GUILD_ID: "9" },
-    });
-    expect(new URL(sent[0].url).searchParams.get("limit")).toBe("100");
-  });
+  expect(headers[0].authorization).toBe("Bearer synthetic");
 });

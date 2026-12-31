@@ -291,39 +291,6 @@ function diffSnapshot(
   };
 }
 
-function applyEnvExport(name: string, value: string): string {
-  return `export ${name}=${quoteForPosixShell(value)}`;
-}
-
-function applyEnvUnset(name: string): string {
-  return `unset ${name}`;
-}
-
-function applyAliasExport(name: string, value: string): string {
-  const escaped = value.replace(/'/g, `'"'"'`);
-  return `alias ${name}='${escaped}'`;
-}
-
-function buildRehydrateCommands(snapshot: ShellSnapshot): string[] {
-  const commands: string[] = [];
-  if (snapshot.cwd) {
-    commands.push(`cd ${quoteForPosixShell(normalizePathForShell(snapshot.cwd))}`);
-  }
-  for (const [key, value] of Object.entries(snapshot.env)) {
-    if (value == null) {
-      commands.push(applyEnvUnset(key));
-    } else {
-      commands.push(applyEnvExport(key, value));
-    }
-  }
-  for (const [key, value] of Object.entries(snapshot.aliases)) {
-    if (value != null) {
-      commands.push(applyAliasExport(key, value));
-    }
-  }
-  return commands;
-}
-
 function snapshotForPersistence(snapshot: ShellSnapshot): ShellSnapshot {
   return {
     cwd: snapshot.cwd,
@@ -754,22 +721,6 @@ export class ShellSessionManager {
       sessionId: runtime.info.id,
       sessionEvent,
     });
-  }
-
-  private async ensureShellReady(
-    runtime: ShellSessionRuntime,
-    workspacePath: string,
-  ): Promise<void> {
-    if (runtime.process && !runtime.process.killed) return;
-    this.spawnProcess(runtime, workspacePath);
-    if (!runtime.process?.stdin) {
-      throw new Error("Unable to start persistent shell session.");
-    }
-
-    const rehydrateCommands = buildRehydrateCommands(runtime.snapshot);
-    if (rehydrateCommands.length > 0) {
-      dispatchExternal(() => runtime.process!.stdin!.write(`${rehydrateCommands.join("\n")}\n`));
-    }
   }
 
   private parseShellOutput(

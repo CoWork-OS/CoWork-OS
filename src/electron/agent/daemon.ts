@@ -6849,16 +6849,6 @@ export class AgentDaemon extends EventEmitter {
     }
   }
 
-  /** Keep team channels conversational while allowing task turns to use tools. */
-  private prepareBotTeamAgentConfig(agentConfig: AgentConfig, teamId: string): AgentConfig {
-    return (
-      normalizeBotConversationAgentConfig({ ...agentConfig, botTeamId: teamId }) || {
-        ...agentConfig,
-        botTeamId: teamId,
-      }
-    );
-  }
-
   private logTaskIntentRouted(
     taskId: string,
     derived: ReturnType<AgentDaemon["deriveTaskStrategy"]>,
@@ -9825,11 +9815,6 @@ export class AgentDaemon extends EventEmitter {
     this.finishQueueSlot(taskId);
   }
 
-  private async finishQueueSlotAsync(taskId: string): Promise<void> {
-    this.releaseComputerUseSession(taskId);
-    await this.queueManager.onTaskFinished(taskId);
-  }
-
   /**
    * Request approval from user for an action
    */
@@ -11765,6 +11750,7 @@ export class AgentDaemon extends EventEmitter {
    * so deliver it like a message typed into the composer: the running step
    * reads it at its next turn boundary.
    */
+  // oxlint-disable-next-line no-unused-private-class-members -- called through the prototype
   private relayApprovalReply(taskId: string, response: InputRequestResponse): void {
     if (response.status !== "submitted") return;
     const reply = Object.values(response.answers || {})
@@ -17240,6 +17226,7 @@ export class AgentDaemon extends EventEmitter {
     if (key) this.externalFileApprovalGrants.set(key, Date.now() + APPROVAL_GRANT_TTL_MS);
   }
 
+  // oxlint-disable-next-line no-unused-private-class-members -- called through the prototype
   private recordApprovalDenial(
     taskId: string,
     type: string,

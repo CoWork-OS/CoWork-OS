@@ -593,6 +593,7 @@ export class DatabaseManager {
    * Migrate data from the old cowork-oss directory to the new cowork-os directory.
    * This ensures users don't lose their data when upgrading.
    */
+  // oxlint-disable-next-line no-unused-private-class-members -- called through `helper` in prepareProfileFilesystem
   private migrateFromLegacyDirectory(newDataPath: string): void {
     // Normalize path - remove trailing slash if present
     const normalizedNewPath = newDataPath.replace(/\/+$/, "");
@@ -753,6 +754,7 @@ export class DatabaseManager {
    * Restrict directory permissions so mailbox and settings data are not
    * accessible to other local users by default.
    */
+  // oxlint-disable-next-line no-unused-private-class-members -- called through `helper` in prepareProfileFilesystem
   private ensureRestrictedDirectory(dirPath: string): void {
     try {
       if (!fs.existsSync(dirPath)) {

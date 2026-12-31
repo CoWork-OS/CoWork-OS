@@ -321,7 +321,6 @@ import { isComputerUseToolName } from "../../../shared/computer-use-contract";
 import { writeKitFileWithSnapshot } from "../../context/kit-revisions";
 import { appendLoreEntry, LORE_SECTIONS, type LoreSection } from "../../context/lore-file";
 import { getACPRegistry } from "../../acp";
-import { RemoteAgentInvoker } from "../../acp/remote-invoker";
 import {
   withRuntimeToolMetadataList,
   getDefaultRuntimeToolMetadata,
@@ -1543,7 +1542,6 @@ export class ToolRegistry {
     this.grepTools.setWorkspace(workspace);
     this.editTools.setWorkspace(workspace);
     this.montyTools.setWorkspace(workspace);
-    this.textTools.setWorkspace(workspace);
     this.browserTools.setWorkspace(workspace);
     this.qaTools.setWorkspace(workspace);
     this.webPreviewTools.setWorkspace(workspace);
@@ -1553,7 +1551,6 @@ export class ToolRegistry {
     this.youtubeTools.setWorkspace(workspace);
     this.visionTools.setWorkspace(workspace);
     this.systemTools.setWorkspace(workspace);
-    this.computerUseTools.setWorkspace(workspace);
     this.batchImageTools.setWorkspace(workspace);
     this.cronTools.setWorkspace(workspace);
     this.canvasTools.setWorkspace(workspace);
@@ -1567,7 +1564,6 @@ export class ToolRegistry {
     this.oneDriveTools.setWorkspace(workspace);
     this.googleDriveTools.setWorkspace(workspace);
     this.gmailTools.setWorkspace(workspace);
-    this.mailboxTools?.setWorkspace(workspace);
     this.googleCalendarTools.setWorkspace(workspace);
     this.appleCalendarTools.setWorkspace(workspace);
     this.appleRemindersTools.setWorkspace(workspace);
@@ -4137,6 +4133,7 @@ export class ToolRegistry {
     return [policyMiddleware];
   }
 
+  // oxlint-disable-next-line no-unused-private-class-members -- called through the prototype
   private withActionPause<T>(
     name: string,
     input: unknown,
@@ -6784,6 +6781,7 @@ ${skillDescriptions}`;
     );
   }
 
+  // oxlint-disable-next-line no-unused-private-class-members -- called through the prototype
   private async executeAdmittedTool(
     name: string,
     input: Any,
@@ -9454,99 +9452,6 @@ ${skillDescriptions}`;
     } catch {
       return false;
     }
-  }
-
-  private async executeSkillList(input: {
-    source?: "all" | "bundled" | "managed" | "workspace";
-    include_disabled?: boolean;
-  }): Promise<Any> {
-    const { source = "all", include_disabled = true } = input;
-    const skillLoader = this.getSkillLoader();
-
-    let skills = skillLoader.listSkills();
-
-    // Filter by source if specified
-    if (source !== "all") {
-      skills = skills.filter((s) => s.source === source);
-    }
-
-    // Filter out disabled if requested
-    if (!include_disabled) {
-      skills = skills.filter((s) => s.enabled !== false);
-    }
-
-    // Filter out keyword-gated skills that don't match the current task
-    const gateResults = await Promise.all(skills.map((s) => this.passesSkillKeywordGate(s)));
-    skills = skills.filter((_, i) => gateResults[i]);
-
-    // Format for agent consumption
-    const formattedSkills = skills.map((s) => ({
-      id: s.id,
-      name: s.name,
-      description: s.description,
-      category: s.category || "General",
-      icon: s.icon || "",
-      source: s.source,
-      filePath: s.filePath,
-      enabled: s.enabled !== false,
-      hasParameters: (s.parameters?.length || 0) > 0,
-      parameterCount: s.parameters?.length || 0,
-    }));
-
-    return {
-      success: true,
-      total: formattedSkills.length,
-      skills: formattedSkills,
-      directories: {
-        bundled: skillLoader.getBundledSkillsDir(),
-        managed: skillLoader.getManagedSkillsDir(),
-        workspace: skillLoader.getWorkspaceSkillsDir(),
-      },
-    };
-  }
-
-  /**
-   * Get full details of a specific skill
-   */
-  private async executeSkillGet(input: { skill_id: string }): Promise<Any> {
-    const { skill_id } = input;
-    const skillLoader = this.getSkillLoader();
-    const skill = skillLoader.getSkill(skill_id);
-
-    if (!skill) {
-      const availableSkills = skillLoader.listSkills().map((s) => s.id);
-      return {
-        success: false,
-        error: `Skill '${skill_id}' not found`,
-        available_skills: availableSkills.slice(0, 30),
-        hint: "Use one of the visible skill IDs from the Skill tool listing.",
-      };
-    }
-
-    // Return full skill definition (useful for duplication/modification)
-    if (skill.filePath && skill.source !== "bundled") {
-      await this.assertSkillFilesystemAccess(skill.filePath, "read", "skill definition");
-    }
-    const promptWithBaseDir = skillLoader.expandBaseDir(skill.prompt, skill);
-    return {
-      success: true,
-      skill: {
-        id: skill.id,
-        name: skill.name,
-        description: skill.description,
-        prompt: promptWithBaseDir,
-        icon: skill.icon,
-        category: skill.category,
-        priority: skill.priority,
-        parameters: skill.parameters,
-        enabled: skill.enabled,
-        type: skill.type,
-        invocation: skill.invocation,
-        requires: skill.requires,
-        source: skill.source,
-        filePath: skill.filePath,
-      },
-    };
   }
 
   /**
@@ -14404,65 +14309,6 @@ ${skillDescriptions}`;
         capabilities: agent.capabilities.map((capability) => capability.id),
       })),
       message: `Found ${agents.length} ACP agent${agents.length === 1 ? "" : "s"}`,
-    };
-  }
-
-  private async waitForRemoteAgent(
-    invoker: RemoteAgentInvoker,
-    acpAgentId: string,
-    remoteTaskId: string,
-    timeoutSeconds: number,
-  ): Promise<{
-    success: boolean;
-    status: string;
-    message: string;
-    resultSummary?: string;
-    error?: string;
-  }> {
-    const deadline = Date.now() + timeoutSeconds * 1000;
-    while (Date.now() < deadline) {
-      const agent = getACPRegistry().getAgent(acpAgentId, this.daemon.getActiveAgentRoles());
-      if (!agent || agent.origin !== "remote" || !agent.endpoint) {
-        return {
-          success: false,
-          status: "not_found",
-          message: `ACP agent ${acpAgentId} is unavailable`,
-          error: "ACP_AGENT_UNAVAILABLE",
-        };
-      }
-      try {
-        const result = await invoker.pollStatus(agent, remoteTaskId);
-        if (result.status === "completed") {
-          return {
-            success: true,
-            status: "completed",
-            message: "Remote ACP agent completed successfully",
-            resultSummary: result.result,
-          };
-        }
-        if (result.status === "failed" || result.status === "cancelled") {
-          return {
-            success: false,
-            status: result.status,
-            message: `Remote ACP agent ${result.status}`,
-            error: result.error,
-          };
-        }
-      } catch (error: Any) {
-        return {
-          success: false,
-          status: "failed",
-          message: `Remote ACP agent failed: ${error.message}`,
-          error: error.message,
-        };
-      }
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
-    return {
-      success: false,
-      status: "timeout",
-      message: `Timeout waiting for remote ACP agent (${timeoutSeconds}s)`,
-      error: "TIMEOUT",
     };
   }
 

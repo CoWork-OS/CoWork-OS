@@ -71,15 +71,11 @@ type TextMetricsResult =
 
 export class TextTools {
   constructor(
-    private workspace: Workspace,
+    _workspace: Workspace,
     private daemon: AgentDaemon,
     private taskId: string,
     private fileTools: FileTools,
   ) {}
-
-  setWorkspace(workspace: Workspace): void {
-    this.workspace = workspace;
-  }
 
   static getToolDefinitions(): LLMTool[] {
     return [

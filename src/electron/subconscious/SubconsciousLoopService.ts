@@ -295,7 +295,7 @@ export class SubconsciousLoopService {
   private lastDreamAt?: number;
 
   constructor(
-    private readonly db: Database.Database,
+    db: Database.Database,
     private readonly deps: SubconsciousLoopServiceDeps = {},
   ) {
     this.workspaceRepo = new WorkspaceStore(db);

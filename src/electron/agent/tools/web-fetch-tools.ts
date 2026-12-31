@@ -14,10 +14,7 @@ import { AgentDaemon } from "../daemon";
 import { LLMTool } from "../llm/types";
 import { parseRetryAfterMs } from "../llm/provider-error-classifier";
 import type { NetworkPolicyDecision } from "../../security/network-policy";
-import {
-  assertPolicyAllowsUrl,
-  fetchWithPolicyCheckedRedirects,
-} from "../../security/policy-checked-fetch";
+import { fetchWithPolicyCheckedRedirects } from "../../security/policy-checked-fetch";
 import { readBoundedResponse } from "../../security/bounded-response";
 import {
   DEFAULT_PDF_PARSE_LIMITS,
@@ -151,10 +148,6 @@ export class WebFetchTools {
     this.workspace = workspace;
   }
 
-  private ensureDomainAllowed(url: string): void {
-    this.ensureNetworkAllowed(url, "web_fetch");
-  }
-
   private networkPolicyOptions(toolName: string) {
     return {
       toolName,
@@ -167,10 +160,6 @@ export class WebFetchTools {
       onDecision: (decision: NetworkPolicyDecision) =>
         this.daemon.logEvent(this.taskId, "network_policy_decision", decision),
     };
-  }
-
-  private ensureNetworkAllowed(url: string, toolName: string): void {
-    assertPolicyAllowsUrl(url, this.networkPolicyOptions(toolName));
   }
 
   private async fetchWithPolicyCheckedRedirects(

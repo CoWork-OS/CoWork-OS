@@ -127,7 +127,6 @@ export class MatrixClient extends EventEmitter {
   private syncToken?: string;
   private syncing = false;
   private connected = false;
-  private syncAbortController?: AbortController;
 
   constructor(options: MatrixClientOptions) {
     super();

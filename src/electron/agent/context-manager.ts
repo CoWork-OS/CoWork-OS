@@ -1187,7 +1187,6 @@ export function getTokenizerInflation(modelKey: string): number {
  * Context Manager class
  */
 export class ContextManager {
-  private modelKey: string;
   private maxTokens: number;
   private maxInputTokens: number;
   private tokenizerInflation: number;
@@ -1205,7 +1204,6 @@ export class ContextManager {
     modelKey: string = "default",
     opts?: { contextWindowLimit?: () => number | undefined; contextWindow?: number },
   ) {
-    this.modelKey = modelKey;
     this.declaredContextWindow = opts?.contextWindow;
     this.maxTokens =
       this.declaredContextWindow || inferModelLimit(modelKey) || MODEL_LIMITS.default;

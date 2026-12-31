@@ -159,12 +159,14 @@ export class CustomSkillLoader {
   private securityReports: Map<string, CapabilitySecurityReport> = new Map();
   private shadowedSkillCopies: ShadowedSkillCopy[] = [];
   /** Bumped whenever the shared skill set changes, so workspace views rebuild their merge. */
+  // oxlint-disable-next-line no-unused-private-class-members -- workspace views read it through `root`
   private skillsGeneration = 0;
 
   /** Set on workspace views only: the shared loader the view reads through. */
   private scopeRoot: CustomSkillLoader | null = null;
   private workspaceSkillCache: Map<string, { signature: string; skills: CustomSkill[] }> =
     new Map();
+  // oxlint-disable-next-line no-unused-private-class-members -- read through `root`
   private workspaceViews: Map<string, CustomSkillLoader> = new Map();
   private scopedMergeCache: {
     generation: number;
@@ -176,6 +178,7 @@ export class CustomSkillLoader {
   private reloadDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private reloadPromise: Promise<CustomSkill[]> | null = null;
   /** Edits run one after another, because an installed skill's edit waits for a security scan. */
+  // oxlint-disable-next-line no-unused-private-class-members -- read through `root`
   private lastSkillUpdate: Promise<unknown> = Promise.resolve();
   private lastLoadStats: {
     bundled: number;
@@ -320,6 +323,7 @@ export class CustomSkillLoader {
   /**
    * Load a workspace skill folder, reusing the last read while no manifest in it changed.
    */
+  // oxlint-disable-next-line no-unused-private-class-members -- workspace views call it through `root`
   private loadWorkspaceSkills(dir: string): { signature: string; skills: CustomSkill[] } {
     const signature = this.getSkillDirSignature(dir);
     const cached = this.workspaceSkillCache.get(dir);

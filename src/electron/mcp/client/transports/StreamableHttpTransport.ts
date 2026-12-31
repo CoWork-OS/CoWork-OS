@@ -145,7 +145,9 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
   private protocolVersion = DEFAULT_PROTOCOL_VERSION;
   private lastInitializeRequest: JSONRPCRequest | null = null;
   private messageHandler: ((message: StreamableMessage) => void) | null = null;
+  // oxlint-disable-next-line no-unused-private-class-members -- stored but never called: this transport does not report closes or errors yet
   private closeHandler: ((error?: Error) => void) | null = null;
+  // oxlint-disable-next-line no-unused-private-class-members -- stored but never called: this transport does not report closes or errors yet
   private errorHandler: ((error: Error) => void) | null = null;
   private activeAbortControllers = new Set<AbortController>();
   private refreshPromise: Promise<void> | null = null;

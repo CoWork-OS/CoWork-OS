@@ -65,7 +65,6 @@ function createRetryExecutor(overrides?: {
   executor.planCompletedEffectively = false;
 
   executor.maybeHandleScheduleSlashCommand = vi.fn().mockResolvedValue(false);
-  executor.resolveConversationMode = vi.fn().mockReturnValue("task");
   executor.analyzeTask = vi.fn().mockResolvedValue({});
   executor.shouldEmitAnswerFirst = vi.fn().mockReturnValue(false);
   executor.shouldShortCircuitAfterAnswerFirst = vi.fn().mockReturnValue(false);

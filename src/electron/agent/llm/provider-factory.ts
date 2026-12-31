@@ -5029,55 +5029,6 @@ export class LLMProviderFactory {
   }
 
   /**
-   * Format OpenAI model ID to display name
-   */
-  private static formatOpenAIModelName(modelId: string): string {
-    // Public API models
-    if (modelId === "gpt-4o") return "GPT-4o";
-    if (modelId === "gpt-4o-mini") return "GPT-4o Mini";
-    if (modelId.includes("gpt-4o-")) return `GPT-4o (${modelId.replace("gpt-4o-", "")})`;
-    if (modelId === "gpt-4-turbo") return "GPT-4 Turbo";
-    if (modelId === "gpt-4") return "GPT-4";
-    if (modelId === "gpt-3.5-turbo") return "GPT-3.5 Turbo";
-    if (modelId === "o1") return "o1";
-    if (modelId === "o1-mini") return "o1 Mini";
-    if (modelId === "o1-preview") return "o1 Preview";
-    if (modelId === "o3-mini") return "o3 Mini";
-    // ChatGPT internal models
-    if (modelId === "gpt-5.1") return "GPT-5.1";
-    if (modelId === "gpt-5.1-codex-mini") return "GPT-5.1 Codex Mini";
-    if (modelId === "gpt-5.1-codex-max") return "GPT-5.1 Codex Max";
-    if (modelId === "gpt-5.2") return "GPT-5.2";
-    if (modelId === "gpt-5.2-codex") return "GPT-5.2 Codex";
-    if (modelId === "gpt-5.3-codex") return "GPT-5.3 Codex";
-    return modelId;
-  }
-
-  /**
-   * Get OpenAI model description
-   */
-  private static getOpenAIModelDescription(modelId: string): string {
-    // Public API models
-    if (modelId.includes("gpt-4o") && !modelId.includes("mini"))
-      return "Most capable model for complex tasks";
-    if (modelId.includes("gpt-4o-mini")) return "Fast and affordable for most tasks";
-    if (modelId.includes("gpt-4-turbo")) return "Previous generation flagship";
-    if (modelId.includes("gpt-4")) return "High capability model";
-    if (modelId.includes("gpt-3.5")) return "Fast and cost-effective";
-    if (modelId === "o1" || modelId === "o1-preview") return "Advanced reasoning model";
-    if (modelId === "o1-mini") return "Fast reasoning model";
-    if (modelId.includes("o3")) return "Next generation reasoning";
-    // ChatGPT internal models
-    if (modelId === "gpt-5.1") return "Balanced performance and capability";
-    if (modelId === "gpt-5.1-codex-mini") return "Fast and efficient for most tasks";
-    if (modelId === "gpt-5.1-codex-max") return "Maximum capability for complex tasks";
-    if (modelId === "gpt-5.2") return "Most advanced reasoning";
-    if (modelId === "gpt-5.2-codex") return "Advanced reasoning model";
-    if (modelId === "gpt-5.3-codex") return "Advanced reasoning model";
-    return "OpenAI model";
-  }
-
-  /**
    * Save cached models for a provider
    */
   static saveCachedModels(

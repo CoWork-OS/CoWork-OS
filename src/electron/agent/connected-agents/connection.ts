@@ -210,7 +210,7 @@ export class AgentConnection {
     // Codex is told in every conversation and message that it has to ask, not when it starts.
     const askFirst: AskFirstStart | undefined =
       input.access === "ask" && protocol !== "codex"
-        ? await askFirstStart(agent.name, launcher, cwd, plain)
+        ? await askFirstStart(agent.name, launcher, cwd, plain, input.studio?.name)
         : undefined;
     const child = spawnClaude(launcher, (input.emptyFolder && folderTrust?.args) || args, {
       cwd,
@@ -226,7 +226,7 @@ export class AgentConnection {
     input.onStarted?.(connection);
     try {
       await connection.initialize();
-      const problem = askFirst && askFirstVersionProblem(connection.version);
+      const problem = askFirst && askFirstVersionProblem(connection.version, askFirst.version);
       if (problem) throw connectedAgentErrors.cannotAskFirst(agent.name, problem);
       return connection;
     } catch (error) {

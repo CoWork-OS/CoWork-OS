@@ -485,7 +485,9 @@ export class ConnectedAgentRunner {
       const stopReason = isRecord(answer) ? text(answer.stopReason) : "";
       if (stopReason && stopReason !== "cancelled") onAccepted();
       if (notAsked) throw notAsked;
-      return { stopReason: signal.aborted ? "cancelled" : stopReason };
+      if (signal.aborted) return { stopReason: "cancelled" };
+      // OpenCode 2 calls it cancelled when the person said no to an action. Nobody stopped the task.
+      return { stopReason: stopReason === "cancelled" && active.refused ? "end_turn" : stopReason };
     } catch (error) {
       if (notAsked) throw notAsked;
       if (signal.aborted) return { stopReason: "cancelled" };

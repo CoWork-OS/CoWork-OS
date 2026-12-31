@@ -4,6 +4,21 @@ import fs from "node:fs";
 import readline from "node:readline";
 
 const plan = JSON.parse(process.env.FAKE_AGENT || "{}");
+if (process.argv[2] === "--version") {
+  console.log(plan.printedVersion ?? `opencode v${plan.version}`);
+  process.exit(0);
+}
+if (process.argv.includes("--standalone")) {
+  // OpenCode 2 lists each file, then what the variable adds, without what it doesn't know.
+  const { agents, policies } = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || "{}");
+  const info = { agents, ...(plan.dropsPolicies ? {} : { policies }) };
+  const files = (plan.files ?? []).map((file) => ({ type: "document", path: "a", info: file }));
+  const config = [...files, { type: "directory", path: "b" }, { type: "document", info }];
+  if (plan.files !== null) {
+    console.log(JSON.stringify(process.argv[3] === "agents" ? (plan.agents ?? []) : config));
+  }
+  process.exit(plan.files === null ? 1 : 0);
+}
 if (process.argv[2] === "debug") {
   // OpenCode's own reading of its settings.
   if (plan.settings !== null) console.log(JSON.stringify(plan.settings ?? {}));

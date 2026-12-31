@@ -454,8 +454,8 @@ describe("captured draft review", () => {
         onRespond: vi.fn(),
       }),
     );
-    expect(html).toContain("Draft for this request");
-    expect(html).toContain("File version aaaaaaaaaaaa");
+    expect(html).toContain("Current files");
+    expect(html).toContain("Version aaaaaaaaaaaa");
     const previewHtml = renderToStaticMarkup(
       React.createElement(ApprovalDraftPreviewText, {
         preview: {
@@ -467,7 +467,7 @@ describe("captured draft review", () => {
       }),
     );
     expect(previewHtml).toContain("Preview truncated");
-    expect(html).toContain("Missing when requested");
+    expect(html).toContain("Does not exist yet");
     expect(previewHtml).toContain("&lt;img");
     expect(previewHtml).not.toContain("<img src=x");
     expect(html).not.toContain("reviewed text");
@@ -481,8 +481,8 @@ describe("captured draft review", () => {
         onRespond: vi.fn(),
       }),
     );
-    expect(html).toContain("draft could not be inspected");
-    expect(html).not.toContain("File version");
+    expect(html).toContain("CoWork OS could not read it");
+    expect(html).not.toContain("Version ");
   });
 });
 

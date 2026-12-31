@@ -13,7 +13,7 @@ import {
   ASSISTANT_APPROVAL_QUESTION_ID,
   RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
 } from "../../../../shared/approval-draft-presentation";
-import type { InputRequest } from "../../../../shared/types";
+import type { InputRequest, RequestUserInputPreview } from "../../../../shared/types";
 import { CommandRisks, foldPreviewText } from "../QuestionPreview";
 
 function request(
@@ -367,8 +367,55 @@ describe("StructuredInputPromptCard compact approval", () => {
         onDismiss: vi.fn(),
       }),
     );
-    expect(html).toContain('<div class="input-request-approval-title">Export the report.</div>');
+    expect(html).toMatch(
+      /class="input-request-approval-dot"[^>]*><\/span>Export the report\.<\/div>/,
+    );
     expect(html).toContain("It goes to api.example.com.");
+  });
+});
+
+describe("StructuredInputPromptCard for a file change", () => {
+  const change = (preview: Partial<RequestUserInputPreview>) => {
+    const approval = request("approval_decision", ["Deny", "Allow once"]);
+    approval.questions[0].question =
+      "OpenCode wants to change src/total.js. Do you want CoWork OS to continue?";
+    approval.questions[0].preview = {
+      label: "Change",
+      text: "/work/src/total.js\n\n- return sum;\n+ return sum + tax;",
+      ...preview,
+    };
+    return renderToStaticMarkup(
+      createElement(StructuredInputPromptCard, {
+        request: approval,
+        onSubmit: vi.fn(),
+        onDismiss: vi.fn(),
+      }),
+    );
+  };
+
+  it("draws the lines that change under the question", () => {
+    const html = change({
+      changes: [
+        {
+          path: "src/total.js",
+          target: "/work/src/total.js",
+          before: "keep\nreturn sum;",
+          after: "keep\nreturn sum + tax;",
+        },
+      ],
+    });
+    expect(html).toContain("OpenCode wants to change src/total.js.");
+    expect(html).toContain("+1 −1");
+    expect(html).toMatch(
+      /file-change-row removed.*return sum;.*file-change-row added.*sum \+ tax/s,
+    );
+    expect(html.indexOf(">Allow once<")).toBeLessThan(html.indexOf("file-change-row"));
+  });
+
+  it("falls back to the text when the change can't be drawn", () => {
+    const html = change({});
+    expect(html).toContain("- return sum;");
+    expect(html).not.toContain("file-change-row");
   });
 });
 

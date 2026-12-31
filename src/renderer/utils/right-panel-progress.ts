@@ -28,7 +28,6 @@ export function getProgressSectionMaterialSignature(args: {
   taskOutcomeLabel?: string;
   taskOutcomeTone?: string;
   hasActiveChildren: boolean;
-  emptyHintText: string;
 }): string {
   return [
     args.expanded ? 1 : 0,
@@ -37,7 +36,6 @@ export function getProgressSectionMaterialSignature(args: {
     args.taskOutcomeLabel ?? "none",
     args.taskOutcomeTone ?? "none",
     args.hasActiveChildren ? 1 : 0,
-    args.emptyHintText,
   ].join(":");
 }
 

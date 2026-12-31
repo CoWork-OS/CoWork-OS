@@ -17,6 +17,20 @@ export function isPermissionCard(request: InputRequest): boolean {
   );
 }
 
+/**
+ * An approval whose card says by itself who asks for what. One drawn as an app or as a calendar
+ * event keeps the status line above it.
+ */
+export function isPlainApprovalCard(request: InputRequest): boolean {
+  const [question, ...more] = request.questions ?? [];
+  return (
+    question?.id === PERMISSION_CARD_QUESTION_ID &&
+    more.length === 0 &&
+    !question.appCard &&
+    !question.actionCard
+  );
+}
+
 /** Whether a task's chat shows this request: its own, a team lane's, or a helper's permission card. */
 export function showsInputRequest(request: InputRequest, taskId: string, tasks: Task[]): boolean {
   if (request.taskId === taskId) return true;

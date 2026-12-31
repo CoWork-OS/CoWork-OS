@@ -281,6 +281,8 @@ export function CommandOutput({
           description,
           isRunning,
           stopped,
+          // Open, the card below says how it ended.
+          exitCode: collapsed ? exitCode : undefined,
         })}
       </span>
       {collapsed ? (

@@ -62,7 +62,6 @@ export default async function ({ profile, relaunch, seeded, model, shot }) {
     await draft.waitFor();
     await button("Use Claude Code").waitFor();
     await button("Connect ChatGPT").waitFor();
-    await page.getByText("Installed helpers", { exact: true }).waitFor();
     assert.match(history(), /checked codex/);
     assert.match(history(), /checked claude/);
     assert.doesNotMatch(history(), /received approved turn/);

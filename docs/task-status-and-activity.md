@@ -26,11 +26,28 @@ while the reader is scrolled away from the end of the conversation.
 
 A tool is named only while it runs. After it ends, fails or is refused, the model has the turn and the
 line says "Thinking". The start of a plan step and the executor's own notes don't count as something
-that happens. A task that waits, is paused or has ended has no `nowLabel`. When no row at the end of
+that happens. A task that waits, is paused or has ended has no `nowLabel`. While an approval card is open,
+the newest step says "Waiting for approval", because what it names hasn't run yet. When no row at the end of
 the conversation can carry the text, `TaskConversationFlow` adds a line for it.
 
-Tools are named in plain words (`src/renderer/utils/timeline-tool-labels.ts`). Add a pair there for a
-tool whose name doesn't read as what it does.
+Tools are named in plain words (`src/renderer/utils/timeline-tool-labels.ts`), with the file they are
+about: "Reading total.js". Add a pair there for a tool whose name doesn't read as what it does.
+
+A step that failed says so. A finished run of steps counts failed commands ("Ran 3 commands, 1
+failed"); another failed step is named only when nothing else in the run worked, because agents often
+try again. Exit code 1 of `grep`, `diff` or `test` is an answer, not a failure (`commandFailed` in
+`step-run-fold.ts`).
+
+### Approval cards
+
+A plain approval card says who asks for what, so while it is open the strip, the prompt text and the
+"Waiting for input" row are left out (`isPlainApprovalCard`). The header, the sidebar and the
+announcement for screen readers stay.
+
+A file change is drawn as removed and added lines (`FileChangePreview`). Its data, `changes` in
+`RequestUserInputPreview`, is for display only: what is approved is the request's own details. A file
+written whole is compared with the copy captured for the request. The file is named in the title or
+above its lines. A change that can't be compared shows as plain text.
 
 ### Notices
 
@@ -45,7 +62,9 @@ description in full.
 
 When a task is paused, blocked, cancelled, interrupted, partly done, needs attention or has failed,
 the card replaces the status strip, so the state is told once. **Details** on the card opens what
-the strip's overview shows, and is left out when there is nothing more to show. A running or completed task keeps the one-line strip.
+the strip's overview shows, and is left out when there is nothing more to show. A running task keeps
+the one-line strip. A task that ended well keeps it only for something the conversation doesn't say,
+such as a plan, a check or a next step (`saidByConversation`); the turn's files line is the result.
 
 For a failed task the card also names the unfinished steps, and **Details** starts with the original
 error message. `src/shared/error-diagnosis.ts` picks the wording. A provider's own message stays

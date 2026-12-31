@@ -62,14 +62,6 @@ describe("Composer styles", () => {
     expect(source).toMatch(/\.density-focused\s+\.input-actions\s*\{[^}]*gap:\s*6px;/s);
   });
 
-  it("removes animated caret surfaces after pasted editor content appears", () => {
-    const source = readFileSync(stylesPath, "utf8");
-
-    expect(source).toMatch(
-      /\.mention-autocomplete-wrapper:has\(\.prompt-composer-input:not\(:empty, \.input-whitespace-only\)\)\s*>\s*\.cli-rotating-placeholder,\s*\.mention-autocomplete-wrapper:has\(\.prompt-composer-input:not\(:empty, \.input-whitespace-only\)\)\s*~\s*\.cli-cursor\s*\{[^}]*display:\s*none;[^}]*animation:\s*none;/s,
-    );
-  });
-
   it("anchors both composer variants to the bottom when the prompt wraps", () => {
     const source = readFileSync(mainContentStylesPath, "utf8");
 

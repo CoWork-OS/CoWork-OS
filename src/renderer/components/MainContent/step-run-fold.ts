@@ -33,15 +33,39 @@ export interface StepRun {
   opensByDefault: boolean;
 }
 
+/** Commands that answer "no" or "nothing found" with exit code 1. */
+const ANSWERS_WITH_ONE =
+  /(?:^|[|;&]\s*)(?:grep|egrep|fgrep|rg|ag|diff|cmp|test|\[|pgrep|which|git\s+(?:diff|grep))(?:\s[^|;&]*)?$/;
+
+type FinishedCommand = Pick<CommandOutputSession, "command" | "isRunning" | "stopped"> &
+  Partial<Pick<CommandOutputSession, "description" | "exitCode">>;
+
+/** Whether a command ended with an error, as far as its exit code tells. */
+export function commandFailed(session: FinishedCommand): boolean {
+  const { exitCode } = session;
+  if (session.isRunning || session.stopped || typeof exitCode !== "number" || exitCode === 0) {
+    return false;
+  }
+  // Text in quotes can hold any of the signs that separate commands.
+  const command = session.command.replace(/"[^"]*"|'[^']*'/g, "text").trim();
+  return !(exitCode === 1 && ANSWERS_WITH_ONE.test(command));
+}
+
 /** One command as a line: what the agent said it is for, or else "Ran git status". */
-export function commandStepLabel(
-  session: Pick<CommandOutputSession, "command" | "description" | "isRunning" | "stopped">,
-): string {
+export function commandStepLabel(session: FinishedCommand): string {
+  const failed = commandFailed(session);
   if (session.description) {
+    if (failed) return `Failed: ${session.description}`;
     return session.stopped ? `Stopped: ${session.description}` : session.description;
   }
   const firstLine = session.command.trim().split("\n")[0] ?? "";
-  const verb = session.isRunning ? "Running" : session.stopped ? "Stopped" : "Ran";
+  const verb = session.isRunning
+    ? "Running"
+    : session.stopped
+      ? "Stopped"
+      : failed
+        ? "Failed:"
+        : "Ran";
   return `${verb} ${firstLine}`.trim();
 }
 

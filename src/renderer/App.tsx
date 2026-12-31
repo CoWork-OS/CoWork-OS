@@ -199,10 +199,6 @@ import {
   type FirstTaskDraft,
   type OnboardingExit,
 } from "./components/Onboarding/first-task-submission";
-import {
-  firstTaskAgentConfig,
-  readFirstTaskAccess,
-} from "./components/Onboarding/first-task-access";
 import { ContextualConnectorSetup } from "./components/ContextualConnectorSetup";
 import { useContextualConnectorSetup } from "./hooks/useContextualConnectorSetup";
 import { ToastContainer } from "./components/Toast";
@@ -478,6 +474,8 @@ import { serializeTaskSurfaceKey, type TaskSurfaceKey } from "./state/task-view-
 const Onboarding = preloadableLazy(() =>
   import("./components/Onboarding").then((module) => module.Onboarding),
 );
+/** Only a first start needs this. */
+const loadFirstTaskAccess = () => import("./components/Onboarding/first-task-access");
 const LibraryPanel = preloadableLazy(() =>
   import("./components/calm/LibraryPanel").then((module) => module.LibraryPanel),
 );
@@ -3362,7 +3360,7 @@ export function App() {
 
   // Theme state (loaded from main process on mount)
   const [themeMode, setThemeMode] = useState<ThemeMode>("dark");
-  const [visualTheme, setVisualTheme] = useState<VisualTheme>("warm");
+  const [visualTheme, setVisualTheme] = useState<VisualTheme>("calm");
   const [accentColor, setAccentColor] = useState<AccentColor>("cyan");
   const [transparencyEffectsEnabled, setTransparencyEffectsEnabled] = useState(true);
   const [uiDensity, setUiDensity] = useState<UiDensity>("focused");
@@ -4542,7 +4540,7 @@ export function App() {
       .then((settings) => {
         if (!settings || generation !== onboardingGeneration.current) return;
         setThemeMode(settings.themeMode);
-        setVisualTheme(settings.visualTheme || "warm");
+        setVisualTheme(settings.visualTheme || "calm");
         setAccentColor(settings.accentColor);
       })
       .catch((error) => {
@@ -4668,7 +4666,7 @@ export function App() {
           return;
         }
         setThemeMode(settings.themeMode);
-        setVisualTheme(settings.visualTheme || "warm");
+        setVisualTheme(settings.visualTheme || "calm");
         setAccentColor(settings.accentColor);
         setTransparencyEffectsEnabled(settings.transparencyEffectsEnabled !== false);
         setTypography(normalizeTypography(settings.typography));
@@ -4812,11 +4810,9 @@ export function App() {
     // dark is default, no class needed unless specified otherwise by visual styles
 
     // Remove existing visual theme classes
-    root.classList.remove("visual-terminal", "visual-warm", "visual-oblivion", "visual-calm");
+    root.classList.remove("visual-calm");
     // Calm layers its overrides on top of the modern (oblivion) styles.
-    const resolvedVisualTheme =
-      visualTheme === "warm" || visualTheme === "calm" ? "oblivion" : visualTheme;
-    root.classList.add(`visual-${resolvedVisualTheme}`);
+    root.classList.add("visual-oblivion");
     if (visualTheme === "calm") {
       root.classList.add("visual-calm");
     }
@@ -7835,9 +7831,16 @@ export function App() {
     void firstTask.dispatch(command, {
       currentWorkspace: () => currentWorkspaceRef.current,
       temporaryWorkspace: () => window.electronAPI.getTempWorkspace({ createNew: true }),
-      route: async () => (await readFirstTaskAccess()).route,
+      route: async () => {
+        const { readFirstTaskAccess } = await loadFirstTaskAccess();
+        const access = await readFirstTaskAccess();
+        // Back to the start page with the reason, where another one can be chosen.
+        if (access.problem) throw new Error(access.problem);
+        return access.route;
+      },
       create: async (workspace, isSubmissionCurrent, route) => {
         const prompt = command.prompt.trim();
+        const { firstTaskAgentConfig } = await loadFirstTaskAccess();
         const access = await firstTaskAgentConfig(route);
         return handleCreateTask(
           prompt.slice(0, 80),

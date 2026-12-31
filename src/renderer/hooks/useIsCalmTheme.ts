@@ -1,25 +1,20 @@
 import { useEffect, useState } from "react";
 
-function readVisualStyle() {
-  const root = typeof document === "undefined" ? undefined : document.documentElement;
-  if (root?.classList.contains("visual-calm")) return "calm";
-  if (root?.classList.contains("visual-terminal")) return "terminal";
-  return "modern";
+function readIsCalm(): boolean {
+  return (
+    typeof document !== "undefined" && document.documentElement.classList.contains("visual-calm")
+  );
 }
 
 /** App applies the visual style as a class on <html>, including live preference changes. */
-export function useVisualStyle() {
-  const [style, setStyle] = useState(readVisualStyle);
+export function useIsCalmTheme(): boolean {
+  const [isCalm, setIsCalm] = useState(readIsCalm);
   useEffect(() => {
     if (typeof MutationObserver === "undefined") return;
-    const observer = new MutationObserver(() => setStyle(readVisualStyle()));
+    const observer = new MutationObserver(() => setIsCalm(readIsCalm()));
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-    setStyle(readVisualStyle());
+    setIsCalm(readIsCalm());
     return () => observer.disconnect();
   }, []);
-  return style;
-}
-
-export function useIsCalmTheme(): boolean {
-  return useVisualStyle() === "calm";
+  return isCalm;
 }

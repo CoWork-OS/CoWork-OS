@@ -167,6 +167,21 @@ describe("Claude Code permission requests", () => {
     }
   });
 
+  it("gives the card the lines an edit replaces, every one of them marked", async () => {
+    const file = path.join(root, "a.txt");
+    await decidePermission(
+      "Edit",
+      { file_path: file, old_string: "one\ntwo", new_string: "one\nthree", replace_all: true },
+      deps(),
+    );
+    expect(asked()[0].details.approvalPreview).toMatchObject({
+      text: expect.stringContaining("- one\n- two\n+ one\n+ three"),
+      changes: [
+        { path: "a.txt", target: file, before: "one\ntwo", after: "one\nthree", everyMatch: true },
+      ],
+    });
+  });
+
   it.each([
     [
       "a write into .git",

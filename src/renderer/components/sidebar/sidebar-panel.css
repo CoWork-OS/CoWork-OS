@@ -152,9 +152,9 @@ html.platform-darwin.visual-calm .app-layout > .sidebar.sidebar-panel {
   background: var(--sidebar-panel-bg) !important;
 }
 
-/* One typeface for the whole panel. The terminal theme sets the old sidebar
-   to monospace, which left project names and section labels in it beside
-   session titles in the UI font. */
+/* One typeface for the whole panel. The old sidebar's base rule is monospace,
+   which left project names and section labels in it beside session titles in
+   the UI font. */
 .sidebar.sidebar-panel.cli-sidebar {
   font-family: var(--font-ui);
 }
@@ -959,11 +959,6 @@ html.visual-calm .app-layout .spreadsheet-resizable-sidebar {
    rows shrink to their two lines and touch each other. */
 .sidebar.sidebar-panel.cli-sidebar .cli-task-item-with-activity {
   min-height: 46px;
-}
-
-/* Row numbers belong to the terminal theme's tree. */
-.sidebar.sidebar-panel .cli-task-num {
-  display: none;
 }
 
 .sidebar.sidebar-panel .cli-task-status {

@@ -232,6 +232,60 @@ describe("buildActionBlockSummary", () => {
     });
   });
 
+  describe("a block about one file", () => {
+    const call = (id: string, tool: string, input: Record<string, unknown>, timestamp: number) =>
+      event(id, "tool_call", timestamp, { tool, toolUseId: id, input });
+    const done = (id: string, tool: string, timestamp: number, success = true) =>
+      event(`${id}-${timestamp}`, "tool_result", timestamp, {
+        tool,
+        toolUseId: id,
+        success,
+        ...(success ? { result: {} } : { error: "no such file" }),
+      });
+    const read = (id: string, file: string, timestamp: number) =>
+      call(id, "read_file", { path: file }, timestamp);
+
+    it("names it", () => {
+      const phrase = (...events: TaskEvent[]) => buildActionBlockSummary(events).activityPhrase;
+      expect(phrase(read("a", "/w/src/total.js", 1), done("a", "read_file", 2))).toBe(
+        "Read total.js",
+      );
+      expect(phrase(call("e", "edit_file", { file_path: "/w/src/total.js" }, 1))).toBe(
+        "Edited total.js",
+      );
+      expect(phrase(call("w", "write_file", { path: "C:\\w\\total.js" }, 1))).toBe(
+        "Created total.js",
+      );
+      expect(phrase(read("a", "/w/a.ts", 1), read("b", "/w/b.ts", 2))).toBe("Read files");
+      expect(phrase(read("a", "/w/a.ts", 1), toolEvent("l", "list_directory", 2))).toBe(
+        "Read files",
+      );
+    });
+
+    it("says what could not be done when nothing worked", () => {
+      const failed = [read("a", "/w/src/total.js", 1), done("a", "read_file", 2, false)];
+      expect(buildActionBlockSummary(failed)).toMatchObject({
+        activityPhrase: "Couldn't read total.js",
+        summary: "Couldn't read total.js",
+      });
+      // The same failure is logged twice at times. It is still one step.
+      expect(
+        buildActionBlockSummary([...failed, done("a", "read_file", 3, false)]).activityPhrase,
+      ).toBe("Couldn't read total.js");
+    });
+
+    it("leaves a failed try out once something worked", () => {
+      expect(
+        buildActionBlockSummary([
+          read("a", "/w/total.ts", 1),
+          done("a", "read_file", 2, false),
+          read("b", "/w/total.js", 3),
+          done("b", "read_file", 4),
+        ]).activityPhrase,
+      ).toBe("Read total.js");
+    });
+  });
+
   it("falls back to Worked when a block has no classified activity", () => {
     const summary = buildActionBlockSummary([
       event("step", "step_started", 1000, { step: { description: "Plan" } }),
@@ -433,7 +487,8 @@ describe("buildActionBlockSummary", () => {
       toolOutcomeEvent("web-error", "tool_error", "web_fetch", 1300),
     ]);
 
-    expect(summary.summary).toBe("2 actions");
+    expect(summary.summary).toBe("2 steps failed");
+    expect(summary.activityPhrase).toBe("2 steps failed");
     expect(summary.summary).not.toContain("Created");
     expect(summary.summary).not.toContain("web lookup");
     expect(summary.toolCallCount).toBe(2);
@@ -546,8 +601,7 @@ describe("buildActionBlockSummary", () => {
       } as TaskEvent,
     ]);
 
-    expect(summary.summary).toBe("1 action");
-    expect(summary.summary).not.toContain("Created");
+    expect(summary.summary).toBe("Couldn't create a file");
     expect(summary.toolCallCount).toBe(1);
   });
 

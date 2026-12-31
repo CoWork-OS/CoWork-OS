@@ -74,7 +74,7 @@ export function revealSetting(root: HTMLElement, { text, innerTab }: SettingsAnc
     element.closest("details")?.setAttribute("open", "");
     row =
       element.closest<HTMLElement>(
-        ".memory-settings-row, .typography-row, .settings-form-group, .settings-inline-input, label",
+        ".memory-settings-row, .settings-form-group, .settings-inline-input, label",
       ) ?? element;
     row.scrollIntoView({ block: "center" });
     row.classList.add(HIT_CLASS);

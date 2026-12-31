@@ -1377,6 +1377,9 @@ describe("alerts", () => {
     for (const number of [1, 2, 3]) frame(number, 130);
     await open(stored());
     await later(MINUTE);
+    // Let the reading that `later` started end first, or the check below could return it instead of
+    // reading the new card.
+    await service.check("m1");
     expect(service.alerts().map((alert) => alert.kind)).not.toContain("safe_to_end");
     box.tool("nvidia-smi", 'echo "0, NVIDIA L40S, 46068, 512, 100, 80, 300"');
     await service.check("m1");

@@ -564,7 +564,6 @@ describe("RightPanel checklist rendering", () => {
       taskStatus: "executing",
       taskOutcomeLabel: "Working",
       hasActiveChildren: false,
-      emptyHintText: "Standing by.",
     });
     const signatureB = getProgressSectionMaterialSignature({
       expanded: true,
@@ -572,7 +571,6 @@ describe("RightPanel checklist rendering", () => {
       taskStatus: "executing",
       taskOutcomeLabel: "Working",
       hasActiveChildren: false,
-      emptyHintText: "Standing by.",
     });
 
     expect(signatureA).toBe(signatureB);

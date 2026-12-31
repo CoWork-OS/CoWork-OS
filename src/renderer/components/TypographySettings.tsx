@@ -9,7 +9,7 @@ import {
 } from "../../shared/typography";
 import { useText } from "../i18n";
 import { appearance } from "../i18n/en/appearance";
-import { SettingsSwitch } from "./memory/SettingsRow";
+import { SettingsRow, SettingsSwitch } from "./memory/SettingsRow";
 import "./typography-settings.css";
 
 export interface TypographyProps {
@@ -43,17 +43,23 @@ export function TypographySettings({ typography, onTypographyChange }: Typograph
     return mac ? "SF Pro" : t("fontSystem");
   };
 
+  const changed = (Object.keys(DEFAULT_TYPOGRAPHY) as (keyof Typography)[]).some(
+    (key) => typography[key] !== DEFAULT_TYPOGRAPHY[key],
+  );
+
   return (
-    <section className="appearance-section typography-settings" aria-label={t("typography")}>
+    <section className="settings-group typography-settings" aria-label={t("typography")}>
       <div className="typography-heading">
-        <h4>{t("typography")}</h4>
-        <button
-          type="button"
-          className="button-secondary"
-          onClick={() => void save(DEFAULT_TYPOGRAPHY)}
-        >
-          {t("typographyReset")}
-        </button>
+        <h3>{t("typography")}</h3>
+        {changed && (
+          <button
+            type="button"
+            className="typography-reset"
+            onClick={() => void save(DEFAULT_TYPOGRAPHY)}
+          >
+            {t("typographyReset")}
+          </button>
+        )}
       </div>
       {(["interface", "monospace"] as const).map((kind) => {
         const ui = kind === "interface";
@@ -63,75 +69,70 @@ export function TypographySettings({ typography, onTypographyChange }: Typograph
         const fontKey = `${kind}Font` as const;
         const sizeKey = `${kind}Size` as const;
         return (
-          <div className="typography-row" key={kind}>
-            <div className="typography-controls">
-              <div>
-                <strong>{label}</strong>
-                <p className="settings-description">
-                  {ui
-                    ? t("interfaceFontHint", {
-                        size: Number((typography.interfaceSize * 0.875).toFixed(1)),
-                      })
-                    : t("monospaceFontHint")}
-                </p>
-              </div>
-              <select
-                aria-label={label}
-                value={typography[fontKey]}
-                onChange={(e) => void save({ ...typography, [fontKey]: e.target.value })}
-              >
-                {Object.entries(families).map(([id, name]) => {
-                  if (
-                    id !== typography[fontKey] &&
-                    ((!mac && ["sfMono", "menlo"].includes(id)) ||
-                      (!windows && id === "consolas") ||
-                      ((windows || mac) && id === "dejavu"))
-                  )
-                    return null;
-                  return (
-                    <option key={id} value={id}>
-                      {fontName(id, name, ui)}
-                    </option>
-                  );
-                })}
-              </select>
-              <select
-                aria-label={t(ui ? "interfaceFontSize" : "monospaceFontSize")}
-                value={typography[sizeKey]}
-                onChange={(e) => void save({ ...typography, [sizeKey]: Number(e.target.value) })}
-              >
-                {sizes.map((size) => (
-                  <option key={size} value={size}>
-                    {t("fontSizeOption", { size })}
+          <SettingsRow
+            key={kind}
+            label={label}
+            hint={
+              ui
+                ? t("interfaceFontHint", {
+                    size: Number((typography.interfaceSize * 0.875).toFixed(1)),
+                  })
+                : t("monospaceFontHint")
+            }
+          >
+            <select
+              className="settings-select"
+              aria-label={label}
+              value={typography[fontKey]}
+              onChange={(e) => void save({ ...typography, [fontKey]: e.target.value })}
+            >
+              {Object.entries(families).map(([id, name]) => {
+                if (
+                  id !== typography[fontKey] &&
+                  ((!mac && ["sfMono", "menlo"].includes(id)) ||
+                    (!windows && id === "consolas") ||
+                    ((windows || mac) && id === "dejavu"))
+                )
+                  return null;
+                return (
+                  <option key={id} value={id}>
+                    {fontName(id, name, ui)}
                   </option>
-                ))}
-              </select>
-            </div>
-            {ui ? (
-              <div className="typography-preview">
-                {t("interfaceFontPreview", {
-                  report: <strong>{t("interfaceFontPreviewReport")}</strong>,
-                })}
-              </div>
-            ) : (
-              <pre className="typography-preview">
-                <span>const</span> total = orders.length;{"\n"}
-                <span>$</span> npm run build
-              </pre>
-            )}
-          </div>
+                );
+              })}
+            </select>
+            <select
+              className="settings-select typography-size"
+              aria-label={t(ui ? "interfaceFontSize" : "monospaceFontSize")}
+              value={typography[sizeKey]}
+              onChange={(e) => void save({ ...typography, [sizeKey]: Number(e.target.value) })}
+            >
+              {sizes.map((size) => (
+                <option key={size} value={size}>
+                  {t("fontSizeOption", { size })}
+                </option>
+              ))}
+            </select>
+          </SettingsRow>
         );
       })}
-      <div className="typography-row typography-wrap">
-        <div>
-          <strong>{t("wordWrap")}</strong>
-          <p className="settings-description">{t("wordWrapHint")}</p>
-        </div>
+      <SettingsRow label={t("wordWrap")} hint={t("wordWrapHint")}>
         <SettingsSwitch
           label={t("wordWrap")}
           checked={typography.wordWrap}
           onChange={(wordWrap) => void save({ ...typography, wordWrap })}
         />
+      </SettingsRow>
+      <div className="typography-preview">
+        <p>
+          {t("interfaceFontPreview", {
+            report: <strong>{t("interfaceFontPreviewReport")}</strong>,
+          })}
+        </p>
+        <pre>
+          <span>const</span> total = orders.length;{"\n"}
+          <span>$</span> npm run build
+        </pre>
       </div>
       {error && <p role="alert">{t("typographySaveFailed")}</p>}
     </section>

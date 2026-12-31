@@ -174,12 +174,7 @@ export const InFlightSection = memo(function InFlightSection({
   const onlyYou = others.groups.length === 1 && others.groups[0].kind === "you";
   return (
     <div className="right-panel-section cli-section in-flight-section">
-      <RightPanelSectionHeader
-        title="Other tasks"
-        terminalTitle="OTHER TASKS"
-        expanded={open}
-        onToggle={toggle}
-      >
+      <RightPanelSectionHeader title="Other tasks" expanded={open} onToggle={toggle}>
         <span className="cli-section-meta">
           {needsYou > 0
             ? `${needsYou} ${needsYou === 1 ? "needs" : "need"} you`

@@ -3521,6 +3521,7 @@ export class AgentDaemon extends EventEmitter {
   }
 
   flushTimelineProjections(taskId?: string, timeoutMs?: number): Promise<void> {
+    this.timelineWriter?.sendNow();
     return this.timelineProjection?.flush(taskId, timeoutMs) ?? Promise.resolve();
   }
 

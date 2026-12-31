@@ -24,6 +24,8 @@ export interface TimelineWriterOptions {
   /** Backpressure: past either mark the host commits the whole backlog itself. */
   highWaterOps?: number;
   highWaterBytes?: number;
+  /** How long accepted rows may wait for more rows, so a burst becomes one commit. */
+  collectMs?: number;
 }
 
 interface PendingOp {
@@ -39,6 +41,7 @@ const DEFAULTS = {
   maxBatchBytes: 2 * 1024 * 1024,
   highWaterOps: 2_000,
   highWaterBytes: 32 * 1024 * 1024,
+  collectMs: 25,
 };
 const RETRY_BASE_DELAY_MS = 50;
 const RETRY_MAX_DELAY_MS = 2_000;
@@ -70,9 +73,9 @@ function opBytes(op: TimelineWriteOp): number {
  *
  * What remains weaker than a synchronous insert, accepted in DB6: a process crash (not a
  * shutdown, which commits everything) loses accepted non-milestone rows that neither side
- * committed yet. That is normally the batch in flight (`maxBatchOps`); it can reach the
- * high-water mark (`highWaterOps` rows or `highWaterBytes`) when the worker falls behind,
- * after which the host commits new rows itself. Milestones never fall in this window, and
+ * committed yet. That is normally the batch in flight (`maxBatchOps`) and the rows of the
+ * last `collectMs`; it can reach the high-water mark (`highWaterOps` rows or
+ * `highWaterBytes`) when the worker falls behind, after which the host commits new rows itself. Milestones never fall in this window, and
  * an interrupted task resumes from the rows that were committed.
  */
 export class TimelineWriter implements PendingTimelineWrites {
@@ -83,7 +86,7 @@ export class TimelineWriter implements PendingTimelineWrites {
   private readonly unregister: () => void;
   private nextOrder = 1;
   private pendingBytes = 0;
-  private sendScheduled = false;
+  private sendTimer: ReturnType<typeof setTimeout> | null = null;
   private sending = false;
   private stopped = false;
   private committingOnHost = false;
@@ -176,7 +179,16 @@ export class TimelineWriter implements PendingTimelineWrites {
       };
       let timer = setTimeout(onTimeout, timeoutMs);
       waiters.add(waiter);
+      this.sendNow();
     });
+  }
+
+  /** Send queued rows without waiting for more: someone needs them committed. */
+  sendNow(): void {
+    if (!this.sendTimer) return;
+    clearTimeout(this.sendTimer);
+    this.sendTimer = null;
+    void this.send();
   }
 
   /** Resolve once every task's rows accepted so far are committed (see `committed`). */
@@ -239,6 +251,8 @@ export class TimelineWriter implements PendingTimelineWrites {
     this.stopped = true;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
+    if (this.sendTimer) clearTimeout(this.sendTimer);
+    this.sendTimer = null;
     const deadline = Date.now() + timeoutMs;
     while (this.sending && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -289,12 +303,16 @@ export class TimelineWriter implements PendingTimelineWrites {
   }
 
   private scheduleSend(): void {
-    if (this.sendScheduled || this.sending || this.retryTimer || this.stopped) return;
-    this.sendScheduled = true;
-    setImmediate(() => {
-      this.sendScheduled = false;
-      void this.send();
-    });
+    if (this.sendTimer || this.sending || this.retryTimer || this.stopped) return;
+    // Each commit rewrites the same index pages, so ten rows in one commit cost far less
+    // than ten commits. Rows someone waits for (`committed`) go at once.
+    this.sendTimer = setTimeout(
+      () => {
+        this.sendTimer = null;
+        void this.send();
+      },
+      this.taskWaiters.size > 0 ? 0 : this.options.collectMs,
+    );
   }
 
   private async send(): Promise<void> {

@@ -3,7 +3,7 @@ import { buildSync } from "esbuild";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { normalizeTaskEventToTimelineV2 } from "../../../../shared/timeline-v2";
 import type { TaskEvent } from "../../../../shared/types";
 import { SessionProgressService } from "../../../sessions/SessionProgressService";
@@ -447,6 +447,31 @@ describe("timeline projections in the database worker", () => {
       });
       await waitUntil(() => writer.pendingCount() === 0);
       await queue.flush(profile.taskId);
+    });
+
+    it("commits rows that arrive close together at once, and waited-for rows immediately", async () => {
+      const profile = createProfile();
+      const client = await startClient(profile);
+      const batches: number[] = [];
+      const execute = client.execute.bind(client) as (...args: unknown[]) => Promise<unknown>;
+      vi.spyOn(client, "execute").mockImplementation(((command: string, args: unknown) => {
+        if (command === "timeline.applyWrites")
+          batches.push((args as { ops: unknown[] }).ops.length);
+        return execute(command, args);
+      }) as never);
+      // Far longer than the test may take: only a wait can send the rows.
+      const writer = new TimelineWriter(profile.manager.getDatabase(), client, {
+        collectMs: 60_000,
+      });
+      writers.push(writer);
+      for (const event of profile.events) {
+        writer.enqueueTaskEvent(TaskEventRepository.prepareForInsert(event));
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      expect(batches).toEqual([]);
+      await writer.committed(profile.taskId);
+      expect(batches).toEqual([profile.events.length]);
+      expect(writer.pendingCount()).toBe(0);
     });
 
     it("resolves an all-tasks commit wait once every accepted row is in the table", async () => {

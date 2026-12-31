@@ -234,7 +234,8 @@ async function copyCheckpointDurably(
   const tempPath = `${destinationPath}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`;
   let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
   try {
-    await fs.copyFile(sourcePath, tempPath);
+    // A clone where the file system has them (APFS, Btrfs): no second copy of the data.
+    await fs.copyFile(sourcePath, tempPath, fsSync.constants.COPYFILE_FICLONE);
     handle = await fs.open(tempPath, "r");
     await handle.sync();
     await handle.close();

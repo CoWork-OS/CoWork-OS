@@ -11,6 +11,9 @@ import {
   readLimitedBody,
   WebhookBodyTooLargeError,
 } from "../gateway/channels/webhook-channel-utils";
+import { createLogger } from "../utils/logger";
+
+const logger = createLogger("CronWebhook");
 
 export interface WebhookServerConfig {
   port: number;
@@ -57,31 +60,31 @@ export class CronWebhookServer {
    */
   async start(): Promise<void> {
     if (!this.config.enabled) {
-      console.log("[CronWebhook] Webhook server disabled");
+      logger.info("Webhook server disabled");
       return;
     }
 
     if (this.server) {
-      console.log("[CronWebhook] Server already running");
+      logger.info("Server already running");
       return;
     }
 
     return new Promise((resolve, reject) => {
       this.server = http.createServer((req, res) => {
         this.handleRequest(req, res).catch((err) => {
-          console.error("[CronWebhook] Request error:", err);
+          logger.error("Request error:", err);
           this.sendJsonResponse(res, 500, { success: false, error: "Internal server error" });
         });
       });
 
       this.server.on("error", (err) => {
-        console.error("[CronWebhook] Server error:", err);
+        logger.error("Server error:", err);
         reject(err);
       });
 
       const host = this.config.host || "127.0.0.1";
       this.server.listen(this.config.port, host, () => {
-        console.log(`[CronWebhook] Server listening on http://${host}:${this.config.port}`);
+        logger.info(`Server listening on http://${host}:${this.config.port}`);
         resolve();
       });
     });
@@ -95,7 +98,7 @@ export class CronWebhookServer {
 
     return new Promise((resolve) => {
       this.server!.close(() => {
-        console.log("[CronWebhook] Server stopped");
+        logger.info("Server stopped");
         this.server = null;
         resolve();
       });

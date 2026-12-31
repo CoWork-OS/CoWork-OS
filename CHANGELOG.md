@@ -9,10 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Sessions of all your computers in one sidebar**: the sessions of a connected paired computer are listed with your own, each with the computer's name, and one click opens them. A session that waits for you counts under **Needs you**, in the badge and in notifications. You can answer a question, or allow or deny an approval once, from here, and it clears on both computers. Lasting answers and requests that can't be shown in full are left to the computer itself, and the chat says which one. When a computer is off, its sessions stay, marked **Offline**. **Filter sessions** can hide a computer's sessions. See [Sessions of paired computers](docs/remote-access.md#sessions-of-paired-computers).
 - **[Skill suggestions](docs/skill-suggestions.md)**: after you correct the agent, or ask for the same kind of work three times, it offers what it learned as a skill draft under its answer. Read the whole draft, then **Save**, **Edit** or choose **Not now**. Nothing is saved without your click, and text from quoted messages or attached files never counts as a correction. It uses one extra model request and can be turned off in **Settings > Skills**. The template drafts that earlier versions wrote unseen are no longer made or listed.
 
 ### Fixed
 
+- Sessions of a paired computer no longer count as this computer's own work in reports, usage figures and briefings, and restarting CoWork OS no longer changes their status. Two computers with a session of the same id no longer overwrite each other's.
+- The sidebar keeps showing what your own sessions are doing while a session of a paired computer is open.
 - Saving or reloading a skill no longer hides the skills of feature packs from every task until CoWork OS is started again.
 - A paired computer no longer stays disconnected after it was off for a while. CoWork OS gave up after 10 tries, about 25 minutes, and did not connect again after a restart. It now keeps trying until you disconnect or remove the computer, at most 5 minutes apart, and at once when your own computer wakes, gets a new network address or you open **Devices**. Devices you saved earlier benefit too. A computer that is simply off shows **Offline, trying again** instead of an error. CoWork OS stops only when trying again can't help, such as for a refused token, a changed SSH host key or an incompatible version, and says what to do. See [Staying connected](docs/remote-access.md#staying-connected).
 - **Disconnect** and **Remove** now reliably end a paired computer's SSH tunnel, a removed computer no longer comes back into the list, and a connection that looks open but no longer answers is replaced.

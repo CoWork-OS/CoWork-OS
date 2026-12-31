@@ -356,6 +356,8 @@ export function buildWorkModel(input: {
     input.tasks
       .filter(
         (task) =>
+          // It is archived on the computer it runs on.
+          Boolean(task.targetNodeId) ||
           (isActiveTaskStatus(task.status) && !isIdleFork(task)) ||
           classifyTaskActivity(task)?.category === "needs-you" ||
           (canRespondToTaskRequest(task) && decisions.has(task.id)) ||

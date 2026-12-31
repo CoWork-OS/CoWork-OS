@@ -812,7 +812,7 @@ const TASK_METHODS = [
   "delete",
   "findByTargetNodeId",
   "findByTargetNodeIds",
-  "pruneByTargetNodeIds",
+  "deleteByTargetNodeIds",
   "findByParent",
   "findIdsByCompany",
   "findByBoardColumn",

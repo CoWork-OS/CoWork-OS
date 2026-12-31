@@ -30,6 +30,7 @@ export const CONTROL_PLANE_READS = [
   "summarizeCosts",
   "summarizeCostsByAgent",
   "summarizeCostsByProject",
+  "listRemoteShadows",
 ] as const;
 
 export const CONTROL_PLANE_WRITES = [
@@ -48,7 +49,7 @@ export const CONTROL_PLANE_WRITES = [
   "attachTaskRows",
   "recordRunEvent",
   "syncRunForTask",
-  "syncRemoteShadow",
+  "syncRemoteShadows",
 ] as const;
 
 type Method = (typeof CONTROL_PLANE_READS)[number] | (typeof CONTROL_PLANE_WRITES)[number];

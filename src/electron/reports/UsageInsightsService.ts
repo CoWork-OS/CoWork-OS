@@ -22,6 +22,7 @@ import {
 import { providerLogPayloadAt, routingPayloadAt } from "./usage-sql";
 import { calculateCost, getCacheTokenAccounting, isModelPriced } from "../agent/llm/pricing";
 import type { DatabaseClient } from "../database/async/DatabaseClient";
+import { localTasksSql } from "../database/local-tasks-sql";
 
 /**
  * How a report is computed, decided on the host (which owns the projector state) and run
@@ -314,6 +315,18 @@ function wsFilter(
 ): { clause: string; params: unknown[] } {
   if (workspaceId) return { clause: `${alias}workspace_id = ? AND `, params: [workspaceId] };
   return { clause: "", params: [] };
+}
+
+/** The same for the tasks table, counting only the sessions that ran on this computer. */
+function localTaskFilter(
+  workspaceId: string | null,
+  alias: string,
+): { clause: string; params: unknown[] } {
+  const workspace = wsFilter(workspaceId, alias);
+  return {
+    clause: `${localTasksSql(alias)} AND ${workspace.clause}`,
+    params: workspace.params,
+  };
 }
 
 function emptyLlmScan(): LlmUsageScanResult {
@@ -955,7 +968,7 @@ export class UsageInsightsService {
    * `earliestActivityMs`, which runs it as a report unit on the reporting reader (DB6).
    */
   getEarliestActivityMs(workspaceId: string | null): number | null {
-    const ws = wsFilter(workspaceId, "");
+    const ws = localTaskFilter(workspaceId, "");
     const row = this.db
       .prepare(
         `SELECT MIN(created_at) as earliest FROM tasks WHERE ${ws.clause} created_at IS NOT NULL`,
@@ -1639,7 +1652,7 @@ export class UsageInsightsService {
     periodEnd: number,
   ): NonLlmAccumulator {
     const acc = emptyNonLlmAccumulator();
-    const wsTasks = wsFilter(workspaceId, "");
+    const wsTasks = localTaskFilter(workspaceId, "");
     const wsEvents = wsFilter(workspaceId, "t.");
 
     const taskRow = this.db
@@ -1926,7 +1939,7 @@ export class UsageInsightsService {
   ): AwuAccumulator {
     const awu = emptyAwuAccumulator();
     try {
-      const wsTasks = wsFilter(workspaceId, "");
+      const wsTasks = localTaskFilter(workspaceId, "");
       const rows = this.db
         .prepare(
           `SELECT completed_at, ${awuOutcomeExpression()} as outcome
@@ -2866,7 +2879,7 @@ export class UsageInsightsService {
     periodStart: number,
     periodEnd: number,
   ): UsageInsights["taskMetrics"] {
-    const ws = wsFilter(workspaceId, "");
+    const ws = localTaskFilter(workspaceId, "");
     const rows = this.db
       .prepare(
         `SELECT status, COUNT(*) as count,
@@ -2903,7 +2916,7 @@ export class UsageInsightsService {
     const tasksByHour = Array.from({ length: 24 }, () => 0);
 
     try {
-      const ws = wsFilter(workspaceId, "");
+      const ws = localTaskFilter(workspaceId, "");
       const rows = this.db
         .prepare(
           `SELECT created_at FROM tasks WHERE ${ws.clause}created_at >= ? AND created_at <= ?`,
@@ -2970,7 +2983,7 @@ export class UsageInsightsService {
     periodEnd: number,
   ): UsageInsightsPersonaMetric[] {
     try {
-      const ws = wsFilter(workspaceId, "t.");
+      const ws = localTaskFilter(workspaceId, "t.");
       const rows = this.db
         .prepare(
           `SELECT
@@ -3125,7 +3138,7 @@ export class UsageInsightsService {
     totalTasks: number,
   ): UsageInsightsRetryMetrics {
     try {
-      const ws = wsFilter(workspaceId, "");
+      const ws = localTaskFilter(workspaceId, "");
       const row = this.db
         .prepare(
           `SELECT

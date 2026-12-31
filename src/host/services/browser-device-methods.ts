@@ -1175,7 +1175,7 @@ export function createBrowserDeviceDefinitions(options: BrowserDeviceOptions): {
   const localSummary = async (): Promise<ManagedDeviceSummary> => {
     const [visibleWorkspaces, taskRows, channelRows, approvalRows, inputRows] = await Promise.all([
       workspaceSnapshot(),
-      tasks.findAll(250, 0),
+      tasks.findAll(250, 0, { localOnly: true }),
       channels.findAll(),
       approvals.findAllPending(),
       inputs.list({ limit: 100, offset: 0, status: "pending" }),
@@ -1640,7 +1640,7 @@ export function createBrowserDeviceDefinitions(options: BrowserDeviceOptions): {
         try {
           if (isLocalDevice(nodeId as string)) {
             const visible = new Set((await workspaceSnapshot()).map((workspace) => workspace.id));
-            const found = await tasks.findAll(300, 0);
+            const found = await tasks.findAll(300, 0, { localOnly: true });
             const filtered = found.filter(
               (task) =>
                 (!task.targetNodeId || isLocalDevice(task.targetNodeId)) &&

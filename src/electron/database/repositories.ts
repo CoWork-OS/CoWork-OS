@@ -70,6 +70,7 @@ import {
   buildMemoryLastActivitySql,
   buildRetentionProtectedMemorySql,
 } from "../memory/memory-retention";
+import { localTasksSql } from "./local-tasks-sql";
 import { PRUNE_TASK_EVENTS_BATCH_SQL } from "./maintenance-sql";
 import {
   prepareApprovalInputLinkByApproval,
@@ -119,6 +120,7 @@ import {
 } from "../memory/memory-capture-sql";
 import {
   DEFAULT_WORKSPACE_PERMISSIONS,
+  LOCAL_MANAGED_DEVICE_NODE_ID,
   Task,
   TaskEvent,
   TaskEventDetailResult,
@@ -1534,7 +1536,8 @@ export class TaskStore {
           WHEN CAST(is_pinned AS INTEGER) = 1 THEN 0
           ELSE 1
         END,
-        updated_at = ?
+        -- A paired computer's session keeps that computer's time, which orders its updates.
+        updated_at = CASE WHEN ${localTasksSql()} THEN ? ELSE updated_at END
       WHERE id = ?
     `)
       .run(Date.now(), id);
@@ -1576,6 +1579,7 @@ export class TaskStore {
   }
 
   /** Same ordering and lifecycle normalization as findAll, without prompts or result bodies. */
+  /** The sessions of this computer. A paired one keeps, archives and deletes its own. */
   findSessionSummaryTasks(): SessionSummaryTask[] {
     const rows = this.db
       .prepare(`
@@ -1583,6 +1587,7 @@ export class TaskStore {
              is_pinned, source, worktree_path, agent_config, terminal_status, failure_class,
              verification_verdict, outcome_reason, provider_stop, parent_task_id
       FROM tasks
+      WHERE ${localTasksSql()}
       ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC, id DESC
     `)
       .all();
@@ -1595,6 +1600,8 @@ export class TaskStore {
     options?: {
       prioritizeSidebar?: boolean;
       includeArchivedSessions?: boolean;
+      /** Leaves out the sessions of paired computers. */
+      localOnly?: boolean;
       botConversation?: { workspaceId: string; agentRoleId: string };
       excludeSources?: Array<NonNullable<Task["source"]>>;
       cursor?: {
@@ -1626,6 +1633,7 @@ export class TaskStore {
       ? TaskStore.buildSidebarCursorPredicate(options.cursor)
       : { sql: "", args: [] };
     const whereClauses = [
+      ...(options?.localOnly ? [localTasksSql()] : []),
       ...(options?.botConversation
         ? [
             "workspace_id = ?",
@@ -2009,14 +2017,15 @@ export class TaskStore {
   }
 
   /**
-   * Find tasks by status (single status or array of statuses)
+   * Find this computer's tasks by status (single status or array of statuses). A paired
+   * computer's sessions are left out: startup recovery would otherwise fail or run them here.
    */
   findByStatus(status: string | string[]): Task[] {
     const statuses = Array.isArray(status) ? status : [status];
     const placeholders = statuses.map(() => "?").join(", ");
     const stmt = this.db.prepare(`
       SELECT * FROM tasks
-      WHERE status IN (${placeholders})
+      WHERE status IN (${placeholders}) AND ${localTasksSql()}
       ORDER BY created_at ASC
     `);
     const rows = stmt.all(...statuses) as Any[];
@@ -2024,16 +2033,22 @@ export class TaskStore {
   }
 
   /**
-   * Find tasks by workspace ID
+   * Find tasks by workspace ID. `localOnly` leaves out the sessions of paired computers.
    */
-  findByWorkspace(workspaceId: string, limit?: number, offset?: number): Task[] {
+  findByWorkspace(
+    workspaceId: string,
+    limit?: number,
+    offset?: number,
+    options?: { localOnly?: boolean },
+  ): Task[] {
+    const local = options?.localOnly ? `AND ${localTasksSql()}` : "";
     if (typeof limit === "number" && Number.isFinite(limit)) {
       const safeLimit = Math.max(1, Math.floor(limit));
       const safeOffset =
         typeof offset === "number" && Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0;
       const stmt = this.db.prepare(`
         SELECT * FROM tasks
-        WHERE workspace_id = ?
+        WHERE workspace_id = ? ${local}
         ORDER BY created_at DESC
         LIMIT ? OFFSET ?
       `);
@@ -2043,7 +2058,7 @@ export class TaskStore {
 
     const stmt = this.db.prepare(`
       SELECT * FROM tasks
-      WHERE workspace_id = ?
+      WHERE workspace_id = ? ${local}
       ORDER BY created_at DESC
     `);
     const rows = stmt.all(workspaceId) as Any[];
@@ -2122,8 +2137,11 @@ export class TaskStore {
     return grouped;
   }
 
-  countByWorkspace(workspaceId: string): number {
-    const stmt = this.db.prepare("SELECT COUNT(1) as count FROM tasks WHERE workspace_id = ?");
+  countByWorkspace(workspaceId: string, options?: { localOnly?: boolean }): number {
+    const local = options?.localOnly ? `AND ${localTasksSql()}` : "";
+    const stmt = this.db.prepare(
+      `SELECT COUNT(1) as count FROM tasks WHERE workspace_id = ? ${local}`,
+    );
     const row = stmt.get(workspaceId) as Any;
     const count = row?.count;
     if (typeof count === "number") return count;
@@ -2152,7 +2170,7 @@ export class TaskStore {
         ? Math.min(Math.max(Math.floor(params.limit), 1), 200)
         : 50;
 
-    const where: string[] = ["created_at >= ?", "created_at < ?"];
+    const where: string[] = ["created_at >= ?", "created_at < ?", localTasksSql()];
     const args: Any[] = [startMs, endMs];
 
     const workspaceId = typeof params.workspaceId === "string" ? params.workspaceId.trim() : "";
@@ -2213,7 +2231,8 @@ export class TaskStore {
     const hits = likeTermHitsSql(["title", "prompt", "COALESCE(result_summary, '')"], terms);
     return this.selectTasks(
       `SELECT * FROM (
-         SELECT *, (${hits.sql}) AS term_hits FROM tasks WHERE workspace_id = ?
+         SELECT *, (${hits.sql}) AS term_hits FROM tasks
+         WHERE workspace_id = ? AND ${localTasksSql()}
        )
        WHERE term_hits >= ?
        ORDER BY term_hits DESC, COALESCE(updated_at, created_at) DESC, id DESC
@@ -2834,48 +2853,20 @@ export class TaskStore {
     return rows.map((row) => this.mapRowToTask(row));
   }
 
-  pruneByTargetNodeIds(nodeIds: string[], keepTaskIds: string[], createdAtGte?: number): number {
-    const normalizedNodeIds = Array.from(
-      new Set(
-        nodeIds
-          .map((value) => (typeof value === "string" ? value.trim() : ""))
-          .filter((value) => value.length > 0),
-      ),
-    );
-    if (normalizedNodeIds.length === 0) return 0;
-
-    const normalizedKeepTaskIds = Array.from(
-      new Set(
-        keepTaskIds
-          .map((value) => (typeof value === "string" ? value.trim() : ""))
-          .filter((value) => value.length > 0),
-      ),
-    );
-
-    const where: string[] = [`target_node_id IN (${normalizedNodeIds.map(() => "?").join(", ")})`];
-    const args: Any[] = [...normalizedNodeIds];
-
-    if (typeof createdAtGte === "number" && Number.isFinite(createdAtGte)) {
-      where.push("created_at >= ?");
-      args.push(createdAtGte);
-    }
-
-    if (normalizedKeepTaskIds.length > 0) {
-      where.push(`id NOT IN (${normalizedKeepTaskIds.map(() => "?").join(", ")})`);
-      args.push(...normalizedKeepTaskIds);
-    }
-
+  /**
+   * Delete what is stored here of a paired computer's sessions: the given rows, or all of them.
+   * Rows of other computers and this computer's own sessions stay, whatever ids are passed.
+   */
+  deleteByTargetNodeIds(nodeIds: string[], taskIds?: string[]): string[] {
+    const nodes = [...new Set(nodeIds)].filter((id) => id && id !== LOCAL_MANAGED_DEVICE_NODE_ID);
+    if (nodes.length === 0) return [];
+    const wanted = taskIds && new Set(taskIds);
     const rows = this.db
-      .prepare(`SELECT id FROM tasks WHERE ${where.join(" AND ")}`)
-      .all(...args) as Array<{ id?: string }>;
-
-    for (const row of rows) {
-      if (typeof row?.id === "string" && row.id.trim()) {
-        this.delete(row.id);
-      }
-    }
-
-    return rows.length;
+      .prepare(`SELECT id FROM tasks WHERE target_node_id IN (${nodes.map(() => "?").join(", ")})`)
+      .all(...nodes) as Array<{ id: string }>;
+    const removed = rows.map((row) => row.id).filter((id) => !wanted || wanted.has(id));
+    for (const id of removed) this.delete(id);
+    return removed;
   }
 
   /**

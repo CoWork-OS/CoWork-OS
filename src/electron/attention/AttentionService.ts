@@ -7,6 +7,7 @@ import { canRespondToTaskRequest } from "../../shared/run-outcome-presentation";
  */
 import {
   classifyTaskActivity,
+  sessionsWaitingOnPerson,
   attentionFromApproval,
   attentionFromCommitment,
   attentionFromFlowStep,
@@ -144,7 +145,7 @@ export class AttentionService {
       // Names only decorate items; without them items still show, so this is not a source.
       this.sources.listAgentNames().catch(() => new Map<string, string>()),
       // Device names decorate items the same way.
-      (this.sources.listDevices?.() ?? Promise.resolve([])).catch(() => [] as AttentionDevice[]),
+      (this.sources.listDevices?.() ?? Promise.resolve(undefined)).catch(() => undefined),
       read("flows", this.sources.listWaitingFlowSteps, [] as AttentionFlowStep[]),
       read("commitments", this.sources.listDueCommitments, [] as AttentionCommitment[]),
       read(
@@ -202,16 +203,11 @@ export class AttentionService {
     const pendingQuestions = openQuestions.filter((request) => live(request.taskId));
     const context: AttentionTaskContext = {
       agentNames,
-      devicesByNode: indexDevicesByNode(devices),
+      devicesByNode: indexDevicesByNode(devices ?? []),
       localLabel: this.sources.localLabel,
     };
     const waitingSessions = await this.withWaitDetails(
-      recentTasks
-        // A waiting sub-agent is represented by its parent session, as in the sidebar.
-        .filter(
-          (task) => !task.parentTaskId && classifyTaskActivity(task)?.category === "needs-you",
-        )
-        .slice(0, LIMITS.sessions),
+      sessionsWaitingOnPerson(recentTasks, devices).slice(0, LIMITS.sessions),
     );
 
     const items: AttentionItem[] = [
@@ -355,7 +351,7 @@ export class AttentionService {
         }
         if (task.error) return task;
         const full = await this.sources.findTask(task.id).catch(() => undefined);
-        return full ?? task;
+        return full ? { ...task, error: full.error } : task;
       }),
     );
   }

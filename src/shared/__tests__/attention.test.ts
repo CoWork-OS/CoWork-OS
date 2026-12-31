@@ -18,6 +18,7 @@ import {
   attentionWaitingByTask,
   classifyTaskActivity,
   rankAttention,
+  sessionsWaitingOnPerson,
   suggestsCalendarHold,
   type AttentionItem,
 } from "../attention";
@@ -51,6 +52,47 @@ function approval(id: string, overrides: Partial<ApprovalRequest> = {}): Approva
     ...overrides,
   };
 }
+
+describe("sessionsWaitingOnPerson", () => {
+  const waiting = { status: "blocked", terminalStatus: "awaiting_approval" } as const;
+  const row = (id: string, overrides: Partial<Task> = {}) =>
+    ({ id, title: id, status: "completed", createdAt: 1, updatedAt: 1, ...overrides }) as Task;
+  const node = "remote-gateway:studio";
+  const ids = (tasks: Task[]) => tasks.map((task) => task.id);
+
+  it("counts a paired computer's waiting sub-agent once, as the session it works for", () => {
+    const tasks = [
+      row("root", { targetNodeId: node, title: "Release", ...waiting }),
+      row("child", { targetNodeId: node, parentTaskId: "root", ...waiting }),
+      row("calm-root", { targetNodeId: node, title: "Tests" }),
+      row("grandchild", { targetNodeId: node, parentTaskId: "middle", ...waiting }),
+      row("middle", { targetNodeId: node, parentTaskId: "calm-root" }),
+    ];
+    const found = sessionsWaitingOnPerson(tasks);
+    expect(ids(found).sort()).toEqual(["calm-root", "root"]);
+    expect(found.find((task) => task.id === "calm-root")).toMatchObject({
+      title: "Tests",
+      parentTaskId: undefined,
+    });
+  });
+
+  it("leaves local sub-agents to their own requests", () => {
+    const tasks = [row("root"), row("child", { parentTaskId: "root", ...waiting })];
+    expect(sessionsWaitingOnPerson(tasks)).toEqual([]);
+  });
+
+  it("doesn't count what can't be answered because its computer is offline", () => {
+    const tasks = [row("here", waiting), row("there", { targetNodeId: node, ...waiting })];
+    const studio = { id: "studio", name: "Studio", taskNodeId: node };
+    expect(ids(sessionsWaitingOnPerson(tasks, [studio]))).toEqual(["here", "there"]);
+    expect(ids(sessionsWaitingOnPerson(tasks, [{ ...studio, offline: true }]))).toEqual(["here"]);
+    // Nor what is left of a computer that is no longer paired, or was stored under an older id.
+    expect(ids(sessionsWaitingOnPerson(tasks, []))).toEqual(["here"]);
+    const older = [row("there", { targetNodeId: "client", ...waiting })];
+    const offline = { ...studio, clientId: "client", offline: true };
+    expect(sessionsWaitingOnPerson(older, [offline])).toEqual([]);
+  });
+});
 
 describe("classifyTaskActivity", () => {
   it("names why a session waits on the user", () => {

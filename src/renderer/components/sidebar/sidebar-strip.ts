@@ -1,6 +1,8 @@
 import { isSpeculativeTask } from "../../../shared/automated-task-detection";
 import type { SidebarIconId } from "../../../shared/sidebar-icons";
+import type { PairedComputer } from "../../../shared/remote-sessions";
 import type { Task, Workspace } from "../../../shared/types";
+import { computerOfSession, hiddenComputers } from "../../utils/paired-sessions";
 import { withAttentionOverlay } from "../../utils/sidebar-session-state";
 import {
   getSidebarSessionTitle,
@@ -77,6 +79,7 @@ export function buildSidebarStrip({
   selectedTaskId,
   attentionWaiting,
   unseenCompletedTaskIds,
+  pairedComputers = [],
 }: {
   tasks: readonly Task[];
   workspaces: readonly Workspace[];
@@ -85,6 +88,7 @@ export function buildSidebarStrip({
   selectedTaskId: string | null;
   attentionWaiting?: ReadonlyMap<string, string>;
   unseenCompletedTaskIds: readonly string[];
+  pairedComputers?: readonly PairedComputer[];
 }): SidebarStrip {
   const activityOf = withAttentionOverlay(attentionWaiting);
   const unseen = new Set(unseenCompletedTaskIds);
@@ -146,7 +150,13 @@ export function buildSidebarStrip({
     };
   };
 
-  const roots = tasks.filter((task) => !task.parentTaskId && shouldShowTaskInSidebarSessions(task));
+  const hidden = hiddenComputers(settings.hiddenComputerIds, pairedComputers);
+  const roots = tasks.filter(
+    (task) =>
+      !task.parentTaskId &&
+      shouldShowTaskInSidebarSessions(task) &&
+      !hidden.has(computerOfSession(task)),
+  );
 
   const projectWorkspaces = getStripWorkspaces(workspaces, settings);
   const projectIds = new Set(projectWorkspaces.map((workspace) => workspace.id));
@@ -161,7 +171,7 @@ export function buildSidebarStrip({
     .map((workspace): StripProject => {
       const label = settings.labels[workspace.id]?.trim() || workspace.name;
       const own = roots
-        .filter((task) => task.workspaceId === workspace.id)
+        .filter((task) => task.workspaceId === workspace.id && !task.pairedComputer)
         .sort((a, b) => lastActivity(b) - lastActivity(a));
       const top = own
         .map((task) => states.get(task.id))
@@ -190,7 +200,9 @@ export function buildSidebarStrip({
         (a.workspace.id < b.workspace.id ? -1 : 1),
     );
 
-  const loose = roots.filter((task) => !projectIds.has(task.workspaceId));
+  const loose = roots.filter(
+    (task) => Boolean(task.pairedComputer) || !projectIds.has(task.workspaceId),
+  );
   const always = loose.filter(
     (task) =>
       task.pinned ||

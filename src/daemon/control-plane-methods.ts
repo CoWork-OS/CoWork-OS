@@ -25,8 +25,9 @@ import { randomUUID } from "node:crypto";
 import { ErrorCodes, Events, Methods } from "../electron/control-plane/protocol";
 import type { ControlPlaneServer } from "../electron/control-plane/server";
 import { ControlPlaneSettingsManager } from "../electron/control-plane/settings";
+import { readTaskSnapshot, taskListingFields } from "../electron/control-plane/task-snapshot";
 import { BUILTIN_ACCESS_PROFILE_IDS, type AccessProfileId } from "../shared/access-profiles";
-import type { AgentConfig, ApprovalRequest, PermissionMode } from "../shared/types";
+import type { AgentConfig, ApprovalRequest, InputRequest, PermissionMode } from "../shared/types";
 import { presentApprovalRevision } from "../electron/agent/approval-revision";
 import { DEFAULT_WORKSPACE_PERMISSIONS, isTempWorkspaceId } from "../shared/types";
 import type { AgentDaemon } from "../electron/agent/daemon";
@@ -220,6 +221,18 @@ function sanitizeApprovalRespondParams(params: unknown): {
   };
 }
 
+/**
+ * Each field on its own: from the top of the list, the depth limit would cut the answers a
+ * paired computer has to show.
+ */
+function sanitizeQuestions(questions: InputRequest["questions"]) {
+  return questions.map((question) =>
+    Object.fromEntries(
+      Object.entries(question).map(([key, value]) => [key, sanitizeForBroadcast(value, 0, key)]),
+    ),
+  );
+}
+
 function sanitizeInputRequestListParams(params: unknown): {
   limit: number;
   offset: number;
@@ -348,6 +361,7 @@ function sanitizeTaskListParams(params: unknown): {
   limit: number;
   offset: number;
   workspaceId?: string;
+  includeArchived: boolean;
 } {
   const p = (params ?? {}) as Any;
   const rawLimit =
@@ -357,7 +371,12 @@ function sanitizeTaskListParams(params: unknown): {
   const limit = Math.min(Math.max(rawLimit, 1), 500);
   const offset = Math.max(rawOffset, 0);
   const workspaceId = typeof p.workspaceId === "string" ? p.workspaceId.trim() : "";
-  return { limit, offset, ...(workspaceId ? { workspaceId } : {}) };
+  return {
+    limit,
+    offset,
+    includeArchived: p.includeArchived !== false,
+    ...(workspaceId ? { workspaceId } : {}),
+  };
 }
 
 function sanitizeApprovalListParams(params: unknown): {
@@ -794,6 +813,7 @@ export function registerControlPlaneMethods(
     priority: task.priority,
     labels: task.labels,
     dueDate: task.dueDate,
+    ...taskListingFields(task),
   });
 
   const redactChannelForRead = (channel: Any) => ({
@@ -1174,7 +1194,7 @@ export function registerControlPlaneMethods(
   server.registerMethod(Methods.TASK_GET, async (client, params) => {
     requireScope(client, "read");
     const { taskId } = sanitizeTaskIdParams(params);
-    const task = await taskRepo.findById(taskId);
+    const task = await readTaskSnapshot(db, taskId);
     if (!task) {
       throw { code: ErrorCodes.INVALID_PARAMS, message: `Task not found: ${taskId}` };
     }
@@ -1183,11 +1203,13 @@ export function registerControlPlaneMethods(
 
   server.registerMethod(Methods.TASK_LIST, async (client, params) => {
     requireScope(client, "read");
-    const { limit, offset, workspaceId } = sanitizeTaskListParams(params);
+    const { limit, offset, workspaceId, includeArchived } = sanitizeTaskListParams(params);
+    // Sessions of computers paired with this one are theirs to list.
+    const localOnly = true;
 
     if (workspaceId) {
-      const total = await taskRepo.countByWorkspace(workspaceId);
-      const tasks = await taskRepo.findByWorkspace(workspaceId, limit, offset);
+      const total = await taskRepo.countByWorkspace(workspaceId, { localOnly });
+      const tasks = await taskRepo.findByWorkspace(workspaceId, limit, offset, { localOnly });
       return {
         tasks: isAdminClient(client) ? tasks : tasks.map(redactTaskForRead),
         total,
@@ -1196,7 +1218,10 @@ export function registerControlPlaneMethods(
       };
     }
 
-    const tasks = await taskRepo.findAll(limit, offset);
+    const tasks = await taskRepo.findAll(limit, offset, {
+      localOnly,
+      includeArchivedSessions: includeArchived,
+    });
     return { tasks: isAdminClient(client) ? tasks : tasks.map(redactTaskForRead), limit, offset };
   });
 
@@ -1322,7 +1347,7 @@ export function registerControlPlaneMethods(
           ...(task
             ? { taskTitle: task.title, workspaceId: task.workspaceId, taskStatus: task.status }
             : {}),
-          questions: sanitizeForBroadcast(request.questions),
+          questions: sanitizeQuestions(request.questions),
           answers: sanitizeForBroadcast(request.answers),
         };
       }),

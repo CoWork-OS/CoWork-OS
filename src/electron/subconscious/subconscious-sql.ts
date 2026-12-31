@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { localTasksSql } from "../database/local-tasks-sql";
 import {
   clearSubconsciousHistoryData,
   clearSubconsciousTargetData,
@@ -33,6 +34,7 @@ export class SubconsciousStore {
             .prepare(
               `SELECT id, workspace_id, title, status, failure_class, result_summary, updated_at, source
          FROM tasks
+         WHERE ${localTasksSql()}
          ORDER BY updated_at DESC
          LIMIT 200`,
             )

@@ -7395,7 +7395,7 @@ relationship_memory:
     (executor as Any).webSearchMaxUsesPerTask = 5;
     (executor as Any).webSearchMaxUsesPerStep = 3;
 
-    const taskLimit = (executor as Any).getEffectiveWebSearchTaskLimit({ maxUses: 10 });
+    const taskLimit = (executor as Any).getEffectiveWebSearchTaskLimit();
     const stepLimit = (executor as Any).getEffectiveWebSearchStepLimit({ maxUses: 10 });
 
     expect(taskLimit).toBe(4);
@@ -10439,20 +10439,20 @@ describe("TaskExecutor step loop control", () => {
         executor.webSearchToolCallCount = 1;
         await sendFollowUp(executor, "Look up alpha and beta.");
         expect(runs(executor, "web_search")).toHaveLength(2);
+        // The total for the usage report still includes the earlier search.
         expect(executor.webSearchToolCallCount).toBe(3);
         expect(blocked(executor)).toEqual([]);
       });
 
-      it("refuses a search once the task has used its limit", async () => {
+      it("refuses a search once the message has used its task limit", async () => {
         const executor = createSearchingExecutor(
           [searches("alpha"), searches("beta"), textResponse("Alpha is out.")],
-          3,
+          1,
           3,
         );
-        executor.webSearchToolCallCount = 2;
         await sendFollowUp(executor, "Look up alpha and beta.");
         expect(runs(executor, "web_search")).toHaveLength(1);
-        expect(executor.webSearchToolCallCount).toBe(3);
+        expect(executor.webSearchToolCallCount).toBe(1);
         expect(blocked(executor)).toEqual([
           expect.objectContaining({
             tool: "web_search",
@@ -10463,11 +10463,14 @@ describe("TaskExecutor step loop control", () => {
         const refusal = JSON.parse(sentResults(executor).at(-1).content);
         expect(refusal).toMatchObject({
           reason: "web_search_budget_exhausted",
-          budget: { used: 3, limit: 3, remaining: 0 },
+          budget: { used: 1, limit: 1, remaining: 0 },
         });
       });
 
-      it("counts across follow-ups, and gives each its own per-step allowance", async () => {
+      it.each([
+        ["step", 8, 1],
+        ["task", 1, 8],
+      ])("gives each message a fresh %s allowance", async (scope, perTask, perStep) => {
         const executor = createSearchingExecutor(
           [
             searches("a"),
@@ -10477,11 +10480,11 @@ describe("TaskExecutor step loop control", () => {
             searches("d"),
             textResponse("Second answer."),
           ],
-          8,
-          1,
+          perTask,
+          perStep,
         );
         await sendFollowUp(executor, "Look up a and b.");
-        expect(blocked(executor)).toEqual([expect.objectContaining({ scope: "step" })]);
+        expect(blocked(executor)).toEqual([expect.objectContaining({ scope })]);
         await sendFollowUp(executor, "Look up c and d.");
         expect(runs(executor, "web_search").map(([, input]: Any[]) => input.query)).toEqual([
           "a",
@@ -10493,13 +10496,50 @@ describe("TaskExecutor step loop control", () => {
       it("holds when one reply asks for several searches at once", async () => {
         const executor = createSearchingExecutor(
           [searches("a", "b", "c"), textResponse("Only one was looked up.")],
-          2,
+          1,
           3,
         );
-        executor.webSearchToolCallCount = 1;
         await sendFollowUp(executor, "Look up a, b and c.");
         expect(runs(executor, "web_search")).toHaveLength(1);
         expect(blocked(executor)).toHaveLength(2);
+      });
+
+      it("compares the model's own maxUses with this message only", async () => {
+        const search = (query: string) => toolUseResponse("web_search", { query, maxUses: 1 });
+        const executor = createSearchingExecutor(
+          [search("a"), search("b"), textResponse("Only a was looked up.")],
+          25,
+          8,
+        );
+        executor.webSearchToolCallCount = 5;
+        await sendFollowUp(executor, "Look up a and b.");
+        expect(runs(executor, "web_search")).toHaveLength(1);
+        expect(blocked(executor)).toEqual([expect.objectContaining({ scope: "step" })]);
+      });
+
+      it.each([
+        ["opens a page an earlier message named", "https://example.com/article", 1],
+        ["refuses another page on that site", "https://example.com/other", 0],
+      ])("in cached mode, %s", async (_rule, url, fetches) => {
+        const executor = createSearchingExecutor(
+          [toolUseResponse("web_fetch", { url }), textResponse("Here is the answer.")],
+          8,
+          3,
+        );
+        executor.webSearchMode = "cached";
+        executor.daemon.getTaskEvents = vi.fn((_id: string, options?: { types?: string[] }) =>
+          options?.types?.includes("user_message")
+            ? [
+                {
+                  type: "user_message",
+                  payload: { message: "Read https://example.com/article for me." },
+                },
+              ]
+            : [],
+        );
+        await sendFollowUp(executor, "Check the second section again.");
+        expect(runs(executor, "web_fetch")).toHaveLength(fetches);
+        expect(blocked(executor)).toHaveLength(1 - fetches);
       });
 
       it.each([

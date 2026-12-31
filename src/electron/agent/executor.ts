@@ -7159,6 +7159,8 @@ ${transcript}
   private iterationCount: number = 0;
   private totalToolCallCount = 0;
   private webSearchToolCallCount = 0;
+  /** `webSearchToolCallCount` when the current message arrived: each message gets a full allowance. */
+  private webSearchCallsBeforeTurn = 0;
   private duplicatesBlockedCount = 0;
   private rateLimitBlockedCount = 0;
   private readonly webSearchMode: WebSearchMode;
@@ -11209,14 +11211,11 @@ ${transcript}
     return candidate > 0 ? candidate : null;
   }
 
-  private getEffectiveWebSearchTaskLimit(input: Any): number {
+  /** The model's own `maxUses` caps the step, not the task: it cannot know what earlier steps used. */
+  private getEffectiveWebSearchTaskLimit(): number {
     let limit = this.webSearchMaxUsesPerTask;
     if (this.budgetContractsEnabled) {
       limit = Math.min(limit, this.budgetContract.maxWebSearchCalls);
-    }
-    const requestedMaxUses = this.resolveRequestedWebSearchMaxUses(input);
-    if (requestedMaxUses) {
-      limit = Math.min(limit, requestedMaxUses);
     }
     return Math.max(1, limit);
   }
@@ -11235,7 +11234,8 @@ ${transcript}
     stepUsed: number,
     reserved = 0,
   ): WebSearchBudgetCheck {
-    const taskWebSearchCallCount = this.webSearchToolCallCount + reserved;
+    const taskWebSearchCallCount =
+      this.webSearchToolCallCount - (this.webSearchCallsBeforeTurn || 0) + reserved;
     const stepWebSearchCallCount = stepUsed + reserved;
     if (this.webSearchMode === "disabled") {
       return {
@@ -11253,7 +11253,7 @@ ${transcript}
       };
     }
 
-    const taskLimit = this.getEffectiveWebSearchTaskLimit(input);
+    const taskLimit = this.getEffectiveWebSearchTaskLimit();
     const stepLimit = this.getEffectiveWebSearchStepLimit(input);
     const taskRemaining = Math.max(0, taskLimit - taskWebSearchCallCount);
     const stepRemaining = Math.max(0, stepLimit - stepWebSearchCallCount);
@@ -11326,6 +11326,19 @@ ${transcript}
       .toLowerCase();
   }
 
+  private getEarlierUserMessageText(): string {
+    try {
+      return this.daemon
+        .getTaskEvents(this.task.id, { types: ["user_message"] })
+        .map((event) => String(event.payload?.message || ""))
+        .join("\n")
+        .toLowerCase();
+    } catch (error) {
+      logger.warn(`${this.logTag} Could not read earlier messages for the web_fetch check:`, error);
+      return "";
+    }
+  }
+
   private normalizeUrlForCorpusMatch(url: string): string[] {
     const raw = String(url || "")
       .trim()
@@ -11357,6 +11370,12 @@ ${transcript}
     const corpus = this.getWebFetchRequestCorpus();
     const urlVariants = this.normalizeUrlForCorpusMatch(url);
     if (urlVariants.some((variant) => variant && corpus.includes(variant))) {
+      return { blocked: false };
+    }
+    // A page given earlier in the conversation stays open to the agent. Only the address counts
+    // here: the looser host match below would combine words from unrelated messages.
+    const earlierMessages = this.getEarlierUserMessageText();
+    if (urlVariants.some((variant) => variant && earlierMessages.includes(variant))) {
       return { blocked: false };
     }
 
@@ -45516,6 +45535,7 @@ Return ONLY a JSON object:
     // as "use write_file exactly once" must survive the user's reply.
     if (!recoveredFromTurnLimit && !shouldResumeAfterFollowup) {
       this.turnSuccessfulToolUsageCounts.clear();
+      this.webSearchCallsBeforeTurn = this.webSearchToolCallCount;
       this.finishHookGate?.startTurn(this.toolRegistry);
     } else if (shouldResumeAfterFollowup) {
       this.finishHookGate?.continueTurn();

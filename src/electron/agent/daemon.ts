@@ -632,6 +632,7 @@ import {
 import { extractCanonicalTaskImpactMetrics } from "./canonical-task-impact";
 import { getBackgroundProcessManager } from "./tools/background-processes";
 import { ToolResultSpillStore } from "./tool-result-spill-store";
+import { toWindowTaskEvent } from "./window-task-event";
 import { emitCorrectionLearningSignal } from "../agents/heartbeat-signal-bus";
 import { InFlightWork } from "../utils/in-flight-work";
 import {
@@ -16960,11 +16961,12 @@ export class AgentDaemon extends EventEmitter {
     // Emit to renderer process via IPC
     if (!suppressRendererBroadcast) {
       const windows = getAllElectronWindows();
+      const windowEvent = toWindowTaskEvent(timelineEnvelope, effectiveType);
       windows.forEach((window) => {
         // Check if window is still valid before sending
         try {
           if (!window.isDestroyed() && window.webContents && !window.webContents.isDestroyed()) {
-            window.webContents.send(IPC_CHANNELS.TASK_EVENT, timelineEnvelope);
+            window.webContents.send(IPC_CHANNELS.TASK_EVENT, windowEvent);
             if (effectiveType === "learning_progress") {
               window.webContents.send(IPC_CHANNELS.TASK_LEARNING_EVENT, event.payload);
             }

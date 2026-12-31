@@ -8,6 +8,12 @@
 import { randomUUID } from "crypto";
 
 /**
+ * Version of this protocol, sent in the answer to `connect`. Raise it only for a change that an
+ * older desktop or host cannot work with: the two then refuse each other and ask for an update.
+ */
+export const CONTROL_PLANE_PROTOCOL_VERSION = 1;
+
+/**
  * Frame type discriminator
  */
 export const FrameType = {

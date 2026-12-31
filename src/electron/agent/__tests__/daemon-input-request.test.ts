@@ -268,6 +268,59 @@ describe("AgentDaemon structured input requests", () => {
     }
   });
 
+  it.each([
+    ["the shorter window of a Full access session", 15 * 60_000, "within 15 minutes", 1],
+    ["the usual window", undefined, "within 24 hours", 0],
+  ])("counts silence as a no after %s", async (_, answerWithinMs, words, told) => {
+    vi.useFakeTimers();
+    try {
+      const repo = createInMemoryInputRequestRepo("req-silence");
+      const task = { id: "task-silence", status: "executing" };
+      const daemonLike = {
+        inputRequestRepo: repo,
+        taskRepo: { findById: vi.fn().mockReturnValue(task) },
+        pendingInputRequests: new Map(),
+        updateTask: vi.fn(),
+        logEvent: vi.fn(),
+      } as Any;
+      daemonLike.requestUserInput = AgentDaemon.prototype.requestUserInput.bind(daemonLike);
+      const onUnanswered = vi.fn();
+      const answer = vi.fn();
+      const waiting = AgentDaemon.prototype["requestAssistantApproval"]
+        .call(
+          daemonLike,
+          "task-silence",
+          "run_command",
+          "Run this?",
+          { tool: "run_command", command: "rm -rf film", answerWithinMs },
+          null,
+          "run_command",
+          undefined,
+          undefined,
+          undefined,
+          answerWithinMs ? onUnanswered : undefined,
+        )
+        .then(answer);
+      await vi.advanceTimersByTimeAsync((answerWithinMs ?? 24 * 60 * 60_000) - 1000);
+      expect(answer).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      await waiting;
+      expect(answer).toHaveBeenCalledWith(false);
+      expect(onUnanswered).toHaveBeenCalledTimes(told);
+      expect(daemonLike.logEvent).toHaveBeenCalledWith(
+        "task-silence",
+        "approval_denied",
+        expect.objectContaining({ reason: "timeout", message: expect.stringContaining(words) }),
+      );
+      expect(daemonLike.updateTask).toHaveBeenLastCalledWith(
+        "task-silence",
+        expect.objectContaining({ status: "executing" }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("rejects the waiting promise when input request is dismissed", async () => {
     const repo = createInMemoryInputRequestRepo("req-dismiss-1");
     const taskRepo = {
@@ -551,6 +604,75 @@ describe("AgentDaemon structured input requests", () => {
         reason: "assistant_approval_failed_closed_after_restart",
         recoveredAfterRestart: true,
       }),
+    );
+  });
+
+  it("reopens a checkout whose auto-commit was cut off by a restart", async () => {
+    const saving = (id: string) => ({ id, status: "completed", worktreeStatus: "committing" });
+    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+      taskRepo: {
+        findByStatus: vi
+          .fn()
+          .mockReturnValue([
+            saving("task-saving"),
+            saving("task-protected"),
+            { id: "task-merged", status: "completed", worktreeStatus: "merged" },
+          ]),
+        findById: vi.fn(),
+        update: vi.fn(),
+      },
+      approvalRepo: { findPending: vi.fn().mockReturnValue([]) },
+      inputRequestRepo: { list: vi.fn().mockReturnValue([]) },
+      logEvent: vi.fn(),
+    }) as Any;
+
+    await AgentDaemon.prototype["reconcileDurableWaitsOnStartup"].call(
+      daemonLike,
+      new Set(["task-protected"]),
+    );
+
+    expect(daemonLike.taskRepo.update.mock.calls).toEqual([
+      ["task-saving", { worktreeStatus: "active" }],
+    ]);
+    expect(daemonLike.logEvent).toHaveBeenCalledWith(
+      "task-saving",
+      "worktree_ready",
+      expect.anything(),
+    );
+  });
+
+  it("keeps a merged task merged when its checkout is removed", () => {
+    const task = { id: "task-1", worktreeStatus: "active" };
+    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+      taskRepo: {
+        findById: () => task,
+        update: (_id: string, change: object) => Object.assign(task, change),
+      },
+      activeTasks: new Map(),
+      dropIdleExecutor: vi.fn(),
+      logEvent: vi.fn(),
+    }) as Any;
+
+    daemonLike.markWorktreeClosed("task-1", "merged", "a".repeat(40));
+    daemonLike.markWorktreeClosed("task-1", "cleaned");
+    expect(task.worktreeStatus).toBe("merged");
+
+    task.worktreeStatus = "active";
+    daemonLike.markWorktreeClosed("task-1", "cleaned");
+    expect(task.worktreeStatus).toBe("cleaned");
+
+    // Merged on GitHub: the checkout goes first, the files arrive with a later pull.
+    daemonLike.markWorktreeClosed("task-1", "cleaned", undefined, 42);
+    expect(daemonLike.logEvent).toHaveBeenLastCalledWith("task-1", "worktree_cleaned", {
+      pullRequest: 42,
+      message: "Pull request #42 was merged. Removed its checkout.",
+    });
+    daemonLike.markWorktreeClosed("task-1", "merged", "b".repeat(40), 42);
+    expect(task.worktreeStatus).toBe("merged");
+    expect(daemonLike.logEvent).toHaveBeenLastCalledWith(
+      "task-1",
+      "worktree_merged",
+      expect.objectContaining({ message: "The project folder has pull request #42 now." }),
     );
   });
 

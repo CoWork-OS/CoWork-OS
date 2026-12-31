@@ -131,3 +131,32 @@ export function isCoWorkPrivateGeneratedPath(relativePath: string): boolean {
     normalized.startsWith(`${COWORK_AUTOMATED_OUTPUT_ROOT}/`)
   );
 }
+
+/** Resume state belongs to the project folder even for an isolated agent.
+ * The existing scratch-file exclusion writer runs in the task's checkout,
+ * where Git's private info directory may not belong to this workspace.
+ * Honor both profile checks and only use a local, ordinary Git directory.
+ * If this is unavailable the files remain visible and merge stays blocked. */
+export function excludeResumeCheckpoints(
+  root: string,
+  canRead: (candidate: string) => boolean,
+  canWrite: (candidate: string) => boolean,
+) {
+  const git = path.join(root, ".git");
+  if (!canRead(git)) return;
+  try {
+    if (!fs.lstatSync(git).isDirectory()) return;
+    const info = path.join(git, "info");
+    const exclude = path.join(info, "exclude");
+    if (!canRead(info) || !canRead(exclude) || !canWrite(exclude)) return;
+    if (!fs.lstatSync(info).isDirectory()) return;
+    const file = fs.lstatSync(exclude, { throwIfNoEntry: false });
+    if (file && (!file.isFile() || file.nlink !== 1)) return;
+    ensureCoWorkPrivatePathsExcluded(root, [".cowork/memory/transcripts/checkpoints"], {
+      canRead,
+      canWrite,
+    });
+  } catch {
+    // Missing repository metadata must not prevent a resume checkpoint.
+  }
+}

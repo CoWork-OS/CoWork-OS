@@ -2,7 +2,7 @@
 
 Admin Policies provide organization-level control over plugin packs, connectors, agents, runtime security, and installation permissions. UI-independent enforcement occurs in backend IPC handlers and the central tool-policy pipeline.
 
-Access from **Settings > System & Security > Admin Policies** (requires Power density mode).
+Access from **Settings > Security > Organization** (requires Power density mode).
 
 ---
 
@@ -261,7 +261,7 @@ If no custom `orgPluginDir` is configured, CoWork OS checks `~/.cowork/org-plugi
 
 ## Admin Policies Panel
 
-The Admin Policies panel is accessible from **Settings > System & Security > Admin Policies** (visible in Power density mode only).
+The Admin Policies panel is accessible from **Settings > Security > Organization** (visible in Power density mode only).
 
 ### Sections
 
@@ -300,7 +300,7 @@ The Admin Policies panel is accessible from **Settings > System & Security > Adm
 - Set failure handling, timeout, retention, and scheduled scans
 
 Operational findings, diagnostics, scans, and external-agent hook management
-are under **Settings > System & Security > Agent Security**.
+are under **Settings > Security > Organization > Agent Security**.
 
 **Installation Permissions**
 

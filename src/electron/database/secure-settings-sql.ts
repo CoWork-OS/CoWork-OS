@@ -45,6 +45,22 @@ export type SecureSettingsCommitResult =
 
 export const MAX_SECURE_SETTINGS_WRITES = 16;
 
+/** Called inside the task deletion transaction, including in the storage worker.
+ * Headless profiles may not have initialized either settings table. Remove only
+ * that task's decisions, screens and links, leaving reusable recipes in place. */
+export function deleteTaskReviewSettings(db: Database.Database, taskId: string): void {
+  const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+  for (const table of ["secure_settings", "secure_settings_unreadable_backup"] as const) {
+    if (hasTable.get(table)) {
+      db.prepare(`DELETE FROM ${table} WHERE category IN (?, ?, ?)`).run(
+        `visual-checks:${taskId}`,
+        `related-branches:${taskId}`,
+        `release-review:${taskId}`,
+      );
+    }
+  }
+}
+
 /** Create the settings tables and the revision column; idempotent. */
 export function ensureSecureSettingsSchema(db: Database.Database): void {
   db.exec(`

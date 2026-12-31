@@ -117,6 +117,9 @@ hero:
       text: Claude Code Runtime
       link: /claude-code-runtime
     - theme: alt
+      text: Other Agents
+      link: /connected-agents
+    - theme: alt
       text: Runtime Visibility
       link: /operator-runtime-visibility
     - theme: alt
@@ -159,8 +162,8 @@ hero:
       text: LLM Wiki
       link: /llm-wiki
     - theme: alt
-      text: Release Notes 0.5.66
-      link: /release-notes-0.5.66
+      text: Release Notes 0.5.70
+      link: /release-notes-0.5.70
     - theme: alt
       text: Heartbeat v3
       link: /heartbeat-v3
@@ -195,6 +198,8 @@ features:
     details: Local-first runtime with approvals, guardrails, and governance controls for production agent workflows.
   - title: Governed Access Profiles
     details: Choose Ask for approval, Approve for me, Full access, or a validated Custom profile. Each profile combines sandbox, approvals, reviewer behavior, network, filesystem, and domain boundaries; command tools do not have a separate shell toggle.
+  - title: Linux Desktop App
+    details: A .deb for Ubuntu and Debian and an .rpm for Fedora, both 64-bit, with in-app updates. Every build is installed and started on both systems before a release is published.
   - title: Linux Server Package
     details: GitHub Releases can ship a Linux x64 server tarball for VPS/systemd installs, with built daemon assets, full resources, connector runtimes, checksum verification, Control Plane smoke tests, and fail-closed managed deployment posture checks. It runs `coworkd-node` without launching the desktop UI.
   - title: Dozens of Model Routes
@@ -230,7 +235,7 @@ features:
   - title: Browser Workbench
     details: Interactive browser-use tasks open a visible right-sidebar browser by default, with shared agent/user page state, functional navigation controls, responsive viewport presets, screenshots, annotation, fullscreen follow-up context, and visible cursor movement during agent clicks, fills, reads, scrolls, and navigation.
   - title: Chronicle
-    details: Opt-in desktop recent-screen context for vague on-screen references, configured in Settings > Tools, with local passive capture, `screen_context` recall, pause/resume, and Mission Control evidence.
+    details: Opt-in desktop recent-screen context for vague on-screen references, configured in Settings > Tools & Integrations > Built-in Tools, with local passive capture, `screen_context` recall, pause/resume, and Mission Control evidence.
   - title: Runtime Orchestration
     details: SessionRuntime owns task-session state, session checklists, visible-tool render caching, prompt-cache state, resume snapshots, and task projection while the turn kernel handles each active turn; sectioned prompts, stable-prefix prompt caching, graph-backed delegation, typed worker roles, semantic batch summaries, and terminal-state-safe resume logic keep execution, verification, and follow-up work coherent.
   - title: Managed Agents

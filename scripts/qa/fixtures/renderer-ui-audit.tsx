@@ -581,6 +581,24 @@ window.electronAPI = new Proxy(
     cancelChatGPTImport: async () => ({ cancelled: ++qa.importCancelAttempts > 1 }),
     getLLMSettings: async () => ({}),
     getHubSources: async () => ["local", "artifacts"],
+    listLibraryArtifacts: async ({ query }) => ({
+      files: "report.txt".includes(query)
+        ? [
+            {
+              ...hubFile("report.txt", "artifacts"),
+              metadata: {
+                artifactId: "report",
+                taskId: "report-task",
+                taskTitle: "Draft findings",
+                workspaceId: "fixture",
+                workspaceName: "Fixture project",
+                workspacePath: "/fixture",
+              },
+            },
+          ]
+        : [],
+      nextCursor: null,
+    }),
     getRecentHubFiles: () =>
       new Promise((resolve) => {
         qa.resolveHubRecent = () =>

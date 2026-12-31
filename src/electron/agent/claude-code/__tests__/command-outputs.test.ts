@@ -26,6 +26,18 @@ describe("the output of Claude Code's commands", () => {
     expect(emit.mock.calls[0][0].output).toBe("$ ls\n");
   });
 
+  it("says what a command is for, when Claude Code did", () => {
+    const { commands, emit } = setup();
+    commands.start("1", "ls", "/w", "List the files");
+    commands.finish("1", "", true);
+    commands.start("2", "pwd", "/w", "");
+    expect(emit.mock.calls.map(([event]) => event.description)).toEqual([
+      "List the files",
+      "List the files",
+      undefined,
+    ]);
+  });
+
   it("does not mix commands that run side by side", () => {
     const { commands, shown, emit } = setup();
     commands.start("1", "slow", "/w");

@@ -20,6 +20,10 @@ describe("message shortcuts", () => {
       args: "all uncommitted fixes",
       shortcut: expect.objectContaining({ name: "review", action: "review" }),
     });
+    expect(parseLeadingMessageAppShortcut("/second-opinion is it safe?")).toMatchObject({
+      args: "is it safe?",
+      shortcut: expect.objectContaining({ action: "second-opinion" }),
+    });
     expect(parseLeadingMessageAppShortcut("/side how is it going?")).toMatchObject({
       matched: true,
       args: "how is it going?",

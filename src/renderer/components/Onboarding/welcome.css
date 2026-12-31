@@ -1,0 +1,482 @@
+/* The first start on one page, in the app's own colors instead of the guided setup's. */
+.cinematic-onboarding.welcome-page {
+  background: var(--color-bg-primary);
+  transition-duration: 0.2s;
+}
+
+.welcome-page .onboarding-ambient {
+  display: none;
+}
+
+.welcome {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 720px;
+  /* Centered while it fits, and scrolling from the top when it doesn't. */
+  margin: auto;
+  padding: 48px 0 16px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--color-text-primary);
+}
+
+.welcome header {
+  margin-bottom: 28px;
+}
+
+.welcome h1 {
+  margin: 0 0 6px;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.welcome header p {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.welcome-section {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 16px;
+  padding: 16px 0;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.welcome-section h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 40px;
+  color: var(--color-text-secondary);
+}
+
+.welcome .found-accounts,
+.welcome .found-accounts-checking {
+  --found-text: var(--color-text-primary);
+  --found-muted: var(--color-text-secondary);
+  margin: 0;
+}
+
+.welcome .found-accounts-checking {
+  font-size: 13px;
+  line-height: 40px;
+}
+
+.welcome .found-accounts > ul > li {
+  padding: 4px 0;
+  border: 0;
+}
+
+.welcome .found-accounts-row,
+.welcome-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+}
+
+.welcome-row {
+  padding: 4px 0;
+}
+
+.welcome-row > svg,
+.welcome-row > .llm-provider-icon {
+  flex: none;
+}
+
+.welcome .found-accounts-text,
+.welcome-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.welcome strong {
+  font-weight: 500;
+}
+
+.welcome-installed-programs {
+  margin-block: 8px;
+}
+
+.welcome .welcome-installed-programs .onboarding-route-link {
+  margin-inline-start: 4px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.installed-agent-setup {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.installed-agent-setup .claude-code-notice {
+  margin: 0;
+  padding-left: 16px;
+  font-size: inherit;
+}
+
+.installed-agent-setup .settings-description {
+  margin: 0;
+}
+
+.installed-agent-setup strong {
+  color: var(--color-text-primary);
+}
+
+.welcome .found-accounts-text span,
+.welcome-row-text span,
+.welcome-check,
+.welcome-note {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.welcome-more {
+  width: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.welcome-logos {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  opacity: 0.8;
+}
+
+.welcome-chevron {
+  color: var(--color-text-secondary);
+  transition: transform 0.15s ease;
+}
+
+.welcome-more[aria-expanded="true"] .welcome-chevron {
+  transform: rotate(180deg);
+}
+
+.welcome-more-panel {
+  padding-left: 30px;
+}
+
+.welcome-more-panel ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.welcome-key {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0 4px;
+}
+
+.welcome-key input,
+.welcome-key .welcome-note {
+  flex: 1;
+  min-width: 0;
+}
+
+.welcome-key select,
+.welcome-key input,
+.welcome-task textarea {
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg-input);
+  font: inherit;
+  font-size: 13px;
+  color: var(--color-text-primary);
+}
+
+.welcome-task {
+  position: relative;
+}
+
+.welcome-task textarea {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 60px;
+  padding: 9px 40px 9px 12px;
+  font-size: 14px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.welcome-task + .onboarding-route-link {
+  margin-top: 8px;
+}
+
+.welcome-voice {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.welcome-button,
+.welcome .onboarding-route-secondary {
+  flex: none;
+  padding: 5px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.welcome-button:hover:not(:disabled),
+.welcome .onboarding-route-secondary:hover:not(:disabled),
+.welcome-voice:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+}
+
+.welcome .onboarding-route-link {
+  flex: none;
+  font-size: 13px;
+  text-decoration: none;
+  color: var(--color-text-secondary);
+}
+
+.welcome .onboarding-route-link:hover:not(:disabled) {
+  color: var(--color-text-primary);
+}
+
+.welcome button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.welcome-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 4px 0 4px 2px;
+  cursor: pointer;
+}
+
+.welcome-check input {
+  margin: 3px 1px 0;
+}
+
+.welcome-projects {
+  max-height: 224px;
+  margin: 4px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.welcome-projects label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  padding-left: 3px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.welcome-projects strong {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.welcome-projects .welcome-project-place {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text-secondary);
+}
+
+.welcome-projects label > span:last-child {
+  flex: none;
+  padding-right: 8px;
+  color: var(--color-text-secondary);
+}
+
+.welcome-note {
+  margin: 4px 0;
+}
+
+.welcome-note a {
+  color: inherit;
+}
+
+.welcome-error,
+.welcome .found-accounts-error {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--color-error);
+}
+
+.welcome footer {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.welcome footer p {
+  flex: 1;
+  margin: 0;
+  font-size: 13px;
+  text-align: right;
+  color: var(--color-text-secondary);
+}
+
+.welcome-start {
+  flex: none;
+  padding: 8px 18px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--color-text-primary);
+  font: inherit;
+  font-weight: 500;
+  color: var(--color-bg-primary);
+  cursor: pointer;
+}
+
+@media (max-height: 880px) {
+  .welcome {
+    padding-block: 18px 10px;
+  }
+
+  .welcome header {
+    margin-bottom: 16px;
+  }
+
+  .welcome-section {
+    padding-block: 11px;
+  }
+
+  .welcome footer {
+    padding-top: 12px;
+  }
+}
+
+@media (max-width: 640px) {
+  .welcome-section {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .welcome-section h2 {
+    line-height: 24px;
+  }
+
+  .welcome footer {
+    flex-wrap: wrap;
+  }
+}
+
+.welcome-sample {
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.welcome-sample summary {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.welcome-sample[open] summary > svg {
+  transform: rotate(90deg);
+}
+
+.welcome-sample-content {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  margin-top: 9px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-bg-secondary);
+}
+
+.welcome .welcome-sample-content p {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.welcome .welcome-sample-content [aria-live] {
+  color: var(--color-text-primary);
+}
+
+.welcome-sample-choices {
+  display: flex;
+  gap: 4px;
+}
+
+.welcome-sample-choices button {
+  padding: 5px 12px;
+  font: inherit;
+  color: var(--color-text-secondary);
+  background: transparent;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+
+.welcome-sample-choices [aria-pressed="true"] {
+  border-color: var(--color-border);
+  color: var(--color-text-primary);
+  background: var(--color-bg-primary);
+}
+
+.welcome-sample-content .onboarding-route-link {
+  justify-self: start;
+  text-align: left;
+}
+
+.welcome-sample :is(button, summary):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.welcome .welcome-connection-kind {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  margin: 10px 0 4px;
+}
+
+.welcome .welcome-first-route,
+.welcome .welcome-helpers {
+  margin: 5px 0 12px;
+}

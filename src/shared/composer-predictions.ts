@@ -1,4 +1,4 @@
-import type { TaskEvent } from "./types";
+import type { Task, TaskEvent } from "./types";
 
 export const COMPOSER_PREDICTION_CHANNEL = "composer:predict";
 export const COMPOSER_PREDICTION_CANCEL_CHANNEL = "composer:cancelPrediction";
@@ -10,6 +10,18 @@ export interface ComposerPredictionRequest {
 export interface ComposerPrediction {
   revision: string;
   text: string;
+}
+
+/** Never expand the scope of a review or a handoff, or forward an external
+ * program's transcript to an independently configured model for suggestions. */
+export function canPredictForTask(task: Pick<Task, "status" | "agentConfig">): boolean {
+  const config = task.agentConfig;
+  return (
+    task.status === "completed" &&
+    !config?.externalRuntime &&
+    !config?.secondOpinion &&
+    !config?.agentHandoff
+  );
 }
 
 function isPredictionEvent(event: TaskEvent): boolean {

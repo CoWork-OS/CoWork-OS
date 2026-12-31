@@ -849,7 +849,7 @@ export class BrowserTools {
       "protected_credential",
       `Load ${count} saved cookie${count === 1 ? "" : "s"} for ${host} into the Camofox browser? ` +
         `They can sign CoWork in to ${host} there for this task only; later tasks ask again. ` +
-        "Camofox may also keep them unencrypted in ~/.camofox/profiles on this Mac until the " +
+        "Camofox may also keep them unencrypted in ~/.camofox/profiles on this computer until the " +
         "task ends.",
       { kind: "camofox_saved_cookies", host, count },
       { allowAutoApprove: false, noStandingApproval: true },

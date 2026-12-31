@@ -1,0 +1,162 @@
+.work-handoff-actions,
+.handoff-receive-trigger,
+.handoff-receive header,
+.handoff-receive footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.handoff-receive-trigger,
+.handoff-receive button,
+.handoff-receive select {
+  min-height: 32px;
+  border: 1px solid var(--color-border);
+  color: var(--color-text-primary);
+  background: var(--color-bg-primary);
+  font: 500 13px/1.35 var(--font-ui);
+  border-radius: 8px;
+  padding: 6px 11px;
+  cursor: pointer;
+}
+.handoff-receive-trigger:hover,
+.handoff-receive button:not(:disabled):hover {
+  background: var(--color-bg-secondary);
+}
+.handoff-receive-trigger:focus-visible,
+.handoff-receive :not(h2):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+dialog.handoff-receive {
+  width: min(38rem, calc(100vw - 32px));
+  max-height: calc(100dvh - 44px);
+  padding: 22px;
+  margin: auto;
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+  overflow-wrap: anywhere;
+  color: var(--color-text-primary);
+  background: var(--color-bg-primary);
+  background-color: rgb(from var(--color-bg-primary) r g b / 1);
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  font: 400 14px/1.5 var(--font-ui);
+}
+.handoff-receive::backdrop {
+  background: rgb(0 0 0 / 48%);
+}
+.handoff-receive header {
+  justify-content: space-between;
+}
+.handoff-receive h2 {
+  font-size: 19px;
+  margin: 0;
+  outline: none;
+}
+.handoff-receive h3 {
+  font-size: 16px;
+  margin: 14px 0 4px;
+}
+.handoff-receive p {
+  margin: 9px 0;
+  color: var(--color-text-secondary);
+}
+.handoff-receive section,
+.handoff-receive pre {
+  border-radius: 10px;
+  background: var(--color-bg-secondary);
+  padding: 12px;
+  margin: 12px 0;
+}
+.handoff-receive section > p:first-child {
+  margin-top: 0;
+}
+.handoff-receive code,
+.handoff-receive pre {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+}
+.handoff-receive code:not(p code) {
+  display: block;
+  margin: 4px 0;
+}
+.handoff-receive pre,
+.handoff-receive ul {
+  max-height: min(26vh, 18rem);
+  overflow: auto;
+  white-space: pre-wrap;
+  overscroll-behavior: contain;
+}
+.handoff-receive ul {
+  padding-inline-start: 20px;
+}
+.handoff-receive label {
+  display: block;
+  margin-top: 15px;
+  font-weight: 500;
+}
+.handoff-receive select {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  min-height: 36px;
+}
+.handoff-receive .handoff-consent {
+  display: flex;
+  gap: 9px;
+  align-items: baseline;
+}
+.handoff-receive summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.handoff-recent {
+  margin-top: 12px;
+}
+.handoff-recent button {
+  text-align: left;
+  width: 100%;
+  margin-top: 6px;
+}
+.handoff-receive [role="alert"] {
+  border-left: 3px solid var(--color-accent);
+  color: var(--color-text-primary);
+  padding-inline-start: 12px;
+}
+.handoff-receive footer {
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+.handoff-receive button.primary:not(:disabled) {
+  background: var(--color-text-primary);
+  color: var(--color-bg-primary);
+  border-color: transparent;
+}
+.handoff-receive button.primary:not(:disabled):hover {
+  opacity: 0.84;
+}
+.handoff-receive :disabled {
+  opacity: 0.58;
+  cursor: default;
+}
+.handoff-opening {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.handoff-opening p {
+  margin: 4px 0;
+}
+.handoff-opening button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 3px 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}

@@ -23,6 +23,13 @@ import {
 } from "../../shared/types";
 import { DocumentAwareFileModal } from "./DocumentAwareFileModal";
 import { GpuJobsSection } from "./GpuJobsSection";
+import { repeatsFinalTurnFiles } from "./MainContent/turn-outputs";
+import {
+  navigationModalOpen,
+  rememberPaneValue,
+  type FileDisclosure,
+  type PaneNavigation,
+} from "../hooks/usePaneNavigation";
 import { ClickableFilePath } from "./RightPanelFileLink";
 import { RightPanelContextSection } from "./RightPanelContextSection";
 import { RightPanelSectionHeader } from "./RightPanelSectionHeader";
@@ -40,11 +47,13 @@ import { normalizeEventsForTimelineUi } from "../utils/timeline-projection";
 import { getEffectiveTaskEventType } from "../utils/task-event-compat";
 import { deriveRevisionAwarePlanSteps } from "../utils/task-status-projection";
 import {
+  deriveReferencedFiles,
   deriveToolUsage,
   type FileInfo,
   type SharedTaskEventUiState,
   type ToolUsage,
 } from "../utils/task-event-derived";
+import type { SessionToolUsage } from "../hooks/useSessionToolUsage";
 import { openPreviewableFileInSidebar } from "../utils/open-file-in-panel";
 import { artifactTabLabels } from "../utils/artifact-tabs";
 import { useFileActionMenu } from "./FileActionMenu";
@@ -707,10 +716,13 @@ function getTaskEventActivityText(event: TaskEvent | null): string | null {
 }
 
 interface RightPanelProps {
+  paneNavigation?: PaneNavigation;
   task: Task | undefined;
   workspace: Workspace | null;
   events: TaskEvent[];
   sharedTaskEventUi?: SharedTaskEventUiState | null;
+  /** The counts of a whole long session, of which only the latest events are loaded. */
+  sessionToolUsage?: SessionToolUsage | null;
   hasActiveChildren?: boolean;
   childTasks?: Task[];
   childEvents?: TaskEvent[];
@@ -731,6 +743,8 @@ interface RightPanelProps {
   subAgentStatsEnabled?: boolean;
   /** Bumped to expand the Subagents section, open its list and scroll it into view. */
   subAgentsFocusRequest?: number;
+  filesFocusRequest?: number;
+  onFilesFocusConsumed?: () => void;
   onSubAgentsFocusConsumed?: () => void;
   highlightOutputPath?: string | null;
   onHighlightConsumed?: () => void;
@@ -1065,6 +1079,7 @@ const FolderSection = memo(
     highlightedOutputPath,
     workspace,
     filesTitleText,
+    sectionRef,
     showAll,
     onToggleShowAll,
     toggleSection,
@@ -1080,6 +1095,7 @@ const FolderSection = memo(
     highlightedOutputPath: string | null;
     workspace: Workspace | null;
     filesTitleText: string;
+    sectionRef: React.RefObject<HTMLDivElement | null>;
     showAll: boolean;
     onToggleShowAll: () => void;
     toggleSection: () => void;
@@ -1099,7 +1115,7 @@ const FolderSection = memo(
     const fileCount = files.length || outputSummary?.outputCount || 0;
     const fileCountLabel = `${fileCount} file${fileCount === 1 ? "" : "s"}`;
     return (
-      <div className="right-panel-section cli-section">
+      <div ref={sectionRef} className="right-panel-section cli-section">
         <RightPanelSectionHeader
           title="Files"
           terminalTitle={filesTitleText}
@@ -1115,6 +1131,9 @@ const FolderSection = memo(
         {expanded && (
           <div className="cli-section-content">
             <div className="cli-file-list">
+              {!files.length && (
+                <span className="cli-section-meta">No files changed in this task yet.</span>
+              )}
               {shownFiles.map((file, index) => {
                 const { Icon, label } = getFileTypeIcon(file.path);
                 return (
@@ -1146,7 +1165,7 @@ const FolderSection = memo(
                       type="button"
                       className="cli-file-more"
                       aria-label={`More actions for ${fileLabels.get(file.path) ?? file.path}`}
-                      title="Open with another app, show in Finder…"
+                      title="Open with another app, show in its folder…"
                       onClick={(event) => {
                         event.stopPropagation();
                         openFileActionMenuAt(event.currentTarget, file.path);
@@ -1177,6 +1196,7 @@ const FolderSection = memo(
     prev.workspace?.path === next.workspace?.path &&
     prev.workspace?.name === next.workspace?.name &&
     prev.filesTitleText === next.filesTitleText &&
+    prev.toggleSection === next.toggleSection &&
     prev.outputSummary?.outputCount === next.outputSummary?.outputCount &&
     getFilesSignature(prev.files) === getFilesSignature(next.files) &&
     prev.onOpenFile === next.onOpenFile &&
@@ -1391,10 +1411,12 @@ const CollaborativeAgentsSection = memo(
 );
 
 function RightPanelComponent({
+  paneNavigation,
   task,
   workspace,
   events: rawEvents,
   sharedTaskEventUi = null,
+  sessionToolUsage = null,
   hasActiveChildren = false,
   childTasks = [],
   childEvents = [],
@@ -1410,6 +1432,8 @@ function RightPanelComponent({
   costReceiptEnabled = false,
   subAgentStatsEnabled = false,
   subAgentsFocusRequest = 0,
+  filesFocusRequest = 0,
+  onFilesFocusConsumed,
   onSubAgentsFocusConsumed,
   highlightOutputPath = null,
   onHighlightConsumed,
@@ -1448,13 +1472,29 @@ function RightPanelComponent({
     collaborativeAgents: subAgentsFocusRequest > 0,
     gpuJobs: true,
     cost: true,
-    folder: true,
     context: true,
   });
   const [viewerFilePath, setViewerFilePath] = useState<string | null>(null);
   const [highlightedOutputPath, setHighlightedOutputPath] = useState<string | null>(null);
-  const [showAllFiles, setShowAllFiles] = useState(false);
-  useEffect(() => setShowAllFiles(false), [task?.id]);
+  // An artifact preview temporarily unmounts this panel at compact widths.
+  // Save only explicit disclosure choices, never filenames or default expansion.
+  const localChoices = useRef(new Map<string, FileDisclosure>()).current;
+  const choices = paneNavigation?.files ?? localChoices;
+  const [, refreshChoice] = useState(0);
+  const folderChoice = task?.id ? choices.get(task.id) : undefined;
+  const chooseFiles = useCallback(
+    (open: boolean, all?: boolean) => {
+      if (!task?.id) return;
+      const previous = choices.get(task.id);
+      const showAll = all ?? previous?.all ?? false;
+      if (previous?.open === open && previous.all === showAll) return;
+      rememberPaneValue(choices, task.id, { open, all: showAll });
+      refreshChoice((revision) => revision + 1);
+    },
+    [choices, task?.id],
+  );
+  const filesOpener = useRef<HTMLButtonElement | null>(null);
+  const showAllFiles = folderChoice?.all ?? false;
   const [highlightRequestCount, setHighlightRequestCount] = useState(0);
   const fileItemRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
   const agentContext = useAgentContext();
@@ -1753,31 +1793,60 @@ function RightPanelComponent({
     );
   }, [events, sharedTaskEventUi, task]);
 
+  const duplicateList = useMemo(
+    () =>
+      task?.status === "completed" &&
+      !hasActiveChildren &&
+      repeatsFinalTurnFiles(events, files, workspace?.path),
+    [events, files, task?.status, workspace?.path, hasActiveChildren],
+  );
+  const folderExpanded =
+    Boolean(highlightOutputPath || filesFocusRequest) || (folderChoice?.open ?? !duplicateList);
+  const toggleFolder = useCallback(() => {
+    chooseFiles(!folderExpanded);
+  }, [chooseFiles, folderExpanded]);
+
   useEffect(() => {
     if (!highlightOutputPath) return;
 
-    setExpandedSections((prev) => (prev.folder ? prev : { ...prev, folder: true }));
+    chooseFiles(true);
     // File rows are keyed workspace-relative, while output paths may be absolute.
     const requested = highlightOutputPath.replace(/\\/g, "/");
     const base = workspace?.path?.replace(/\\/g, "/").replace(/\/$/, "");
     const targetPath =
       base && requested.startsWith(base + "/") ? requested.slice(base.length + 1) : requested;
+    const trigger = document.activeElement;
+    if (trigger instanceof HTMLButtonElement && trigger.matches(".turn-outputs-view-all"))
+      filesOpener.current = trigger;
     const targetEl = fileItemRefs.current.get(targetPath);
     if (!targetEl) {
       // Drop a request for a path the loaded file list doesn't contain so it can't
       // fire later; with no files yet, keep waiting for them to arrive.
-      const listed = files.some((file) => file.path === targetPath);
-      if (listed) setShowAllFiles(true);
-      else if (files.length > 0) onHighlightConsumed?.();
+      const listed = files.findIndex((file) => file.path === targetPath);
+      if (listed >= FILES_SHOWN) chooseFiles(true, true);
+      else if (listed < 0 && files.length > 0) onHighlightConsumed?.();
       return;
     }
 
+    if (!navigationModalOpen() && (trigger === filesOpener.current || trigger === document.body)) {
+      targetEl
+        .querySelector<HTMLButtonElement>("button.cli-file-name")
+        ?.focus({ preventScroll: true });
+    }
     targetEl.scrollIntoView({ block: "nearest", behavior: scrollBehavior() });
     setHighlightedOutputPath(targetPath);
     setHighlightRequestCount((count) => count + 1);
     onHighlightConsumed?.();
     // Re-run once the Files section or its full list opens so the row exists to be found.
-  }, [highlightOutputPath, files, expandedSections.folder, showAllFiles, workspace?.path]);
+  }, [
+    highlightOutputPath,
+    files,
+    folderExpanded,
+    showAllFiles,
+    workspace?.path,
+    task?.id,
+    chooseFiles,
+  ]);
 
   // Clear the highlight independently of the request, which is consumed (nulled)
   // immediately and would otherwise cancel this timer. The request count restarts
@@ -1792,9 +1861,10 @@ function RightPanelComponent({
 
   // Extract tool usage from events
   const toolUsage = useMemo((): ToolUsage[] => {
+    if (sessionToolUsage) return sessionToolUsage.toolUsage;
     if (sharedTaskEventUi) return sharedTaskEventUi.toolUsage;
     return deriveToolUsage(events);
-  }, [events, sharedTaskEventUi]);
+  }, [events, sessionToolUsage, sharedTaskEventUi]);
   const usedSkills = useMemo((): string[] => {
     const skills = new Set<string>();
 
@@ -1847,23 +1917,10 @@ function RightPanelComponent({
 
   // Extract referenced files from tool results (files that were read)
   const referencedFiles = useMemo((): string[] => {
+    if (sessionToolUsage) return sessionToolUsage.referencedFiles;
     if (sharedTaskEventUi) return sharedTaskEventUi.referencedFiles;
-    const files = new Set<string>();
-
-    events.forEach((event) => {
-      if (getEffectiveTaskEventType(event) === "tool_call") {
-        // Check if it's a read_file or list_directory call
-        if (event.payload.tool === "read_file" && event.payload.input?.path) {
-          files.add(event.payload.input.path);
-        }
-        if (event.payload.tool === "search_files" && event.payload.input?.path) {
-          files.add(event.payload.input.path);
-        }
-      }
-    });
-
-    return Array.from(files).slice(0, 10); // Limit to 10 most recent
-  }, [events, sharedTaskEventUi]);
+    return deriveReferencedFiles(events);
+  }, [events, sessionToolUsage, sharedTaskEventUi]);
 
   // Extract tool names used in this task/session (for connector filtering)
   const usedToolNames = useMemo((): Set<string> => {
@@ -2014,12 +2071,15 @@ function RightPanelComponent({
   const [taskCostEstimate, setTaskCostEstimate] = useState<TaskCostEstimate | null>(null);
   const taskIdForCost = task?.id;
   const taskModelKeyForCost = task?.agentConfig?.modelKey;
+  const taskProviderForCost = task?.agentConfig?.providerType;
+  const usesOwnProgram = Boolean(task?.agentConfig?.externalRuntime);
   useEffect(() => {
     let cancelled = false;
     setTaskCostEstimate(null);
     if (
       !costReceiptEnabled ||
       !taskIdForCost ||
+      usesOwnProgram ||
       typeof window === "undefined" ||
       !hasHostMethod("getTaskCostEstimate")
     ) {
@@ -2027,10 +2087,19 @@ function RightPanelComponent({
     }
     void (async () => {
       try {
-        const modelKey =
-          taskModelKeyForCost || (await window.electronAPI.getLLMConfigStatus())?.currentModel;
-        if (!modelKey) return;
-        const estimate = await window.electronAPI.getTaskCostEstimate(modelKey);
+        const defaults =
+          !taskModelKeyForCost || !taskProviderForCost
+            ? await window.electronAPI.getLLMConfigStatus()
+            : undefined;
+        const modelKey = taskModelKeyForCost || defaults?.currentModel;
+        const provider = taskProviderForCost || defaults?.currentProvider;
+        if (
+          !modelKey ||
+          !provider ||
+          (defaults && taskProviderForCost && provider !== defaults.currentProvider)
+        )
+          return;
+        const estimate = await window.electronAPI.getTaskCostEstimate(modelKey, provider);
         if (!cancelled) setTaskCostEstimate(estimate);
       } catch {
         // No estimate is fine; the section still shows actual spend.
@@ -2039,10 +2108,45 @@ function RightPanelComponent({
     return () => {
       cancelled = true;
     };
-  }, [costReceiptEnabled, taskIdForCost, taskModelKeyForCost]);
+  }, [costReceiptEnabled, taskIdForCost, taskModelKeyForCost, taskProviderForCost, usesOwnProgram]);
   const showCostSection =
     costReceiptEnabled && Boolean(task) && (taskCostSummary.hasUsage || taskCostEstimate !== null);
-  const showFolderSection = stableFiles.length > 0;
+  const filesSectionRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const section = filesSectionRef.current;
+    if (!section || !folderExpanded) return;
+    const returnToOutputs = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        !filesOpener.current?.isConnected ||
+        navigationModalOpen()
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      filesOpener.current.focus();
+      filesOpener.current = null;
+    };
+    section.addEventListener("keydown", returnToOutputs);
+    return () => section.removeEventListener("keydown", returnToOutputs);
+  }, [folderExpanded, task?.id, stableFiles.length]);
+  const [requestedFilesTask, setRequestedFilesTask] = useState<string | null>(null);
+  const showFolderSection =
+    stableFiles.length > 0 || Boolean(task && requestedFilesTask === task.id);
+  useEffect(() => {
+    if (!filesFocusRequest || !task?.id) return;
+    setRequestedFilesTask(task.id);
+    chooseFiles(true);
+    requestAnimationFrame(() => {
+      if (!navigationModalOpen() && document.activeElement === document.body)
+        filesSectionRef.current
+          ?.querySelector<HTMLButtonElement>(".cli-section-header")
+          ?.focus({ preventScroll: true });
+      filesSectionRef.current?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+    });
+    onFilesFocusConsumed?.();
+  }, [filesFocusRequest, onFilesFocusConsumed, task?.id, chooseFiles]);
   const fallbackProgressText = useMemo(() => {
     const activeChecklistItem = stableChecklistState?.items.find(
       (item) => item.status === "in_progress",
@@ -2205,6 +2309,7 @@ function RightPanelComponent({
         />
       ) : null}
       <SessionDashboardCard
+        key={task?.id}
         task={task}
         events={events}
         refreshKey={sessionCardsRefreshKey}
@@ -2240,18 +2345,19 @@ function RightPanelComponent({
         getChecklistStatusLabel={getChecklistStatusLabel}
       />
 
-      {/* Working Folder Section — only shown when files were touched */}
+      {/* Keep the empty Files section tucked away until explicitly requested. */}
       <FolderSection
+        sectionRef={filesSectionRef}
         visible={showFolderSection}
-        expanded={expandedSections.folder}
+        expanded={folderExpanded}
         files={stableFiles}
         outputSummary={outputSummary}
         highlightedOutputPath={highlightedOutputPath}
         workspace={workspace}
         filesTitleText={filesTitleText}
         showAll={showAllFiles}
-        onToggleShowAll={() => setShowAllFiles((all) => !all)}
-        toggleSection={() => toggleSection("folder")}
+        onToggleShowAll={() => chooseFiles(true, !showAllFiles)}
+        toggleSection={toggleFolder}
         fileItemRefs={fileItemRefs}
         onOpenFile={openFileFromFilesSection}
         rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
@@ -2352,6 +2458,7 @@ function areRightPanelPropsEqual(prev: RightPanelProps, next: RightPanelProps): 
     prev.workspace?.path === next.workspace?.path &&
     prev.workspace?.name === next.workspace?.name &&
     sharedEventsEqual &&
+    prev.sessionToolUsage === next.sessionToolUsage &&
     prev.hasActiveChildren === next.hasActiveChildren &&
     areChildTaskStatsEqual(prev.childTasks || [], next.childTasks || []) &&
     areTaskEventListsEqual(prev.childEvents || [], next.childEvents || []) &&
@@ -2365,6 +2472,9 @@ function areRightPanelPropsEqual(prev: RightPanelProps, next: RightPanelProps): 
     prev.costReceiptEnabled === next.costReceiptEnabled &&
     prev.subAgentStatsEnabled === next.subAgentStatsEnabled &&
     prev.subAgentsFocusRequest === next.subAgentsFocusRequest &&
+    prev.paneNavigation === next.paneNavigation &&
+    prev.filesFocusRequest === next.filesFocusRequest &&
+    prev.onFilesFocusConsumed === next.onFilesFocusConsumed &&
     prev.onSubAgentsFocusConsumed === next.onSubAgentsFocusConsumed &&
     prev.highlightOutputPath === next.highlightOutputPath &&
     prev.onSelectTask === next.onSelectTask &&

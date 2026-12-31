@@ -1,4 +1,6 @@
+import { startRooms, registerRoomMethods } from "../electron/control-plane/room-service";
 import { taskRunSummaryFields } from "../shared/run-outcome-presentation";
+import { registerDeviceRunMethods } from "../electron/control-plane/device-run";
 import { registerLiveVoiceMethods } from "../electron/control-plane/registerLiveVoiceMethods";
 import { registerBotWorkControlMethods } from "../electron/control-plane/registerBotWorkControlMethods";
 import { registerBotResponsibilityMethods } from "../electron/control-plane/registerBotResponsibilityMethods";
@@ -751,6 +753,9 @@ export function registerControlPlaneMethods(
   const channelGateway = deps.channelGateway;
   const isAdminClient = (client: Any) => !!client?.hasScope?.("admin");
 
+  registerDeviceRunMethods(server, db, agentDaemon, requireScope);
+  startRooms(db, agentDaemon);
+  registerRoomMethods(server, requireScope);
   registerLiveVoiceMethods({
     server,
     listTasks: () =>

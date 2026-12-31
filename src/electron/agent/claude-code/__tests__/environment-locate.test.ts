@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildClaudeEnvironment } from "../environment";
-import { locateClaude, setWorkspaceRootsSource } from "../locate";
+import { locateClaude, locateProgram, setWorkspaceRootsSource } from "../locate";
 import { checkClaudeStatus } from "../status";
 import { readUsage } from "../usage-limits";
 
@@ -82,6 +82,23 @@ describe.skipIf(process.platform === "win32")("finding Claude Code", () => {
     for (const dir of [`${workspace}/bin`, `${base}/linked-dir`, `${base}/linked-file`]) {
       expect(locate(dir, [workspace])).toBe(good);
     }
+  });
+
+  it("looks for another program in the extra folders last", () => {
+    const extra = path.join(home, ".npm-global/bin");
+    const find = (PATH: string, excludedRoots: string[] = []) =>
+      locateProgram("cowork-test-tool", {
+        env: { PATH },
+        homedir: home,
+        excludedRoots,
+        extraDirs: [extra],
+      })?.command;
+    fs.renameSync(plant(extra), path.join(extra, "cowork-test-tool"));
+    expect(find("/usr/bin")).toBe(path.join(extra, "cowork-test-tool"));
+    expect(find("/usr/bin", [extra])).toBeUndefined();
+    const first = path.join(base, "bin");
+    fs.renameSync(plant(first), path.join(first, "cowork-test-tool"));
+    expect(find(first)).toBe(path.join(first, "cowork-test-tool"));
   });
 
   it("ignores relative PATH entries, which would mean the workspace", () => {

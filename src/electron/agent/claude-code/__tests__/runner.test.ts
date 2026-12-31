@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../../../../shared/types";
+import { STUDIO_TOOL_NAMES, STUDIO_TOOLS } from "../../../studio/tools";
 import {
   buildAutoModeSettings,
   buildClaudeArgs,
@@ -32,6 +33,7 @@ describe("the arguments Claude Code is started with", () => {
         "stream-json",
         "--verbose",
         "--include-partial-messages",
+        "--replay-user-messages",
         "--permission-mode",
         "manual",
         "--setting-sources",
@@ -41,6 +43,8 @@ describe("the arguments Claude Code is started with", () => {
         "/tmp/mcp.json",
         "--permission-prompt-tool",
         "mcp__cowork__approve",
+        "--append-system-prompt",
+        "The person reads this conversation in the CoWork OS desktop app, not in a terminal. Files you make in the working folder are listed under your answer and open from there with a click; a video that your answer names by its file name, or a picture you just made, is shown right there. So name the result and don't give commands to copy, open or play it, unless they ask for one. If the working folder is a temporary one, say so in one short sentence and offer to copy the result to a folder they choose.",
         "--disable-slash-commands",
         "--no-chrome",
         "--tools",
@@ -92,6 +96,26 @@ describe("the arguments Claude Code is started with", () => {
     expect(cloud.slice(-2)).toEqual(["--model", "opus"]);
     const unknown = args({ model: "--dangerously-skip-permissions", effort: "all" }).join(" ");
     expect(unknown).not.toMatch(/--model|--effort|--dangerously/);
+  });
+
+  it("offers a second opinion nothing but reading, and refuses a start with more", () => {
+    const args = buildClaudeArgs({ mcpConfigPath: "/tmp/mcp.json", review: true });
+    expect(args[args.indexOf("--tools") + 1]).toBe("Glob,Grep,Read");
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe("manual");
+    const start = (tools: string[]) =>
+      findUnsafeStart(
+        {
+          session_id: SESSION,
+          claude_code_version: "2.1.358",
+          permissionMode: "default",
+          mcp_servers: [{ name: "cowork", status: "connected" }],
+          tools,
+        },
+        false,
+        true,
+      );
+    expect(start(["Glob", "Grep", "Read"])).toBeNull();
+    expect(start(["Read", "Bash"])).toBe("unexpected tools are available");
   });
 
   it("recognizes a start without the checks in place", () => {
@@ -197,6 +221,38 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     saved = undefined;
   });
   afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
+
+  it("holds a second opinion to reading in the folder, also with full access", async () => {
+    fs.writeFileSync(path.join(root, "a.ts"), "one");
+    getAccess.mockReturnValue("full");
+    const request = (tool_name: string, input: object) => ({
+      approve: { tool_use_id: tool_name, tool_name, input },
+    });
+    steps(
+      { init: { tools: ["Glob", "Grep", "Read"] } },
+      request("Read", { file_path: path.join(root, "a.ts") }),
+      request("Write", { file_path: path.join(root, "b.ts"), content: "x" }),
+      request("Bash", { command: "ls" }),
+      request("Read", { file_path: path.join(base, "log.jsonl") }),
+      done(),
+    );
+    // A file that the reviewed session makes meanwhile is not the reviewer's.
+    fs.writeFileSync(path.join(root, "made.png"), "x");
+    const result = await create({ review: true }).prompt("Check this");
+    expect(result.changedPaths ?? []).toEqual([]);
+    expect(ask).not.toHaveBeenCalled();
+    const [{ args }] = starts();
+    expect(args[args.indexOf("--tools") + 1]).toBe("Glob,Grep,Read");
+    // Every refusal is in the timeline as a failed step; only the read in the folder went on.
+    const failed = events.filter(
+      ({ type, payload }) => type === "tool_result" && payload.success === false,
+    );
+    expect(failed.map(({ payload }) => payload.tool)).toEqual([
+      "write_file",
+      "run_command",
+      "read_file",
+    ]);
+  });
 
   it("sends the prompt on stdin, reports the reply and cleans up", async () => {
     steps({ init: {} }, say("Working"), done());
@@ -323,6 +379,36 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     expect(JSON.stringify(kept[1])).toContain("REDACTED");
   });
 
+  it("keeps with a result which file, page or words it was for", async () => {
+    const key = `sk-ant-api03-${"a1B2".repeat(20)}`;
+    const step = (id: string, name: string, input: unknown) => [
+      {
+        print: { type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } },
+      },
+      {
+        print: {
+          type: "user",
+          message: { content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] },
+        },
+      },
+    ];
+    steps(
+      { init: {} },
+      ...step("a", "Read", { file_path: "notes.txt" }),
+      ...step("b", "WebFetch", { url: `https://example.com/a?key=${key}`, prompt: "Read it" }),
+      ...step("c", "WebSearch", { query: "launch dates" }),
+      done(),
+    );
+    await create().prompt("Go");
+    const results = events.filter(({ type }) => type === "tool_result");
+    expect(results.map(({ payload }) => payload.result)).toMatchObject([
+      { output: "ok", path: expect.stringContaining("notes.txt") },
+      { url: expect.stringContaining("https://example.com/a") },
+      { query: "launch dates" },
+    ]);
+    expect(JSON.stringify(results)).not.toContain("sk-ant-api03");
+  });
+
   it("shows the picture it looked at, as it was then", async () => {
     const input = { file_path: "still.png" };
     const source = { type: "base64", media_type: "image/png", data: "eA==" };
@@ -347,6 +433,97 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     expect(events.find((event) => event.type === "tool_result")?.payload).toMatchObject({
       picturePath: expect.stringMatching(/^\.cowork\/tmp\/seen-pictures\/still-\w+\.png$/),
       pictureSource: "still.png",
+    });
+  });
+
+  describe("a message added during the turn", () => {
+    const added = () =>
+      fs
+        .readFileSync(`${log}.added`, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line).message.content[0].text);
+    /** Adds the message once the program said "Working". */
+    const run = async (onRead: (read: boolean) => void) => {
+      const runner = create();
+      const turn = runner.prompt("Go");
+      await vi.waitFor(() =>
+        expect(events.some(({ payload }) => payload.message === "Working")).toBe(true),
+      );
+      return { runner, turn, taken: runner.addMessage("How long?", [], onRead) };
+    };
+
+    it("is read in the same turn, whose last answer counts", async () => {
+      steps(
+        { init: {} },
+        say("Working"),
+        { message: true },
+        done({ result: "First answer" }),
+        { init: {} },
+        { read: true },
+        done({ result: "Two minutes" }),
+      );
+      const onRead = vi.fn();
+      const { runner, turn, taken } = await run(onRead);
+      expect(taken).toBe(true);
+      expect((await turn).assistantText).toBe("Two minutes");
+      expect(onRead.mock.calls).toEqual([[true]]);
+      expect(added()).toEqual(["How long?"]);
+      expect(starts()).toHaveLength(1);
+      // Nothing runs any more, so the next message needs a turn of its own.
+      expect(runner.addMessage("Again", [], onRead)).toBe(false);
+    });
+
+    it("is told when the turn starts to take messages", async () => {
+      steps({ init: {} }, say("Working"), { message: true }, { read: true }, done({}));
+      const onRead = vi.fn();
+      const taken: boolean[] = [];
+      const runner = create({
+        onReady: () => taken.push(runner.addMessage("How long?", [], onRead)),
+      });
+      const turn = runner.prompt("Go");
+      expect(runner.addMessage("Too early", [], vi.fn())).toBe(false);
+      await turn;
+      expect(taken).toEqual([true]);
+      expect(onRead.mock.calls).toEqual([[true]]);
+    });
+
+    it("is taken when a cut-off command had a short turn of its own first", async () => {
+      steps(
+        { leftover: true },
+        { wait: 50 },
+        { init: {} },
+        say("Working"),
+        { message: true },
+        { read: true },
+        done({ result: "Two minutes" }),
+      );
+      const onRead = vi.fn();
+      const { turn, taken } = await run(onRead);
+      expect(taken).toBe(true);
+      expect((await turn).assistantText).toBe("Two minutes");
+      expect(onRead.mock.calls).toEqual([[true]]);
+    });
+
+    it("does not take the end of that short turn for an answer", async () => {
+      steps({ leftover: true }, { init: {} }, say("Working"), { exit: 1 });
+      await expect(create().prompt("Go")).rejects.toThrow();
+    });
+
+    it("is reported as unread when the turn ends or is stopped first", async () => {
+      steps({ init: {} }, say("Working"), { message: true }, { exit: 1 });
+      const onRead = vi.fn();
+      const crashed = await run(onRead);
+      await expect(crashed.turn).rejects.toThrow();
+      expect(onRead.mock.calls).toEqual([[false]]);
+
+      events = [];
+      onRead.mockClear();
+      steps({ init: {} }, say("Working"), { message: true }, { hang: true });
+      const stopped = await run(onRead);
+      await stopped.runner.cancel();
+      expect((await stopped.turn).stopReason).toBe("cancelled");
+      expect(onRead.mock.calls).toEqual([[false]]);
     });
   });
 
@@ -664,6 +841,38 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     expect(fs.existsSync(log)).toBe(false);
   });
 
+  it("goes on in an empty folder when a restart removed the temporary one", async () => {
+    vi.stubEnv("COWORK_USER_DATA_DIR", base);
+    try {
+      const folder = path.join(base, "cowork-os-temp", "ui-session-a");
+      const workspace = {
+        id: "__temp_workspace__:ui-session-a",
+        path: folder,
+        isTemp: true,
+        permissions: { read: true, write: true, shell: true, network: true },
+      } as Workspace;
+      saved = SESSION;
+      steps({ init: {} }, done());
+      env.FAKE_RESUME_STEPS = JSON.stringify([{ init: {} }, done({ result: "Continued" })]);
+      const more = { getWorkspace: () => workspace };
+      expect((await create(more).prompt("More")).assistantText).toBe("Continued");
+      expect(starts()[0].cwd).toBe(folder);
+      expect(starts()[0].args.slice(-2)).toEqual(["--resume", SESSION]);
+      expect(starts()[0].stdin.message.content[0].text).toMatch(/made again, empty[^]*More$/);
+      const lost = () =>
+        events.filter((event) =>
+          String(event.payload.message).includes("temporary folder was gone"),
+        );
+      expect(lost()).toHaveLength(1);
+
+      await create(more).prompt("Again");
+      expect(lost()).toHaveLength(1);
+      expect(starts()[1].stdin.message.content[0].text).toBe("Again");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("continues the saved conversation, or says so when it is gone", async () => {
     saved = SESSION;
     steps({ init: {} }, done());
@@ -704,6 +913,121 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     expect(result.assistantText).toBe("All done");
     const pid = Number(fs.readFileSync(`${log}.pid`, "utf8"));
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
+  });
+
+  describe("for an agent of a film's crew", () => {
+    const TOOL = "mcp__cowork__studio_send";
+    const input = { to: ["light"], body: "Shot 3 is ready" };
+    const connected = () =>
+      fs
+        .readFileSync(`${log}.connected`, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    const studioWith = (call = vi.fn(async () => ({ ok: true, text: "Sent." }))) => ({
+      call,
+      getStudio: vi.fn(async () => ({ tools: STUDIO_TOOLS, call })),
+    });
+
+    it("rebuilds the missing conversation using the current project role separately from user messages", async () => {
+      saved = SESSION;
+      steps({ init: {} }, done());
+      env.FAKE_RESUME_STEPS = JSON.stringify([
+        { stderr: `No conversation found with session ID: ${SESSION}\n` },
+        { exit: 1 },
+      ]);
+      const briefing = vi.fn(async () => "@editor · Review chapter four.");
+      const { getStudio } = studioWith();
+      const runner = create({ getStudio: async () => ({ ...(await getStudio()), briefing }) });
+      await runner.prompt("Check the footnotes");
+      expect(briefing).toHaveBeenCalledTimes(1);
+      const sent = starts().at(-1).stdin.message.content[0].text;
+      expect(sent).toContain("@editor · Review chapter four.");
+      expect(sent).toContain("First message");
+      expect(sent).toMatch(/Check the footnotes$/);
+    });
+    it("offers the Studio tools, answers them and shows them by their own names", async () => {
+      steps(
+        { init: { tools: ["Read", TOOL] } },
+        { connected: { name: "studio_send", input } },
+        { approve: { tool_use_id: "p1", tool_name: TOOL, input } },
+        done(),
+      );
+      const { call, getStudio } = studioWith();
+      expect((await create({ getStudio }).prompt("Go")).assistantText).toBe("All done");
+      expect(starts()[0].args).toContain("--allowedTools");
+      const [{ listed, answer }] = connected();
+      expect(listed).toEqual(["approve", ...STUDIO_TOOL_NAMES]);
+      expect(answer).toEqual({ content: [{ type: "text", text: "Sent." }] });
+      expect(call).toHaveBeenCalledWith("studio_send", input, expect.any(AbortSignal));
+      expect(ask).not.toHaveBeenCalled();
+      const shown = events.filter(({ type }) => type === "tool_call");
+      expect(shown.map(({ payload }) => [payload.tool, payload.input])).toEqual([
+        ["studio_send", input],
+        ["studio_send", input],
+      ]);
+      const results = events.filter(({ type }) => type === "tool_result");
+      expect(results.map(({ payload }) => payload.success)).toEqual([true, true]);
+    });
+
+    it("starts every other session as before and ends it when such a tool appears", async () => {
+      steps({ init: {} }, done());
+      await create().prompt("Go");
+      saved = undefined;
+      await create({ getStudio: async () => null }).prompt("Go");
+      const [plain, noSeat] = starts().map(({ args, configPath }) =>
+        args.map((arg: string) => (arg === configPath ? "config" : arg)),
+      );
+      expect(noSeat).toEqual(plain);
+      expect(plain).not.toContain("--allowedTools");
+      steps({ init: { tools: ["Read", TOOL] } }, done());
+      await expect(create({ getStudio: async () => null }).prompt("Go")).rejects.toThrow(
+        "unexpected tools",
+      );
+    });
+
+    it.each([{ review: true }, { delegated: true }])(
+      "gives a run with %o no Studio tools",
+      async (more) => {
+        steps({ init: { tools: ["Read"] } }, done());
+        const { getStudio } = studioWith();
+        await create({ ...more, getStudio }).prompt("Go");
+        expect(getStudio).not.toHaveBeenCalled();
+        expect(starts()[0].args).not.toContain("--allowedTools");
+      },
+    );
+
+    it("goes on without them, and says so, when the Studio does not answer", async () => {
+      steps({ init: {} }, done());
+      const getStudio = async () => Promise.reject(new Error("busy"));
+      expect((await create({ getStudio }).prompt("Go")).assistantText).toBe("All done");
+      expect(events.map(({ payload }) => String(payload.message)).join()).toContain(
+        "The Studio did not answer",
+      );
+    });
+
+    it("does not take a long wait for silence, and ends it when the person stops", async () => {
+      steps({ init: {} }, { connected: { name: "studio_wait", input: { seconds: 60 } } }, done());
+      const slow = vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        return { ok: true, text: "A message" };
+      });
+      const waited = create({ ...studioWith(slow), timeouts: { idleMs: 300 } });
+      expect((await waited.prompt("Go")).assistantText).toBe("All done");
+
+      let stopped = false;
+      const endless = vi.fn(async (_tool: string, _input: unknown, signal: AbortSignal) => {
+        await new Promise((resolve) => signal.addEventListener("abort", resolve));
+        stopped = true;
+        return { ok: false, text: "Stopped" };
+      });
+      const runner = create(studioWith(endless as never));
+      const running = runner.prompt("Go");
+      await vi.waitFor(() => expect(endless).toHaveBeenCalled(), { timeout: 20_000 });
+      await runner.cancel();
+      expect((await running).stopReason).toBe("cancelled");
+      expect(stopped).toBe(true);
+    });
   });
 
   it("reads the limits after a turn only while the runtime is on", async () => {

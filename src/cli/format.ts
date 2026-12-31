@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { classifyRunOutcome, type RunSnapshot } from "../shared/run-outcome";
+import { titleFromRequest } from "../shared/session-title";
 import type { ControlPlaneFrame } from "./control-plane-client";
 import { toPlainAnswerText } from "../shared/answer-surfaces/blocks";
 
@@ -67,9 +68,7 @@ export function formatApproval(approval: ApprovalLike): string {
 }
 
 export function buildTaskTitle(prompt: string): string {
-  const compact = prompt.replace(/\s+/g, " ").trim();
-  if (!compact) return "CLI task";
-  return compact.length > 80 ? `${compact.slice(0, 77)}...` : compact;
+  return titleFromRequest(prompt, 80) || "CLI task";
 }
 
 export function extractArrayPayload<T>(payload: unknown, key: string): T[] {

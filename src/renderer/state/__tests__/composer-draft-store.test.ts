@@ -39,6 +39,31 @@ describe("ComposerDraftStore", () => {
     });
   });
 
+  it("reads a session's draft again after another window edited it", async () => {
+    const owner = { scope: "local" as const, workspaceId: "w", taskId: "t1" };
+    const key = buildComposerDraftKey(owner);
+    let stored: ReturnType<typeof createEmptyComposerDraft> | null = {
+      ...createEmptyComposerDraft(owner),
+      revision: 1,
+      text: "old",
+    };
+    const upsert = vi.fn(async (draft) => ({ accepted: true, draft }));
+    const store = new ComposerDraftStore({ transport: { get: async () => stored, upsert } });
+    await store.load(owner);
+
+    // The other window sent the message, so nothing is stored any more.
+    stored = null;
+    store.forgetTask("t1");
+    expect(store.get(key)).toBeNull();
+    await store.load(owner);
+    expect(store.get(key)).toBeNull();
+
+    // An edit that is not saved yet is kept.
+    store.update(owner, { text: "unsaved" });
+    store.forgetTask("t1");
+    expect(store.get(key)?.text).toBe("unsaved");
+  });
+
   it("merges a toggle made during restore with saved connector exclusions and the saved prompt", async () => {
     const saved = {
       ...createEmptyComposerDraft(newTask),

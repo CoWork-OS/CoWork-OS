@@ -7,6 +7,15 @@ import {
 } from "../task-working-state";
 
 describe("follow-ups at a run boundary", () => {
+  it("allows explicit sends during a save and keeps holds for checks and closed branches", () => {
+    const saving = { status: "completed", worktreeStatus: "committing" } as const;
+    expect(getFollowUpHold(saving)).toBeNull();
+    expect(getFollowUpHold({ ...saving, outcomeReason: "worktree_check_pending" })).toMatch(
+      /check/,
+    );
+    expect(getFollowUpHold({ ...saving, worktreeStatus: "merged" })).toMatch(/closed/);
+    expect(getFollowUpHold({ ...saving, status: "interrupted" })).toMatch(/Resume/);
+  });
   it("offers recovery instead of stopping or steering an interrupted turn", () => {
     const interrupted = { id: "run", status: "interrupted" } as Task;
     expect(isTaskActivelyWorking(interrupted, [], false)).toBe(false);

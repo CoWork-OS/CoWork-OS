@@ -4,6 +4,7 @@ import {
   isNextAttentionShortcut,
   isShortcutListShortcut,
   sessionPositionFromShortcut,
+  sessionHistoryStep,
   sessionTabShortcutFromEvent,
   type KeyChord,
 } from "../keyboard-shortcuts";
@@ -22,6 +23,19 @@ function chord(overrides: Partial<KeyChord>): KeyChord {
 }
 
 describe("shortcut list", () => {
+  it("recognizes desktop history chords without consuming selection and tab shortcuts", () => {
+    expect(sessionHistoryStep(chord({ metaKey: true, code: "BracketLeft" }), true)).toBe(-1);
+    expect(sessionHistoryStep(chord({ metaKey: true, key: "]" }), true)).toBe(1);
+    expect(sessionHistoryStep(chord({ altKey: true, key: "ArrowLeft" }), false)).toBe(-1);
+    expect(sessionHistoryStep(chord({ altKey: true, key: "ArrowRight" }), false)).toBe(1);
+    expect(
+      sessionHistoryStep(chord({ metaKey: true, shiftKey: true, code: "BracketLeft" }), true),
+    ).toBeNull();
+    expect(sessionHistoryStep(chord({ altKey: true, key: "ArrowLeft" }), true)).toBeNull();
+    expect(
+      sessionHistoryStep(chord({ altKey: true, shiftKey: true, key: "ArrowRight" }), false),
+    ).toBeNull();
+  });
   it("shows Mac keys on Mac and Ctrl/Alt keys elsewhere", () => {
     const mac = buildKeyboardShortcuts(true);
     const other = buildKeyboardShortcuts(false);

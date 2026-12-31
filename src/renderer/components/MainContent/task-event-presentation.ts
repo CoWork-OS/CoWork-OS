@@ -13,7 +13,8 @@ import {
 import { deriveSlashCommandTaskTitle } from "../../utils/slash-command-title";
 import { formatTimelineActivityLabel } from "../../../shared/timeline-v2";
 import { formatUserFacingCompletionSummary } from "../../../shared/task-completion";
-import { TASK_TITLE_MAX_LENGTH, TITLE_ELLIPSIS_REGEX } from "./main-content-constants";
+import { plainTitle, sessionTitle, titleFromRequest } from "../../../shared/session-title";
+import { TITLE_ELLIPSIS_REGEX } from "./main-content-constants";
 
 type Payload = Record<string, unknown>;
 
@@ -264,11 +265,7 @@ export const getAssistantOrCompletionText = (event: TaskEvent | null | undefined
 };
 
 export const buildTaskTitle = (text: string): string => {
-  const trimmed = deriveSlashCommandTaskTitle(text) || text.trim();
-  if (trimmed.length <= TASK_TITLE_MAX_LENGTH) {
-    return trimmed;
-  }
-  return `${trimmed.slice(0, TASK_TITLE_MAX_LENGTH)}...`;
+  return titleFromRequest(deriveSlashCommandTaskTitle(text) || text);
 };
 
 export function normalizeInitialPromptText(text: string): string {
@@ -293,6 +290,25 @@ export function getBotTranscriptSpeaker(event: TaskEvent): string {
   return senderLabel || "Teammate";
 }
 
+/** The session was already open when this message was sent to it, so it cannot be its opening one. */
+function wasSentToOpenSession(event: TaskEvent): boolean {
+  return Boolean(event.payload?.deliveryMode || event.payload?.messageId);
+}
+
+/** The stored message that opened the session. Its text can go on after the prompt shown for it. */
+export function findInitialPromptEventId(
+  events: TaskEvent[],
+  trimmedPrompt: string,
+): string | null {
+  if (!trimmedPrompt) return null;
+  for (const event of events) {
+    if (getEffectiveTaskEventType(event) !== "user_message" || wasSentToOpenSession(event))
+      continue;
+    if (getUserEventDisplayMessage(event).startsWith(trimmedPrompt)) return event.id || null;
+  }
+  return null;
+}
+
 export function shouldSuppressInitialPromptUserEvent(params: {
   event: TaskEvent;
   initialPromptEventId: string | null;
@@ -304,15 +320,13 @@ export function shouldSuppressInitialPromptUserEvent(params: {
   // The app wrote it to wake the task, such as "the event you were waiting for arrived".
   if (event.payload?.hidden === true) return true;
   if (initialPromptEventId && event.id === initialPromptEventId) return true;
+  if (wasSentToOpenSession(event)) return false;
 
+  // Starting the same task again stores its opening message again, word for word.
   const promptText = normalizeInitialPromptText(trimmedPrompt);
   if (!promptText) return false;
 
-  const eventText = getUserEventDisplayMessage(event);
-  if (!eventText) return false;
-
-  const matchesPrompt = eventText === promptText || eventText.startsWith(promptText);
-  if (!matchesPrompt) return false;
+  if (getUserEventDisplayMessage(event) !== promptText) return false;
 
   if (typeof taskCreatedAt !== "number" || !Number.isFinite(taskCreatedAt) || taskCreatedAt <= 0) {
     return true;
@@ -355,13 +369,12 @@ export function deriveTaskHeaderPresentation(
   const promptAttachmentNamesValue = displayPromptValue
     ? extractAttachmentNames(displayPromptValue)
     : [];
-  const baseTitleValue = task?.title || buildTaskTitle(trimmedPromptValue);
-  const normalizedTitle = baseTitleValue.replace(TITLE_ELLIPSIS_REGEX, "").trim();
-  const titleMatchesPrompt =
-    normalizedTitle.length > 0 &&
-    trimmedPromptValue.length > 0 &&
-    (trimmedPromptValue === normalizedTitle || trimmedPromptValue.startsWith(normalizedTitle));
-  const isTitleTruncated = titleMatchesPrompt && trimmedPromptValue.length > normalizedTitle.length;
+  const baseTitleValue = (task && sessionTitle(task)) || buildTaskTitle(trimmedPromptValue);
+  // A title is one line without link addresses, so compare it with the request in the same form.
+  const normalizedTitle = plainTitle(baseTitleValue.replace(TITLE_ELLIPSIS_REGEX, ""));
+  const plainPrompt = plainTitle(trimmedPromptValue);
+  const titleMatchesPrompt = normalizedTitle.length > 0 && plainPrompt.startsWith(normalizedTitle);
+  const isTitleTruncated = titleMatchesPrompt && plainPrompt.length > normalizedTitle.length;
   const headerTitleValue =
     isTitleTruncated && !TITLE_ELLIPSIS_REGEX.test(baseTitleValue)
       ? `${baseTitleValue}...`

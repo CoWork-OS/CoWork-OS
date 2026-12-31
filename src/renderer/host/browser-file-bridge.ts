@@ -834,7 +834,8 @@ function parseDraftOwner(value: unknown): DraftOwner {
     typeof workspaceId !== "string" ||
     !workspaceId.trim() ||
     workspaceId.length > 128 ||
-    (surface !== "main" && surface !== "side-chat") ||
+    (surface !== "main" && surface !== "side-chat" && surface !== "build") ||
+    (surface === "build" && (scope !== "local" || Boolean(taskId))) ||
     (taskId !== undefined &&
       taskId !== null &&
       (typeof taskId !== "string" || taskId.length > 256)) ||

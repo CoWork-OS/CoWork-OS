@@ -56,7 +56,7 @@ function isWithin(root: string, candidate: string): boolean {
 }
 
 /** Absolute path inside the workspace that the policy allows for `operation`. */
-function containedPath(
+export function containedPath(
   workspace: HandoffWorkspace,
   root: string,
   candidate: string,
@@ -289,7 +289,7 @@ export function restoreHandoffArtifacts(
   workspace: HandoffWorkspace,
   packageDir: string,
   manifest: SessionHandoffManifest,
-  options: { dryRun?: boolean } = {},
+  options: { dryRun?: boolean; desktop?: boolean } = {},
 ): { restored: RestoredHandoffArtifact[]; skipped: string[] } {
   const root = workspaceRoot(workspace);
   const declaredBytes = manifest.artifacts
@@ -334,6 +334,20 @@ export function restoreHandoffArtifacts(
       skipped.push(`${relativePath}: checksum mismatch (the copy was changed or corrupted)`);
       continue;
     }
+    // A package selected locally can be supplied by another author. The desktop action
+    // restores ordinary text documents only. Code changes use the separate checkout review.
+    if (
+      options.desktop &&
+      (!/\.(?:txt|md|csv|tsv)$/i.test(relativePath) ||
+        data.includes(0) ||
+        !Buffer.from(data.toString("utf8")).equals(data) ||
+        isSensitiveArtifact(relativePath, data))
+    ) {
+      skipped.push(
+        `${relativePath}: only plain text documents without detected credentials can be restored here`,
+      );
+      continue;
+    }
     if (restoredBytes + data.length > HANDOFF_LIMITS.maxPackageBytes) {
       skipped.push(`${relativePath}: package size limit reached`);
       continue;
@@ -365,6 +379,7 @@ export function restoreHandoffArtifacts(
       continue;
     }
     if (options.dryRun) {
+      restoredBytes += data.length;
       restored.push({ ...base, alreadyPresent: false });
       continue;
     }

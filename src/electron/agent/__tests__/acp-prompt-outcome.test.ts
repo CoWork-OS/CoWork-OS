@@ -158,6 +158,25 @@ describe("TaskExecutor.applyAcpPromptResult", () => {
     },
   );
 
+  // macOS keeps folderless sessions under /var, which programs report as /private/var.
+  it.skipIf(process.platform === "win32")("finds a file that is reported by its real path", () => {
+    const { executor, workspace } = acpExecutor();
+    const real = fs.realpathSync(workspace);
+    const link = path.join(real, "link");
+    fs.mkdirSync(path.join(real, "folder"));
+    fs.symlinkSync(path.join(real, "folder"), link);
+    executor.workspace.path = link;
+    const file = path.join(real, "folder", "report.md");
+    fs.writeFileSync(file, "# report");
+    executor.applyAcpPromptResult(
+      { assistantText: "", stopReason: "end_turn", changedPaths: [file] },
+      "initial",
+    );
+    const [summary, , metadata] = executor.finalizeTaskBestEffort.mock.calls[0];
+    expect(summary).toContain("report.md");
+    expect(metadata).toBeUndefined();
+  });
+
   it.each(["initial", "follow_up"] as const)(
     "%s: empty output or a missing reported artifact needs user action",
     (phase) => {

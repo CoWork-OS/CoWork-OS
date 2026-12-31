@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import type { MeshyGallery, MeshyGalleryItem, MeshyLocalModel } from "../../../shared/meshy";
+import { showInFileManagerLabel } from "../../utils/file-manager-label";
 import { MeshyFormatMenu, MeshyNextMenu } from "./MeshyMenus";
 import { closeModelGallery, type ModelGalleryRequest } from "./model-gallery-store";
 import { ModelViewer } from "./ModelViewer";
@@ -209,12 +210,14 @@ export function ModelGallery({ request }: { request: ModelGalleryRequest }) {
           )}
           {status && !status.installed && (
             <p className="model-gallery-note">
-              Add the Meshy connector in Settings → Connectors to generate models.
+              Add the Meshy connector in Settings → Tools & Integrations → Connectors to generate
+              models.
             </p>
           )}
           {status?.installed && !status.configured && (
             <p className="model-gallery-note">
-              <KeyRound size={13} /> Add your Meshy API key in Settings → Connectors → Meshy.
+              <KeyRound size={13} /> Add your Meshy API key in Settings → Tools & Integrations →
+              Connectors → Meshy.
             </p>
           )}
           {status?.error && <p className="model-gallery-note is-error">{status.error}</p>}
@@ -344,8 +347,8 @@ export function ModelGallery({ request }: { request: ModelGalleryRequest }) {
               <button
                 type="button"
                 className="model-glass-btn is-icon"
-                title="Show in Finder"
-                aria-label="Show in Finder"
+                title={showInFileManagerLabel()}
+                aria-label={showInFileManagerLabel()}
                 onClick={() =>
                   void window.electronAPI.revealMeshyModel?.({ filePath: selection.path })
                 }

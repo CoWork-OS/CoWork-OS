@@ -10,7 +10,9 @@ function row(summary: BotCapabilitySummary, id: string, options = {}) {
 describe("botCapabilityRows", () => {
   it("words where the bot works for each Works on setting", () => {
     const base = capabilitySummary();
-    expect(row(base, "where").summary).toBe("This Mac or the in-app browser, as the task needs");
+    expect(row(base, "where").summary).toBe(
+      "This computer or the in-app browser, as the task needs",
+    );
     expect(
       row(
         capabilitySummary({
@@ -24,7 +26,7 @@ describe("botCapabilityRows", () => {
         "where",
       ),
     ).toMatchObject({
-      summary: "Its own desktop on this Mac · no network · all work in its computer",
+      summary: "Its own desktop on this computer · no network · all work in its computer",
       details: expect.arrayContaining([
         "Can use its own desktop.",
         'Shares its desktop with bots set to "research".',

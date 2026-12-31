@@ -321,6 +321,33 @@ This is separate from the coarse workspace `network` capability:
 The session-level "Approve all" convenience toggle also stays narrow. It can auto-approve
 `run_command` and `network_access`, but not `data_export`.
 
+### Inbox actions
+
+`mailbox_action` asks before it changes the inbox, sends a stored draft or creates a calendar event.
+The card shows the exact email or event, and only that one is sent or created: if the draft, the
+title, the guest or the time changed while the card was open, nothing happens and the agent has to
+ask again.
+
+For a change to the inbox, the title says what happens, such as "Move an email thread to the trash".
+The thread's subject, or the draft's when a draft is discarded, stands in a box below it, with the
+name of the label when one is added. Gmail moves a thread that gets its `TRASH` or `SPAM` label, so
+the title says that instead. The sender writes the subject, so it is shown on one line, cut
+at 160 characters and without control or invisible characters, and it is never part of the title.
+Only the thread or draft on the card is changed, also when the agent named just a proposal.
+
+**Always allow** covers one of three kinds, each with its own effect class:
+
+- changing the inbox, such as archiving or labelling a thread (`ordinary`)
+- sending stored drafts (`email_send`)
+- creating calendar events from emails (`calendar_event`)
+
+An allow saved before these kinds existed covers inbox changes only, so the next draft or event asks
+again. Saved deny rules still cover all three.
+
+Tests: `src/electron/agent/runtime/__tests__/permission-effect-scopes.test.ts`,
+`src/electron/agent/tools/__tests__/mailbox-tools.test.ts` and
+`src/electron/mailbox/__tests__/MailboxService.test.ts`.
+
 ### Looking at pictures and PDF pages
 
 The card for `analyze_image` or `read_pdf_visual` shows what would be sent: the picture, or the first
@@ -333,7 +360,7 @@ task and sub-agent they apply to, and no other export:
 - **Always allow** on the card covers the workspace. It saves one tool rule for each of the two
   tools, with the effect class `data_export`. The card says what it covers before you answer.
   **Allow once** and every deny answer stay about the one file.
-- **Settings > Built-in Tools > Shell Commands > Look at pictures and PDF pages without asking** covers every
+- **Settings > Tools & Integrations > Built-in Tools > Shell Commands > Look at pictures and PDF pages without asking** covers every
   workspace. It is off by default and applies from the next request. `cowork tools auto-approve
   analyze_image on` saves the same setting for the data folder the CLI uses. With it on, a run that
   nobody watches is offered both tools.
@@ -451,7 +478,7 @@ Users can manage permission state from two places:
 - the optional legacy approval queue (`COWORK_APPROVAL_PROMPTS=on`), which can create one-shot or persisted rules
 - inline assistant decision cards for interactive exceptions in the normal runtime
 - the main composer access selector, which chooses an access profile for the next task or follow-up
-- Settings > System & Security, which manages default profiles, custom profiles, profile rules, workspace-local rules, and recurring approvals
+- Settings > Security, which manages default profiles, custom profiles, profile rules, workspace-local rules, and recurring approvals
 
 The workspace-rule panel lets users browse and remove workspace-local rules directly without having
 to wait for another approval prompt. The recurring-approvals list shows the active ones of every

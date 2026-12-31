@@ -13,6 +13,11 @@ import { AgentTeamStore } from "../../agents/AgentTeamRepository";
 import { AgentTeamRunStore } from "../../agents/AgentTeamRunRepository";
 import { AgentTeamItemStore } from "../../agents/AgentTeamItemRepository";
 import { createTaskDeleter } from "../task-deletion";
+import {
+  createUniqueScopedTempWorkspaceDirectorySync,
+  emptyTempWorkspaceDirectory,
+  getTempWorkspaceRoot,
+} from "../../utils/temp-workspace";
 
 // A temporary session is deleted for good once you leave it, or when the app next starts.
 // The sub-agent tasks it started do not carry the `temporary` flag, so they have to go with
@@ -98,7 +103,10 @@ describeWithSqlite("deleting a temporary session", () => {
     forgetUnsavedUntrustedSources = vi.fn();
     deleter = createTaskDeleter<unknown[]>({
       tasks: taskRepo,
-      workspaces: { findById: () => ({ path: tmpDir }) },
+      workspaces: {
+        findById: (id) =>
+          db.prepare("SELECT path FROM workspaces WHERE id = ?").get(id) as { path: string },
+      },
       daemon: {
         captureQueuedAttachmentRefsForTask: () => [],
         releaseCapturedQueuedAttachmentRefs: vi.fn(),
@@ -112,6 +120,7 @@ describeWithSqlite("deleting a temporary session", () => {
       },
       closeBrowserTabViews: vi.fn(),
       purgeTaskFiles,
+      emptyTempFolder: emptyTempWorkspaceDirectory,
       logger: { warn: vi.fn() },
     });
   });
@@ -192,6 +201,34 @@ describeWithSqlite("deleting a temporary session", () => {
     count("SELECT COUNT(*) AS n FROM orchestration_graph_runs") +
     count("SELECT COUNT(*) AS n FROM orchestration_graph_nodes") +
     count("SELECT COUNT(*) AS n FROM orchestration_graph_node_events");
+
+  it("deletes the files of a session without a folder, once no session uses it", async () => {
+    const created = createUniqueScopedTempWorkspaceDirectorySync(getTempWorkspaceRoot(), "ui");
+    workspaceId = created.workspaceId;
+    db.prepare(
+      "INSERT INTO workspaces (id, name, path, created_at, permissions) VALUES (?, ?, ?, ?, ?)",
+    ).run(workspaceId, "Temporary", created.path, Date.now(), "{}");
+    const file = path.join(created.path, "private.txt");
+    fs.writeFileSync(file, "private answer");
+    const temporary = session(true);
+    const ordinary = session(false);
+
+    await deleter.deleteTaskCompletely(temporary.id);
+    expect(fs.existsSync(file)).toBe(true);
+
+    await deleter.deleteTaskCompletely(ordinary.id);
+    expect(fs.existsSync(file)).toBe(true);
+
+    await deleter.deleteTaskCompletely(session(true).id);
+    expect(fs.readdirSync(created.path)).toEqual([]);
+  });
+
+  it("never deletes files in a folder the person chose", async () => {
+    const file = path.join(tmpDir, "mine.txt");
+    fs.writeFileSync(file, "mine");
+    await deleter.deleteTaskCompletely(session(true).id);
+    expect(fs.existsSync(file)).toBe(true);
+  });
 
   it("does not mark sub-agents temporary, so only the session's own delete can find them", async () => {
     const temporary = session(true);

@@ -202,10 +202,12 @@ export function matchStripToLivePlan(
   strip: TaskStatusStripViewModel,
   plan: LivePlanModel | null,
 ): TaskStatusStripViewModel {
-  if (
-    plan?.source !== "checklist" ||
-    strip.primaryLabel !== `Step ${strip.activeStepOrdinal} / ${strip.totalPlanSteps}`
-  ) {
+  // A plan of one step has no count of its own, but its checklist does.
+  const countsSteps =
+    strip.totalPlanSteps === 1
+      ? strip.activeStepOrdinal === 1 && strip.primaryLabel === "Working"
+      : strip.primaryLabel === `Step ${strip.activeStepOrdinal} / ${strip.totalPlanSteps}`;
+  if (plan?.source !== "checklist" || !countsSteps) {
     return strip;
   }
   return { ...strip, primaryLabel: `Step ${focusIndexOf(plan) + 1} / ${plan.items.length}` };

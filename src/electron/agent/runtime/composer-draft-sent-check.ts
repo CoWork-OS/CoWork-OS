@@ -36,10 +36,21 @@ export function composerDraftStartedAt(draft: Pick<ComposerDraft, "expiresAt">):
 
 /** Text for finding a matching sent message, when the message can establish the match. */
 export function composerDraftSentNeedle(
-  draft: Pick<ComposerDraft, "text" | "attachments" | "connectorsOff">,
+  draft: Pick<
+    ComposerDraft,
+    "text" | "attachments" | "connectorsOff" | "model" | "program" | "checkout"
+  > &
+    Partial<Pick<ComposerDraft, "surface">>,
 ): string | null {
-  // Message text and files cannot establish which connector settings were submitted.
-  if (draft.connectorsOff?.length) return null;
+  // Text and files cannot establish which choices were submitted, or to which composer.
+  if (
+    draft.connectorsOff?.length ||
+    draft.model ||
+    draft.program ||
+    draft.checkout ||
+    draft.surface === "build"
+  )
+    return null;
   const text = draft.text.trim();
   if (text) return text;
   return draft.attachments.length > 0 ? ATTACHED_FILES_SUMMARY_HEADER : null;

@@ -153,6 +153,19 @@ describe("NativeNotificationCenter", () => {
     expect(onClick).toHaveBeenCalledWith("n1", "task-1");
   });
 
+  it("shows an answer's markdown as plain text", async () => {
+    const center = await loadNotificationCenter();
+    center.show({
+      id: "n1",
+      title: "Finished · List **Top-Level** Folders",
+      message: "## Top-level folders\n\n**Total: 43 folders** (33 regular and 10 hidden)",
+    });
+    expect(mockState.instances[0]?.options).toMatchObject({
+      title: "Finished · List Top-Level Folders",
+      body: "Top-level folders\nTotal: 43 folders (33 regular and 10 hidden)",
+    });
+  });
+
   it("returns false when creating the native notification fails", async () => {
     mockState.shouldThrow = true;
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

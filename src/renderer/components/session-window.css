@@ -1,0 +1,20 @@
+/* A session in its own window has no rail, sidebar or back and forward buttons. */
+.app.session-window .title-bar-left {
+  display: none;
+}
+
+.app.session-window .title-bar-context.title-bar-context-collapsed {
+  left: 12px;
+}
+
+/* The conversation is a card there, with the margin it has on the right. */
+html.visual-calm .app.session-window > .app-layout {
+  padding-left: 8px;
+}
+
+html.platform-darwin:not(.platform-native-frame)
+  .app.session-window
+  .title-bar-context.title-bar-context-collapsed {
+  /* After the traffic lights. */
+  left: 84px;
+}

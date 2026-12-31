@@ -1,5 +1,10 @@
 import type { Task, UnifiedRecallResult } from "../../../shared/types";
+import { sessionTitle } from "../../../shared/session-title";
 import type { WorkspaceFileSearchResult } from "../../../shared/workspace-file-search";
+import type { SettingsAnchor } from "../SettingsNav/reveal-setting";
+import type { SettingsTarget } from "../SettingsNav/settings-pages";
+import type { SettingsSearchItem } from "../SettingsNav/settings-search";
+import { matchesShortcut, type ShortcutPress } from "./shortcut-overrides";
 
 /** What the menu searches. "all" shows a short list from every scope. */
 export type CommandMenuScope =
@@ -23,6 +28,7 @@ export const COMMAND_MENU_SCOPES: ReadonlyArray<{ id: CommandMenuScope; label: s
 
 export type CommandMenuAction =
   | { type: "new-session" }
+  | { type: "continue-chat" }
   | { type: "open-settings" }
   | { type: "open-personal-app"; appId: string }
   | { type: "navigate"; destination: string }
@@ -56,14 +62,6 @@ export interface CommandMenuShortcutSpec {
   action?: CommandMenuAction;
 }
 
-/** One Settings section the menu can open. */
-export interface CommandMenuSettingsEntry {
-  tab: string;
-  label: string;
-  group: string;
-  terms: readonly string[];
-}
-
 export interface CommandMenuMessageTarget {
   workspaceId: string;
   taskId: string;
@@ -91,7 +89,14 @@ export type CommandMenuItem =
       path: string;
       root: string;
     }
-  | { kind: "setting"; id: string; title: string; subtitle?: string; tab: string }
+  | {
+      kind: "setting";
+      id: string;
+      title: string;
+      subtitle?: string;
+      target: SettingsTarget;
+      anchor?: SettingsAnchor;
+    }
   | {
       kind: "message-group";
       id: string;
@@ -277,49 +282,25 @@ export function buildSessionItems(
   return selected.map((task) => ({
     kind: "session",
     id: `session:${task.id}`,
-    title: task.title?.trim() || "Untitled session",
+    title: sessionTitle(task) || "Untitled session",
     subtitle: sessionSubtitle(task),
     taskId: task.id,
   }));
 }
 
-/**
- * Settings sections from the Settings sidebar list and its search terms, so the menu finds
- * a section by the same words the Settings search box does.
- */
-export function buildSettingsIndex(
-  items: ReadonlyArray<{ tab: string; label: string; group: string; macOnly?: boolean }>,
-  searchEntries: Readonly<Record<string, ReadonlyArray<{ terms: readonly string[] }> | undefined>>,
-  isMac: boolean,
-): CommandMenuSettingsEntry[] {
-  return items
-    .filter((item) => isMac || !item.macOnly)
-    .map((item) => ({
-      tab: item.tab,
-      label: item.label,
-      group: item.group,
-      terms: (searchEntries[item.tab] ?? []).flatMap((entry) => entry.terms),
-    }));
-}
-
+/** Settings pages and single settings, in the order the settings search ranked them. */
 export function buildSettingItems(
-  index: readonly CommandMenuSettingsEntry[],
-  query: string,
+  found: readonly SettingsSearchItem[],
   limit: number,
 ): CommandMenuItem[] {
-  return rankByScore(
-    index.map((entry) => ({
-      item: {
-        kind: "setting" as const,
-        id: `setting:${entry.tab}`,
-        title: entry.label,
-        subtitle: entry.group,
-        tab: entry.tab,
-      },
-      score: commandMenuMatchScore(entry.label, `${entry.group} ${entry.terms.join(" ")}`, query),
-    })),
-    limit,
-  );
+  return found.slice(0, limit).map((item) => ({
+    kind: "setting" as const,
+    id: item.id,
+    title: item.title,
+    subtitle: item.path,
+    target: item.target,
+    anchor: item.anchor,
+  }));
 }
 
 /** Workspace files, in the order the search ranked them. The folder is the subtitle. */
@@ -426,7 +407,8 @@ export interface CommandMenuSources {
   query: string;
   actions: readonly CommandMenuActionSpec[];
   tasks: readonly SessionTask[];
-  settings: readonly CommandMenuSettingsEntry[];
+  /** What the settings search found, or the pages when nothing is typed. */
+  settings: readonly SettingsSearchItem[];
   messages: readonly UnifiedRecallResult[];
   expandedMessageGroups?: ReadonlyMap<string, boolean>;
   shortcuts?: readonly CommandMenuShortcutSpec[];
@@ -456,7 +438,7 @@ export function buildCommandMenuSections(sources: CommandMenuSources): CommandMe
     sections.push({
       id: "settings",
       label: "Settings",
-      items: buildSettingItems(sources.settings, query, limitFor("settings")),
+      items: buildSettingItems(sources.settings, limitFor("settings")),
     });
   }
   if (wants("sessions")) {
@@ -512,18 +494,7 @@ export function moveCommandMenuSelection(index: number, delta: number, count: nu
   return (((index + delta) % count) + count) % count;
 }
 
-/** True for the Cmd/Ctrl+K chord that opens the menu, with no other modifier held. */
-export function isCommandMenuShortcut(event: {
-  key: string;
-  metaKey: boolean;
-  ctrlKey: boolean;
-  altKey: boolean;
-  shiftKey: boolean;
-}): boolean {
-  return (
-    (event.metaKey || event.ctrlKey) &&
-    !event.altKey &&
-    !event.shiftKey &&
-    event.key.toLowerCase() === "k"
-  );
+/** True for the chord that opens the menu: Cmd/Ctrl+K unless the person changed it. */
+export function isCommandMenuShortcut(event: ShortcutPress): boolean {
+  return matchesShortcut("command-menu", event);
 }

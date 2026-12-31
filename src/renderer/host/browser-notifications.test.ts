@@ -150,6 +150,9 @@ describe("browser notification body", () => {
     expect(formatBrowserNotificationBody("Edit `__init__.py` in my_pkg")).toBe(
       "Edit __init__.py in my_pkg",
     );
+    expect(formatBrowserNotificationBody("- *One* of [two](https://example.com)\n- `x`")).toBe(
+      "• One of two • x",
+    );
     const long = formatBrowserNotificationBody("word ".repeat(80));
     expect(long.length).toBeLessThanOrEqual(140);
     expect(long.endsWith("…")).toBe(true);

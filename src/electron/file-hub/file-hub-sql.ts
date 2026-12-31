@@ -1,4 +1,8 @@
 import type Database from "better-sqlite3";
+import { setMaintenanceStateValue } from "../database/post-startup-maintenance";
+import { getMaintenanceStateValue } from "../database/profile-lifecycle";
+
+const OUTPUTS_RECORDED_KEY = "library_outputs_recorded_until";
 
 export interface FileHubRecentInput {
   key: string;
@@ -45,5 +49,29 @@ export class FileHubStore {
         input.accessedAt,
         input.metadataJson,
       );
+  }
+  /** Tasks that wrote files after `since`, with the time of the first such file. */
+  tasksWithFilesSince(since: number): { taskId: string; first: number }[] {
+    return this.db
+      .prepare(
+        `SELECT task_id AS taskId, MIN(timestamp) AS first FROM (
+           SELECT task_id, timestamp FROM task_events
+           WHERE legacy_type IN ('file_created', 'artifact_created') AND timestamp > @since
+           UNION ALL
+           SELECT task_id, timestamp FROM task_events
+           WHERE type IN ('file_created', 'artifact_created') AND legacy_type IS NULL
+             AND timestamp > @since
+         ) GROUP BY task_id ORDER BY first`,
+      )
+      .all({ since }) as { taskId: string; first: number }[];
+  }
+
+  /** Up to when the files of finished sessions have been recorded for the Library. */
+  outputsRecordedUntil(): number {
+    return Number(getMaintenanceStateValue(this.db, OUTPUTS_RECORDED_KEY)) || 0;
+  }
+
+  setOutputsRecordedUntil(until: number): void {
+    setMaintenanceStateValue(this.db, OUTPUTS_RECORDED_KEY, String(until));
   }
 }

@@ -1,10 +1,12 @@
-import { ipcMain, type IpcMainInvokeEvent } from "electron";
+import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { setupSessionHandoffReceive } from "./session-handoff-receive-handlers";
 import { IPC_CHANNELS, type SessionHumanCapability } from "../../shared/types";
 import type { PrincipalCapabilityMiddleware } from "../security/PrincipalCapabilityMiddleware";
 import type { ManagedSessionService } from "../managed/ManagedSessionService";
 import {
   ManagedSessionRequirementCorrectionRequestSchema,
   SessionHandoffExportIpcRequestSchema,
+  HandoffCheckoutPreviewRequestSchema,
 } from "../../shared/managed-session-schemas";
 import { StringIdSchema, validateInput } from "../utils/validation";
 
@@ -19,10 +21,13 @@ interface ManagedSessionHandlerDeps {
     | "resumeSession"
     | "cancelSession"
     | "exportHandoff"
+    | "previewHandoffCheckout"
+    | "desktopHandoffs"
     | "listSessionEvents"
     | "getSessionWorkpaper"
   >;
   principals: PrincipalCapabilityMiddleware;
+  getMainWindow: () => BrowserWindow | null;
   checkRateLimit: (channel: string) => void;
 }
 
@@ -33,6 +38,12 @@ interface ManagedSessionHandlerDeps {
  */
 export function setupManagedSessionHandlers(deps: ManagedSessionHandlerDeps): void {
   const { managedSessionService, principals, checkRateLimit } = deps;
+  setupSessionHandoffReceive({
+    receiver: managedSessionService.desktopHandoffs,
+    principals,
+    checkRateLimit,
+    getMainWindow: deps.getMainWindow,
+  });
   const authorizeSession = async (
     event: IpcMainInvokeEvent,
     sessionId: string,
@@ -113,6 +124,17 @@ export function setupManagedSessionHandlers(deps: ManagedSessionHandlerDeps): vo
     await authorizeSession(event, validatedSessionId, "manage");
     return managedSessionService.cancelSession(validatedSessionId);
   });
+  ipcMain.handle(IPC_CHANNELS.SESSION_HANDOFF_CHECKOUT_PREVIEW, async (event, request: unknown) => {
+    checkRateLimit(IPC_CHANNELS.SESSION_HANDOFF_CHECKOUT_PREVIEW);
+    if (!principals.isLocalOwner(principals.principalForClient(event.sender.id)))
+      throw new Error("Only the local owner may review checkout changes.");
+    const validated = validateInput(
+      HandoffCheckoutPreviewRequestSchema,
+      request,
+      "checkout preview",
+    );
+    return managedSessionService.previewHandoffCheckout(validated.taskId, validated.paths);
+  });
   ipcMain.handle(IPC_CHANNELS.SESSION_HANDOFF_EXPORT_IPC, async (event, request: unknown) => {
     checkRateLimit(IPC_CHANNELS.SESSION_HANDOFF_EXPORT_IPC);
     const validated = validateInput(
@@ -120,6 +142,17 @@ export function setupManagedSessionHandlers(deps: ManagedSessionHandlerDeps): vo
       request,
       "session handoff export",
     );
+    if (validated.checkoutSelection) {
+      if (
+        !validated.taskId ||
+        !principals.isLocalOwner(principals.principalForClient(event.sender.id))
+      )
+        throw new Error("Only the local owner may select checkout changes for a task.");
+      return managedSessionService.exportHandoff(
+        { taskId: validated.taskId },
+        validated.checkoutSelection,
+      );
+    }
     // The schema allows exactly one of the two IDs.
     if (validated.sessionId) {
       await authorizeSession(event, validated.sessionId, "manage");

@@ -260,7 +260,7 @@ export function SubconsciousSettingsPanel(props?: {
   };
 
   if (loading) {
-    return <div className="sc-loading">Loading workflow intelligence settings...</div>;
+    return <div className="sc-loading loading-note">Loading workflow intelligence settings...</div>;
   }
 
   return (

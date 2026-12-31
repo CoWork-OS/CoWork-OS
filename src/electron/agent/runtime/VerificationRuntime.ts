@@ -6,6 +6,11 @@ import type {
   TaskVerificationEvidenceBundle,
   RequirementEvidenceManifest,
 } from "../../../shared/types";
+import {
+  filesToVerify,
+  verificationWaitLimit,
+  withoutRemovedScratchFiles,
+} from "./verification-scope";
 import { buildWorkerRolePrompt, parseVerificationVerdict } from "./worker-role-registry";
 import type { WorkerRoleKind, VerificationVerdict } from "../../../shared/types";
 
@@ -22,6 +27,7 @@ export interface VerificationRuntimeDeps {
     title: string;
     prompt: string;
     timeoutMs?: number;
+    idleTimeoutMs?: number;
     agentConfig?: AgentConfig;
     workerRole?: WorkerRoleKind;
   }) => Promise<VerificationRuntimeChildResult>;
@@ -33,6 +39,9 @@ export interface VerificationRuntimeRequest {
   verificationEvidenceBundle?: TaskVerificationEvidenceBundle;
   requirementEvidenceManifest?: RequirementEvidenceManifest;
   outputSummary?: TaskOutputSummary;
+  /** Folder the output paths are relative to. */
+  workspacePath?: string;
+  /** Fixed limit for the whole check. Left out, the limit follows the files to check. */
   timeoutMs?: number;
   explicit?: boolean;
   highRisk?: boolean;
@@ -69,11 +78,11 @@ const UNFINISHED_RUN_FAIL_VERDICT_REGEX = /^VERDICT:[ \t]*FAIL[ \t]*\r?$/im;
 
 function describeIncompleteVerification(
   result: VerificationRuntimeChildResult,
-  timeoutMs: number,
+  waitedMs: number,
 ): string {
   const cause =
     result.status === "timeout"
-      ? `the verifier timed out after ${Math.round(timeoutMs / 1000)}s`
+      ? `the verifier timed out after ${Math.round(waitedMs / 1000)}s`
       : result.status === "cancelled"
         ? "the verifier run was cancelled"
         : result.status === "missing"
@@ -145,7 +154,8 @@ export class VerificationRuntime {
       };
     }
 
-    const prompt = this.buildVerificationPrompt(request);
+    const outputSummary = withoutRemovedScratchFiles(request.outputSummary, request.workspacePath);
+    const prompt = this.buildVerificationPrompt({ ...request, outputSummary });
     const inputBytes = Buffer.byteLength(prompt, "utf8");
     if (inputBytes > MAX_VERIFICATION_INPUT_BYTES) {
       return {
@@ -158,7 +168,11 @@ export class VerificationRuntime {
       };
     }
 
-    const timeoutMs = request.timeoutMs ?? 120_000;
+    const limit =
+      request.timeoutMs === undefined
+        ? verificationWaitLimit(filesToVerify(outputSummary, request.requirementEvidenceManifest))
+        : { timeoutMs: request.timeoutMs };
+    const startedAt = Date.now();
     const task = request.parentTask;
     const config = task.agentConfig;
     // The verification prompt quotes guidance about files and tools for every task.
@@ -185,7 +199,7 @@ export class VerificationRuntime {
       parentTask: request.parentTask,
       title: `Verify: ${request.parentTask.title}`.slice(0, 200),
       prompt,
-      timeoutMs,
+      ...limit,
       workerRole: "verifier",
       agentConfig: {
         verificationInput: checkAnswer ? "answer" : "work",
@@ -221,7 +235,7 @@ export class VerificationRuntime {
         childTaskId: result.childTaskId,
         status: result.status,
         verdict: "PARTIAL",
-        report: describeIncompleteVerification(result, timeoutMs),
+        report: describeIncompleteVerification(result, request.timeoutMs ?? Date.now() - startedAt),
         shouldBlock: true,
         incomplete: true,
       };

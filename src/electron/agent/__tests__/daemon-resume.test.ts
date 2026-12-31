@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { QUEUED_MESSAGE_DELETED } from "../../../shared/queued-task-input";
 import { TranscriptStore } from "../../memory/TranscriptStore";
 import { CLAUDE_CODE_RUNTIME_CONFIG } from "../../../shared/claude-code-runtime";
 import { claudeCodeTurnPermits } from "../claude-code/provenance";
@@ -38,6 +39,52 @@ function createDaemonLike(overrides?: Partial<Any>) {
 
 describe("AgentDaemon bounded resume history", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it("includes a deleted receipt even when the replay cursor is past it", () => {
+    const deleted = {
+      id: "receipt",
+      timestamp: 1,
+      type: "user_message",
+      payload: {
+        messageId: "remove",
+        deliveryMode: "follow_up",
+        failureCode: QUEUED_MESSAGE_DELETED,
+      },
+    };
+    const snapshot = {
+      id: "snapshot",
+      timestamp: 2,
+      type: "conversation_snapshot",
+      payload: { queues: { pendingFollowUps: [{ messageId: "remove" }] } },
+    };
+    const daemon = createDaemonLike({
+      eventRepo: {
+        findLatestConversationSnapshot: () => snapshot,
+        findByTaskIdAndTypes: (_id: string, types: string[]) =>
+          types.includes("user_message") ? [deleted] : [],
+        findReplayTailAfterCursor: () => [],
+      },
+    });
+    expect(daemon.getTaskEventsForResume("task-1", "/workspace", undefined, null)).toEqual([
+      deleted,
+      snapshot,
+    ]);
+  });
+
+  it("refuses deletion during Send now even before the receipt changes", async () => {
+    const daemon = createDaemonLike({
+      activeTasks: new Map([["task-1", { executor: { queuedMessageState: () => "sending" } }]]),
+    });
+    await expect(
+      daemon.deleteQueuedTaskInput({
+        taskId: "task-1",
+        kind: "follow_up",
+        id: "sending",
+        expectedRevision: 0,
+        expectedMessage: "hello",
+      }),
+    ).rejects.toThrow(/already sent/);
+  });
 
   it("uses the supplied checkpoint result even when the guarded read returned null", () => {
     const read = vi.spyOn(TranscriptStore, "loadCheckpointSync").mockReturnValue(null);

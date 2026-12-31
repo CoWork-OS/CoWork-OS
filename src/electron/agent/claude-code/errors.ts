@@ -27,6 +27,8 @@ export class ClaudeCodeError extends Error {
   constructor(
     readonly reason: ClaudeCodeFailure,
     message: string,
+    /** For `limit_reached`: when Claude Code says the limit resets. */
+    readonly limitResetsAt?: number,
   ) {
     super(message);
     this.name = "ClaudeCodeError";
@@ -72,6 +74,7 @@ export const claudeCodeErrors = {
       `Your Claude account has reached a usage limit.${
         resetsAt ? ` It resets at ${new Date(resetsAt).toLocaleString()}.` : ""
       } CoWork did not switch to another provider. Send your message again after the reset.`,
+      resetsAt,
     ),
   startup: (detail: string) =>
     new ClaudeCodeError("startup", `Claude Code didn't start: ${detail}`),

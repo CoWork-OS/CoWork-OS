@@ -1,3 +1,4 @@
+import { isDeletedQueuedFollowUp } from "../../../shared/queued-task-input";
 import type { WebEvidenceEntry } from "../task-web-evidence-policy";
 import { GuardrailManager } from "../../guardrails/guardrail-manager";
 import { LLMProviderFactory } from "../llm/provider-factory";
@@ -1790,25 +1791,37 @@ export class SessionRuntime {
   /** Whether the running turn can take the next queued message now. */
   get hasDrainableFollowUp(): boolean {
     // Only a change in user preference requires a new turn. Keep ordinary
-    // same-mode steering available, without letting later messages jump the queue.
-    const pending = this.state.queues.pendingFollowUps[0];
-    // The user asked this message to wait for the run to finish: the turn-boundary drain
-    // starts it as a new turn. Messages sent after it wait too, so none overtakes it.
-    if (!pending || pending.waitForTurn) return false;
+    // same-mode steering available.
+    const pending = this.nextSteeringFollowUp();
+    return pending !== undefined && !this.changesInteractionMode(pending);
+  }
+
+  /**
+   * The oldest message for the running turn. Those the user asked to wait for the run to finish
+   * are passed over: the turn-boundary drain starts each as a new turn, and until then a message
+   * sent to steer must still reach the running one.
+   */
+  private nextSteeringFollowUp(): TaskFollowUpInput | undefined {
+    return this.state.queues.pendingFollowUps.find((followUp) => !followUp.waitForTurn);
+  }
+
+  /** Whether this message was written for another mode, which only a new turn can start. */
+  changesInteractionMode(pending: TaskFollowUpInput): boolean {
     const requested = pending.interactionMode;
     const active = getInteractionModeSelection(this.deps.getTask().agentConfig);
-    return !(
+    return Boolean(
       requested &&
       (requested.mode !== active?.mode ||
         (requested.mode === "smart" &&
           active.mode === "smart" &&
-          requested.executionOverride !== active.executionOverride))
+          requested.executionOverride !== active.executionOverride)),
     );
   }
 
   drainPendingFollowUp(): TaskFollowUpInput | undefined {
     if (!this.hasDrainableFollowUp) return undefined;
-    const pending = this.state.queues.pendingFollowUps[0];
+    const pending = this.nextSteeringFollowUp();
+    if (!pending) return undefined;
     // Preserve the complete queue-only payload until the executor's acceptance
     // snapshot commits. The acceptance helper removes this exact message ID;
     // pre-acceptance failures can therefore retry images and quoted context.
@@ -1818,12 +1831,16 @@ export class SessionRuntime {
     // without ever shifting: the executor could not consume it, and the drain
     // loop returned the same object on every pass.
     if (
-      pending?.messageId?.trim() &&
+      pending.messageId?.trim() &&
       (pending.deliveryMode === "message" || pending.deliveryMode === "follow_up")
     ) {
       return pending;
     }
-    return this.state.queues.pendingFollowUps.shift();
+    this.state.queues.pendingFollowUps.splice(
+      this.state.queues.pendingFollowUps.indexOf(pending),
+      1,
+    );
+    return pending;
   }
 
   drainAllPendingFollowUps(): TaskFollowUpInput[] {
@@ -4275,9 +4292,10 @@ export class SessionRuntime {
    * return from another runtime this text is all the new model gets, so answers stay whole.
    */
   private restoreFromEventText(events: TaskEvent[], returned: boolean): void {
-    const answerLimit = returned ? 20_000 : 500;
-    const conversationParts: string[] = [];
     const task = this.deps.getTask();
+    // A fork from an earlier message has only this text too: the source's saved state is newer.
+    const answerLimit = returned || task.branchFromTaskId ? 20_000 : 500;
+    const conversationParts: string[] = [];
     conversationParts.push(`Original task: ${task.title}`);
     conversationParts.push(`Task details: ${task.prompt}`);
     conversationParts.push("");
@@ -4591,6 +4609,10 @@ export class SessionRuntime {
       }
       if (eventType !== "user_message") continue;
       const messageId = typeof payload.messageId === "string" ? payload.messageId.trim() : "";
+      if (messageId && isDeletedQueuedFollowUp(payload)) {
+        blockedMessageIds.add(messageId);
+        continue;
+      }
       const status = payload.deliveryStatus ?? payload.status;
       if (
         !messageId ||
@@ -4635,6 +4657,7 @@ export class SessionRuntime {
         followUp = {
           ...followUp,
           // The durable receipt wins if a restart separated a queue edit from its snapshot.
+          ...(typeof receipt.waitForTurn === "boolean" ? { waitForTurn: receipt.waitForTurn } : {}),
           ...(Number.isSafeInteger(receipt.queuedEditRevision) &&
           Number(receipt.queuedEditRevision) > 0 &&
           typeof receipt.message === "string" &&
@@ -4762,6 +4785,7 @@ export class SessionRuntime {
           ? { notificationKind: payload.notificationKind }
           : {}),
         deliveryMode: payload.deliveryMode === "follow_up" ? "follow_up" : "message",
+        ...(payload.waitForTurn === true ? { waitForTurn: true } : {}),
         ...(recoveredImages ? { images: recoveredImages } : {}),
         messageSource:
           payload.messageSource === "agent" || payload.messageSource === "user"

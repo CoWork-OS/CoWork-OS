@@ -412,6 +412,8 @@ try {
   await page.locator(`[data-task-id="${task.id}"]`).first().click();
   const reopened = await page.evaluate((id) => window.electronAPI.getTask(id), task.id);
   assert.deepEqual(reopened.agentConfig?.connectorsOff, [servers[1].id]);
+  // The panel shows one Connectors row; its switches are behind it.
+  await page.getByRole("button", { name: /^Connectors/ }).first().click();
   const betaSwitch = page.getByRole("switch", { name: "Beta Files in this conversation" });
   await betaSwitch.first().waitFor({ timeout: 30000 });
   assert.equal(await betaSwitch.first().getAttribute("aria-checked"), "false");

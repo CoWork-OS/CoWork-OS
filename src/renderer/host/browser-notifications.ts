@@ -3,6 +3,7 @@
  * feed, the same feed that drives native alerts on desktop. They show only while the tab is
  * open and the user is looking elsewhere; there is no push to a closed tab.
  */
+import { markdownToPlainText } from "../../shared/markdown-plain-text";
 import type { AppNotification } from "../../shared/types";
 import { isUserAway } from "./browser-tab-attention";
 
@@ -82,10 +83,7 @@ export async function requestBrowserNotificationPermission(
 
 /** Plain, short text: the body can appear on a lock screen. */
 export function formatBrowserNotificationBody(message: string | undefined): string {
-  const text = (message ?? "")
-    // Bold markers and backticks only; underscores stay, they belong to names like __init__.
-    .replace(/\*{2,}|`+/g, "")
-    .replace(/^#+\s*/gm, "")
+  const text = markdownToPlainText(message ?? "")
     .replace(/\s+/g, " ")
     .trim();
   if (text.length <= BROWSER_NOTIFICATION_BODY_MAX) return text;
@@ -166,7 +164,8 @@ export function createBrowserNotificationMirror({
     }
     try {
       const body = formatBrowserNotificationBody(notification.message);
-      const shown = new win.Notification!(notification.title || "CoWork OS", {
+      const title = markdownToPlainText(notification.title) || notification.title;
+      const shown = new win.Notification!(title || "CoWork OS", {
         ...(body ? { body } : {}),
         // Several open tabs replace one another's alert instead of stacking.
         tag: notification.id,

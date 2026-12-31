@@ -3,9 +3,14 @@
  * PermissionEngine asks because of these rules and the approval card quotes them, so the card
  * can't give a reason the check did not have.
  */
-import { irreversibleShellInvocations } from "../../../shared/irreversible-commands";
 import {
+  irreversibleShellInvocations,
+  type IrreversibleCommandOptions,
+} from "../../../shared/irreversible-commands";
+import {
+  DD_PROGRAM,
   maskShellDataInPlace,
+  REBOOT_PROGRAM,
   runsSensitiveShellCommand,
   SENSITIVE_SHELL_COMMAND_WORD,
 } from "../../../shared/shell-network";
@@ -20,9 +25,12 @@ const DANGEROUS_COMMAND_RULES: ReadonlyArray<{ pattern: RegExp; reason: string }
   { pattern: /\bgit\s+reset\s+--hard\b/i, reason: "Discards changes that are not committed" },
   { pattern: /\bgit\s+clean\b.*(?:^|\s)-f/i, reason: DELETES_FILES },
   { pattern: /\bmkfs(?:\.[a-z0-9_+-]+)?\b/i, reason: ERASES_DISK },
-  { pattern: /\bdd\b/i, reason: "Writes raw data, which can overwrite a disk" },
+  {
+    pattern: new RegExp(String.raw`\b${DD_PROGRAM}`, "i"),
+    reason: "Writes raw data, which can overwrite a disk",
+  },
   { pattern: /\bshutdown\b/i, reason: TURNS_OFF },
-  { pattern: /\breboot\b/i, reason: TURNS_OFF },
+  { pattern: new RegExp(String.raw`\b${REBOOT_PROGRAM}`, "i"), reason: TURNS_OFF },
   { pattern: /\bpoweroff\b/i, reason: TURNS_OFF },
   { pattern: /\bhalt\b/i, reason: TURNS_OFF },
   { pattern: /\bdiskutil\s+erase/i, reason: ERASES_DISK },
@@ -34,9 +42,11 @@ const DANGEROUS_COMMAND_RULES: ReadonlyArray<{ pattern: RegExp; reason: string }
 // following argument, while Swift's String(format: ...) label has a colon and is not a
 // disk-format invocation. Two more uses of the word are not the program either: an option
 // (`--format json`, `--output-format json`), since no program's name starts right after a
-// hyphen, and a package script (`npm run format`) on the same line.
+// hyphen, and a package script (`npm run format`) on the same line. In text the word goes on in
+// words ("the format is"), while the program needs a drive, a path, a switch or a variable.
 const DISK_FORMAT_RULE = {
-  pattern: /(?<!-|\b(?:npm|pnpm|yarn|bun)[ \t]+(?:run[ \t]+)?)\bformat(?:\.com|\.exe)?(?=\s|$)/i,
+  pattern:
+    /(?<!-|\b(?:npm|pnpm|yarn|bun)[ \t]+(?:run[ \t]+)?)\bformat(?:\.com|\.exe)?(?=\s*$|\s+["']?(?:[a-z]:|[/$%!\\]))/i,
   reason: ERASES_DISK,
 };
 
@@ -107,7 +117,12 @@ function pickRisks(all: CommandRisk[]): CommandRisk[] {
  * long script, below what the card shows at once. `asks` is true when a rule applies, also when
  * the part could not be found: a name can be put together from quoted pieces.
  */
-export function describeCommandRisks(command: string): {
+export function describeCommandRisks(
+  command: string,
+  /** Blanks out, at the same places, what the check did not ask about. */
+  withoutAllowed: (command: string) => string = (text) => text,
+  irreversible: IrreversibleCommandOptions = {},
+): {
   asks: boolean;
   risks: CommandRisk[];
   more: number;
@@ -117,10 +132,11 @@ export function describeCommandRisks(command: string): {
     // Two rules can name the same command; the first reason stands.
     if (!risks.has(text)) risks.set(text, { reason, text });
   };
-  for (const text of irreversibleShellInvocations(command)) {
+  for (const text of irreversibleShellInvocations(command, irreversible)) {
     add("Can't be undone", text.length > MAX_EXCERPT ? `${text.slice(0, MAX_EXCERPT)}…` : text);
   }
-  const { text: source, masked } = maskShellDataInPlace(command);
+  const { text: source, masked: readable } = maskShellDataInPlace(command);
+  const masked = withoutAllowed(readable);
   const sensitive = runsSensitiveShellCommand(masked);
   if (sensitive) {
     for (const pattern of [SENSITIVE_SHELL_COMMAND_WORD, NAMED_OTHERWISE]) {

@@ -1,0 +1,138 @@
+dialog.session-handoff-export {
+  margin: auto;
+  width: min(36rem, calc(100vw - 40px));
+  max-height: calc(100dvh - 60px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--color-text-primary);
+  background: var(--color-bg-primary);
+  background-color: rgb(from var(--color-bg-primary) r g b / 1);
+  border-radius: 16px;
+  border: 1px solid var(--color-border);
+  padding: 22px;
+  font: 400 14px/1.5 var(--font-ui);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.session-handoff-export::backdrop {
+  background: rgb(0 0 0 / 48%);
+}
+.session-handoff-export header,
+.session-handoff-folder {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.session-handoff-export header {
+  justify-content: space-between;
+}
+.session-handoff-export h2 {
+  font-size: 19px;
+}
+.session-handoff-export h3 {
+  font-size: 15px;
+  margin-top: 16px;
+}
+.session-handoff-export p,
+.session-handoff-export li {
+  margin-block: 6px;
+}
+.session-handoff-export p,
+.session-handoff-folder span {
+  color: var(--color-text-secondary);
+}
+.session-handoff-export button {
+  background: var(--color-bg-secondary);
+  color: inherit;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+.session-handoff-export button:hover {
+  background: var(--color-bg-hover);
+}
+.session-handoff-export summary {
+  cursor: pointer;
+}
+.session-handoff-folder > code {
+  flex: 1 0 100%;
+}
+.session-handoff-export code {
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.session-handoff-folder,
+.session-handoff-command {
+  background: var(--color-bg-secondary);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-top: 8px;
+}
+.session-handoff-export ul {
+  list-style: none;
+  padding: 0;
+  max-height: 12rem;
+  overflow: auto;
+}
+.session-handoff-export ul li {
+  border-bottom: 1px solid var(--color-border);
+  padding: 4px 0 8px;
+}
+.session-handoff-export ol {
+  padding-inline-start: 1.3rem;
+}
+.session-handoff-command {
+  display: block;
+}
+.session-handoff-command span {
+  display: inline-block;
+  max-width: 100%;
+}
+.work-view-detail .work-view-more.work-handoff {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+}
+
+.session-handoff-export .handoff-checkout {
+  margin-block: 12px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+}
+.handoff-checkout summary {
+  font-weight: 600;
+}
+/* The old copy action must not look like it includes an unsaved selection. */
+.handoff-checkout[open] + .session-handoff-current {
+  display: none;
+}
+.handoff-checkout textarea,
+.handoff-checkout pre {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  font: 12px/1.5 var(--font-mono, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 8px;
+  margin-top: 5px;
+  max-height: 14rem;
+  overflow: auto;
+}
+.handoff-checkout button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.handoff-checkout p[role="alert"] {
+  color: var(--color-error, var(--color-text-primary));
+}

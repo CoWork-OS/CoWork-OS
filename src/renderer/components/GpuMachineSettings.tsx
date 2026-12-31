@@ -80,7 +80,7 @@ export function describeMachineStatus(status: GpuMachineStatus): string {
 }
 
 /**
- * Settings > Integrations > GPU Machines: computers the agent may use over SSH. Private keys stay
+ * Settings > Git & Machines > GPU Machines: computers the agent may use over SSH. Private keys stay
  * in their files; the person checks and trusts each machine's host key here.
  */
 export function GpuMachineSettings() {

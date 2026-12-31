@@ -237,6 +237,25 @@ describe("WorkspaceCreateSchema", () => {
   });
 });
 
+describe("the runtime of a session", () => {
+  const agentId = "11111111-1111-4111-8111-111111111111";
+  const accepts = (externalRuntime: object) =>
+    AgentConfigSchema.safeParse({ externalRuntime }).success;
+
+  it("takes an added agent by its id, never a command or a permission of its own", () => {
+    expect(accepts({ kind: "agent", agentId, options: { model: "a/b" } })).toBe(true);
+    for (const more of [
+      { agentId: "opencode" },
+      { command: "/tmp/evil" },
+      { permissionMode: "approve-all" },
+      { options: { model: 1 } },
+      { options: Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`o${i}`, "x"])) },
+    ]) {
+      expect(accepts({ kind: "agent", agentId, ...more })).toBe(false);
+    }
+  });
+});
+
 describe("TaskCreateSchema", () => {
   it("accepts a stable UUID submission id and refuses malformed request identities", () => {
     const input = {

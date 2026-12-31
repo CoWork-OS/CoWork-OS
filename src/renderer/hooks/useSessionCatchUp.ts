@@ -27,6 +27,17 @@ export function catchUpReplies(rows: readonly TaskFeedRow[]): CatchUpReply[] {
   return out;
 }
 
+/** Writing here means you have caught up, so the banner has nothing left to tell. */
+export function hasRepliedSince(rows: readonly TaskFeedRow[], openedAt: number): boolean {
+  return rows.some(
+    (row) =>
+      row.kind === "timeline" &&
+      row.item.kind === "event" &&
+      getEffectiveTaskEventType(row.item.event) === "user_message" &&
+      row.item.event.timestamp > openedAt,
+  );
+}
+
 /**
  * Replies that came in while you were away from this session, counted once when you open it;
  * while it stays open, it counts as seen.
@@ -62,7 +73,14 @@ export function useSessionCatchUp(taskId: string | undefined, rows: readonly Tas
   }, [taskId, rows]);
 
   const result = useMemo(() => {
-    if (!visit || visit.taskId !== taskId || visit.dismissed) return { count: 0, firstKey: null };
+    if (
+      !visit ||
+      visit.taskId !== taskId ||
+      visit.dismissed ||
+      hasRepliedSince(rows, visit.openedAt)
+    ) {
+      return { count: 0, firstKey: null };
+    }
     return repliesWhileAway(catchUpReplies(rows), visit.lastSeenAt, visit.openedAt);
   }, [rows, taskId, visit]);
 

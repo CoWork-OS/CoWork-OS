@@ -95,3 +95,19 @@
 .sidebar-session-section-new {
   padding: 4px 8px;
 }
+
+/* The times under "Snooze" line up with its label. */
+.main-header-task-menu-item.session-snooze-time,
+.sidebar-workspace-menu-option.session-snooze-time {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding-left: 33px;
+}
+
+.session-snooze-time small {
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}

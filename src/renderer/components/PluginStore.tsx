@@ -105,6 +105,7 @@ export function PluginStore({
         if (cancelled) return;
         setResults(data.results);
         setTotal(data.total);
+        if (data.failed) setError("Could not reach the Feature Pack registry. Try again later.");
       } catch (err) {
         if (cancelled) return;
         setError(err instanceof Error ? err.message : "Failed to search registry");

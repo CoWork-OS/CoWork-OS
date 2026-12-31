@@ -128,6 +128,19 @@ export type SettingsCategory =
   | "guardrails"
   | "permissions"
   | "protected-credentials"
+  // User-captured browser checks, encrypted locally and kept out of the source tree.
+  | `visual-checks:${string}`
+  | `related-branches:${string}`
+  | `release-review:${string}`
+  // Pull requests CoWork keeps watching, with what it last saw and did (all sessions).
+  | "pull-request-watches"
+  // The code editor "Open in …" uses, when the person chose one.
+  | "code-editor"
+  // Whether usage insights also read what Claude Code and Codex wrote down on this computer.
+  | "agent-usage"
+  // Sessions that stopped at a plan's usage limit, and what happens after the reset.
+  | "usage-limits"
+  | "release-review-recipes"
   // Tokens CoWork uses to read vault references (1Password, Bitwarden Secrets Manager).
   | "secret-sources"
   | "hooks"
@@ -177,6 +190,7 @@ export type SettingsCategory =
   | "improvement-loop"
   // Ed25519 key CoWork signs its own web requests with when declared agent identity is on.
   | "agent-identity"
+  | "team-room-identity"
   | "improvement-owner"
   | "improvement-history"
   | "worktree"
@@ -199,6 +213,8 @@ export type SettingsCategory =
   | "gpu-machines"
   // Whether tasks may run in the person's own Claude Code, and which notice they accepted.
   | "claude-code-runtime"
+  // Agents the person added (Settings > AI & Models > Agents), with their environment variables.
+  | "connected-agents"
   // Apps computer use may control without asking in sessions the user started.
   | "computer-use-apps"
   // Live session: models, quick checks, caps and shortcut; holds the optional TypeSafe key.
@@ -223,6 +239,8 @@ export type SettingsCategory =
   | "pact:authorization"
   | "pact:signer"
   | "pact:receipts"
+  // API keys of the clouds the Studio rents GPU machines from (studio/rentals/provider-keys.ts).
+  | "studio-provider-keys"
   | `plugin:${string}`;
 
 interface SecureSettingsRow {

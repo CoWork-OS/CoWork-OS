@@ -17,6 +17,7 @@ import {
   JSONRPCResponse,
   JSONRPCNotification,
 } from "../../types";
+import { screenCapabilities } from "../screen-capability";
 import { MCPSettingsManager } from "../../settings";
 import { BoxSettingsManager } from "../../../settings/box-manager";
 import { BOX_TOKEN_URL, getBoxAccessToken } from "../../../utils/box-api";
@@ -26,6 +27,7 @@ import {
   oauthSettings,
   renewOAuthToken,
 } from "../../oauth/mcp-oauth";
+import { encodeHeaderValue, paramHeaders, type ParamHeaderBinding } from "./param-headers";
 
 const DEFAULT_PROTOCOL_VERSION = "2025-06-18";
 const SESSION_HEADER = "Mcp-Session-Id";
@@ -148,6 +150,10 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
   private activeAbortControllers = new Set<AbortController>();
   private refreshPromise: Promise<void> | null = null;
   private readonly responseReleases = new WeakMap<Response, () => void>();
+  private readonly paramBindings = {
+    tool: new Map<string, ParamHeaderBinding[]>(),
+    event: new Map<string, ParamHeaderBinding[]>(),
+  };
 
   constructor(config: MCPServerConfig) {
     super();
@@ -156,6 +162,14 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
 
   setProtocolVersion(version: string): void {
     this.protocolVersion = version;
+  }
+
+  /** The `x-mcp-header` bindings of the listed tools or event types, keyed by name. */
+  setParamHeaderBindings(
+    kind: "tool" | "event",
+    bindings: Map<string, ParamHeaderBinding[]>,
+  ): void {
+    this.paramBindings[kind] = bindings;
   }
 
   async connect(): Promise<void> {
@@ -235,7 +249,7 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
                 ...params?._meta,
                 "io.modelcontextprotocol/protocolVersion": this.protocolVersion,
                 "io.modelcontextprotocol/clientInfo": { name: "CoWork-OS", version: "1.0.0" },
-                "io.modelcontextprotocol/clientCapabilities": {},
+                "io.modelcontextprotocol/clientCapabilities": screenCapabilities(this.config),
               },
             },
           }
@@ -457,7 +471,15 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
       const params = message.params;
       const mcpName = params?.name || params?.uri || params?.taskId;
       if (typeof mcpName === "string" && mcpName.trim()) {
-        headers["Mcp-Name"] = mcpName;
+        headers["Mcp-Name"] = encodeHeaderValue(mcpName);
+        const kind =
+          message.method === "tools/call"
+            ? "tool"
+            : message.method.startsWith("events/")
+              ? "event"
+              : null;
+        const bindings = kind ? this.paramBindings[kind].get(mcpName) : undefined;
+        if (bindings) Object.assign(headers, paramHeaders(bindings, params?.arguments));
       }
       if (this.sessionId && message.method !== "initialize") {
         headers[SESSION_HEADER] = this.sessionId;

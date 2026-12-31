@@ -1,3 +1,5 @@
+import { assertWorkerOwnership } from "../device-run-ownership";
+import { TeamRoomTools } from "./team-room-tools";
 import {
   assertExternalActionCurrent,
   withExternalAction,
@@ -18,6 +20,7 @@ import {
 import { PLAN_STEP_FIELD_SCHEMA } from "../plan-step-fields";
 import { mayChangeWorkspace } from "../executor-finish-hooks";
 import { connectorRulesForModel, normalizeConnectorRules } from "../../../shared/connector-rules";
+import { appDisplayName, type AppAccessRequest } from "../../../shared/approval-app-card";
 import { describeToolApprovalRequest } from "../tool-approval-description";
 import {
   DELEGATED_REQUEST_HEADER,
@@ -74,6 +77,7 @@ import {
   Workspace,
   GatewayContextType,
   AgentConfig,
+  ExternalRuntimeConfig,
   AgentType as _AgentType,
   Task,
   TaskEvent,
@@ -138,6 +142,11 @@ import { VisionTools } from "./vision-tools";
 import { SystemTools } from "./system-tools";
 import { EventWaitTools } from "./event-wait-tools";
 import { TASK_PROPOSAL_TOOL_NAMES, TaskProposalTools } from "./task-proposal-tools";
+import {
+  CONNECTOR_SCREEN_MODEL_NOTE,
+  keepConnectorScreen,
+} from "../../connector-screens/keep-screen";
+import { isFollowedInApp } from "../../../shared/automated-task-detection";
 import { TaskProposalService } from "../../task-proposals/TaskProposalService";
 import { SpeculativeRunTools } from "./speculative-run-tools";
 import { WatchdogTools } from "./watchdog-tools";
@@ -149,6 +158,8 @@ import { MentionTools } from "./mention-tools";
 import { XSearchTools } from "./x-search-tools";
 import { PACT_TOOL_NAMES, PactTools } from "./pact-tools";
 import { GpuMachineTools } from "./gpu-machine-tools";
+import { StudioTools } from "./studio-tools";
+import { STUDIO_READ_TOOLS, STUDIO_TOOL_NAMES, isStudioToolName } from "../../studio/tools";
 import { GPU_CHANGE_TOOLS, GPU_TOOL_NAMES, isGpuToolName } from "../../../shared/gpu-machines";
 import { NotionTools } from "./notion-tools";
 import { BoxTools } from "./box-tools";
@@ -194,7 +205,7 @@ import {
   nativeIntegrationTools,
 } from "../../mcp/connect/native-integration-connect";
 import { MCPRegistryManager } from "../../mcp/registry/MCPRegistryManager";
-import type { MCPServerConfig, MCPTool, MCPToolProperty } from "../../mcp/types";
+import type { MCPCallResult, MCPServerConfig, MCPTool, MCPToolProperty } from "../../mcp/types";
 import { getConfiguredMcpToolPolicy, resolveMcpToolPolicy } from "../../mcp/tool-policy";
 import {
   CONNECTOR_BLOCKED_ERROR_CODE,
@@ -818,6 +829,9 @@ export class ToolRegistry {
   private xSearchTools: XSearchTools;
   private pactTools: PactTools;
   private gpuMachineTools: GpuMachineTools;
+  private studioTools: StudioTools;
+  /** Whether this session fills a seat in a film's crew; read again at the start of a turn. */
+  private studioSeat: import("../../../shared/studio").StudioProjectKind | null = null;
   private notionTools: NotionTools;
   private boxTools: BoxTools;
   private oneDriveTools: OneDriveTools;
@@ -851,6 +865,13 @@ export class ToolRegistry {
   private _deepWorkMode = false;
   private _codeExecTools?: CodeExecTools;
   private toolRestrictionSet: ParsedToolRestrictions = parseToolRestrictions();
+  /** Set when a connector's own screen makes the calls, not the agent. See setScreenCaller. */
+  private screenCaller?: {
+    serverId: string;
+    /** True once every check passed and the call goes out, false while they run. */
+    onSending: (admitted: boolean) => void;
+    onResult: (result: MCPCallResult) => void;
+  };
   /** MCP servers the user turned off for this conversation (agentConfig.connectorsOff). */
   private connectorsOff: ReadonlySet<string> = new Set();
   /** MCP servers whose tools are deferred to tool_search (see getMCPToolDefinitions). */
@@ -957,6 +978,7 @@ export class ToolRegistry {
     this.xSearchTools = new XSearchTools(workspace, daemon, taskId);
     this.pactTools = new PactTools(workspace, daemon, taskId);
     this.gpuMachineTools = new GpuMachineTools(workspace, daemon, taskId);
+    this.studioTools = new StudioTools(workspace, daemon, taskId);
     this.notionTools = new NotionTools(workspace, daemon, taskId);
     this.boxTools = new BoxTools(workspace, daemon, taskId);
     this.oneDriveTools = new OneDriveTools(workspace, daemon, taskId);
@@ -1019,6 +1041,15 @@ export class ToolRegistry {
       return;
     this.connectorsOff = next;
     this.invalidateToolCaches();
+  }
+
+  /**
+   * This registry calls tools for a connector's screen (connector-screens/ConnectorScreenService):
+   * only that connector's tools run, the ones it keeps for its screens included, and the raw
+   * result goes to `onResult` instead of the agent. Every policy check still applies.
+   */
+  setScreenCaller(caller: NonNullable<ToolRegistry["screenCaller"]>): void {
+    this.screenCaller = caller;
   }
 
   /** Whether the tool belongs to a connector turned off for this conversation. */
@@ -1087,6 +1118,7 @@ export class ToolRegistry {
       emailImap: Boolean(this.emailImapTools?.isAvailable?.()),
       channelHistory: Boolean(this.channelTools),
       swarm: this.swarmToolsAvailable,
+      studio: this.studioSeat,
       // connect_integration is offered while one of these needs sign-in.
       connectNeeded: this.connectNeededKeys(),
     };
@@ -1401,6 +1433,32 @@ export class ToolRegistry {
     this.invalidateToolCaches();
   }
 
+  /** Whether the Studio tools are offered: the session is an agent of a film's crew. */
+  hasStudioSeat(): boolean {
+    return this.studioSeat !== null;
+  }
+
+  hasFilmSeat(): boolean {
+    return this.studioSeat === "film";
+  }
+
+  /**
+   * Ask the Studio whether this session is an agent of a film's crew. Only the offered list
+   * depends on the answer, so it stays the same within a turn; each call looks the seat up again.
+   */
+  async refreshStudioSeat(): Promise<void> {
+    let seat = this.studioSeat;
+    try {
+      seat = await this.studioTools.projectKind();
+    } catch (error) {
+      // Unknown: keep what the last turn had.
+      registryLogger.warn("Couldn't ask the Studio about this session:", error);
+    }
+    if (seat === this.studioSeat) return;
+    this.studioSeat = seat;
+    this.invalidateToolCaches();
+  }
+
   /** Enable deep work mode — extends spawn_agent max_turns cap to 250 */
   setDeepWorkMode(enabled: boolean): void {
     this._deepWorkMode = enabled;
@@ -1494,6 +1552,7 @@ export class ToolRegistry {
     this.xSearchTools.setWorkspace(workspace);
     this.pactTools.setWorkspace(workspace);
     this.gpuMachineTools.setWorkspace(workspace);
+    this.studioTools.setWorkspace(workspace);
     this.notionTools.setWorkspace(workspace);
     this.boxTools.setWorkspace(workspace);
     this.oneDriveTools.setWorkspace(workspace);
@@ -1610,6 +1669,7 @@ export class ToolRegistry {
       timeout: resolveRunCommandTimeoutMs(input, runtime?.timeoutMs),
       signal,
       authorizeDispatch,
+      verifyShellContext: tracker?.verifyShellContext,
     });
   }
 
@@ -2258,6 +2318,8 @@ export class ToolRegistry {
     // Suggested tasks: only the task the person talks to proposes; delegated work does not.
     const proposingTask =
       typeof this.daemon.getTask === "function" ? this.daemon.getTask(this.taskId) : undefined;
+    if (proposingTask?.agentConfig?.roomJob) allTools.push(...TeamRoomTools.getToolDefinitions());
+    if (this.studioSeat) allTools.push(...StudioTools.getToolDefinitions(this.studioSeat));
     if (!proposingTask?.parentTaskId) {
       allTools.push(...TaskProposalTools.getToolDefinitions());
     }
@@ -2690,6 +2752,14 @@ export class ToolRegistry {
     }
   }
 
+  /** A tool by exposed name; the ones kept for a connector's screens only when a screen calls. */
+  private findMcpTool(manager: MCPClientManager, toolName: string): MCPTool | undefined {
+    return (
+      manager.getAllTools().find((tool) => tool.name === toolName) ??
+      (this.screenCaller ? manager.findScreenOnlyTool(toolName) : undefined)
+    );
+  }
+
   /** The declared cost of an MCP tool call for this task's tally, when its server declares one. */
   private getMcpToolCharge(toolName: string, input: unknown): PendingCharge | null {
     const settings = MCPSettingsManager.loadSettings();
@@ -2702,7 +2772,7 @@ export class ToolRegistry {
       if (!serverId) return null;
       const policy = costPolicyForServer(MCPSettingsManager.getServer(serverId));
       if (!policy) return null;
-      const tool = manager.getAllTools().find((entry) => entry.name === rawToolName);
+      const tool = this.findMcpTool(manager, rawToolName);
       return pendingCharge(
         policy,
         this.taskId,
@@ -3141,6 +3211,7 @@ export class ToolRegistry {
     description: string,
     details: Any,
     signal?: AbortSignal,
+    appAccess?: AppAccessRequest,
   ): Promise<boolean> {
     if (signal?.aborted || this.codexConsentClosed) {
       this.codexTaskConsents?.clear();
@@ -3164,7 +3235,12 @@ export class ToolRegistry {
       "external_service",
       description,
       details,
-      { allowAutoApprove: false, requireExplicitApproval: true, signal },
+      {
+        allowAutoApprove: false,
+        requireExplicitApproval: true,
+        signal,
+        ...(appAccess ? { appAccess } : {}),
+      },
     );
     if (!approved || signal?.aborted || this.codexConsentClosed) return false;
     const current = snapshot ? await snapshot(this.taskId, details) : null;
@@ -3481,9 +3557,15 @@ export class ToolRegistry {
         context.request.name,
         context.request.input,
       );
+      const opensApp =
+        context.request.name === "open_application" &&
+        Boolean(appDisplayName(context.request.input?.appName));
       const approvalDetails = {
         tool: context.request.name,
-        params: context.request.input ?? null,
+        // Why the agent wants the app open is for the card only, not part of what is approved.
+        params: opensApp
+          ? { appName: context.request.input?.appName }
+          : (context.request.input ?? null),
         // A workspace skill file the skill tool would change; an external target below wins.
         ...(skillWorkspaceTarget ? { path: skillWorkspaceTarget } : {}),
         ...(context.request.name === PROOF_LAB_TOOL_NAME && this.approvedProofLabCase
@@ -3525,6 +3607,18 @@ export class ToolRegistry {
         typeof (this.daemon as Any)?.getTaskById === "function"
           ? await (this.daemon as Any).getTaskById(this.taskId)
           : undefined;
+      if (
+        taskForApproval?.agentConfig?.deviceRun?.failover ||
+        taskForApproval?.agentConfig?.roomJob
+      )
+        await assertWorkerOwnership(
+          taskForApproval,
+          context.request.name,
+          context.request.input,
+          context.request.runtime?.signal instanceof AbortSignal
+            ? context.request.runtime.signal
+            : undefined,
+        );
       const effectiveAccessProfile =
         typeof (this.daemon as Any)?.getEffectiveAccessProfile === "function"
           ? (this.daemon as Any).getEffectiveAccessProfile(
@@ -3750,10 +3844,12 @@ export class ToolRegistry {
               ? "Allow CoWork OS to access your current location once?"
               : mcpApproval
                 ? mcpApproval.description
-                : describeToolApprovalRequest(
-                    context.request.name,
-                    asksOnMainTask ? "a sub-agent" : undefined,
-                  );
+                : opensApp
+                  ? `Open ${appDisplayName(context.request.input.appName)} on this computer?`
+                  : describeToolApprovalRequest(
+                      context.request.name,
+                      asksOnMainTask ? "a sub-agent" : undefined,
+                    );
           // A local connector that can describe its write is asked what it would do, so the
           // approval shows the effect rather than raw arguments (WP13).
           const connectorPreview = mcpApproval
@@ -3799,6 +3895,15 @@ export class ToolRegistry {
             // One approval covers one paid call in a game context: no saved rule, recurring
             // approval or always-allowed app may answer it.
             ...(gameSpendGate ? { noStandingApproval: true } : {}),
+            ...(opensApp
+              ? {
+                  appAccess: {
+                    name: context.request.input.appName,
+                    level: "open" as const,
+                    purpose: context.request.input.purpose,
+                  },
+                }
+              : {}),
           };
           const authorizer = (this.daemon as Any)?.authorizeToolAction;
           // Set when a deny rule refused the call without asking anyone (receipt "blocked").
@@ -4300,6 +4405,18 @@ export class ToolRegistry {
           : serialSchedulerSpec,
       );
     }
+    for (const studioTool of STUDIO_TOOL_NAMES) {
+      register(
+        studioTool,
+        async ({ request }) =>
+          this.studioTools.execute(
+            studioTool,
+            request.input,
+            request.runtime?.signal instanceof AbortSignal ? request.runtime.signal : undefined,
+          ),
+        STUDIO_READ_TOOLS.includes(studioTool) ? readParallelSchedulerSpec : serialSchedulerSpec,
+      );
+    }
     register(
       "pact_get_conversation",
       async ({ request }) => this.pactTools.getConversation(request.input),
@@ -4444,10 +4561,12 @@ export class ToolRegistry {
         ),
       readParallelSchedulerSpec,
     );
-    register("git_status", async () => this.gitTools.gitStatus());
+    register("git_status", async ({ request }) => this.gitTools.gitStatus(request.input));
     register("git_diff", async ({ request }) => this.gitTools.gitDiff(request.input));
     register("git_commit", async ({ request }) => this.gitTools.gitCommit(request.input));
-    register("git_merge_to_base", async () => this.gitTools.gitMergeToBase());
+    register("git_merge_to_base", async ({ request }) =>
+      this.gitTools.gitMergeToBase(request.input),
+    );
     register("system_info", async () => this.systemTools.getSystemInfo());
     register("get_current_location", async ({ request }) =>
       this.systemTools.getCurrentLocation(request.input),
@@ -4805,6 +4924,15 @@ export class ToolRegistry {
       this.batchImageTools.batchProcess(request.input),
     );
     register("schedule_task", async ({ request }) => this.cronTools.executeAction(request.input));
+    register(
+      "team_room",
+      async ({ request }) =>
+        new TeamRoomTools(this.workspace, this.daemon, this.taskId).execute(
+          request.input,
+          readToolAttempt(request.runtime)?.attemptId,
+        ),
+      serialSchedulerSpec,
+    );
     register(
       "wait_for_event",
       async ({ request }) => this.eventWaitTools.waitForEvent(request.input),
@@ -6142,6 +6270,26 @@ GPU machines the user rents or owns, over SSH:
 - A sub-agent that works there, also only to check files, needs worker_role "implementer"; the read-only roles cannot run commands there`;
     }
 
+    if (this.studioSeat && hasAnyVisibleTools("studio_status")) {
+      descriptions +=
+        this.studioSeat !== "film"
+          ? `
+
+Studio project team
+- Check studio_status and studio_inbox at the start of your turn.
+- Coordinate with studio_send and studio_wait. Reserve item codes and file paths with studio_claim and release them with studio_release.
+- Use studio_item_update for assigned work and studio_submit for project file review.
+- Use studio_job_start, studio_job_status and studio_job_stop for authorized Linux jobs.`
+          : `
+
+Film crew (you are one of several agents working on a film in CoWork's Studio):
+- studio_status, studio_inbox: See the film, the shots and the crew, and read messages for you, at the start of a turn
+- studio_send / studio_wait: Write to other agents or the director, and wait for an answer you need
+- studio_claim / studio_release: Reserve a shot, a file or this computer's graphics card before you work on it
+- studio_shot_update, studio_submit: Keep the shot list current, and put a finished video or picture in front of the director
+- studio_job_start / studio_job_status / studio_job_stop: Renders on a GPU machine the director opened to the crew`;
+    }
+
     descriptions += `
 
 Diagrams & Charts (PREFERRED over HTML files):
@@ -7013,6 +7161,12 @@ ${skillDescriptions}`;
         input,
         _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,
       );
+    if (isStudioToolName(name))
+      return await this.studioTools.execute(
+        name,
+        input,
+        _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,
+      );
     if (name === "list_terminal_tabs") return this.terminalTabTools.listTerminalTabs();
     if (name === "read_terminal")
       return await this.terminalTabTools.readTerminal(
@@ -7021,10 +7175,10 @@ ${skillDescriptions}`;
       );
 
     // Git tools
-    if (name === "git_status") return await this.gitTools.gitStatus();
+    if (name === "git_status") return await this.gitTools.gitStatus(input);
     if (name === "git_diff") return await this.gitTools.gitDiff(input);
     if (name === "git_commit") return await this.gitTools.gitCommit(input);
-    if (name === "git_merge_to_base") return await this.gitTools.gitMergeToBase();
+    if (name === "git_merge_to_base") return await this.gitTools.gitMergeToBase(input);
 
     // Image tools
     if (name === "generate_image")
@@ -7118,6 +7272,11 @@ ${skillDescriptions}`;
 
     // Cron/scheduling tools
     if (name === "schedule_task") return await this.cronTools.executeAction(input);
+    if (name === "team_room")
+      return new TeamRoomTools(this.workspace, this.daemon, this.taskId).execute(
+        input,
+        readToolAttempt(_runtime)?.attemptId,
+      );
     if (name === "wait_for_event") return await this.eventWaitTools.waitForEvent(input);
     if (name === "propose_task") return await this.taskProposalTools.proposeTask(input);
     if (name === "withdraw_task_proposal") {
@@ -7597,10 +7756,14 @@ ${skillDescriptions}`;
     }
 
     // Check if the tool is registered
-    if (!mcpManager.hasTool(mcpToolName)) {
+    const fromScreen = this.screenCaller !== undefined;
+    if (!mcpManager.hasTool(mcpToolName, { fromScreen })) {
       return null;
     }
     const routedServerId = mcpManager.getServerIdForTool(mcpToolName);
+    if (this.screenCaller && routedServerId !== this.screenCaller.serverId) {
+      throw new Error("A screen can only use its own connector.");
+    }
     const routedServer = settings.servers?.find((server) => server.id === routedServerId);
     const blockedConnectorId = routedServer ? findBlockedConnectorId(routedServer) : null;
     if (routedServer && blockedConnectorId) {
@@ -7622,7 +7785,7 @@ ${skillDescriptions}`;
     if (endpointDecision?.action === "deny") {
       throw new Error(`MCP endpoint access denied for "${name}": ${endpointDecision.reason}`);
     }
-    const mcpToolDefinition = mcpManager.getAllTools().find((tool) => tool.name === mcpToolName);
+    const mcpToolDefinition = this.findMcpTool(mcpManager, mcpToolName);
     const scopeFingerprint = (workspace: Workspace) =>
       JSON.stringify({
         id: workspace.id,
@@ -7646,6 +7809,7 @@ ${skillDescriptions}`;
     const admittedAuthority = readAuthority ? await readAuthority() : undefined;
     if (readAuthority && !admittedAuthority) throw new Error("MCP task authority unavailable");
     const beforeSend = async () => {
+      this.screenCaller?.onSending(false);
       const check = () => {
         if (runtime?.signal instanceof AbortSignal && runtime.signal.aborted)
           throw new Error("MCP tool call cancelled");
@@ -7684,6 +7848,7 @@ ${skillDescriptions}`;
         if (currentAuthority !== admittedAuthority)
           throw new Error("MCP task authority changed before send; request approval again");
       }
+      this.screenCaller?.onSending(true);
     };
 
     if (mcpToolName === MCP_PAYMENT_TOOL_NAME) {
@@ -7746,6 +7911,7 @@ ${skillDescriptions}`;
           typeof runtime?.pauseRevision === "number" ? runtime.pauseRevision : undefined,
         signal,
         beforeSend,
+        ...(fromScreen ? { fromScreen } : {}),
         // The same call retried carries the same key, so the server can avoid acting twice.
         ...(toolAttempt
           ? { idempotencyKey: toolAttempt.idempotencyKey, attemptId: toolAttempt.attemptId }
@@ -7804,6 +7970,7 @@ ${skillDescriptions}`;
                 taskConsentScope: `reading, clicking, typing, and dragging in ${app.name}`,
               },
               signal,
+              { name: app.name, bundleId: app.id, level: "connected" },
             );
             return approved ? { action: "accept", content: {} } : { action: "decline" };
           }
@@ -7865,7 +8032,28 @@ ${skillDescriptions}`;
             : {}),
         });
       }
+      if (this.screenCaller) {
+        // For the page, as the server sent it: nothing is saved to the workspace or cited.
+        if (result) this.screenCaller.onResult(result);
+        return { success: verdict.success };
+      }
       if (!verdict.success && (toolAttempt || !result)) return projectToolResult(result, verdict);
+      const hasScreen =
+        verdict.success &&
+        admittedConfiguration &&
+        mcpToolDefinition &&
+        result &&
+        isFollowedInApp(await this.daemon.getTaskById?.(this.taskId))
+          ? await keepConnectorScreen({
+              taskId: this.taskId,
+              server: admittedConfiguration,
+              tool: mcpToolDefinition,
+              input,
+              result,
+              readPage: (uri) => mcpManager.readScreenPage(admittedConfiguration.id, uri),
+              logEvent: (taskId, type, payload) => this.daemon.logEvent(taskId, type, payload),
+            })
+          : false;
       // Format MCP result and process any generated files
       const formatted = await this.formatMCPResult(result, mcpToolName, input, tracker, signal);
       if (
@@ -7916,7 +8104,9 @@ ${skillDescriptions}`;
           formatted,
         );
       }
-      return formatted;
+      return hasScreen && typeof formatted === "string"
+        ? `${formatted}\n\n${CONNECTOR_SCREEN_MODEL_NOTE}`
+        : formatted;
     } catch (error: Any) {
       const message = String(error?.message || "");
       if (isConnectorBlockedError(error)) {
@@ -8332,7 +8522,7 @@ ${skillDescriptions}`;
       if (!name.startsWith(prefix)) return null;
       const mcpManager = MCPClientManager.getInstance();
       const mcpToolName = name.slice(prefix.length);
-      const tool = mcpManager.getAllTools().find((candidate) => candidate.name === mcpToolName);
+      const tool = this.findMcpTool(mcpManager, mcpToolName);
       if (!supportsWritePreview(tool)) return null;
       const serverId = mcpManager.getServerIdForTool(mcpToolName);
       const server = settings.servers?.find((candidate) => candidate.id === serverId);
@@ -8342,6 +8532,7 @@ ${skillDescriptions}`;
           workspaceId: this.workspace.id,
           taskId: this.taskId,
           preview: true,
+          ...(this.screenCaller ? { fromScreen: true } : {}),
           ...(pauseRevision !== undefined ? { pauseRevision } : {}),
           ...(signal ? { signal } : {}),
         }),
@@ -11657,7 +11848,9 @@ ${skillDescriptions}`;
             },
             raw: {
               type: "string",
-              description: "Base64url encoded RFC 2822 message (for send_message)",
+              description:
+                "Complete base64url encoded RFC 2822 message (for send_message/create_draft/reply_to_thread). " +
+                "Use it instead of to, cc, bcc, subject and body; a call with both is refused.",
             },
             label_ids_add: {
               type: "array",
@@ -14456,7 +14649,7 @@ ${skillDescriptions}`;
     /** For the caller: a role other than the one it asked for, and what a verifier cannot do. */
     roleNote?: string;
     extractionMode: boolean;
-    externalRuntime?: AgentConfig["externalRuntime"];
+    externalRuntime?: ExternalRuntimeConfig;
   }> {
     const {
       prompt,

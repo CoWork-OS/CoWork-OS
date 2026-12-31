@@ -124,7 +124,9 @@ describe("native_app in a live session", () => {
     await daemonBuilt.tools.run(press());
     expect(daemonBuilt.runtime.background.mock.calls[0]).toHaveLength(1);
     const [, , description, details] = daemonBuilt.daemon.requestApproval.mock.calls[0] ?? [];
-    expect(description).toBe("Control com.example.target in the background for this task");
+    expect(description).toBe(
+      "Control Target (com.example.target) in the background for this task.",
+    );
     expect(details).toMatchObject({ backgroundOnly: true });
   });
 
@@ -142,7 +144,9 @@ describe("native_app in a live session", () => {
     await f.tools.run(press());
     expect(f.runtime.background.mock.calls[0]).toHaveLength(1);
     const [, , description, details] = f.daemon.requestApproval.mock.calls[0] ?? [];
-    expect(description).toBe("Control com.example.target in the background for this task");
+    expect(description).toBe(
+      "Control Target (com.example.target) in the background for this task.",
+    );
     expect(details).toMatchObject({
       backgroundOnly: true,
       taskConsentScope: expect.stringMatching(/no foreground/),
@@ -180,7 +184,7 @@ describe("native_app in a live session", () => {
     const f = fixture("live-task", capability);
     await f.tools.run(press(43, 100));
     const [, , description, details] = f.daemon.requestApproval.mock.calls[0] ?? [];
-    expect(description).toBe("Control com.example.other in the background for this task");
+    expect(description).toBe("Control Other (com.example.other) in the background for this task.");
     expect(details).toMatchObject({ backgroundOnly: true });
     expect(f.waitSeen()).toBeUndefined();
   });

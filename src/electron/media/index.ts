@@ -5,6 +5,7 @@ export {
   registerMediaScheme,
 } from "./media-protocol";
 export {
+  createConnectorScreenUrl,
   createWebPreviewUrl,
   registerWebPreviewProtocol,
   registerWebPreviewScheme,

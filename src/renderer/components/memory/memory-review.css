@@ -121,7 +121,8 @@
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 11px;
   line-height: 1.45;
-  white-space: pre;
+  white-space: var(--cw-code-white-space, pre-wrap);
+  overflow-wrap: anywhere;
   color: var(--color-text-secondary);
 }
 

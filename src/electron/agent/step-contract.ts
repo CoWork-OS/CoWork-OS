@@ -153,10 +153,11 @@ function dropInputOnlyLines(text: string): string {
 }
 
 // A sample command shows how the reader will run the work: in "when run with
-// `node extract.js a.out > out.json`" the file after the redirect is the reader's. An order such as
-// "Run `sort a.csv > b.csv`" is not a sample, so its file stays.
-const SAMPLE_COMMAND_REDIRECT_REGEX =
+// `node extract.js a.out > out.json`" the files after the script are the reader's. An order such as
+// "Run `sort a.csv > b.csv`" is not a sample, so its files stay.
+export const SAMPLE_COMMAND_REDIRECT_REGEX =
   /(\b(?:(?:when|if|is|be|can)\s+(?:run|invoked|called|executed)|(?:run|invoked|called|executed|tested)\s+(?:with|as|like|using)|usage|example|e\.g\.)[^`.!?\n]{0,20}`[^`\n>]*)>>?[^`\n]*`/gi;
+const THROUGH_LAST_SCRIPT_REGEX = /^(.*\.(?:py|jsx?|tsx?|sh|rb|php|go|rs|java|kt|swift)\b).*/i;
 
 /**
  * Whether this mention of a format is data the work shows, not a file it saves: "print the table
@@ -210,7 +211,10 @@ export function extractArtifactExtensionsFromText(text: string): string[] {
   // formats. Concrete paths selected by the caller contribute their extension.
   const normalized = dropInputOnlyLines(
     String(text || "")
-      .replace(SAMPLE_COMMAND_REDIRECT_REGEX, "$1`")
+      .replace(
+        SAMPLE_COMMAND_REDIRECT_REGEX,
+        (_, sample: string) => sample.replace(THROUGH_LAST_SCRIPT_REGEX, "$1") + "`",
+      )
       .replace(ALTERNATE_EXTENSION_PATH_REGEX, " "),
   ).toLowerCase();
   if (!normalized.trim()) return [];
@@ -283,13 +287,16 @@ export function isArtifactPathLikeToken(text: string): boolean {
 }
 
 /**
- * Absolute paths written without a file extension, such as a compiled program
- * ("/app/sqlite/sqlite3"). Relative ones are left out: "read/write" is not a path.
+ * Absolute paths that extractArtifactPathCandidates misses: a file without an extension, such as a
+ * compiled program ("/app/sqlite/sqlite3"), or of a type it doesn't list ("/app/meeting.ics").
+ * Relative ones are left out: "read/write" is not a path.
  */
-export function extractExtensionlessAbsolutePaths(text: string): string[] {
+export function extractUnlistedAbsolutePaths(text: string): string[] {
   const matches = String(text || "").matchAll(/(?:^|[\s"'`(])(\/[\w@%+.~/-]*[\w-])/g);
   const paths = new Set(Array.from(matches, (match) => match[1]));
-  return Array.from(paths).filter((candidate) => path.posix.extname(candidate) === "");
+  return Array.from(paths).filter(
+    (candidate) => !TRAILING_ARTIFACT_EXTENSION_REGEX.test(candidate),
+  );
 }
 
 export function extractArtifactPathCandidates(text: string): string[] {

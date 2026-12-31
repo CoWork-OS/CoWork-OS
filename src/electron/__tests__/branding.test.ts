@@ -1,4 +1,5 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,7 +23,9 @@ import {
   APP_BUNDLE_ID,
   APP_DISPLAY_NAME,
   applyApplicationIdentity,
+  bundleSwitchesIconAppearance,
   getApplicationInternalName,
+  getDesktopIconPath,
   getTrayIconImage,
 } from "../branding";
 
@@ -65,6 +68,39 @@ function pngSize(file: string): { width: number; height: number } {
   const header = fs.readFileSync(file);
   return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) };
 }
+
+describe("light and dark app icons", () => {
+  it("uses the dark tile by default and the light one when asked", () => {
+    expect(path.basename(getDesktopIconPath() ?? "")).toMatch(/^icon\.(png|ico)$/);
+    expect(getDesktopIconPath("light")).toBe(path.join(process.cwd(), "build", "icon-light.png"));
+  });
+
+  it("packages the catalog macOS reads the light and dark icons from", () => {
+    const { build } = JSON.parse(fs.readFileSync("package.json", "utf8"));
+    expect(build.mac.extendInfo.CFBundleIconName).toBe("AppIcon");
+    expect(build.mac.extraResources).toContainEqual({
+      from: "build/Assets.car",
+      to: "Assets.car",
+    });
+    expect(fs.existsSync(path.join("build", "Assets.car"))).toBe(true);
+  });
+
+  it.runIf(process.platform === "darwin")(
+    "leaves the Dock icon to macOS only when the running bundle has the catalog",
+    () => {
+      const resources = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-icon-"));
+      const original = process.resourcesPath;
+      Object.defineProperty(process, "resourcesPath", { value: resources, configurable: true });
+      try {
+        expect(bundleSwitchesIconAppearance()).toBe(false);
+        fs.writeFileSync(path.join(resources, "Assets.car"), "catalog");
+        expect(bundleSwitchesIconAppearance()).toBe(true);
+      } finally {
+        Object.defineProperty(process, "resourcesPath", { value: original, configurable: true });
+      }
+    },
+  );
+});
 
 describe("getTrayIconImage", () => {
   beforeEach(() => {

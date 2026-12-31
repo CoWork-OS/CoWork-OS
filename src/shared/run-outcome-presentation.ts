@@ -23,6 +23,9 @@ export function canRespondToTaskRequest(task: RunSnapshot): boolean {
   );
 }
 
+/** Said when nothing more is known. A surface that can show the task's own error says that instead. */
+export const NO_OUTCOME_DETAIL = "Review the task for details.";
+
 // Keep result guidance free of task contents. These strings are also used in notifications
 // and channel deliveries whose audience can differ from the workspace owner's.
 export function describeOutcomeFollowUp(task: RunSnapshot, outcome: RunOutcome): string {
@@ -76,7 +79,7 @@ export function describeOutcomeFollowUp(task: RunSnapshot, outcome: RunOutcome):
         default:
           return outcome.kind === "partial"
             ? "Review the available work and remaining steps."
-            : "Review the task for details.";
+            : NO_OUTCOME_DETAIL;
       }
     case "none":
     case "wait":

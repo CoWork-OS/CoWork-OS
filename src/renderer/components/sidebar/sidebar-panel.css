@@ -69,6 +69,56 @@ html.visual-calm .app-layout {
   border-top-left-radius: 14px;
 }
 
+/* In a narrow window the panel is a drawer over the page. */
+.app-layout.sidebar-drawer-open {
+  position: relative;
+}
+
+/* The rail's More menu opens over the drawer. */
+.app-layout.sidebar-drawer-open > .sidebar-rail {
+  z-index: 62;
+}
+
+html .app .app-layout.sidebar-drawer-open > .sidebar.sidebar-panel {
+  position: absolute;
+  z-index: 61;
+  top: 0;
+  bottom: 0;
+  left: var(--sidebar-rail-width, 48px);
+  height: auto;
+  margin-top: 0;
+  border-right: 1px solid var(--sidebar-panel-border);
+  /* The panel's colour is a tint and the page colour is 97% opaque: two layers of it keep the
+     page's text from showing through. */
+  background:
+    linear-gradient(var(--sidebar-panel-bg), var(--sidebar-panel-bg)),
+    linear-gradient(var(--color-bg-primary), var(--color-bg-primary)), var(--color-bg-primary) !important;
+  box-shadow: 16px 0 40px rgba(15, 23, 42, 0.16);
+  animation: sidebar-drawer-in 0.18s var(--ease-out);
+}
+
+.sidebar-drawer-backdrop {
+  position: absolute;
+  z-index: 60;
+  inset: 0 0 0 var(--sidebar-rail-width, 48px);
+  background: rgba(15, 23, 42, 0.18);
+}
+
+@keyframes sidebar-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @keyframes sidebar-drawer-in {
+    from {
+      opacity: 0;
+    }
+  }
+}
+
 /* The panel's right edge can be dragged (SidebarResizeHandle). Its width follows the
    pointer directly, together with the session header and tabs above the main view. */
 .app-layout > .sidebar.sidebar-panel {
@@ -331,7 +381,7 @@ html.visual-calm .app-layout .spreadsheet-resizable-sidebar {
 }
 
 .sidebar-panel-new .sidebar-panel-new-label {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -342,22 +392,6 @@ html.visual-calm .app-layout .spreadsheet-resizable-sidebar {
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* Calm's Home / Build / Agents switch spans the panel under the header, on the
-   same 8px inset as the rows, 32px tall like them. */
-html.visual-calm .sidebar-panel .sidebar-panel-segments {
-  display: flex;
-  flex-shrink: 0;
-  margin: 0 var(--sb-inset) 12px;
-}
-
-html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
-  flex: 1;
-  min-width: 0;
-  height: 26px;
-  padding: 0 8px;
-  font-size: 13px;
 }
 
 /* ---------- Search ---------- */
@@ -409,19 +443,13 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   color: var(--color-text-primary);
 }
 
-/* The 18px glyph overhangs the 16px slot by 1px each side; without this the
-   flex slot squeezes it to 16px. */
-.sidebar-search-icon-slot > svg {
-  flex-shrink: 0;
-}
-
 .sidebar.sidebar-panel.cli-sidebar
   .sidebar-panel-search
   .sidebar-sessions-search
   input[type="search"] {
   background: transparent;
   color: var(--color-text-primary);
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .sidebar.sidebar-panel.cli-sidebar
@@ -634,6 +662,8 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   right: auto;
   z-index: var(--layer-popover);
   width: 220px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   margin: 0;
 }
 
@@ -754,6 +784,39 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   color: var(--color-warning);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
+}
+
+.sidebar-attention-group {
+  display: flex;
+  align-items: center;
+}
+
+.next-attention-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 7px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font: 500 13px/1.2 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sidebar-panel .next-attention-button {
+  margin-inline: auto var(--sb-pad);
+  padding-block: 3px;
+}
+
+.next-attention-button kbd {
+  font: 500 11px/1.25 var(--font-ui);
+}
+
+.next-attention-button:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
 }
 
 /* The project menu is a 24px button, centred on the axis. */

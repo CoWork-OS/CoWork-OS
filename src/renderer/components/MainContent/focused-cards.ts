@@ -388,7 +388,7 @@ export const FOCUSED_CARD_POOL: FocusedCard[] = [
     iconName: "shield",
     title: "Set safety limits",
     desc: "Control what your AI can and cannot do",
-    action: { type: "settings", tab: "system" },
+    action: { type: "settings", tab: "guardrails" },
     category: "setup",
   },
 

@@ -75,7 +75,9 @@ export class ComposerDraftStore {
         normalized.draftKey,
         normalized.workspaceId,
         normalized.taskId,
-        normalized.surface,
+        // The existing index distinguishes the main composer from a side chat.
+        // Build is another main composer. Its distinct key and payload own it.
+        normalized.surface === "build" ? "main" : normalized.surface,
         normalized.remoteDeviceId ?? null,
         payloadJson,
         normalized.revision,
@@ -130,7 +132,12 @@ export class ComposerDraftStore {
         taskId: nextTaskId,
         ...(nextRemoteDeviceId ? { remoteDeviceId: nextRemoteDeviceId } : {}),
       };
-      if (nextTaskId || nextRemoteDeviceId) delete nextDraft.connectorsOff;
+      if (nextTaskId || nextRemoteDeviceId) {
+        delete nextDraft.connectorsOff;
+        delete nextDraft.model;
+        delete nextDraft.program;
+        delete nextDraft.checkout;
+      }
 
       const result = this.db
         .prepare(

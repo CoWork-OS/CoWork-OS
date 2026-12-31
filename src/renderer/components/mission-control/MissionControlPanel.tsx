@@ -51,7 +51,7 @@ export function MissionControlPanel({
   if (loading) {
     return (
       <div className="mc-v2">
-        <div className="mc-v2-loading">{agentContext.getUiCopy("mcLoading")}</div>
+        <div className="mc-v2-loading loading-note">{agentContext.getUiCopy("mcLoading")}</div>
       </div>
     );
   }

@@ -1,4 +1,5 @@
 import { dispatchExternal } from "../agent/runtime/external-action";
+import { sendToSessionViews } from "../windows/session-windows";
 /**
  * Canvas Manager
  *
@@ -1190,10 +1191,7 @@ export class CanvasManager {
       this.eventCallback(event);
     }
 
-    // Broadcast to main window
-    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      this.mainWindow.webContents.send(IPC_CHANNELS.CANVAS_EVENT, event);
-    }
+    sendToSessionViews(this.mainWindow, IPC_CHANNELS.CANVAS_EVENT, event);
   }
 
   // ===== Checkpoint / State History =====

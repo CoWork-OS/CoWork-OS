@@ -11,7 +11,7 @@
 
 .prfu-chip-wrap {
   position: relative;
-  flex-shrink: 0;
+  min-width: 0;
 }
 
 .prfu-chip {
@@ -19,7 +19,7 @@
   align-items: center;
   gap: 5px;
   height: 24px;
-  max-width: 240px;
+  max-width: min(240px, 100%);
   padding: 0 9px;
   border: 1px solid var(--color-border-subtle);
   border-radius: 999px;
@@ -46,6 +46,7 @@
 }
 
 .prfu-chip-number {
+  flex-shrink: 0;
   color: var(--color-text);
 }
 
@@ -262,4 +263,95 @@
   .prfu-spin {
     animation: none;
   }
+}
+
+.prfu-watch,
+.prfu-merge {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.prfu-popover .prfu-watch,
+.prfu-popover .prfu-merge {
+  margin-bottom: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.prfu-watch .prfu-section-label {
+  margin-bottom: 0;
+}
+
+.prfu-watch-text {
+  margin: 0;
+  color: var(--color-text-muted);
+  line-height: 1.4;
+}
+
+.prfu-watch-text.prfu-failing {
+  color: var(--color-error);
+}
+
+.prfu-merge-confirm {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.prfu-merge code {
+  font-family: var(--font-mono);
+  font-size: 0.95em;
+}
+
+.prfu-merge .prfu-popover-note {
+  margin: 0;
+}
+
+.prfu-merge-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.prfu-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.prfu-button:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+}
+
+.prfu-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.prfu-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.prfu-button-primary {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-bg-primary);
+}
+
+.prfu-button-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-accent) 88%, #000000);
 }

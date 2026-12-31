@@ -17,6 +17,92 @@ afterEach(() => {
 });
 
 describe("CLI argument parsing", () => {
+  it("keeps handoff identifiers and the reviewed digest out of positional arguments", () => {
+    const exported = parseArgs(["handoff", "export", "--task", "task", "--out", "/tmp/work"]);
+    expect(exported.rest).toEqual(["export"]);
+    expect(exported.flags.get("--task")).toBe("task");
+    expect(exported.flags.get("--out")).toBe("/tmp/work");
+    const imported = parseArgs([
+      "handoff",
+      "import",
+      "dir",
+      "--environment",
+      "env",
+      "--agent",
+      "agent",
+      "--expect-review",
+      "a".repeat(64),
+      "--apply-checkout",
+      "review/continue",
+    ]);
+    expect(imported.rest).toEqual(["import", "dir"]);
+    expect(imported.flags.get("--environment")).toBe("env");
+    expect(imported.flags.get("--agent")).toBe("agent");
+    expect(imported.flags.get("--expect-review")).toBe("a".repeat(64));
+    expect(imported.flags.get("--apply-checkout")).toBe("review/continue");
+  });
+
+  it("previews the destination, sends the reviewed digest and reports only a real receipt", async () => {
+    vi.spyOn(ControlPlaneClient.prototype, "connect").mockResolvedValue();
+    vi.spyOn(ControlPlaneClient.prototype, "close").mockImplementation(() => {});
+    const write = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const digest = "c".repeat(64);
+    const review = {
+      sourceWorkspaceId: "source",
+      sourceTaskId: "task",
+      destination: {
+        workspaceId: "other",
+        environmentId: "env",
+        environmentRevision: 1,
+        agentId: "agent",
+        agentVersion: 2,
+      },
+      files: [{ path: "report.md", size: 125, sha256: "b".repeat(64), alreadyPresent: true }],
+      reviewDigest: digest,
+      manifestChecksum: "f".repeat(64),
+    };
+    const result = { review, restoredPaths: ["report.md"], skipped: [], packageId: "handoff-1" };
+    const request = vi
+      .spyOn(ControlPlaneClient.prototype, "request")
+      .mockResolvedValueOnce({ ...result, dryRun: true })
+      .mockResolvedValueOnce({
+        ...result,
+        session: { id: "session" },
+        receipt: { status: "received", recordedAt: 10, taskId: "other-task", reviewDigest: digest },
+      });
+    const args = [
+      "handoff",
+      "import",
+      "/tmp/fixture",
+      "--environment",
+      "env",
+      "--agent",
+      "agent",
+      "--no-discover",
+      "--token",
+      "test-token",
+    ];
+    expect(await main([...args, "--dry-run"])).toBe(0);
+    expect(request).toHaveBeenLastCalledWith(
+      "managedSession.importHandoff",
+      expect.objectContaining({ environmentId: "env", agentId: "agent", dryRun: true }),
+    );
+    const preview = write.mock.calls.flat().join(" ");
+    expect(preview).toContain("--expect-review " + digest);
+    expect(preview).toContain('unchanged · "report.md"');
+    expect(preview).not.toContain("Destination receipt");
+    expect(await main([...args, "--expect-review", digest])).toBe(0);
+    expect(request).toHaveBeenLastCalledWith(
+      "managedSession.importHandoff",
+      expect.objectContaining({ expectedReviewDigest: digest }),
+    );
+    expect(write.mock.calls.flat().join(" ")).toContain("Destination receipt received");
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    expect(await main([...args, "--expect-review"])).not.toBe(0);
+    expect(await main([...args, "--apply-checkout", "review/continue"])).not.toBe(0);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it("separates command, positional args, and value flags", () => {
     const parsed = parseArgs([
       "run",

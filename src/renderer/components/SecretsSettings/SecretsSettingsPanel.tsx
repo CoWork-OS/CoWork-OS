@@ -24,7 +24,7 @@ function when(value?: number): string {
 }
 
 /**
- * Settings > Secrets: API keys and tokens the agent can use without seeing them. Each is sent
+ * Settings > Security > Secrets: API keys and tokens the agent can use without seeing them. Each is sent
  * only to the hosts listed for it. Values are written once and never shown again.
  */
 export function SecretsSettingsPanel() {

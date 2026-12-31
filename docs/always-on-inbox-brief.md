@@ -26,6 +26,18 @@ An internet-connected Node daemon can run the **Daily unread email recap** while
 3. The brief sends headers and snippets from up to 10 unread inbox messages to the configured model. A Chat delivery waits in **Automations → Activity** for approval of the destination and message text. The Activity entry shows the returned Chat message ID after delivery.
 4. If Google Chat accepts the request and the response is interrupted, reopen the same run in Activity. The workflow offers one follow-up review to check delivery against the original request ID. Chat returns the existing message for a repeated request with the same ID and credentials. Use the original run for recovery. A new run creates a new delivery request.
 
+### Review one decision on another paired browser
+
+In the paired browser, open a pending action in **Automations → Activity**, then select **Open
+review link** and **Copy link**. Another browser paired with the same host can use the link to
+review the host, Google Chat space, message, revision and age. Opening it does not send the
+message. The link carries only identifiers, the revision digest and the request timestamp.
+
+Links expire 24 hours after the host requested the decision. An answered, cancelled or replaced
+review cannot be answered through the old link, even when a delivery retry has identical text.
+Use **Activity** to inspect the current request or receipt. Expiring a link leaves a pending
+approval available there.
+
 ## Acceptance
 
 - Activate one recurrence on the Node host and fully quit CoWork Desktop. The paired browser should show one workflow run and its pending review.
@@ -36,5 +48,7 @@ An internet-connected Node daemon can run the **Daily unread email recap** while
 ### Repeat the isolated smoke test
 
 On a macOS development machine with Node 24, OpenSSL, the repository dependencies, and the Playwright Chromium browser installed, run `npm run qa:always-on-inbox` from the repository root. The runner starts a temporary Electron profile, a loopback-only Node daemon, and synthetic Gmail, Google Chat, and model providers. It creates a daily recurrence, quits Desktop, and reopens the original pending approval in a paired phone-size browser after a simulated response loss. The result must show one provider message and the same receipt in both browser sessions. The recovery screenshot is written to `output/playwright/always-on-inbox/`.
+
+With the web and daemon builds already present, `node scripts/qa/smoke-always-on-inbox.mjs --decision-only` checks the paired-browser links and receipt without launching Desktop. The disposable daemon, browser proxy and model fixture use only `127.0.0.1`.
 
 The live pilot uses a dedicated test account, synthetic mail, a private Chat space, and a physical phone paired over the test host's private HTTPS address.

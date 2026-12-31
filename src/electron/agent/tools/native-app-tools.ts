@@ -18,6 +18,7 @@ import {
   LiveTaskRegistry,
   type LiveSessionCapability,
 } from "../../live-session/controller/live-task-registry";
+import { installedAppName } from "../../computer-use/installed-app";
 import { takeoverRefusedBundleIds } from "../../computer-use/always-allowed-apps";
 import { LiveOverlayWindows } from "../../live-session/overlay-ids";
 
@@ -112,6 +113,12 @@ export const NativeAppInputSchema = z.discriminatedUnion("action", [
     .object({ action: z.literal("drag"), ...snapshot, path: z.array(point).min(2).max(100) })
     .strict(),
 ]);
+/** Takes the agent's reason for using the app off the input: only the approval card shows it. */
+function splitPurpose(raw: unknown): { input: unknown; purpose?: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { input: raw };
+  const { purpose, ...input } = raw as Record<string, unknown>;
+  return typeof purpose === "string" ? { input, purpose } : { input: raw };
+}
 /**
  * Live-session takeover: real mouse and keyboard input at global screen points. Never part of
  * the model-facing schema below; accepted only for the live session's own instance (its
@@ -202,6 +209,11 @@ const toolProperties = Object.assign(
         "scroll",
         "drag",
       ],
+    },
+    purpose: {
+      type: "string",
+      description:
+        "One short sentence on what you need the app for, shown to the user when they are asked to allow it. Set it on the first action for an app.",
     },
   },
 );
@@ -299,7 +311,8 @@ export class NativeAppTools {
     if (process.platform !== "darwin")
       throw new Error("Local background native app control requires macOS");
     if (isPointerRequest(raw)) return await this.runPointer(raw, assertPrivateCaptureAllowed);
-    const input = NativeAppInputSchema.parse(raw);
+    const { input: rawInput, purpose } = splitPurpose(raw);
+    const input = NativeAppInputSchema.parse(rawInput);
     await requireNativeDesktopSession();
     assertPrivateCaptureAllowed();
     const readOnly = input.action === "observe" || input.action === "windows";
@@ -328,7 +341,8 @@ export class NativeAppTools {
         : apps.find((app) => app.pid === pid)?.bundleId;
     if (!bundleId) throw new Error("Selected app exited or has no stable bundle identity");
     // The app's name, when it is running, for the approval ("Always allow TextEdit").
-    const appName = apps.find((app) => app.bundleId === bundleId)?.appName;
+    const runningName = apps.find((app) => app.bundleId === bundleId)?.appName;
+    let appName = runningName === "Unknown App" ? undefined : runningName;
     // A live session may act in its target app while that app is in front (see
     // LiveTaskRegistry), so its consent must not promise background-only control. Only the
     // controller's own instance asks it; every other task, registry and app keeps the
@@ -338,7 +352,6 @@ export class NativeAppTools {
       tool: "native_app",
       kind: "native_background_app",
       bundleId,
-      ...(appName && appName !== "Unknown App" ? { targetApp: appName } : {}),
       backgroundOnly: !liveConsent,
       ...(liveConsent ? { liveSession: true } : {}),
       taskConsentScope: liveConsent
@@ -353,6 +366,10 @@ export class NativeAppTools {
     assertPrivateCaptureAllowed();
     if (!authority || this.appConsents.get(bundleId) !== authority) {
       this.appConsents.delete(bundleId);
+      // An app that is not running yet is only known by its bundle ID.
+      appName ??= await installedAppName(bundleId);
+      assertPrivateCaptureAllowed();
+      const label = appName ? `${appName} (${bundleId})` : bundleId;
       // The live session's pill mirrors only approvals its own calls are waiting on.
       const endLiveWait = liveConsent ? this.liveCapability?.beginApprovalWait() : undefined;
       let approved: boolean;
@@ -361,9 +378,19 @@ export class NativeAppTools {
           this.taskId,
           "computer_use",
           liveConsent
-            ? `Control ${appName && appName !== "Unknown App" ? `${appName} (${bundleId})` : bundleId} during this live session. CoWork may act in this app while it is in front, only when your keyboard and mouse have been still, and pauses when you use it.`
-            : `Control ${bundleId} in the background for this task`,
-          details,
+            ? `Control ${label} during this live session. CoWork may act in this app while it is in front, only when your keyboard and mouse have been still, and pauses when you use it.`
+            : `Control ${label} in the background for this task.`,
+          // The name is left out of `details`: it can differ between calls (it is unknown until
+          // the app runs), and a consent bound to it would ask again for the same app.
+          { ...details, ...(appName ? { targetApp: appName } : {}) },
+          {
+            appAccess: {
+              name: appName ?? bundleId,
+              bundleId,
+              level: liveConsent ? "live" : "background",
+              ...(purpose ? { purpose } : {}),
+            },
+          },
         );
       } finally {
         endLiveWait?.();

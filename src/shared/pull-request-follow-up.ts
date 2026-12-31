@@ -35,22 +35,51 @@ export interface PullRequestChecks {
   cancelledNames: string[];
 }
 
+export interface PullRequestFeedback {
+  /** Newest comment or review by an owner, member or collaborator of the repository. */
+  trustedAt?: number;
+  /** Newest comment or review by anyone else, such as a stranger on a public repository. */
+  outsideAt?: number;
+}
+
 export interface PullRequestStatus extends PullRequestRef {
   title: string;
   state: PullRequestState;
   headBranch: string;
+  headSha?: string;
+  baseSha?: string;
+  /** The commit the merge made on the target branch. */
+  mergeSha?: string;
+  /** Named checks with an explicit success outcome. Neutral and skipped are excluded. */
+  successfulChecks?: string[];
+  rollupComplete?: boolean;
   baseBranch: string;
   checks: PullRequestChecks;
   review: PullRequestReview;
   /** Conversation comments plus reviews that left a note. */
   comments: number;
+  /** What people other than the pull request's author wrote, split by who may change the code. */
+  feedback?: PullRequestFeedback;
+  /** False while GitHub is still working out whether it can be merged. */
+  mergeKnown?: boolean;
   /** What stands between this pull request and merging, most pressing first. Empty when merged or closed. */
   blockers: PullRequestBlocker[];
   fetchedAt: number;
 }
 
+/** What became of the session's own checkout once its pull request was merged. */
+export interface MergedCheckout {
+  state: "removed" | "kept";
+  /** One sentence for the person. */
+  text: string;
+  /** Something still uses it, so it's looked at again. */
+  busy?: true;
+  /** Set when only the person's word is missing. Names exactly what `text` describes. */
+  removal?: string;
+}
+
 export type PullRequestStatusResult =
-  | { ok: true; status: PullRequestStatus }
+  | { ok: true; status: PullRequestStatus; checkout?: MergedCheckout }
   | { ok: false; reason: "gh_missing" | "gh_signed_out" | "not_found" | "failed"; message: string };
 
 export type PullRequestRepairKind =
@@ -78,9 +107,13 @@ export const GH_PR_VIEW_FIELDS = [
   "reviewDecision",
   "statusCheckRollup",
   "headRefName",
+  "headRefOid",
+  "baseRefOid",
   "baseRefName",
+  "mergeCommit",
   "comments",
   "reviews",
+  "author",
 ].join(",");
 
 const NAME = "[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,99})";
@@ -97,10 +130,15 @@ export function parsePullRequestUrl(value: unknown): PullRequestRef | null {
   if (typeof value !== "string" || value.length > 300) return null;
   const match = PR_URL_EXACT.exec(value.trim());
   if (!match) return null;
-  return toRef(match[1], match[2], Number(match[3]));
+  return toPullRequestRef(match[1], match[2], Number(match[3]));
 }
 
-function toRef(owner: string, repo: string, number: number): PullRequestRef | null {
+/** A pull request of a repository, or null for a name or number GitHub can't have given out. */
+export function toPullRequestRef(
+  owner: string,
+  repo: string,
+  number: number,
+): PullRequestRef | null {
   if (repo.endsWith(".git") || owner.includes("..") || repo.includes("..")) return null;
   if (!Number.isSafeInteger(number) || number < 1) return null;
   return { url: `https://github.com/${owner}/${repo}/pull/${number}`, owner, repo, number };
@@ -111,7 +149,7 @@ export function pullRequestUrlsIn(text: string): PullRequestRef[] {
   const out: PullRequestRef[] = [];
   const seen = new Set<string>();
   for (const match of text.slice(0, 200_000).matchAll(PR_URL_IN_TEXT)) {
-    const ref = toRef(match[1], match[2], Number(match[3]));
+    const ref = toPullRequestRef(match[1], match[2], Number(match[3]));
     if (!ref || seen.has(ref.url.toLowerCase())) continue;
     seen.add(ref.url.toLowerCase());
     out.push(ref);
@@ -200,7 +238,8 @@ export function pullRequestsOpenedIn(
   return out.slice(0, MAX_SESSION_PULL_REQUESTS);
 }
 
-function str(value: unknown, max: number): string {
+/** Text from GitHub on one line, without control or invisible characters. */
+export function visibleText(value: unknown, max: number): string {
   if (typeof value !== "string") return "";
   return value
     .replace(/\p{Cc}|\p{Cf}/gu, " ")
@@ -247,11 +286,46 @@ function summarizeChecks(rollup: unknown): PullRequestChecks {
     if (outcome === "failed" || outcome === "cancelled") {
       const names = outcome === "failed" ? checks.failingNames : checks.cancelledNames;
       if (names.length >= MAX_CHECK_NAMES) continue;
-      const name = str(entry.name ?? entry.context, MAX_CHECK_NAME_CHARS);
+      const name = visibleText(entry.name ?? entry.context, MAX_CHECK_NAME_CHARS);
       if (name && !names.includes(name)) names.push(name);
     }
   }
   return checks;
+}
+
+function loginOf(value: unknown): string {
+  const login = value && typeof value === "object" ? (value as Record<string, unknown>).login : "";
+  return typeof login === "string" ? login.toLowerCase() : "";
+}
+
+/** The repository's own people: only their notes may start work on their own. */
+const TRUSTED_ASSOCIATIONS = ["OWNER", "MEMBER", "COLLABORATOR"];
+
+/**
+ * When others last wrote on the pull request. Notes by its author are left out: the agent
+ * writes with the same account, and would otherwise answer itself.
+ */
+function summarizeFeedback(data: Record<string, unknown>): PullRequestFeedback {
+  const author = loginOf(data.author);
+  const out: PullRequestFeedback = {};
+  const add = (item: unknown, time: "createdAt" | "submittedAt") => {
+    if (!item || typeof item !== "object") return;
+    const note = item as Record<string, unknown>;
+    if (note.viewerDidAuthor === true || note.isMinimized === true) return;
+    if (author && loginOf(note.author) === author) return;
+    // An approval without a word asks for nothing, and a pending review isn't sent yet.
+    const state = upper(note.state);
+    if (state === "PENDING" || (state === "APPROVED" && !visibleText(note.body, 10))) return;
+    const at = typeof note[time] === "string" ? Date.parse(note[time] as string) : NaN;
+    if (!Number.isFinite(at) || at <= 0) return;
+    const key = TRUSTED_ASSOCIATIONS.includes(upper(note.authorAssociation))
+      ? "trustedAt"
+      : "outsideAt";
+    if (at > (out[key] ?? 0)) out[key] = at;
+  };
+  if (Array.isArray(data.comments)) for (const item of data.comments) add(item, "createdAt");
+  if (Array.isArray(data.reviews)) for (const item of data.reviews) add(item, "submittedAt");
+  return out;
 }
 
 /**
@@ -288,6 +362,20 @@ export function summarizePullRequest(
           ? "review_required"
           : null;
   const checks = summarizeChecks(data.statusCheckRollup);
+  const rollup = Array.isArray(data.statusCheckRollup) ? data.statusCheckRollup : undefined;
+  const successfulChecks = rollup?.slice(0, 500).flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const name = visibleText(item.name ?? item.context, MAX_CHECK_NAME_CHARS);
+    const success =
+      item.context !== undefined
+        ? upper(item.state) === "SUCCESS"
+        : upper(item.status) === "COMPLETED" && upper(item.conclusion) === "SUCCESS";
+    return name && success ? [name] : [];
+  });
+  const oid = (v: unknown) =>
+    typeof v === "string" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(v)
+      ? v.toLowerCase()
+      : undefined;
   const conversation = Array.isArray(data.comments) ? data.comments.length : 0;
   const reviewNotes = Array.isArray(data.reviews)
     ? data.reviews.filter(
@@ -313,15 +401,32 @@ export function summarizePullRequest(
     if (state === "draft") blockers.push("draft");
   }
 
+  const mergeSha =
+    state === "merged" ? oid((data.mergeCommit as { oid?: unknown } | null)?.oid) : undefined;
   return {
     ...expected,
-    title: str(data.title, MAX_TITLE_CHARS) || `Pull request #${expected.number}`,
+    ...(mergeSha ? { mergeSha } : {}),
+    title: visibleText(data.title, MAX_TITLE_CHARS) || `Pull request #${expected.number}`,
     state,
-    headBranch: str(data.headRefName, MAX_BRANCH_CHARS),
-    baseBranch: str(data.baseRefName, MAX_BRANCH_CHARS),
+    headBranch: visibleText(data.headRefName, MAX_BRANCH_CHARS),
+    ...(oid(data.headRefOid)
+      ? {
+          headSha: oid(data.headRefOid),
+          baseSha: oid(data.baseRefOid),
+          successfulChecks,
+          rollupComplete:
+            !!rollup &&
+            rollup.length > 0 &&
+            rollup.length <= 500 &&
+            rollup.every((item) => item && typeof item === "object"),
+        }
+      : {}),
+    baseBranch: visibleText(data.baseRefName, MAX_BRANCH_CHARS),
     checks,
     review,
     comments: conversation + reviewNotes,
+    feedback: summarizeFeedback(data),
+    mergeKnown: upper(data.mergeable) === "MERGEABLE" || upper(data.mergeable) === "CONFLICTING",
     blockers,
     fetchedAt,
   };
@@ -350,6 +455,20 @@ export function pullRequestHeadline(status: PullRequestStatus): string {
   if (first) return BLOCKER_TEXT[first];
   if (status.state === "draft") return "Draft";
   return "Ready to merge";
+}
+
+/**
+ * Whether merging can be offered: open, nothing in the way, every check finished, and GitHub has
+ * worked out that it merges cleanly.
+ */
+export function isReadyToMerge(status: PullRequestStatus): boolean {
+  return (
+    status.state === "open" &&
+    status.blockers.length === 0 &&
+    status.checks.pending === 0 &&
+    status.mergeKnown === true &&
+    !!status.headSha
+  );
 }
 
 export type PullRequestTone = "good" | "bad" | "waiting" | "done";

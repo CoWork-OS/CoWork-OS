@@ -8,6 +8,7 @@ import {
   CANONICAL_ARTIFACT_PATH_REGEX,
   descriptionCreatesFormatArtifact,
   extractArtifactExtensionsFromText,
+  SAMPLE_COMMAND_REDIRECT_REGEX,
 } from "./step-contract";
 import {
   canonicalizeToolName,
@@ -43,21 +44,37 @@ const NEGATED_ARTIFACT_CLAUSE_REGEX = new RegExp(
   "gi",
 );
 
+const INPUT_FILE_NAME = String.raw`(?:[\w./~-]+\.[a-z0-9]{1,5}\b|["'“‘\x60][^"'”’\x60\n]+\.[a-z0-9]{1,5}["'”’\x60])`;
+// A file that says what a result must equal: "running it gives exactly data.txt", "identical to
+// a.csv", "matches expected.json". The user already has it. A name or path that must equal
+// something is an output: "whose filename matches report.md", "the name is exactly report.md".
+const EXPECTED_CONTENT_FILE_REGEX = new RegExp(
+  String.raw`(?<!\b(?:file)?(?:names?|paths?)\s+(?:(?:that|which|is|are|be|must|should|has|have|to|exactly)\s+)*)` +
+    String.raw`\b((?:gives?|yields?|reproduces?|returns|prints|outputs)\s+exactly|identical\s+to|equal\s+to|equals|match(?:es)?(?:\s+exactly)?)\s+` +
+    String.raw`(?:(?:the|my|original|file)\s+)*${INPUT_FILE_NAME}`,
+  "gi",
+);
+
 /**
- * Contract prompt with negated artifact clauses removed, for
- * inferring which output files the user affirmatively asked for.
+ * Contract prompt with negated artifact clauses and files that only say what a result must
+ * equal removed, for inferring which output files the user affirmatively asked for.
  */
 function promptForArtifactIntent(
   taskTitle: string,
   taskPrompt: string,
   preserveCase = false,
 ): string {
+  // A title is often the start of the request. Leave out a command it was cut off in.
+  const title =
+    taskTitle?.split("`").length % 2 === 0
+      ? taskTitle.slice(0, taskTitle.lastIndexOf("`"))
+      : taskTitle;
   const request = artifactRequestClauses(
-    `${taskTitle}\n${normalizePromptForContracts(taskPrompt)}`.replace(
+    `${title}\n${normalizePromptForContracts(taskPrompt)}`.replace(
       NEGATED_ARTIFACT_CLAUSE_REGEX,
       " ",
     ),
-  );
+  ).replace(EXPECTED_CONTENT_FILE_REGEX, "$1 ");
   return preserveCase ? request : request.toLowerCase();
 }
 const STRATEGY_CONTEXT_BLOCK_REGEX =
@@ -107,6 +124,7 @@ const COMMAND_OR_API_EVIDENCE_TOOLS = new Set([
   "gpu_run_command",
   "gpu_job_status",
   "gpu_job_wait",
+  "studio_job_status",
   "execute_code",
   "http_request",
   "web_fetch",
@@ -432,7 +450,6 @@ export function promptIsMultiFileWebAppCreation(prompt: string): boolean {
 // A file the prompt names as source material: "from scene-1.png and clip-1.mp4",
 // "using notes.md", "turn report.pdf into ...". "in"/"to"/"as" are left out on
 // purpose: "save it in report.md" and "export to deck.pptx" name outputs.
-const INPUT_FILE_NAME = String.raw`(?:[\w./~-]+\.[a-z0-9]{1,5}\b|["'“‘\x60][^"'”’\x60\n]+\.[a-z0-9]{1,5}["'”’\x60])`;
 const INPUT_FILE_REFERENCE_REGEX = new RegExp(
   String.raw`\b(?:from|using|use|based\s+on|read|reading|open|load|parse|analy[sz]e|summari[sz]e|review|turn|convert|transform|attached|given|provided)\s+` +
     String.raw`(?:(?:a|an|the|my|this|these|those|attached|existing|uploaded)\s+)*` +
@@ -546,8 +563,20 @@ export function extractExplicitOutputRequirements(taskTitle: string, taskPrompt:
   // extension dots are followed by an alphanumeric character.
   const creationClausePattern =
     /\b(?:create|make|generate|produce|write|save|export|draft|build|prepare|render|convert)\b(?:[^.!?\n]|\.(?=[A-Za-z0-9])){0,160}/gi;
+  // A verb inside a sample command is no order: "Usage: `python convert.py in.csv > out.csv`".
+  const samples = [...prompt.matchAll(SAMPLE_COMMAND_REDIRECT_REGEX)].map((sample) => ({
+    start: sample.index + sample[0].indexOf("`"),
+    end: sample.index + sample[0].length,
+  }));
   match = creationClausePattern.exec(prompt);
   while (match) {
+    const { index } = match;
+    const sample = samples.find(({ start, end }) => index > start && index < end);
+    if (sample) {
+      creationClausePattern.lastIndex = sample.end;
+      match = creationClausePattern.exec(prompt);
+      continue;
+    }
     const clause = stripInputFileReferences(match[0] || "");
     // Quoted destinations may contain spaces and non-ASCII characters. Match
     // them as a whole before trying the bare filename pattern.

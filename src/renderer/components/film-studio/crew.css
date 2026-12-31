@@ -1,0 +1,891 @@
+/* The crew and the channel of a film: agent cards, "Add agent", sign-ins and files on servers,
+   messages, the message box and the conversation with an agent on a server.
+   Tokens and shared classes are in film-studio.css. */
+
+/* ---------- Agent cards ---------- */
+
+html:root .film-studio .fs-crew {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: var(--fs-3);
+}
+
+html:root .film-studio .fs-agent-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fs-2);
+  min-width: 0;
+  padding: var(--fs-3) var(--fs-3) var(--fs-3) var(--fs-4);
+  border: 1px solid var(--calm-border);
+  border-radius: var(--calm-radius-card);
+  background: var(--calm-surface);
+}
+
+html:root .film-studio .fs-agent-card[data-state="needs_you"] {
+  border-color: color-mix(in srgb, var(--fs-attention) 55%, transparent);
+}
+
+html:root .film-studio .fs-agent-card > header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+html:root .film-studio .fs-agent-card > header > div {
+  flex: 1;
+  min-width: 0;
+}
+
+html:root .film-studio .fs-agent-card h3 {
+  font: 600 var(--fs-text-l) / 1.35 var(--font-ui);
+}
+
+html:root .film-studio .fs-agent-card header p {
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-s);
+}
+
+/* The ring is the agent's colour, the same as its dot in the channel. */
+html:root .film-studio .fs-agent-mark {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 2px solid var(--fs-agent);
+  border-radius: 50%;
+}
+
+html:root .film-studio .fs-agent-state {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  height: 20px;
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-m);
+  line-height: 20px;
+}
+
+html:root .film-studio .fs-agent-state > .fs-dot {
+  align-self: center;
+}
+
+html:root .film-studio .fs-agent-state-label {
+  flex-shrink: 0;
+  color: var(--fs-tone);
+  font-weight: 500;
+}
+
+html:root .film-studio .fs-agent-step {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Two lines always, so the buttons of a row of cards stand on one line. */
+html:root .film-studio .fs-agent-role {
+  display: -webkit-box;
+  min-height: 38px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-m);
+  line-height: 19px;
+  overflow-wrap: anywhere;
+}
+
+html:root .film-studio .fs-agent-holds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fs-1) var(--fs-2);
+  min-width: 0;
+  min-height: 22px;
+}
+
+html:root .film-studio .fs-claim {
+  --fs-tone: var(--calm-text-secondary);
+  flex-shrink: 1;
+  max-width: 200px;
+  min-width: 0;
+}
+
+html:root .film-studio .fs-agent-card > footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: var(--fs-1);
+}
+
+html:root .film-studio .fs-agent-card > footer > .fs-icon-button {
+  margin-inline-start: auto;
+}
+
+/* Direct messages reuse the channel's names, colours and body. */
+html:root .film-studio .fs-exchange {
+  padding: var(--fs-2) 0;
+  font-size: var(--fs-text-m);
+  line-height: 1.5;
+}
+html:root .film-studio .fs-exchange summary {
+  display: block;
+  cursor: pointer;
+  list-style: none;
+}
+html:root .film-studio .fs-exchange summary::-webkit-details-marker {
+  display: none;
+}
+html:root .film-studio .fs-exchange-recipient {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fs-2);
+  max-width: 100%;
+}
+html:root .film-studio .fs-exchange time {
+  margin-inline-start: auto;
+}
+html:root .film-studio .fs-exchange summary:hover .fs-exchange-chevron {
+  color: var(--calm-accent);
+}
+html:root .film-studio .fs-exchange[open] .fs-exchange-chevron {
+  transform: rotate(90deg);
+}
+html:root .film-studio .fs-exchange-preview {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--calm-text-secondary);
+}
+html:root .film-studio .fs-exchange[open] .fs-exchange-preview {
+  display: none;
+}
+html:root .film-studio .fs-exchange .fs-message-body,
+html:root .film-studio .fs-exchange-preview {
+  margin-top: var(--fs-1);
+}
+
+/* ---------- Choosing with a click ---------- */
+
+html:root .film-studio .fs-receiver {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  max-width: 100%;
+  padding: 0 9px;
+  border: 1px solid var(--calm-border);
+  border-radius: var(--calm-radius-pill);
+  background: transparent;
+  color: var(--calm-text-secondary);
+  font: 500 var(--fs-text-s) / 1 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+html:root .film-studio .fs-receiver:hover {
+  background: var(--calm-surface-hover);
+  color: var(--calm-text);
+}
+
+html:root .film-studio .fs-receiver[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--calm-accent) 60%, transparent);
+  background: var(--fs-selected);
+  color: var(--calm-text);
+}
+
+html:root .film-studio .fs-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: var(--fs-2);
+}
+
+html:root .film-studio .fs-tile {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 6px var(--fs-3);
+  border: 1px solid var(--calm-border);
+  border-radius: var(--calm-radius-item);
+  background: transparent;
+  color: var(--calm-text);
+  font: 400 var(--fs-text-m) / 1.35 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+html:root .film-studio .fs-tile:hover {
+  border-color: var(--calm-border-strong);
+  background: var(--calm-surface-hover);
+}
+
+html:root .film-studio .fs-tile[aria-checked="true"] {
+  border-color: var(--calm-accent);
+  background: var(--fs-selected);
+}
+
+html:root .film-studio .fs-tile-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+html:root .film-studio :is(.fs-tile, .fs-not-ready-row) > :not(.fs-tile-text) {
+  flex-shrink: 0;
+}
+
+html:root .film-studio :is(.fs-tile, .fs-not-ready-row) strong {
+  font-weight: 500;
+}
+
+html:root .film-studio :is(.fs-tile, .fs-not-ready-row) small {
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-s);
+}
+
+html:root .film-studio .fs-not-ready-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 0 6px var(--fs-3);
+  font-size: var(--fs-text-m);
+  line-height: 1.35;
+}
+
+/* ---------- Add agent, sign-ins, files ---------- */
+
+html:root .film-studio .fs-part {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+html:root .film-studio .fs-part + .fs-part {
+  padding-top: 18px;
+  border-top: 1px solid var(--calm-border);
+}
+
+html:root .film-studio .fs-part > h3 {
+  font: 600 var(--fs-text-l) / 1.4 var(--font-ui);
+}
+
+html:root .film-studio .fs-runtime {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fs-3);
+  min-width: 0;
+}
+
+html:root .film-studio :is(.fs-runtime, .fs-field, .fs-modal-body) > .fs-segmented {
+  align-self: flex-start;
+}
+
+html:root .film-studio .fs-field > .fs-checkbox {
+  align-items: flex-start;
+  font-weight: 400;
+}
+
+html:root .film-studio .fs-handle-input {
+  position: relative;
+  display: block;
+  max-width: 260px;
+}
+
+html:root .film-studio .fs-handle-input > span {
+  position: absolute;
+  inset: 0 auto 0 11px;
+  display: grid;
+  place-items: center;
+  color: var(--calm-text-muted);
+  pointer-events: none;
+}
+
+html:root .film-studio .fs-handle-input > .fs-input {
+  padding-left: 27px;
+}
+
+html:root .film-studio .fs-footer-start {
+  flex: 1 1 200px;
+  justify-content: flex-start;
+  min-width: 0;
+}
+
+html:root .film-studio .fs-button.fs-footer-start {
+  flex: 0 0 auto;
+  margin-inline-end: auto;
+}
+
+html:root .film-studio .fs-command {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--fs-2);
+  padding: 10px var(--fs-2) 10px var(--fs-3);
+  border-radius: var(--calm-radius-item);
+  background: var(--calm-surface-hover);
+}
+
+html:root .film-studio .fs-command > code {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 0;
+  background: none;
+  color: var(--calm-text);
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+html:root .film-studio .fs-files > .fs-list {
+  max-height: 320px;
+  margin-top: var(--fs-2);
+  overflow-y: auto;
+  border-block: 1px solid var(--calm-border);
+}
+
+html:root .film-studio .fs-files li {
+  display: flex;
+  align-items: center;
+  gap: var(--fs-3);
+  min-height: 36px;
+  padding: var(--fs-1) var(--fs-2) var(--fs-1) 0;
+}
+
+html:root .film-studio .fs-files li > .fs-checkbox {
+  flex: 1;
+}
+
+html:root .film-studio .fs-files li > .fs-num {
+  min-width: 60px;
+  text-align: right;
+}
+
+html:root .film-studio .fs-paths {
+  margin: var(--fs-1) 0 var(--fs-3);
+  color: var(--calm-text-secondary);
+}
+
+/* ---------- Channel ---------- */
+
+html:root .film-studio .fs-channel-head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--fs-2);
+  height: 44px;
+  padding: 0 var(--fs-2) 0 var(--fs-4);
+}
+
+html:root .film-studio .fs-channel-head h2 {
+  margin-inline-end: auto;
+  font: 600 var(--fs-text-l) / 1.4 var(--font-ui);
+}
+
+html:root .film-studio .fs-channel-scroll {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Older messages keep the place by themselves; the browser's own anchoring would add to it. */
+html:root .film-studio .fs-channel-messages {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+}
+
+html:root .film-studio .fs-channel-messages > div {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 0 var(--fs-4) var(--fs-3);
+}
+
+html:root .film-studio .fs-channel-earlier {
+  display: flex;
+  justify-content: center;
+}
+
+html:root .film-studio .fs-button.fs-channel-news {
+  position: absolute;
+  bottom: var(--fs-2);
+  left: 50%;
+  background: rgb(from var(--calm-surface-raised) r g b / 1);
+  box-shadow: var(--calm-shadow-pop);
+  transform: translateX(-50%);
+}
+
+html:root .film-studio .fs-message-day {
+  display: flex;
+  align-items: center;
+  gap: var(--fs-3);
+  padding: var(--fs-3) 0 var(--fs-1);
+  color: var(--calm-text-muted);
+  font-size: var(--fs-text-s);
+}
+
+html:root .film-studio .fs-message-day::before,
+html:root .film-studio .fs-message-day::after {
+  flex: 1;
+  height: 1px;
+  background: var(--calm-border);
+  content: "";
+}
+
+html:root .film-studio .fs-message {
+  position: relative;
+  padding: 10px 0 0;
+}
+
+html:root .film-studio .fs-message[data-follows] {
+  padding-top: var(--fs-1);
+}
+
+html:root .film-studio .fs-message-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  min-height: 22px;
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-m);
+}
+
+html:root .film-studio .fs-message-head > .fs-agent:first-child {
+  color: var(--calm-text);
+  font-weight: 600;
+}
+
+html:root .film-studio .fs-message-head > svg {
+  flex-shrink: 0;
+  color: var(--calm-text-muted);
+}
+
+html:root .film-studio .fs-message-head > .fs-chip {
+  height: 18px;
+  padding: 0 6px;
+}
+
+html:root .film-studio .fs-message-head > time {
+  margin-inline-start: 2px;
+  color: var(--calm-text-muted);
+  font-size: var(--fs-text-s);
+}
+
+html:root .film-studio .fs-message-you {
+  color: var(--fs-attention);
+  font-weight: 600;
+}
+
+html:root .film-studio .fs-message-gone {
+  font-style: italic;
+}
+
+/* The text begins under the name; the colour dots keep a column of their own. */
+html:root .film-studio .fs-message-content {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--fs-1);
+  padding-left: 14px;
+}
+
+html:root .film-studio .fs-message[data-open] .fs-message-content {
+  position: relative;
+}
+
+html:root .film-studio .fs-message[data-open] .fs-message-content::before {
+  position: absolute;
+  inset: 2px auto 0 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--fs-attention);
+  content: "";
+}
+
+html:root .film-studio .fs-message-body {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+html:root .film-studio .fs-message-body[data-cut] {
+  max-height: 240px;
+  overflow: hidden;
+  mask-image: linear-gradient(#000 calc(100% - 48px), transparent);
+}
+
+html:root .film-studio .fs-button.fs-message-more {
+  margin-left: calc(-1 * var(--fs-2));
+}
+
+html:root .film-studio .fs-message-note {
+  color: var(--calm-text-muted);
+  font-size: var(--fs-text-s);
+}
+
+html:root .film-studio .fs-message-quote {
+  display: block;
+  max-width: 100%;
+  padding: 0 0 0 var(--fs-2);
+  border: 0;
+  border-left: 2px solid var(--calm-border-strong);
+  border-radius: 0;
+  background: none;
+  color: var(--calm-text-secondary);
+  font: 400 var(--fs-text-s) / 1.5 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+html:root .film-studio .fs-message-quote > span {
+  display: block;
+}
+
+html:root .film-studio .fs-message-quote:hover {
+  color: var(--calm-text);
+}
+
+html:root .film-studio .fs-message-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--fs-1);
+  margin: var(--fs-1) 0;
+}
+
+/* Shown with the pointer or the focus on the message; it stands over the end of the first line. */
+html:root .film-studio .fs-icon-button.fs-message-reply {
+  position: absolute;
+  top: var(--fs-2);
+  right: -6px;
+  background: rgb(from var(--calm-page) r g b / 1);
+  opacity: 0;
+}
+
+html:root .film-studio .fs-message[data-follows] .fs-message-reply {
+  top: 0;
+}
+
+html:root .film-studio .fs-message:is(:hover, :focus-within) .fs-message-reply {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  html:root .film-studio .fs-icon-button.fs-message-reply {
+    opacity: 1;
+  }
+}
+
+html:root .film-studio .fs-message-system {
+  padding: 10px var(--fs-4) 0;
+  color: var(--calm-text-muted);
+  font-size: var(--fs-text-s);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+html:root .film-studio .fs-message-system[data-open] {
+  color: var(--fs-attention);
+}
+
+html:root .film-studio .fs-message-system > :is(time, .fs-button) {
+  vertical-align: middle;
+}
+
+html:root .film-studio [data-message-id][data-shown] {
+  border-radius: var(--fs-radius-s);
+  animation: fs-message-shown 1.6s ease-out;
+}
+
+@keyframes fs-message-shown {
+  from {
+    background: var(--fs-selected);
+  }
+}
+
+/* ---------- Message box ---------- */
+
+html:root .film-studio .fs-channel-foot {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: var(--fs-2);
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: var(--fs-2) var(--fs-4) var(--fs-3);
+}
+
+html:root .film-studio .fs-hand-over {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fs-2);
+}
+
+html:root .film-studio .fs-hand-over-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--fs-2);
+  padding-top: var(--fs-2);
+  border-top: 1px solid var(--calm-border);
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-m);
+}
+
+html:root .film-studio .fs-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fs-2);
+  min-width: 0;
+}
+
+html:root .film-studio .fs-composer-to {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-height: 84px;
+  overflow-y: auto;
+  color: var(--calm-text-muted);
+  font-size: var(--fs-text-s);
+}
+
+html:root .film-studio .fs-composer-about {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+html:root .film-studio .fs-attached {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--fs-2);
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-s);
+}
+
+html:root .film-studio .fs-composer-box {
+  position: relative;
+  border: 1px solid var(--calm-border-strong);
+  border-radius: var(--calm-radius-item);
+  background: var(--calm-surface);
+  transition: border-color 0.15s ease;
+}
+
+html:root .film-studio .fs-composer-box:has(textarea:focus-visible) {
+  border-color: var(--calm-accent);
+  outline: 1px solid var(--calm-accent);
+}
+
+html:root .film-studio .fs-composer-box > textarea {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  max-height: 220px;
+  padding: var(--fs-2) 10px 0;
+  overflow-y: auto;
+  border: 0;
+  background: none;
+  color: var(--calm-text);
+  field-sizing: content;
+  font: 400 var(--fs-text-l) / 1.45 var(--font-ui);
+  resize: none;
+}
+
+/* The box around it shows the focus. */
+html:root .film-studio .fs-composer-box > textarea:focus-visible {
+  outline: none;
+}
+
+html:root .film-studio .fs-composer-box > textarea::placeholder {
+  color: var(--calm-text-muted);
+}
+
+html:root .film-studio .fs-composer-tools {
+  display: flex;
+  align-items: center;
+  padding: var(--fs-1);
+}
+
+html:root .film-studio .fs-icon-button.fs-composer-send {
+  margin-inline-start: auto;
+  border-radius: 50%;
+  background: var(--calm-ink);
+  color: var(--calm-ink-contrast);
+}
+
+html:root .film-studio .fs-icon-button.fs-composer-send:disabled {
+  background: var(--fs-track);
+  color: var(--calm-text-secondary);
+}
+
+/* Room for one line always, so that choosing an agent does not move the box. */
+html:root .film-studio .fs-composer-effect {
+  min-height: 17px;
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-s);
+}
+
+html:root .film-studio .fs-mentions {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  z-index: 1;
+  width: min(320px, 100%);
+  max-height: 260px;
+  padding: var(--fs-1);
+  overflow-y: auto;
+  border: 1px solid var(--calm-border-strong);
+  border-radius: var(--calm-radius-item);
+  background: rgb(from var(--calm-surface-raised) r g b / 1);
+  box-shadow: var(--calm-shadow-pop);
+}
+
+html:root .film-studio .fs-mentions > li {
+  display: flex;
+  align-items: center;
+  gap: var(--fs-2);
+  height: 30px;
+  padding: 0 var(--fs-2);
+  border-radius: var(--fs-radius-s);
+  font-size: var(--fs-text-m);
+  cursor: pointer;
+}
+
+html:root .film-studio .fs-mentions > li > .fs-agent {
+  flex-shrink: 0;
+}
+
+html:root .film-studio .fs-mentions > li > .fs-truncate {
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-s);
+}
+
+html:root .film-studio .fs-mentions > li:is(:hover, [aria-selected="true"]) {
+  background: var(--calm-surface-hover);
+}
+
+/* ---------- Conversation with an agent on a server ---------- */
+
+html:root .film-studio .fs-turns {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fs-5);
+  min-width: 0;
+}
+
+html:root .film-studio .fs-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+html:root .film-studio .fs-turn-prompt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--fs-1);
+  padding: var(--fs-2) var(--fs-3);
+  border-radius: var(--calm-radius-item);
+  background: var(--calm-surface-hover);
+}
+
+html:root .film-studio .fs-turn-end {
+  color: var(--calm-text-muted);
+  font-size: var(--fs-text-s);
+}
+
+html:root .film-studio .fs-thinking {
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-m);
+}
+
+html:root .film-studio .fs-thinking > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+html:root .film-studio .fs-tools {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+html:root .film-studio .fs-tools > .fs-button {
+  margin-left: calc(-1 * var(--fs-2));
+}
+
+html:root .film-studio .fs-tools > ul {
+  width: 100%;
+}
+
+html:root .film-studio .fs-tools li {
+  display: grid;
+  grid-template-columns: 13px auto minmax(0, 1fr) minmax(0, auto);
+  align-items: center;
+  gap: var(--fs-2);
+  height: 24px;
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-s);
+}
+
+html:root .film-studio .fs-tools li > .fs-dot {
+  justify-self: center;
+}
+
+html:root .film-studio .fs-tools li[data-state="ok"] > svg {
+  color: var(--calm-success);
+}
+
+html:root .film-studio .fs-tools li[data-state="failed"] > svg {
+  color: var(--fs-error);
+}
+
+html:root .film-studio .fs-tool-name {
+  color: var(--calm-text);
+  font-weight: 500;
+}
+
+html:root .film-studio .fs-tool-result {
+  max-width: 180px;
+  color: var(--calm-text-muted);
+}
+
+html:root .film-studio .fs-sheet-foot {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--fs-2);
+  min-width: 0;
+}
+
+html:root .film-studio .fs-sheet-foot > .fs-channel-news {
+  bottom: calc(100% + 20px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:root .film-studio [data-message-id][data-shown] {
+    animation-timing-function: step-end;
+  }
+}

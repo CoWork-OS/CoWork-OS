@@ -1554,8 +1554,11 @@
 }
 
 .document-viewer-text {
-  font: inherit;
-  white-space: pre-wrap;
+  font-family: var(--font-mono);
+  font-size: var(--cw-mono-size, 13px);
+  white-space: var(--cw-code-white-space, pre-wrap);
+  overflow-wrap: anywhere;
+  overflow-x: auto;
 }
 
 .document-viewer-html h1,

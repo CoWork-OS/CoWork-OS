@@ -1,5 +1,7 @@
 import { InlineApprovalDraftReview } from "../ApprovalDraftReview";
 import { ApprovalActionCard } from "../ApprovalActionCard/ApprovalActionCard";
+import { AppAccessCard } from "../AppAccessCard/AppAccessCard";
+import { normalizeApprovalAppCard } from "../../../shared/approval-app-card";
 import {
   actionCardButtonLabel,
   normalizeApprovalActionCard,
@@ -14,6 +16,7 @@ import type { InputRequest } from "../../../shared/types";
 import { CommandRisks, QuestionPreview } from "./QuestionPreview";
 import { QuestionOptionContent, StructuredQuestionCard } from "./StructuredQuestionCard";
 import {
+  appCardKeyDecision,
   enterConfirmsDecision,
   isClickableTarget,
   isTypingTarget,
@@ -212,6 +215,13 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
     () => (activeQuestion && Array.isArray(activeQuestion.options) ? activeQuestion.options : []),
     [activeQuestion],
   );
+  const appCard = useMemo(
+    () =>
+      questions.length === 1 && activeQuestion?.id === ASSISTANT_APPROVAL_QUESTION_ID
+        ? normalizeApprovalAppCard(activeQuestion.appCard)
+        : undefined,
+    [activeQuestion, questions.length],
+  );
   const activeIsResponsibilityReview =
     activeQuestion?.id === RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID;
   const visibleOptions = useMemo(
@@ -292,6 +302,19 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
       if (!questions.length || !activeQuestion) return;
       // A modal on top (e.g. the image lightbox) handles Esc and the other shortcuts itself.
       if (keyEventFromModalDialog(event.target)) return;
+
+      const appDecision = appCard && appCardKeyDecision(event, document.activeElement);
+      if (appDecision) {
+        const option = activeQuestion.options.find((entry) =>
+          entry.label.trim().toLowerCase().startsWith(appDecision),
+        );
+        if (option) {
+          event.preventDefault();
+          event.stopPropagation();
+          onSubmit({ [activeQuestion.id]: { optionLabel: option.label } });
+          return;
+        }
+      }
 
       if (event.key === "Escape") {
         event.preventDefault();
@@ -382,6 +405,7 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
   }, [
     activeQuestion,
     activeQuestionIndex,
+    appCard,
     buildAnswers,
     canSubmit,
     currentQuestionAnswered,
@@ -500,6 +524,29 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
         </button>
       </>
     );
+    if (appCard) {
+      return (
+        <div className="input-request-composer-shell" role="region" aria-label="Your input needed">
+          <div
+            ref={cardRef}
+            className="input-request-card input-request-card-inline input-request-card-approval input-request-card-app"
+          >
+            <AppAccessCard
+              card={appCard}
+              options={visibleOptions}
+              selected={activeSelected}
+              onChoose={submitOption}
+              replyActions={activeOtherSelected ? replyActions : undefined}
+              detailsOpen={approvalDetailsOpen}
+              onToggleDetails={() => setApprovalDetailsOpen((open) => !open)}
+            >
+              {approvalDetails}
+              {otherField}
+            </AppAccessCard>
+          </div>
+        </div>
+      );
+    }
     // A calendar change is drawn as the event, with buttons named for what each one does. The
     // buttons still answer with the approval's own option labels.
     if (actionCard) {
@@ -582,6 +629,11 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
               <div className="input-request-approval-title">{title}</div>
               {activeQuestion.preview?.purpose && (
                 <p className="input-request-approval-purpose">“{activeQuestion.preview.purpose}”</p>
+              )}
+              {activeQuestion.preview?.unanswered && (
+                <p className="input-request-approval-purpose">
+                  {activeQuestion.preview.unanswered}
+                </p>
               )}
               {parts.coverage && (
                 <p className="input-request-approval-coverage">{parts.coverage}</p>

@@ -7,13 +7,13 @@ CoWork OS supports **Linux headless/server deployments**. This is intended for:
 - Docker installs (single host)
 - “No desktop UI required” operation
 
-The key idea: on Linux you typically do **not** run a desktop app UI. Instead you use:
+The key idea: on a Linux server you typically do **not** run a desktop app UI. Instead you use:
 
 - **Control Plane Web UI** (built-in, served by the daemon)
 - **Control Plane CLI** (`bin/coworkctl.js`)
 - Optional: messaging channels (Telegram/Discord/Slack/etc) as your “chat UI”
 
-If you need the desktop app UI on macOS or Windows, that’s a separate mode.
+If you need the desktop app UI on macOS, Windows or a Linux computer with a screen, that’s a separate mode. See [Linux Installation](linux-installation.md).
 
 MLX-LM is also a desktop-only Apple Silicon route: it requires native macOS
 `arm64` and is not available in Linux headless deployments. Use a Linux-compatible

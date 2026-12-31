@@ -1,7 +1,10 @@
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { isAutomatedTaskLike, isSpeculativeTask } from "../../shared/automated-task-detection";
 import type { AlwaysAllowedComputerUseApp } from "../../shared/computer-use-contract";
+import type { SensitiveAppCategory } from "../../shared/approval-app-card";
 import type { Task } from "../../shared/types";
+
+export type { SensitiveAppCategory };
 
 /**
  * Apps the user chose "Always allow" for when computer use asked to control them. A listed app
@@ -14,9 +17,6 @@ import type { Task } from "../../shared/types";
 const SETTINGS_KEY = "computer-use-apps";
 const MAX_APPS = 200;
 const BUNDLE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/;
-
-/** Why an app is sensitive: what controlling it could reach. */
-export type SensitiveAppCategory = "cowork" | "passwords" | "commands" | "files" | "system";
 
 /**
  * Apps that hold passwords, run commands, change system settings, or are CoWork itself.

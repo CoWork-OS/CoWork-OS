@@ -54,7 +54,9 @@ function context(sessionId = "session-1", operationKey?: string): WebRequestCont
   };
 }
 
-function harness(options: { allowShell?: boolean; task?: Task } = {}) {
+function harness(
+  options: { allowShell?: boolean; task?: Task; checkout?: ShellSessionInfo["checkout"] } = {},
+) {
   let clock = 1_000;
   let idCounter = 0;
   const tabs = new Map<string, ShellSessionInfo>();
@@ -69,16 +71,15 @@ function harness(options: { allowShell?: boolean; task?: Task } = {}) {
   streams.set(tab.id, { output: "", offset: 0, nextOffset: 0 });
 
   const terminal = {
-    createTab: vi.fn(
-      (params: { workspaceId: string; workspacePath: string; cwd?: string; title?: string }) => {
-        const created = terminalTab(`tab:${params.workspaceId}:opened-${tabs.size}`);
-        created.cwd = params.cwd ?? params.workspacePath;
-        created.lastCommand = params.title;
-        tabs.set(created.id, created);
-        streams.set(created.id, { output: "", offset: 0, nextOffset: 0 });
-        return { ...created };
-      },
-    ),
+    createTab: vi.fn((params: Parameters<TerminalPtyManager["createTab"]>[0]) => {
+      const created = terminalTab(`tab:${params.workspaceId}:opened-${tabs.size}`);
+      created.cwd = params.cwd ?? params.workspacePath;
+      if (params.checkout) created.checkout = params.checkout;
+      created.lastCommand = params.title;
+      tabs.set(created.id, created);
+      streams.set(created.id, { output: "", offset: 0, nextOffset: 0 });
+      return { ...created };
+    }),
     listTabs: vi.fn((workspaceId?: string) =>
       [...tabs.values()].filter(
         (candidate) => !workspaceId || candidate.workspaceId === workspaceId,
@@ -145,6 +146,7 @@ function harness(options: { allowShell?: boolean; task?: Task } = {}) {
     assertShellAllowed: vi.fn(async () => {
       if (options.allowShell === false) throw new Error("denied");
     }),
+    resolveCheckout: options.checkout ? async () => options.checkout! : undefined,
     terminal: terminal as unknown as Pick<
       TerminalPtyManager,
       | "createTab"
@@ -313,6 +315,33 @@ describe("browser terminal methods", () => {
     expect(opened.tab.scope).toBe("tab");
     expect(retry).toEqual(opened);
     expect(opened.tab.scopeTaskId).toBe(task.id);
+  });
+
+  it("uses a host-verified worktree and refuses to fall back when the host cannot verify it", async () => {
+    const root = workspace.path + "/.cowork-worktrees/12345678";
+    const isolated: Task = {
+      ...task,
+      worktreeStatus: "active",
+      worktreePath: root,
+      worktreeBranch: "review",
+    };
+    const unverified = harness({ task: isolated });
+    await expect(attach(unverified)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(unverified.terminal.createTab).not.toHaveBeenCalled();
+    const verified = harness({
+      task: isolated,
+      checkout: {
+        kind: "worktree",
+        taskId: task.id,
+        root,
+        startingBranch: "review",
+        branch: "review",
+      },
+    });
+    expect((await attach(verified)).tab.cwd).toBe(root);
+    expect(verified.terminal.createTab).toHaveBeenCalledWith(
+      expect.objectContaining({ workspacePath: root, cwd: root }),
+    );
   });
 
   it("hides unowned desktop tabs and prevents one task from attaching to another task tab", async () => {

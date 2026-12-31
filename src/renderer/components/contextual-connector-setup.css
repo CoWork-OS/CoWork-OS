@@ -63,13 +63,6 @@
 .contextual-connector-settings .connector-marketplace > :not(.mcp-modal-overlay) {
   display: none;
 }
-.onboarding-first-result-title {
-  margin: 0 0 14px;
-  font-size: clamp(23px, 3vw, 30px);
-  line-height: 1.2;
-  font-weight: 550;
-  text-align: left;
-}
 .onboarding-final-try textarea {
   min-width: 0;
   min-height: 96px;

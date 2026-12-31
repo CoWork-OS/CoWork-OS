@@ -49,7 +49,7 @@ to work around a connection or policy error.
 
 ## Workspace selection
 
-Select a saved workspace. Open **Settings → System & Security → SPACE sandbox**,
+Select a saved workspace. Open **Settings → Security → Safety Limits → SPACE sandbox**,
 enable **Use SPACE**, choose the published template, and enter input and output
 files, one workspace-relative path per line. Save the selection. Disable it and
 save to return to local automatic selection. Named access profiles still decide

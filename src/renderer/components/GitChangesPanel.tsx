@@ -272,9 +272,9 @@ function GitWorkspaceChanges({ workspace, api }: { workspace: Workspace; api: Br
               <span>{status?.changedFiles ?? 0}</span>
             </div>
             {loading && !status ? (
-              <div className="git-changes-empty">Loading repository…</div>
+              <div className="git-changes-empty loading-note">Loading repository…</div>
             ) : !status ? (
-              <div className="git-changes-empty">
+              <div className={`git-changes-empty${error ? "" : " loading-note"}`}>
                 {error ? "Git status could not be loaded." : "Loading repository…"}
               </div>
             ) : status.files.length ? (
@@ -374,7 +374,7 @@ function GitWorkspaceChanges({ workspace, api }: { workspace: Workspace; api: Br
                     {selectedDiff.result.diff || "No changes in this diff."}
                   </pre>
                 ) : (
-                  <pre className="git-changes-diff-empty">Loading diff…</pre>
+                  <pre className="git-changes-diff-empty loading-note">Loading diff…</pre>
                 )}
               </>
             ) : (

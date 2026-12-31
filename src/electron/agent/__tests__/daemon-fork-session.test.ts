@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { claudeCodeTurnPermits } from "../claude-code/provenance";
 import { AgentDaemon } from "../daemon";
+import * as checkouts from "../checkout-continuation";
+
+vi.mock("../checkout-continuation", async (original) => {
+  const actual = await original<typeof checkouts>();
+  return { ...actual, planForkCheckout: vi.fn(actual.planForkCheckout) };
+});
 
 describe("AgentDaemon.forkTaskSession", () => {
   it("creates a forked task with session lineage metadata", async () => {
@@ -215,6 +221,8 @@ describe("AgentDaemon.forkTaskSession", () => {
             executionMode: "execute",
             allowedTools: ["read_file"],
             connectorsOff: ["notes"],
+            externalRuntime: { kind: "acpx", agent: "claude" },
+            secondOpinion: { eventId: "reply" },
             worktreeMode: "worktree",
             worktreeBaseBranch: "feature/base",
           },
@@ -250,9 +258,13 @@ describe("AgentDaemon.forkTaskSession", () => {
           toolRestrictions: ["*"],
           allowedTools: [],
           connectorsOff: ["notes"],
+          // It only talks, so a connected model answers, also beside an outside runtime.
+          externalRuntime: undefined,
         }),
       }),
     );
+    // Beside a review opened as a thread, it is a side chat and not another review.
+    expect(createTaskRecord.mock.calls[0][0].agentConfig).not.toHaveProperty("secondOpinion");
     // The user typed the side chat's first question.
     expect(sendMessage).toHaveBeenCalledWith(
       "side-task",
@@ -359,6 +371,21 @@ describe("AgentDaemon.forkTaskSession", () => {
       initialMessage: "   ",
     });
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("lets a second opinion read the checkout of the session it is about", () => {
+    const source = { id: "s", worktreeStatus: "active", worktreePath: "/checkout" };
+    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+      taskRepo: { findById: (id: string) => (id === "s" ? source : undefined) },
+    } as Any);
+    const side = { id: "side", source: "side_chat", branchFromTaskId: "s" };
+    const review = { ...side, agentConfig: { secondOpinion: { eventId: "reply" } } };
+    expect(daemonLike.activeWorktreePath(source)).toBe("/checkout");
+    expect(daemonLike.activeWorktreePath(review)).toBe("/checkout");
+    expect(daemonLike.activeWorktreePath(side)).toBeUndefined();
+    // Nor does it take in the session's history as a side chat does.
+    expect(daemonLike.isSideChatTask(review)).toBe(false);
+    expect(daemonLike.isSideChatTask(side)).toBe(true);
   });
 
   it("refreshes sidechat parent context with missing parent events before later turns", () => {
@@ -485,5 +512,136 @@ describe("AgentDaemon.forkTaskSession", () => {
     expect(result?.sideChatTurnContext).toContain("Active timeline stage: BUILD");
     expect(result?.sideChatTurnContext).toContain("Running ping test now");
     expect(result?.sideChatTurnContext).toContain("do not use them as the current parent status");
+  });
+
+  it("does not fork a review that Claude Code wrote, because the fork could never answer", async () => {
+    const createTaskRecord = vi.fn();
+    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+      taskRepo: {
+        findById: () => ({
+          id: "review",
+          source: "side_chat",
+          branchFromTaskId: "task-1",
+          agentConfig: {
+            readOnlyExecution: true,
+            externalRuntime: { kind: "acpx", agent: "claude" },
+            secondOpinion: { reviewer: { runtime: "claude-code" } },
+          },
+        }),
+      },
+      createTaskRecord,
+    });
+    await expect(
+      AgentDaemon.prototype.forkTaskSession.call(daemonLike, { taskId: "review" }),
+    ).rejects.toThrow("can't be forked");
+    expect(createTaskRecord).not.toHaveBeenCalled();
+  });
+
+  it("runs an edited message in a fork that keeps the opening request and ends before it", async () => {
+    const message = (id: string, timestamp: number, text: string) => ({
+      id,
+      eventId: id,
+      taskId: "task-1",
+      timestamp,
+      type: "user_message",
+      payload: { message: text },
+    });
+    const createTaskRecord = vi.fn().mockReturnValue({
+      task: { id: "forked-task", title: "Edit 2 · Original task" },
+      derived: {
+        route: { intent: "debug", domain: "code", confidence: 0.9, signals: [] },
+        strategy: { conversationMode: "task", executionMode: "execute" },
+      },
+    });
+    const cloneForkHistoryEvents = vi.fn();
+    const carryUntrustedSources = vi.fn();
+    const sendMessage = vi.fn().mockResolvedValue({ queued: false });
+    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+      taskRepo: {
+        findById: vi.fn().mockReturnValue({
+          id: "task-1",
+          title: "Original task",
+          prompt: "Original prompt",
+          workspaceId: "workspace-1",
+          source: "manual",
+          promptProvenance: "user_typed",
+        }),
+      },
+      getTaskEventsForReplay: vi
+        .fn()
+        .mockReturnValue([
+          message("event-1", 1, "Original prompt"),
+          message("event-2", 2, "Second request"),
+          message("event-3", 3, "Third request"),
+        ]),
+      createTaskRecord,
+      cloneForkHistoryEvents,
+      carryUntrustedSources,
+      sendMessage,
+      logEvent: vi.fn(),
+      logTaskIntentRouted: vi.fn(),
+    } as Any);
+    const permit = vi.spyOn(claudeCodeTurnPermits, "permitMessage");
+    const params = {
+      taskId: "task-1",
+      branchLabel: "edit 2",
+      fromEventId: "event-2",
+      initialMessage: "Better second request",
+      keepPromptProvenance: true,
+      sentFromMainWindow: true,
+      rerun: {
+        title: "Edit 2 · Original task",
+        origin: { taskId: "task-1", messageId: "event-2" },
+        before: 2,
+        note: "Files changed",
+      },
+    };
+
+    await AgentDaemon.prototype.forkTaskSession.call(daemonLike, params);
+
+    expect(createTaskRecord).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Edit 2 · Original task",
+        prompt: "Original prompt",
+        taskOverrides: expect.objectContaining({
+          branchFromTaskId: "task-1",
+          branchFromEventId: "event-2",
+          branchLabel: "edit 2",
+        }),
+      }),
+    );
+    expect(cloneForkHistoryEvents.mock.calls[0][0].events.map((event: Any) => event.id)).toEqual([
+      "event-1",
+    ]);
+    // The new session read what the first one read.
+    expect(carryUntrustedSources).toHaveBeenCalledWith("task-1", "forked-task");
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    const options = sendMessage.mock.calls[0][4];
+    expect(sendMessage.mock.calls[0].slice(0, 2)).toEqual(["forked-task", "Better second request"]);
+    expect(options).toMatchObject({
+      messageSource: "user",
+      returnOnAccepted: true,
+      contextNote: "Files changed",
+    });
+    expect(permit).toHaveBeenCalledWith("forked-task", "Better second request", options.messageId);
+
+    sendMessage.mockRejectedValueOnce(new Error("This model is not signed in."));
+    await expect(
+      AgentDaemon.prototype.forkTaskSession.call(daemonLike, params),
+    ).rejects.toMatchObject({ taskId: "forked-task", message: "This model is not signed in." });
+
+    // A branch that can't be made names the new session too, so it is removed.
+    daemonLike.taskRepo.update = vi.fn();
+    vi.mocked(checkouts.planForkCheckout).mockResolvedValueOnce({
+      config: {},
+      commit: "abc",
+      open: async () => {
+        throw new Error("No space left on device");
+      },
+    } as Any);
+    await expect(
+      AgentDaemon.prototype.forkTaskSession.call(daemonLike, params),
+    ).rejects.toMatchObject({ taskId: "forked-task", message: "No space left on device" });
+    permit.mockRestore();
   });
 });

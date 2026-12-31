@@ -153,6 +153,40 @@ The `gpu_*` tools run commands on, and copy files to and from, a machine outside
 
 See [Cloud GPU machines](../cloud-gpu.md).
 
+### Studio
+
+[Studio](../studio.md) coordinates agents, files and jobs in a project. Roles are suggestions.
+The current seat determines which project and tool catalog an agent can use. An assignment alone
+does not start a turn. A handover rechecks the selected account and work or file revision.
+Local sessions retain their workspace access even when project records are separate.
+A file approval is tied to its digest. The review dialog shows plain text and never executes a submission.
+
+- **Money**: only the person can rent or end a machine, in the desktop window, with the price in view. No
+  agent tool and no other window can. The main process reads the price again, checks the monthly limit
+  and records the rental before it sends one order. An order without a clear answer is searched for, never
+  repeated. The one automatic ending needs the person's choice when renting, and every frame verified by
+  checksum;
+- **Provider keys** are stored encrypted and go only to that provider's fixed address. The window learns
+  only whether a key exists;
+- **Agents on the person's own sign-in** (Claude Code, added agents, programs on servers) start only after
+  a click in the main window, once per click. Messages from other agents wait for that click;
+- **Automatic starts** require an available model on the chosen provider. Changing to a plan,
+  choosing a Mixture of Agents preset or deleting a session stops automatic delivery.
+- **Messages between agents**, quoted replies and cut metadata carry outside text. Only the person's
+  own replies can answer a pending question.
+- **Crew tools** reach a session only when it belongs to a project’s crew. Added agents use a server on
+  `127.0.0.1` with one random token for each agent;
+- **Project jobs** started by an agent need **Crew may use it** for that project and machine.
+  The `gpu_*` tools still ask for task-level consent. General, research and writing jobs send
+  only explicitly selected inputs. Results can be retrieved by selection or agent submission.
+  Only film projects support frame-based automatic completion.
+- **Film renders** can also copy scripts, settings and notes from the film folder. Studio filters names
+  that suggest keys on automatic transfers, agent requests and folder uploads. The person can name
+  individual files outside the permanent exclusions. CoWork does not search inside files.
+- **Programs on servers** are the person's unchanged installations with the sign-in made there. CoWork never
+  reads, copies or stores that sign-in and never passes them an API key. They run outside CoWork's sandbox with
+  the rights of the server's user.
+
 ### Approval Context
 
 When CoWork asks for approval on export-sensitive actions, the prompt can include:
@@ -311,6 +345,7 @@ convenience.
 | Saving | `LLMProviderFactory.saveSettings` rejects provider settings that contain a token, whoever the caller is. |
 | Loading | `LLMProviderFactory.loadSettings` deletes a saved token and writes the cleaned settings. It writes nothing when there is nothing to remove or the settings can't be decrypted. If the write fails, the token is still left out of the settings in use. |
 | Importing | Imports from other assistants, `.env` files and the process environment skip a token and report it. |
+| Added agents | `ConnectedAgentsStore` refuses a token as an agent's variable and leaves out one saved earlier. |
 | Agent commands | `ShellTools` does not pass a token in `ANTHROPIC_API_KEY` to the command-line agents it starts. |
 
 Deleting a token does not revoke it at Anthropic. Copies of the database made before the upgrade,
@@ -336,6 +371,35 @@ own auto mode decides; with Full access, CoWork's permission rules answer withou
 paths and blocked commands are refused in every one, and profiles with limits that a program
 outside the sandbox can't be held to are refused as a whole. Only messages the person sends in the desktop window can start a turn. The checks and
 their tests are in [Running a session in your own Claude Code](../claude-code-runtime.md).
+
+### Sessions in Other Agents
+
+Installed programs using the Agent Client Protocol run outside CoWork's sandbox and decide themselves
+what they ask about. CoWork can't see or stop anything else, so they need Full access, and only
+messages the person sends in the desktop window can start a turn. What an agent asks still passes
+protected paths, blocked commands and the permission rules, and is only ever allowed once. The
+window names one of the known programs or an entry of the public agent registry, never a command, and
+gets the names of saved variables, not their values. A registry entry can only start a program that is
+already installed. Shells, script runtimes and system tools are refused, a program from a package must
+belong to that package, and its arguments are fixed when the person adds it. The checks and their tests are in
+[Running a session in another agent](../connected-agents.md).
+
+When the person opens **Continue a chat**, CoWork reads Claude Code's records or asks an agent for its
+chats. The window names only a program and a chat's id; the main process finds the file or folder
+itself, and only the owner's main window can ask. See
+[Continuing a chat](../outside-chats.md#what-cowork-reads).
+
+When the person reviews a pull request, their own `gh` sign-in sends it. The window names only a
+repository and a number, and only the owner's main window can ask. The main process accepts the
+repositories of the person's projects and pull requests a session opened, conversations it has just
+read, and lines that are in the changes. Text from GitHub is shown without raw HTML or pictures and
+never goes into a message to an agent. See
+[Reviewing a pull request](../pull-request-review.md#implementation).
+
+When the person opens a **phone screen**, they use the phone themselves, and agents get no access to
+it. The window names only a phone's id, which must be in a list the main process has just read, and
+only the window that opened a view can use it. Text is quoted for the phone's own shell. See
+[Phone screen](../phone-screen.md#implementation).
 
 ### Memory Write Governance
 

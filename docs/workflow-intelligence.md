@@ -132,7 +132,7 @@ This keeps CoWork useful before it becomes autonomous and avoids surprising task
 
 Workflow Intelligence appears in:
 
-- **Welcome screen**: optional `Next actions` under the message box, enabled from **Settings > Appearance > Home widgets > Show next actions**
+- **Welcome screen**: optional `Next actions` under the message box, enabled from **Settings > General > Home > Show next actions**
 - **Home dashboard**: automation inbox items and recent automation activity
 - **Settings > Automations > Workflow Intelligence**: policy, target, run, and diagnostic controls
 - **Suggestions panel**: review, act, snooze, and dismiss active suggestions

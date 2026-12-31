@@ -4,6 +4,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -54,11 +55,7 @@ export interface SidebarRailProps {
    * Given while the panel is hidden: the rail then also starts sessions and lists the panel's
    * projects and current sessions as icons.
    */
-  strip?: SidebarStripItemsProps & {
-    onNewSession: () => void;
-    /** Leaves the open session for Home. */
-    onShowHome: () => void;
-  };
+  strip?: SidebarStripItemsProps & { onNewSession: () => void };
   /** Test seams; the app reads pins and order from localStorage. */
   initialPinnedIds?: SidebarDestinationId[];
   initialRailOrder?: SidebarDestinationId[];
@@ -84,15 +81,7 @@ function RailItemContent({
   );
 }
 
-/** Fixed rail items and pinned items reorder separately. */
-type RailGroup = "rail" | "pinned";
-
 const RAIL_DRAG_TYPE = "application/x-cowork-rail-destination";
-
-interface RailDrag {
-  id: SidebarDestinationId;
-  group: RailGroup;
-}
 
 interface RailDrop {
   id: SidebarDestinationId;
@@ -181,11 +170,11 @@ function RailButton({
   );
 }
 
-/** Left rail: icon-only destinations, pinned More items, and the More menu. */
+/** Left rail, the one list of destinations: icons, then the More menu for the rest. */
 function SidebarRailComponent({
   activeId,
   settingsActive = false,
-  onNavigate: onNavigateView,
+  onNavigate,
   onOpenSettings,
   workspaceId,
   updateAvailable = false,
@@ -205,32 +194,35 @@ function SidebarRailComponent({
     () => initialRailOrder ?? readSidebarRailOrder(),
   );
   const [moreOpen, setMoreOpen] = useState(false);
-  const [drag, setDrag] = useState<RailDrag | null>(null);
+  const [drag, setDrag] = useState<SidebarDestinationId | null>(null);
   const [drop, setDrop] = useState<RailDrop | null>(null);
   const navRef = useRef<HTMLElement>(null);
   const moreRef = useRef<HTMLDivElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const closeMore = useCallback(() => setMoreOpen(false), []);
   useDismissable(moreRef, moreOpen, closeMore);
   useMenuKeyboard(moreRef, moreOpen, closeMore);
   const mac = useMemo(isMacPlatform, []);
 
-  // The strip shows the open session as its own item, so Home leaves it. With the panel open,
-  // Home stands for the session view as well and keeps the session.
-  const sessionOpenInStrip = Boolean(strip?.selectedTaskId);
-  const onShowHome = strip?.onShowHome;
-  const onNavigate = useCallback(
-    (id: SidebarDestinationId) => {
-      if (id === "home" && sessionOpenInStrip) onShowHome?.();
-      else onNavigateView(id);
-    },
-    [onNavigateView, onShowHome, sessionOpenInStrip],
-  );
-
   const layout = useMemo(
     () => getSidebarRailLayout({ isCalm, isBrowserHost }, pinnedIds, railOrder),
     [isBrowserHost, isCalm, pinnedIds, railOrder],
   );
-  const railIsCustom = isCustomSidebarRailOrder({ isCalm, isBrowserHost }, railOrder);
+  // The menu opens beside More, or higher up where the window is too short. It stays there while
+  // it is open: pinning adds an icon above More, which would move the menu under the pointer.
+  const moreMenuTopRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const menu = moreMenuRef.current;
+    const anchorTop = moreRef.current?.getBoundingClientRect().top;
+    if (!moreOpen || !menu || anchorTop === undefined) {
+      moreMenuTopRef.current = null;
+      return;
+    }
+    moreMenuTopRef.current ??= Math.min(anchorTop, window.innerHeight - 8 - menu.offsetHeight);
+    menu.style.top = `${moreMenuTopRef.current - anchorTop}px`;
+  }, [layout, moreOpen]);
+
+  const railIsCustom = isCustomSidebarRailOrder({ isCalm, isBrowserHost }, pinnedIds, railOrder);
   const activeIsHiddenInMore =
     activeId !== null &&
     layout.more.some((item) => item.id === activeId) &&
@@ -268,19 +260,14 @@ function SidebarRailComponent({
     });
   };
 
-  const groupIds = (group: RailGroup) =>
-    (group === "rail" ? layout.rail : layout.pinned).map((destination) => destination.id);
+  const railIds = layout.rail.map((destination) => destination.id);
 
-  const applyGroupOrder = (group: RailGroup, next: SidebarDestinationId[]) => {
-    if (group === "rail") {
-      // An order moved back to the default is stored as no order.
-      const stored = isCustomSidebarRailOrder({ isCalm, isBrowserHost }, next) ? next : [];
-      setRailOrder(stored);
-      writeSidebarRailOrder(stored);
-    } else {
-      setPinnedIds(next);
-      writePinnedSidebarDestinations(next);
-    }
+  const applyRailOrder = (next: SidebarDestinationId[]) => {
+    // An order moved back to the default is stored as no order.
+    const custom = isCustomSidebarRailOrder({ isCalm, isBrowserHost }, pinnedIds, next);
+    const stored = custom ? next : [];
+    setRailOrder(stored);
+    writeSidebarRailOrder(stored);
   };
 
   const clearDrag = () => {
@@ -288,44 +275,40 @@ function SidebarRailComponent({
     setDrop(null);
   };
 
-  /** Drag and keyboard handlers for one item; items only move within their group. */
-  const reorderProps = (destination: SidebarDestination, group: RailGroup) => ({
-    dragging: drag?.id === destination.id,
+  /** Drag and keyboard handlers for one item. */
+  const reorderProps = (destination: SidebarDestination) => ({
+    dragging: drag === destination.id,
     drop: drop?.id === destination.id ? drop.position : null,
     onDragStart: (event: DragEvent<HTMLButtonElement>) => {
       event.dataTransfer.effectAllowed = "move";
       // A private type, so text fields and other drop targets ignore the drag.
       event.dataTransfer.setData(RAIL_DRAG_TYPE, destination.id);
       setMoreOpen(false);
-      setDrag({ id: destination.id, group });
+      setDrag(destination.id);
     },
     onDragOver: (event: DragEvent<HTMLButtonElement>) => {
-      if (!drag || drag.group !== group) return;
+      if (!drag) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = "move";
       const rect = event.currentTarget.getBoundingClientRect();
       const position: RailDrop["position"] =
         event.clientY < rect.top + rect.height / 2 ? "before" : "after";
       const next: RailDrop | null =
-        drag.id === destination.id ? null : { id: destination.id, position };
+        drag === destination.id ? null : { id: destination.id, position };
       if (next?.id !== drop?.id || next?.position !== drop?.position) setDrop(next);
     },
     onDrop: (event: DragEvent<HTMLButtonElement>) => {
       event.preventDefault();
-      if (drag && drop && drag.group === group) {
-        applyGroupOrder(
-          group,
-          moveSidebarDestination(groupIds(group), drag.id, drop.id, drop.position),
-        );
+      if (drag && drop) {
+        applyRailOrder(moveSidebarDestination(railIds, drag, drop.id, drop.position));
       }
       clearDrag();
     },
     onDragEnd: clearDrag,
     onKeyboardMove: (delta: -1 | 1) => {
-      const ids = groupIds(group);
-      const next = shiftSidebarDestination(ids, destination.id, delta);
-      if (next.join() === ids.join()) return;
-      applyGroupOrder(group, next);
+      const next = shiftSidebarDestination(railIds, destination.id, delta);
+      if (next.join() === railIds.join()) return;
+      applyRailOrder(next);
       // React moves the node, which can drop focus; keep it on the moved item.
       requestAnimationFrame(() => {
         navRef.current
@@ -343,7 +326,7 @@ function SidebarRailComponent({
 
   const badgeFor = (id: SidebarDestinationId) => (id === "inbox" ? inboxUnreadCount : 0);
   // The strip marks the open session itself; Home would be a second highlight.
-  const highlightedId = sessionOpenInStrip && activeId === "home" ? null : activeId;
+  const highlightedId = strip?.selectedTaskId && activeId === "home" ? null : activeId;
   const showUpdateItem = updateAvailable && updateSupported && Boolean(onViewUpdate);
   const flagSettings = updateAvailable && !showUpdateItem;
 
@@ -377,7 +360,7 @@ function SidebarRailComponent({
           badge={badgeFor(destination.id)}
           shortcut={shortcutFor(destination.id)}
           onSelect={onNavigate}
-          {...reorderProps(destination, "rail")}
+          {...reorderProps(destination)}
         />
       ))}
 
@@ -396,6 +379,7 @@ function SidebarRailComponent({
           </button>
           {moreOpen && (
             <div
+              ref={moreMenuRef}
               className="task-item-menu sidebar-workspace-menu sidebar-rail-menu"
               role="menu"
               aria-label="More destinations"
@@ -448,23 +432,6 @@ function SidebarRailComponent({
             </div>
           )}
         </div>
-      )}
-
-      {layout.pinned.length > 0 && (
-        <>
-          <div className="sidebar-rail-divider" role="separator" />
-          {layout.pinned.map((destination) => (
-            <RailButton
-              key={destination.id}
-              destination={destination}
-              active={destination.id === highlightedId}
-              badge={badgeFor(destination.id)}
-              shortcut={shortcutFor(destination.id)}
-              onSelect={onNavigate}
-              {...reorderProps(destination, "pinned")}
-            />
-          ))}
-        </>
       )}
 
       {strip && (

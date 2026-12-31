@@ -19,6 +19,7 @@ import {
   type UsageInsightsDateRange,
 } from "../../shared/usageInsightsDates";
 import { formatUsageCount, usageLineValue } from "./usageInsightsFormatting";
+import { UsageInsightsAgentsSection } from "./UsageInsightsAgentsSection";
 import { UsageInsightsLlmSection } from "./UsageInsightsLlmSection";
 import { PilotReport } from "./PilotReport";
 import { UsageInsightsOverview } from "./UsageInsightsOverview";
@@ -331,6 +332,7 @@ export function UsageInsightsPanel({
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>(ALL_WORKSPACES);
   const [workspacesLoading, setWorkspacesLoading] = useState(true);
   const [dataAgeDays, setDataAgeDays] = useState<number | null>(null);
+  const [showsAgents, setShowsAgents] = useState(false);
   const [pluginPacks, setPluginPacks] = useState<PluginPackSummary[]>([]);
   const cacheRef = useRef(new Map<string, UsageInsightsData>());
   const requestSeqRef = useRef(0);
@@ -350,8 +352,9 @@ export function UsageInsightsPanel({
       : selectedPreset;
 
   const visiblePresets = useMemo(
-    () => getVisibleUsageInsightsPeriodPresets(dataAgeDays),
-    [dataAgeDays],
+    // Claude Code and Codex may have been used long before CoWork.
+    () => getVisibleUsageInsightsPeriodPresets(showsAgents ? null : dataAgeDays),
+    [dataAgeDays, showsAgents],
   );
 
   useEffect(() => {
@@ -573,7 +576,7 @@ export function UsageInsightsPanel({
     return (
       <div className="settings-panel insights-panel">
         <h2>Usage Insights</h2>
-        <p className="settings-description">Loading workspaces\u2026</p>
+        <p className="settings-description loading-note">Loading workspaces…</p>
       </div>
     );
   }
@@ -638,7 +641,9 @@ export function UsageInsightsPanel({
         />
       )}
       {!overview && overviewLoading && (
-        <div className="insights-overview-status">Loading 12-month token activity...</div>
+        <div className="insights-overview-status loading-note">
+          Loading 12-month token activity...
+        </div>
       )}
       {overviewError && !activeOverviewData && (
         <div className="insights-overview-status">
@@ -754,7 +759,7 @@ export function UsageInsightsPanel({
       </div>
 
       {reportKey !== null && (!activeReport || activeReport.status === "loading") && (
-        <p className="settings-description" role="status">
+        <p className="settings-description loading-note" role="status">
           Loading usage report…
         </p>
       )}
@@ -955,6 +960,16 @@ export function UsageInsightsPanel({
 
       {data && (
         <UsageInsightsSessionsSection sessionUsage={data.sessionUsage} onOpenTask={onOpenTask} />
+      )}
+
+      {reportKey && (
+        <UsageInsightsAgentsSection
+          workspaceId={workspaceId}
+          allWorkspaces={workspaceId === ALL_WORKSPACES}
+          periodDays={periodDays}
+          range={range}
+          onShowsUsage={setShowsAgents}
+        />
       )}
 
       {/* Token/Runtime + AWU row */}

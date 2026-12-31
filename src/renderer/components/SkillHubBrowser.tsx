@@ -1,5 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { hasHostMethod, hasHostMethods } from "../host/browser-capabilities";
+import {
+  formatClawHubSkillRef,
+  parseClawHubSkillRef,
+  skillEntryKey,
+} from "../../shared/clawhub-skill-ref";
 import type { AddToolsSelection } from "./AddToolsPanel";
 import {
   CapabilitySecurityReport,
@@ -50,57 +55,10 @@ function formatCompactCount(value?: number): string | null {
 
 function isClawHubSkillSource(rawValue: string): boolean {
   const value = rawValue.trim();
-  if (!value) {
-    return false;
-  }
-
-  if (/^clawhub:/i.test(value)) {
-    return true;
-  }
-
-  if (!/^https?:\/\//i.test(value)) {
-    return false;
-  }
-
-  try {
-    const parsed = new URL(value);
-    const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
-    const pathParts = parsed.pathname.replace(/\/+$/g, "").split("/").filter(Boolean);
-    return host === "clawhub.ai" && pathParts.length >= 2 && pathParts[0] !== "skills";
-  } catch {
-    return false;
-  }
-}
-
-function getClawHubSlug(rawValue: string): string | null {
-  const value = rawValue.trim();
-  if (!value) {
-    return null;
-  }
-
-  if (/^clawhub:/i.test(value)) {
-    const slug = value.slice("clawhub:".length).trim().toLowerCase();
-    return slug || null;
-  }
-
-  if (!/^https?:\/\//i.test(value)) {
-    return null;
-  }
-
-  try {
-    const parsed = new URL(value);
-    const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
-    if (host !== "clawhub.ai") {
-      return null;
-    }
-    const pathParts = parsed.pathname.replace(/\/+$/g, "").split("/").filter(Boolean);
-    if (pathParts.length === 0 || pathParts[0] === "skills") {
-      return null;
-    }
-    return pathParts[pathParts.length - 1]?.toLowerCase() || null;
-  } catch {
-    return null;
-  }
+  return (
+    /^clawhub:/i.test(value) ||
+    (/^(?:@|https?:\/\/)/i.test(value) && parseClawHubSkillRef(value) !== null)
+  );
 }
 
 interface SkillHubBrowserProps {
@@ -193,11 +151,10 @@ export function SkillHubBrowser({
       status.skills.forEach((skill) => {
         if (skill.source === "managed") {
           installed.add(skill.id);
-          const clawHubSlug =
-            getClawHubSlug(skill.metadata?.homepage || "") ||
-            getClawHubSlug(skill.metadata?.repository || "");
-          if (clawHubSlug) {
-            installed.add(clawHubSlug);
+          if (skill.clawHub) {
+            installed
+              .add(formatClawHubSkillRef({ slug: skill.clawHub.slug }))
+              .add(formatClawHubSkillRef(skill.clawHub));
           }
         }
       });
@@ -260,14 +217,20 @@ export function SkillHubBrowser({
 
       let search: CatalogSearch;
       try {
-        const { results } =
+        const { results, failed } =
           catalog === "browse"
             ? await window.electronAPI.searchSkillRegistry(query)
             : await window.electronAPI.searchClawHubSkills(
                 query,
                 query ? undefined : { pageSize: 10 },
               );
-        search = { query, status: "done", results };
+        search = failed
+          ? {
+              query,
+              status: "error",
+              message: `Could not reach ${catalog === "browse" ? "the CoWork registry" : "ClawHub"}. Try again later.`,
+            }
+          : { query, status: "done", results };
       } catch (error: unknown) {
         search = {
           query,
@@ -281,9 +244,9 @@ export function SkillHubBrowser({
       setSearches((current) => ({ ...current, [catalog]: search }));
       if (targetId && search.status === "done") {
         setSelectedSkill(
-          search.results.find(
-            (skill) => skill.id === targetId || skill.name.toLowerCase() === query.toLowerCase(),
-          ) || null,
+          search.results.find((skill) => skillEntryKey(skill) === targetId) ??
+            search.results.find((skill) => skill.name.toLowerCase() === query.toLowerCase()) ??
+            null,
         );
       }
     },
@@ -353,12 +316,12 @@ export function SkillHubBrowser({
     await loadSkillStatus();
   };
 
-  const handleInstall = async (skillId: string) => {
-    setInstalling(skillId);
+  const handleInstall = async (entry: SkillRegistryEntry) => {
+    setInstalling(skillEntryKey(entry));
     setError(null);
 
     try {
-      const result = await window.electronAPI.installSkillFromRegistry(skillId);
+      const result = await window.electronAPI.installSkillFromRegistry(entry.id);
 
       if (result.success && result.skill) {
         await installSucceeded(result.skill);
@@ -374,12 +337,14 @@ export function SkillHubBrowser({
     }
   };
 
-  const handleClawHubInstall = async (skillId: string) => {
-    setInstalling(skillId);
+  const handleClawHubInstall = async (entry: SkillRegistryEntry) => {
+    const key = skillEntryKey(entry);
+    setInstalling(key);
     setError(null);
 
     try {
-      const result = await window.electronAPI.installSkillFromClawHub(skillId);
+      // The key names the author on the card, so nobody else's skill can be installed instead.
+      const result = await window.electronAPI.installSkillFromClawHub(key);
 
       if (result.success && result.skill) {
         await installSucceeded(result.skill);
@@ -533,13 +498,13 @@ export function SkillHubBrowser({
 
   const renderSearchResults = (
     results: SkillRegistryEntry[],
-    onInstall: (skillId: string) => void,
+    onInstall: (skill: SkillRegistryEntry) => void,
   ) => (
     <div className="skillhub-list">
       {results.map((skill) => (
         <div
-          key={`${skill.source || "cowork"}:${skill.id}`}
-          className={`settings-card skillhub-card ${selectedSkill?.id === skill.id ? "is-selected" : ""}`}
+          key={skillEntryKey(skill)}
+          className={`settings-card skillhub-card ${selectedSkill && skillEntryKey(selectedSkill) === skillEntryKey(skill) ? "is-selected" : ""}`}
           onClick={() => setSelectedSkill(skill)}
         >
           <div className="skillhub-card-header">
@@ -562,17 +527,17 @@ export function SkillHubBrowser({
               </div>
             </div>
             <div className="skillhub-card-actions">
-              {installedSkills.has(skill.id) ? (
+              {installedSkills.has(skillEntryKey(skill)) ? (
                 <span className="settings-badge settings-badge--success">Installed</span>
               ) : (
                 <button
                   className="button-primary button-small"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onInstall(skill.id);
+                    onInstall(skill);
                   }}
                   disabled={
-                    installing === skill.id ||
+                    installing === skillEntryKey(skill) ||
                     !hasHostMethod(
                       skill.source === "clawhub"
                         ? "installSkillFromClawHub"
@@ -589,7 +554,7 @@ export function SkillHubBrowser({
                       : undefined
                   }
                 >
-                  {installing === skill.id ? "Installing..." : "Install"}
+                  {installing === skillEntryKey(skill) ? "Installing..." : "Install"}
                 </button>
               )}
             </div>
@@ -683,8 +648,7 @@ export function SkillHubBrowser({
           renderSearchResults(registrySearch.results, handleInstall)
         ) : (
           <div className="settings-empty">
-            No results were returned. The registry may have no matches or its search may be
-            unavailable; try another term or refresh.
+            Nothing found for “{registrySearch.query}”. Try another word.
           </div>
         )
       ) : registrySearch?.status === "error" ? (
@@ -761,8 +725,8 @@ export function SkillHubBrowser({
         </div>
       ) : clawHubSearch?.status === "done" && clawHubSearch.query ? (
         <div className="settings-empty">
-          No results were returned. ClawHub may have no matches or its search may be unavailable;
-          try the exact slug or paste a ClawHub page URL above.
+          Nothing found for “{clawHubSearch.query}”. Try the exact slug, or paste a ClawHub page URL
+          above.
         </div>
       ) : isSearchingClawHub ? (
         <div className="settings-empty">
@@ -889,7 +853,7 @@ export function SkillHubBrowser({
                         {getStatusBadge(skill)}
                         {getSecurityBadge(skill.securityReport)}
                         {getOverrideBadge(skill)}
-                        {skill.category === "ClawHub" && (
+                        {skill.clawHub && (
                           <span className="settings-badge settings-badge--outline">ClawHub</span>
                         )}
                       </div>

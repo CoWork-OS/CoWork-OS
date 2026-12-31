@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
 
 type DockRect = { left: number; top: number; width: number; height: number };
 
@@ -62,9 +63,18 @@ export function BrowserWorkbenchDock({
       frame = requestAnimationFrame(apply);
     };
     apply();
-    const observer = new ResizeObserver(measure);
+    // Resize callbacks run after layout and before paint. Placing the dock there, instead of in
+    // the next frame, keeps it on its slot while a column opens or closes beside it.
+    const observer = new ResizeObserver(() => flushSync(apply));
     observer.observe(slot);
     if (slot.parentElement) observer.observe(slot.parentElement);
+    // The sidebar keeps its width while a column opens next to it: only the conversation to its
+    // left resizes, and that is what moves the slot.
+    let before = slot.parentElement?.previousElementSibling;
+    while (before) {
+      observer.observe(before);
+      before = before.previousElementSibling;
+    }
     if (dock.offsetParent) observer.observe(dock.offsetParent);
     observer.observe(document.documentElement);
     window.addEventListener("resize", measure);

@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type HTMLAttributes, type RefObject } from "re
 
 const dialogs: HTMLElement[] = [];
 const focusableSelector =
-  'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], iframe, [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
+  'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), details > summary, a[href], iframe, [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
 
 function focusableElements(dialog: HTMLElement) {
   return Array.from(dialog.querySelectorAll<HTMLElement>(focusableSelector)).filter(

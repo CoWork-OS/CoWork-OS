@@ -146,7 +146,10 @@ export interface BusCall {
 export function encodeCall(serial: number, call: BusCall): Buffer {
   const args = call.args ?? [];
   const body = new Writer();
-  for (const arg of args) typeof arg === "number" ? body.uint32(arg) : body.text(arg);
+  for (const arg of args) {
+    if (typeof arg === "number") body.uint32(arg);
+    else body.text(arg);
+  }
   const content = body.done();
   const fields = new Writer();
   const field = (code: number, type: string, value: string) => {

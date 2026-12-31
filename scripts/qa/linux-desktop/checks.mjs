@@ -108,7 +108,7 @@ async function checkBoth() {
   // The note already says hello, so the text can land in front of that.
   check(
     "text is typed in the background, with a word on its place",
-    /^The field already held text\./.test(typed.result?.note ?? ""),
+    typed.result?.note?.startsWith("The field already held text."),
     typed.error || typed.result?.note,
   );
   const key = await attempt(() => tools.pressKeys(["ctrl", "s"]));

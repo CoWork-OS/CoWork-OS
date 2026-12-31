@@ -1,5 +1,8 @@
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { AgentMailSettingsData } from "../../shared/types";
+import { createLogger } from "../utils/logger";
+
+const logger = createLogger("AgentMailSettingsManager");
 
 const DEFAULT_SETTINGS: AgentMailSettingsData = {
   enabled: false,
@@ -28,7 +31,7 @@ export class AgentMailSettingsManager {
         }
       }
     } catch (error) {
-      console.error("[AgentMailSettingsManager] Failed to load settings:", error);
+      logger.error("Failed to load settings:", error);
     }
 
     this.cachedSettings = settings;
@@ -44,7 +47,7 @@ export class AgentMailSettingsManager {
       repository.save("plugin:agentmail", settings);
       this.cachedSettings = settings;
     } catch (error) {
-      console.error("[AgentMailSettingsManager] Failed to save settings:", error);
+      logger.error("Failed to save settings:", error);
     }
   }
 

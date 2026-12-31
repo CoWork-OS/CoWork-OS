@@ -3,6 +3,9 @@
  *
  * Stores SharePoint integration settings in encrypted database.
  */
+import { createLogger } from "../utils/logger";
+
+const logger = createLogger("SharePointSettingsManager");
 
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { SharePointSettingsData } from "../../shared/types";
@@ -31,7 +34,7 @@ export class SharePointSettingsManager {
         }
       }
     } catch (error) {
-      console.error("[SharePointSettingsManager] Failed to load settings:", error);
+      logger.error("Failed to load settings:", error);
     }
 
     this.cachedSettings = settings;
@@ -46,9 +49,9 @@ export class SharePointSettingsManager {
       const repository = SecureSettingsRepository.getInstance();
       repository.save("sharepoint", settings);
       this.cachedSettings = settings;
-      console.log("[SharePointSettingsManager] Settings saved");
+      logger.info("Settings saved");
     } catch (error) {
-      console.error("[SharePointSettingsManager] Failed to save settings:", error);
+      logger.error("Failed to save settings:", error);
     }
   }
 

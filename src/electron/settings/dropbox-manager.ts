@@ -3,6 +3,9 @@
  *
  * Stores Dropbox integration settings in encrypted database.
  */
+import { createLogger } from "../utils/logger";
+
+const logger = createLogger("DropboxSettingsManager");
 
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { DropboxSettingsData } from "../../shared/types";
@@ -31,7 +34,7 @@ export class DropboxSettingsManager {
         }
       }
     } catch (error) {
-      console.error("[DropboxSettingsManager] Failed to load settings:", error);
+      logger.error("Failed to load settings:", error);
     }
 
     this.cachedSettings = settings;
@@ -46,9 +49,9 @@ export class DropboxSettingsManager {
       const repository = SecureSettingsRepository.getInstance();
       repository.save("dropbox", settings);
       this.cachedSettings = settings;
-      console.log("[DropboxSettingsManager] Settings saved");
+      logger.info("Settings saved");
     } catch (error) {
-      console.error("[DropboxSettingsManager] Failed to save settings:", error);
+      logger.error("Failed to save settings:", error);
     }
   }
 

@@ -110,7 +110,7 @@ class LinearClient {
   async listProjects(limit?: number, cursor?: string): Promise<RequestResult> {
     const query = `query Projects($first: Int, $after: String) {
       projects(first: $first, after: $after) {
-        nodes { id name state { name } }
+        nodes { id name status { name } }
         pageInfo { hasNextPage endCursor }
       }
     }`;
@@ -179,7 +179,9 @@ class LinearClient {
     if (!this.config.apiKey) {
       throw new Error("LINEAR_API_KEY is required");
     }
-    return `Bearer ${this.config.apiKey}`;
+    // Linear rejects a personal API key sent as a Bearer token. OAuth access tokens need Bearer.
+    const { apiKey } = this.config;
+    return apiKey.startsWith("lin_api_") ? apiKey : `Bearer ${apiKey}`;
   }
 
   private async requestGraphQL(
@@ -474,7 +476,7 @@ const OBJECT_MANIFEST = {
       fields: [
         { name: "id", type: "id", label: "Project ID" },
         { name: "name", type: "string", label: "Name" },
-        { name: "state.name", type: "string", label: "State" },
+        { name: "status.name", type: "string", label: "Status" },
       ],
     },
   ],

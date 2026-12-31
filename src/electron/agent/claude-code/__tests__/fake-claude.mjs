@@ -109,6 +109,8 @@ for (const step of resumed && process.env.FAKE_RESUME_STEPS
     print({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
     const decision = await approve(step.approve);
     const allowed = decision.behavior === "allow";
+    // The real program writes only after the yes.
+    if (allowed && step.write) fs.writeFileSync(input.file_path, step.write);
     print({
       type: "user",
       message: {

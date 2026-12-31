@@ -70,6 +70,14 @@ export function describeUndoBlock(changeSet: TurnChangeSet): string | null {
   return `Can't undo: ${getFileName(first.displayPath)} ${TURN_FILE_UNDO_BLOCK_TEXT[first.blocked!]}${more}`;
 }
 
+/** What Undo leaves as it is. The turn's own commands are named, because they are easy to miss. */
+export function describeUndoLimit(commandCount: number): string {
+  if (commandCount === 0) return "Changes made by commands or other apps are not undone.";
+  return commandCount === 1
+    ? "This turn also ran a command. What it changed is not undone."
+    : `This turn also ran ${commandCount} commands. What they changed is not undone.`;
+}
+
 const KIND_TEXT: Record<TurnFileChange["kind"], string> = {
   created: "new",
   modified: "changed",
@@ -81,12 +89,14 @@ const KIND_TEXT: Record<TurnFileChange["kind"], string> = {
  */
 function TurnUndoConfirm({
   changeSet,
+  commandCount,
   busy,
   error,
   onConfirm,
   onCancel,
 }: {
   changeSet: TurnChangeSet;
+  commandCount: number;
   busy: boolean;
   error: string | null;
   onConfirm: () => void;
@@ -113,9 +123,7 @@ function TurnUndoConfirm({
           </li>
         ))}
       </ul>
-      <div className="turn-undo-confirm-note">
-        Changes made by commands or other apps are not undone.
-      </div>
+      <div className="turn-undo-confirm-note">{describeUndoLimit(commandCount)}</div>
       {error && (
         <div className="turn-undo-confirm-error" role="alert">
           {error}
@@ -196,16 +204,21 @@ export function FileChecks({
  */
 export function TurnOutputsRow({
   files,
+  commandCount = 0,
   workspacePath,
   onOpenFile,
   onViewAll,
   changesTaskId,
   changeSet,
+  noRecord = false,
   onUndo,
   onLoadFileDiff,
   onRevertFile,
 }: {
+  /** Empty for a turn that only deleted files. */
   files: TurnOutputFile[];
+  /** How many commands the turn ran. */
+  commandCount?: number;
   workspacePath: string;
   onOpenFile: (path: string) => void;
   onViewAll?: (primaryPath: string) => void;
@@ -213,6 +226,8 @@ export function TurnOutputsRow({
   changesTaskId?: string;
   /** What the turn changed through the file tools, when recorded; enables Undo. */
   changeSet?: TurnChangeSet;
+  /** The record was read and has nothing about this turn, so its files can't be put back. */
+  noRecord?: boolean;
   onUndo?: () => Promise<TurnChangesUndoResult>;
   /** Review the turn's changes file by file and put back one file or one change. */
   onLoadFileDiff?: (path: string) => Promise<TurnFileDiff | null>;
@@ -242,7 +257,8 @@ export function TurnOutputsRow({
     ? []
     : files.flatMap((file) => (file.review ? [file.review] : []));
   const labels = useMemo(() => artifactTabLabels(files), [files]);
-  if (files.length === 0) return null;
+  // A turn that only deleted files is here for its Undo.
+  if (files.length === 0 && !changeSet && !reviewing) return null;
   // A command can produce a file that has no before-image in the tool journal.
   // Don't describe the journal's partial line count or Undo as the entire diff.
   // In a worktree session the journal names the checkout and the event may not.
@@ -252,7 +268,8 @@ export function TurnOutputsRow({
     changeSet?.files.flatMap((f) => [f.path, f.displayPath].map((name) => fileKey(name))),
   );
   const partial = !!changeSet && files.some((file) => !recorded.has(fileKey(file.path)));
-  const coverage = changeSet?.files.length === 1 ? "1 file" : changeSet?.files.length + " files";
+  const coverage =
+    changeSet?.files.length === 1 ? "1 file" : `${changeSet?.files.length ?? 0} files`;
   const lineChanges = changeSet && !partial ? summarizeLineChanges(changeSet.files) : null;
   const undoBlock = changeSet ? describeUndoBlock(changeSet) : null;
   const confirmUndo = async () => {
@@ -299,8 +316,21 @@ export function TurnOutputsRow({
 
   return (
     <div className="turn-outputs" role="group" aria-label="Files from this turn">
-      <span className="turn-outputs-label">{describeTurnOutputs(files)}</span>
+      <span className="turn-outputs-label">
+        {files.length > 0 ? describeTurnOutputs(files) : `Deleted ${coverage}`}
+      </span>
       <span className="turn-outputs-files">
+        {files.length === 0 &&
+          changeSet?.files
+            .slice(0, MAX_VISIBLE_FILES)
+            .map((file) => (
+              <TruncatedText
+                key={file.path}
+                className="turn-outputs-file-name"
+                mode="middle"
+                text={file.displayPath}
+              />
+            ))}
         {visibleFiles.map((file) => {
           const kept = keepCurrent?.keptCurrent(file.path);
           const keptText = kept?.enabled
@@ -394,7 +424,7 @@ export function TurnOutputsRow({
           title={
             undoBlock ??
             (partial
-              ? "Only changes recorded by file tools can be undone here. See the full branch for command output."
+              ? "Only changes made with file tools can be undone here. See the full branch for what commands changed."
               : "Put the files this turn changed back as they were")
           }
           onClick={() => {
@@ -406,7 +436,7 @@ export function TurnOutputsRow({
           {partial ? "Undo " + coverage : "Undo"}
         </button>
       ) : null}
-      {(onViewAll || (checksToggle && !notable)) && (
+      {files.length > 0 && (onViewAll || (checksToggle && !notable)) && (
         <button
           type="button"
           className="turn-outputs-options"
@@ -432,12 +462,19 @@ export function TurnOutputsRow({
           Session files
         </button>
       )}
+      {showMore && noRecord && (
+        <span className="turn-outputs-note">
+          No Undo here: {files.length === 1 ? "this file was" : "these files were"} made or changed
+          by a command or another app, or before a copy could be kept.
+        </span>
+      )}
       {showChecks && reviews.length > 0 && (
         <FileChecks reviews={reviews} id={checksId} fileCount={files.length} />
       )}
       {confirming && changeSet && !changeSet.undoneAt && (
         <TurnUndoConfirm
           changeSet={changeSet}
+          commandCount={commandCount}
           busy={busy}
           error={error ?? undoBlock}
           onConfirm={() => void confirmUndo()}

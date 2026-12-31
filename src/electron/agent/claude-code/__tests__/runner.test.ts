@@ -3,6 +3,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../../../../shared/types";
+import { FIRST_TURN_KEY } from "../../../../shared/turn-changes";
+import { RevisionSnapshotStore } from "../../../annotations/revision-snapshots";
+import {
+  setActiveTurnChangeJournal,
+  TurnChangeJournal,
+} from "../../../turn-changes/turn-change-journal";
 import { STUDIO_TOOL_NAMES, STUDIO_TOOLS } from "../../../studio/tools";
 import { SHARED_TOOL_NAMES, sharedTools } from "../../shared-tools/definitions";
 import {
@@ -648,6 +654,50 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
       { type: "file_created", payload: { path: "film.mp4", type: "video" } },
     ]);
     expect(result.changedPaths).toHaveLength(3);
+  });
+
+  it("keeps each file as it was before its write, for Undo", async () => {
+    const journal = new TurnChangeJournal({
+      root: path.join(base, "journal"),
+      snapshots: new RevisionSnapshotStore(path.join(base, "blobs")),
+      trash: async (target) => fs.rmSync(target),
+    });
+    setActiveTurnChangeJournal(journal);
+    try {
+      for (const name of ["a.md", "no.md"]) fs.writeFileSync(path.join(root, name), "one");
+      const write = (id: string, name: string, tool_name = "Write") => ({
+        approve: {
+          tool_use_id: id,
+          tool_name,
+          input: {
+            file_path: path.join(root, name),
+            ...(tool_name === "Edit" ? { old_string: "one", new_string: "two" } : { content: "x" }),
+          },
+        },
+        write: "two",
+      });
+      steps(
+        { init: {} },
+        write("a", "a.md", "Edit"),
+        write("b", "new.md"),
+        write("c", "no.md"),
+        done(),
+      );
+      ask.mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const runner = create();
+      await runner.prompt("Go");
+      const [{ files, canUndo }] = await journal.list("t1", [], root);
+      expect(canUndo).toBe(true);
+      expect(files.map(({ displayPath, kind }) => [displayPath, kind])).toEqual([
+        ["a.md", "modified"],
+        ["new.md", "created"],
+      ]);
+      await journal.undo("t1", FIRST_TURN_KEY, [], root);
+      expect(fs.readdirSync(root).sort()).toEqual(["a.md", "no.md"]);
+      expect(fs.readFileSync(path.join(root, "a.md"), "utf8")).toBe("one");
+    } finally {
+      setActiveTurnChangeJournal(null);
+    }
   });
 
   it("finishes normally when it goes on after a reported problem", async () => {

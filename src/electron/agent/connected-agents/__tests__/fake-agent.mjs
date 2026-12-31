@@ -83,6 +83,7 @@ async function play(sessionId) {
   for (const step of steps) {
     if (step.update) send({ method: "session/update", params: { sessionId, update: step.update } });
     if (step.write) fs.writeFileSync(step.write.path, step.write.text);
+    if (step.remove) fs.rmSync(step.remove);
     if (step.raw) process.stdout.write(step.raw);
     if (step.exit !== undefined) process.exit(step.exit);
     if (step.reject) throw { code: -32602, message: step.reject };

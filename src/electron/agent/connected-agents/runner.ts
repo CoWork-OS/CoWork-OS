@@ -9,6 +9,7 @@ import {
 } from "../../../shared/connected-agents";
 import type { Workspace } from "../../../shared/types";
 import type { StudioMcpAccess } from "../../studio/crew/bridge";
+import { AgentFileChanges } from "../../turn-changes/agent-file-changes";
 import { createLogger } from "../../utils/logger";
 import {
   recreateMissingTempWorkspaceDirectorySync,
@@ -94,6 +95,8 @@ interface ActiveTurn {
   access: ConnectedAgentAccess;
   connection?: AgentConnection;
   turn?: AgentTurn;
+  /** What the agent changes in its files, for Undo. */
+  changes?: AgentFileChanges;
   /** From here on the tools CoWork offers take no more calls of this turn. */
   endStudio?: () => void;
   /** CoWork shows one card at a time in a task. */
@@ -191,6 +194,7 @@ export class ConnectedAgentRunner {
     } finally {
       active.endStudio?.();
       active.turn?.stop();
+      await active.changes?.settle();
       if (this.active === active) this.active = null;
     }
   }
@@ -386,7 +390,13 @@ export class ConnectedAgentRunner {
   ): Promise<{ stopReason: string }> {
     const { signal } = active.abort;
     const { sessionId } = connection;
-    const turn = new AgentTurn(connection.cwd, this.input.emitEvent, connection.sharedServer);
+    active.changes ??= new AgentFileChanges(this.input.taskId);
+    const turn = new AgentTurn(
+      connection.cwd,
+      this.input.emitEvent,
+      connection.sharedServer,
+      active.changes,
+    );
     active.turn = turn;
     // Cards of this turn are withdrawn when it ends for any reason.
     const cards = new AbortController();
@@ -423,6 +433,11 @@ export class ConnectedAgentRunner {
           connection,
           active.access,
         );
+        const parts = Array.isArray(params.parts) ? params.parts : [params.toolCall];
+        if (!verdict.allow) for (const part of parts) turn.refused(part);
+        // The agent waits, so its files are still as they were. One patch can be several questions:
+        // only after the last yes nothing holds it back, and the person may edit until then.
+        else if (params.more !== true) await Promise.all(parts.map((part) => turn.allowed(part)));
         if (cards.signal.aborted) return { outcome: "cancelled" };
         const outcome = permissionOutcome(params, verdict);
         active.refused = !verdict.allow;

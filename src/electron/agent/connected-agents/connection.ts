@@ -20,6 +20,7 @@ import {
   readSessionMode,
   type AskFirstStart,
 } from "./ask-first";
+import { askBeforeFiles } from "./ask-before-files";
 import { CodexRpc } from "./codex-rpc";
 import { ConnectedAgentError, connectedAgentErrors } from "./errors";
 import { readSessionOptions, type SessionOption } from "./options";
@@ -212,10 +213,15 @@ export class AgentConnection {
       input.access === "ask" && protocol !== "codex"
         ? await askFirstStart(agent.name, launcher, cwd, plain, input.studio?.name)
         : undefined;
+    const env =
+      askFirst?.env ??
+      (input.access === "full" && agent.program === "opencode"
+        ? await askBeforeFiles(launcher, cwd, plain)
+        : plain);
     const child = spawnClaude(launcher, (input.emptyFolder && folderTrust?.args) || args, {
       cwd,
       env: {
-        ...(askFirst?.env ?? plain),
+        ...env,
         ...(input.signingIn ? {} : savedSignIn?.quiet),
       },
     });

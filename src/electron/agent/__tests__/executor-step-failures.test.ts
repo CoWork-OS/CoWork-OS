@@ -8368,6 +8368,29 @@ relationship_memory:
     );
   });
 
+  it("holds the task limit when one reply asks for several searches at once", async () => {
+    executor = createExecutorWithStubs(
+      [
+        multiToolUseResponse(
+          ["a", "b", "c"].map((query) => ({ name: "web_search", input: { query } })),
+        ),
+        textResponse("Completed from the one search that ran."),
+      ],
+      { web_search: { success: true, results: [] } },
+    );
+    (executor as Any).webSearchMaxUsesPerTask = 2;
+    (executor as Any).webSearchToolCallCount = 1;
+
+    await (executor as Any).executeStep({
+      id: "batch-search-1",
+      description: "Research and summarize",
+      status: "pending",
+    });
+
+    expect((executor as Any).toolRegistry.executeTool).toHaveBeenCalledTimes(1);
+    expect((executor as Any).webSearchToolCallCount).toBe(2);
+  });
+
   it("blocks autonomous web_fetch in cached mode when user did not explicitly request a URL", async () => {
     executor = createExecutorWithStubs(
       [
@@ -10386,6 +10409,121 @@ describe("TaskExecutor step loop control", () => {
       );
       expect(errors).toHaveLength(0);
       expect(executor.finalizeSuccessfulFollowUp).toHaveBeenCalledOnce();
+    });
+
+    describe("the limits on web tools", () => {
+      const searches = (...queries: string[]) =>
+        multiToolUseResponse(queries.map((query) => ({ name: "web_search", input: { query } })));
+      const runs = (executor: Any, tool: string) =>
+        executor.toolRegistry.executeTool.mock.calls.filter(([name]: Any[]) => name === tool);
+      const blocked = (executor: Any) =>
+        executor.daemon.logEvent.mock.calls
+          .filter(([, type, payload]: Any[]) => type === "tool_error" && payload?.blocked)
+          .map(([, , payload]: Any[]) => payload);
+      /** The results the model was sent for its calls of one tool. */
+      const sentResults = (executor: Any) =>
+        executor.conversationHistory
+          .flatMap((message: Any) => (Array.isArray(message.content) ? message.content : []))
+          .filter((block: Any) => block.type === "tool_result");
+      function createSearchingExecutor(responses: LLMResponse[], perTask: number, perStep: number) {
+        const executor = createFollowUpExecutor(responses, {
+          web_search: () => ({ success: true, results: [] }),
+          web_fetch: () => ({ success: true, content: "A page" }),
+        });
+        executor.webSearchMaxUsesPerTask = perTask;
+        executor.webSearchMaxUsesPerStep = perStep;
+        return executor;
+      }
+
+      it("runs and counts searches that are within them", async () => {
+        const executor = createSearchingExecutor(
+          [searches("alpha"), searches("beta"), textResponse("Both are out.")],
+          4,
+          3,
+        );
+        executor.webSearchToolCallCount = 1;
+        await sendFollowUp(executor, "Look up alpha and beta.");
+        expect(runs(executor, "web_search")).toHaveLength(2);
+        expect(executor.webSearchToolCallCount).toBe(3);
+        expect(blocked(executor)).toEqual([]);
+      });
+
+      it("refuses a search once the task has used its limit", async () => {
+        const executor = createSearchingExecutor(
+          [searches("alpha"), searches("beta"), textResponse("Alpha is out.")],
+          3,
+          3,
+        );
+        executor.webSearchToolCallCount = 2;
+        await sendFollowUp(executor, "Look up alpha and beta.");
+        expect(runs(executor, "web_search")).toHaveLength(1);
+        expect(executor.webSearchToolCallCount).toBe(3);
+        expect(blocked(executor)).toEqual([
+          expect.objectContaining({
+            tool: "web_search",
+            failureClass: "budget_exhausted",
+            scope: "task",
+          }),
+        ]);
+        const refusal = JSON.parse(sentResults(executor).at(-1).content);
+        expect(refusal).toMatchObject({
+          reason: "web_search_budget_exhausted",
+          budget: { used: 3, limit: 3, remaining: 0 },
+        });
+      });
+
+      it("counts across follow-ups, and gives each its own per-step allowance", async () => {
+        const executor = createSearchingExecutor(
+          [
+            searches("a"),
+            searches("b"),
+            textResponse("First answer."),
+            searches("c"),
+            searches("d"),
+            textResponse("Second answer."),
+          ],
+          8,
+          1,
+        );
+        await sendFollowUp(executor, "Look up a and b.");
+        expect(blocked(executor)).toEqual([expect.objectContaining({ scope: "step" })]);
+        await sendFollowUp(executor, "Look up c and d.");
+        expect(runs(executor, "web_search").map(([, input]: Any[]) => input.query)).toEqual([
+          "a",
+          "c",
+        ]);
+        expect(executor.webSearchToolCallCount).toBe(2);
+      });
+
+      it("holds when one reply asks for several searches at once", async () => {
+        const executor = createSearchingExecutor(
+          [searches("a", "b", "c"), textResponse("Only one was looked up.")],
+          2,
+          3,
+        );
+        executor.webSearchToolCallCount = 1;
+        await sendFollowUp(executor, "Look up a, b and c.");
+        expect(runs(executor, "web_search")).toHaveLength(1);
+        expect(blocked(executor)).toHaveLength(2);
+      });
+
+      it.each([
+        ["refuses a page nobody asked for", "What changed this week?", 0],
+        ["opens a page the follow-up names", "Read https://example.com/article for me.", 1],
+      ])("in cached mode, %s", async (_rule, message, fetches) => {
+        const executor = createSearchingExecutor(
+          [
+            toolUseResponse("web_fetch", { url: "https://example.com/article" }),
+            textResponse("Here is the answer."),
+          ],
+          8,
+          3,
+        );
+        executor.webSearchMode = "cached";
+        await sendFollowUp(executor, message);
+        expect(runs(executor, "web_fetch")).toHaveLength(fetches);
+        expect(blocked(executor)).toHaveLength(1 - fetches);
+      });
     });
 
     describe("with finish hooks", () => {

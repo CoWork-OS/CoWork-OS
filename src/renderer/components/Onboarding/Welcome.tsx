@@ -11,6 +11,8 @@ import {
 } from "../../../shared/types";
 import { hasHostMethods } from "../../host/browser-capabilities";
 import { useConnectedAgents } from "../../connected-agents/use-connected-agents";
+import { LocalModels } from "../../local-models/LocalModels";
+import { localModelsAvailable, useLocalModelSelection } from "../../local-models/use-local-models";
 import type { useOnboardingFlow } from "../../hooks/useOnboardingFlow";
 import { LLMProviderIcon } from "../llm-provider-icons";
 import { FindProjects } from "./FindProjects";
@@ -128,7 +130,12 @@ export function Welcome({
   onPersonalize,
 }: WelcomeProps) {
   const signingIn = onboarding.accountSignInLoading;
-  const accounts = useFoundAccounts(signingIn !== null);
+  const [localModelChanges, setLocalModelChanges] = useState(0);
+  useLocalModelSelection((selectedId) => {
+    if (selectedId) onboarding.confirmLocalModel();
+    setLocalModelChanges((count) => count + 1);
+  });
+  const accounts = useFoundAccounts(signingIn !== null, localModelChanges);
   const connected = useConnectedAgents();
   const agents = listAgentRows(connected);
   const chosenAgent = connected?.agents.find(
@@ -144,6 +151,7 @@ export function Welcome({
       chosenAgent?.id,
       chosenAgent?.status.state,
       chosenAgent?.status.cannotAsk,
+      localModelChanges,
     ].join(),
   );
   const found = accounts.found && { ...accounts.found, agentChosen: access?.agent !== undefined };
@@ -173,8 +181,12 @@ export function Welcome({
   const hasText = text.trim() !== "";
   // The reason is shown above the request. A retry repeats a start that was already admitted.
   const cannotStart = hasText && action !== "retry" && Boolean(access?.problem);
-  // ChatGPT has its own row above.
-  const otherProvider = found?.chatGptReady ? undefined : access?.provider;
+  const showsLocalModels = localModelsAvailable();
+  // ChatGPT has its own row above, and a model on this computer below.
+  const otherProvider =
+    found?.chatGptReady || (showsLocalModels && access?.provider?.type === "this-computer")
+      ? undefined
+      : access?.provider;
 
   const helpers = installed.filter(
     (agent) =>
@@ -272,6 +284,9 @@ export function Welcome({
             disabled={busy}
             onChosen={onboarding.confirmOwnAgent}
           />
+        )}
+        {settled && showsLocalModels && (
+          <LocalModels place="welcome" disabled={busy} showsProblems={nothingFound} />
         )}
         {helpers.length > 0 && (
           <p className="welcome-note welcome-helpers">

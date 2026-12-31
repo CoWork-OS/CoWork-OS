@@ -77,7 +77,7 @@ The app is not signed with an Apple or Microsoft certificate. The macOS and Wind
 ### Your first task
 
 1. **Open CoWork OS.** On macOS the first start may ask for the `CoWork OS Safe Storage` keychain item, which protects your saved keys. Enter your Mac password and click **Always Allow**.
-2. **Connect an AI.** Sign in to OpenRouter, ChatGPT or Grok, use a running Ollama or LM Studio, paste an API key, or turn on your own Claude Code ([read this first](docs/claude-code-runtime.md#read-this-first)). New to this? OpenRouter starts on free models and needs no API key.
+2. **Connect an AI.** Sign in to OpenRouter, ChatGPT or Grok, [run a model on your Mac](docs/providers.md#run-a-model-on-this-computer), use a running Ollama or LM Studio, paste an API key, or turn on your own Claude Code ([read this first](docs/claude-code-runtime.md#read-this-first)). New to this? OpenRouter starts on free models and needs no API key.
 3. **Choose a folder.** If you use Claude Code or Codex, **Find my projects** on the first page brings in the folders you worked in. Press **Start**, then pick **Work in a folder** below the message box.
 4. **Describe a task**, for example "Make a spreadsheet of the invoices in this folder, with a total per vendor". You see each step, and the ones that need your answer wait for you.
 

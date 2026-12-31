@@ -86,6 +86,7 @@ import {
 } from "../shared/connector-screens";
 import { CLAUDE_CODE_IPC_CHANNELS } from "../shared/claude-code-runtime";
 import { CONNECTED_AGENT_IPC_CHANNELS } from "../shared/connected-agents";
+import { LOCAL_MODELS_IPC_CHANNELS, type LocalModelsState } from "../shared/local-models";
 import { OUTSIDE_CHAT_IPC_CHANNELS } from "../shared/outside-chats";
 import { ONBOARDING_IPC_CHANNELS } from "../shared/onboarding";
 import { SECOND_OPINION_IPC_CHANNELS } from "../shared/second-opinion";
@@ -4979,6 +4980,18 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // The person's own Claude Code as a runtime (Settings > AI & Models > Claude Code)
   getClaudeCodeState: () => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.GET_STATE),
   checkClaudeCode: () => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.CHECK_STATUS),
+  // Models CoWork runs itself, named by their catalogue id. Each call answers with the state after it.
+  getLocalModels: () => ipcRenderer.invoke(LOCAL_MODELS_IPC_CHANNELS.GET_STATE),
+  setUpLocalModel: (id: string) => ipcRenderer.invoke(LOCAL_MODELS_IPC_CHANNELS.SET_UP, { id }),
+  pauseLocalModel: (id: string) => ipcRenderer.invoke(LOCAL_MODELS_IPC_CHANNELS.PAUSE, { id }),
+  cancelLocalModel: (id: string) => ipcRenderer.invoke(LOCAL_MODELS_IPC_CHANNELS.CANCEL, { id }),
+  removeLocalModel: (id: string) => ipcRenderer.invoke(LOCAL_MODELS_IPC_CHANNELS.REMOVE, { id }),
+  unloadLocalModel: () => ipcRenderer.invoke(LOCAL_MODELS_IPC_CHANNELS.UNLOAD),
+  onLocalModelsChanged: (listener: (state: LocalModelsState) => void) => {
+    const handler = (_: unknown, state: LocalModelsState) => listener(state);
+    ipcRenderer.on(LOCAL_MODELS_IPC_CHANNELS.STATE_CHANGED, handler);
+    return () => ipcRenderer.removeListener(LOCAL_MODELS_IPC_CHANNELS.STATE_CHANGED, handler);
+  },
   getConnectedAgents: () => ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.GET_STATE),
   addConnectedAgent: (data: import("../shared/connected-agents").ConnectedAgentAddition) =>
     ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.ADD, data),
@@ -9389,6 +9402,14 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   }) => Promise<import("../shared/onboarding").FoundProjects>;
   /** Desktop only: adds folders from the last search as projects and returns their ids. */
   addFoundProjects?: (data: { paths: string[] }) => Promise<string[]>;
+  /** Desktop only: models CoWork OS downloads and runs on this computer. */
+  getLocalModels?: () => Promise<LocalModelsState>;
+  setUpLocalModel?: (id: string) => Promise<LocalModelsState>;
+  pauseLocalModel?: (id: string) => Promise<LocalModelsState>;
+  cancelLocalModel?: (id: string) => Promise<LocalModelsState>;
+  removeLocalModel?: (id: string) => Promise<LocalModelsState>;
+  unloadLocalModel?: () => Promise<LocalModelsState>;
+  onLocalModelsChanged?: (listener: (state: LocalModelsState) => void) => () => void;
   /** Desktop only: agents the person added. The values of their variables never come back. */
   getConnectedAgents?: () => Promise<import("../shared/connected-agents").ConnectedAgentsState>;
   addConnectedAgent?: (

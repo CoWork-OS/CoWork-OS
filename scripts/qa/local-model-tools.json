@@ -1,0 +1,1766 @@
+[
+  {
+    "name": "read_file",
+    "description": "Read the contents of a file in the workspace. Supports plain text files, DOCX (Word documents), PDF, and PPTX. For DOCX/PDF/PPTX, extracts and returns text. Long files are returned one window at a time: when the result has truncated: true and a nextStartChar, call read_file again with startChar=nextStartChar to read the next part.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path to the file within the workspace"
+        },
+        "startChar": {
+          "type": "number",
+          "description": "Optional offset to start reading from (bytes for text files, characters for DOCX/PDF/PPTX). To continue a long file, pass the previous result's nextStartChar."
+        },
+        "maxChars": {
+          "type": "number",
+          "description": "Optional window size for this read (default: 30000 for text files, 100000 for DOCX/PDF/PPTX; max: 1000000). Results larger than one tool result can hold are trimmed and report nextStartChar, so page through long files instead of raising this."
+        }
+      },
+      "required": [
+        "path"
+      ]
+    }
+  },
+  {
+    "name": "read_files",
+    "description": "Read multiple files in one call using glob patterns. Useful for quickly attaching context without many read_file calls. Supports exclusion patterns by prefixing with \"!\". Example: [\"src/**/*.ts\", \"!src/**/__tests__/**\"]. For truncated files, continue with read_file using path and nextStartChar when present; otherwise re-read the file in smaller windows.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "patterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Glob patterns to include/exclude. Prefix a pattern with \"!\" to exclude."
+        },
+        "path": {
+          "type": "string",
+          "description": "Base directory for globs (relative to workspace unless absolute path is allowed). Defaults to workspace root."
+        },
+        "maxFiles": {
+          "type": "number",
+          "description": "Maximum number of files to include (default: 12, max: 100)"
+        },
+        "maxResults": {
+          "type": "number",
+          "description": "Maximum glob matches per pattern (default: 500, max: 5000)"
+        },
+        "maxTotalChars": {
+          "type": "number",
+          "description": "Maximum total characters across returned file contents (default: 30000, max: 200000)"
+        }
+      },
+      "required": [
+        "patterns"
+      ]
+    }
+  },
+  {
+    "name": "write_file",
+    "description": "Write content to a file in the workspace (creates or overwrites). For temporary scratch files, repro scripts, diagnostics, or intermediate outputs, write under .cowork/tmp/ so they remain local to the checkout.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path to the file within the workspace"
+        },
+        "content": {
+          "type": "string",
+          "description": "Content to write to the file. Pass \"\" to create an empty file."
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ]
+    }
+  },
+  {
+    "name": "copy_file",
+    "description": "Copy a file to a new location. Supports binary files (DOCX, PDF, images, etc.) and preserves exact file content.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "sourcePath": {
+          "type": "string",
+          "description": "Path to the source file to copy"
+        },
+        "destPath": {
+          "type": "string",
+          "description": "Path for the destination file (the copy)"
+        }
+      },
+      "required": [
+        "sourcePath",
+        "destPath"
+      ]
+    }
+  },
+  {
+    "name": "list_directory",
+    "description": "List files and folders in a directory",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path to the directory (or \".\" for workspace root)"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    }
+  },
+  {
+    "name": "get_file_info",
+    "description": "Get local file/directory metadata. With inspectArtifact:true, inspect saved XLSX sheet/formula/chart counts and simple arithmetic, PPTX slide count and text layout, DOCX page-break structure/text colors/tables, or PDF page count without shell dependencies. DOCX rendered pagination is not measured.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path to the file or directory"
+        },
+        "inspectArtifact": {
+          "type": "boolean",
+          "description": "Inspect a local Word, Excel, PowerPoint or PDF artifact using built-in parsers. Use before shell dependency probes."
+        }
+      },
+      "required": [
+        "path"
+      ]
+    }
+  },
+  {
+    "name": "rename_file",
+    "description": "Rename or move a file",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "oldPath": {
+          "type": "string",
+          "description": "Current path of the file"
+        },
+        "newPath": {
+          "type": "string",
+          "description": "New path for the file"
+        }
+      },
+      "required": [
+        "oldPath",
+        "newPath"
+      ]
+    }
+  },
+  {
+    "name": "create_directory",
+    "description": "Create a new directory",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path for the new directory"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    }
+  },
+  {
+    "name": "search_files",
+    "description": "Search for files by name or content",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Search query (filename or content)"
+        },
+        "path": {
+          "type": "string",
+          "description": "Directory to search in (optional, defaults to workspace root)"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "create_spreadsheet",
+    "description": "Create an Excel spreadsheet with data, formulas, and number formats (currency, decimals, percentages, dates). Results of common formulas (SUM, SUMIF(S), AVERAGE, COUNT(IF), MIN, MAX, ROUND, IF) are saved with the file; the result lists any formula left for Excel to calculate on open. Pass dates as ISO text (\"2026-10-05\"); they are saved as real Excel dates, shown with a date numFmt such as \"dd/mm/yyyy\" if you give one. To keep a column as text (IDs with leading zeros), give it numFmt \"@\". Apply formats here rather than post-processing with openpyxl; if a command does change a workbook, dropped formula results are restored afterwards and the run_command result lists them in workbookNotes.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "filename": {
+          "type": "string",
+          "description": "Name of the Excel file (without extension)"
+        },
+        "sheets": {
+          "type": "array",
+          "description": "Sheets use 2D data, or paired headers and rows arrays",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Sheet name"
+              },
+              "data": {
+                "type": "array",
+                "description": "Optional 2D array of cell values (rows of columns); include the header row as row 1",
+                "items": {
+                  "type": "array",
+                  "description": "Row of cell values",
+                  "items": {
+                    "description": "Cell value: a number, boolean, null, or text. Text starting with = is a formula (e.g. =SUM(B2:B5))."
+                  }
+                }
+              },
+              "headers": {
+                "type": "array",
+                "description": "Optional column headers when using the headers/rows shape",
+                "items": {
+                  "type": "string",
+                  "description": "Column header"
+                }
+              },
+              "rows": {
+                "type": "array",
+                "description": "Optional data rows paired with headers",
+                "items": {
+                  "type": "array",
+                  "description": "Row of cell values",
+                  "items": {
+                    "description": "Cell value: a number, boolean, null, or text. Text starting with = is a formula (e.g. =SUM(B2:B5))."
+                  }
+                }
+              },
+              "numberFormats": {
+                "type": "array",
+                "description": "Optional Excel number formats for currency, decimals, percentages and dates. Column formats skip the header row. Send dates as ISO text (\"2026-10-05\"): they are stored as real Excel dates, shown with the column's date format (e.g. \"dd/mm/yyyy\") or as yyyy-mm-dd. Use \"@\" to keep a column as text. E.g. [{\"column\":\"Amount EUR\",\"numFmt\":\"€#,##0.00;[Red]-€#,##0.00\"},{\"column\":\"Date\",\"numFmt\":\"dd/mm/yyyy\"},{\"range\":\"B2:B6\",\"numFmt\":\"€#,##0.00\"}]",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "column": {
+                      "type": "string",
+                      "description": "Column letter (\"D\") or exact header text (\"Amount EUR\")"
+                    },
+                    "range": {
+                      "type": "string",
+                      "description": "A cell or range instead of a column, e.g. \"B6\" or \"B2:B6\""
+                    },
+                    "numFmt": {
+                      "type": "string",
+                      "description": "Excel format code: \"€#,##0.00\", \"$#,##0.00\", \"#,##0\", \"0.00\", \"0%\", \"0.0%\", \"yyyy-mm-dd\""
+                    }
+                  },
+                  "required": [
+                    "numFmt"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "filename",
+        "sheets"
+      ]
+    }
+  },
+  {
+    "name": "create_document",
+    "description": "Create a Word document (.docx) or PDF. Only use when the user EXPLICITLY requests Word/DOCX/PDF format. For all other documents, prefer writing Markdown (.md) files with write_file. When the user wants the same document in several formats (an editable Word file and a matching PDF), make ONE create_document call with formats: [\"docx\",\"pdf\"] so both come from the same content. Do not convert DOCX to PDF with shell tools. With formats, filename is the shared base name (e.g. \"Northstar-brief\" writes \"Northstar-brief.docx\" and \"Northstar-brief.pdf\"); use filenames only when the files need different names. The result lists every written file in files. When the user asks for content on a specific page (\"Page 2: ...\"), insert a page_break block where that page starts. When the user asks for page numbers, set pageNumbers: true. Use accentColor for a requested heading/table accent (e.g. \"#17324D\" for navy); it applies to both Word and PDF. When the user asks for a document of N pages (e.g. 'a two-page brief'), set maxPages: N. A PDF that runs longer is laid out again with tighter spacing, type and margins until it fits; the result reports pageCount and fittedToMaxPages, and if it still does not fit, a warning gives the actual page count and the content must be shortened. Headings stay on the same page as the content after them, and table header rows repeat on every page a table continues onto.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "filename": {
+          "type": "string",
+          "description": "Exact output file name including the extension, e.g. \"Northstar-brief.pdf\". When the user names the file, pass that name unchanged; never add suffixes such as \"-pdf\". A name without an extension gets the format's extension appended. With formats, the shared base name (an extension of .docx or .pdf is replaced by each format's)."
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "docx",
+            "pdf"
+          ],
+          "description": "Output format for a single file; must match the filename's extension. Leave it out when using formats."
+        },
+        "formats": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "docx",
+              "pdf"
+            ]
+          },
+          "minItems": 1,
+          "description": "Write the same content in every listed format, e.g. [\"docx\", \"pdf\"] for an editable Word file and a matching PDF. Each file is \"<filename without extension>.<format>\" unless filenames is given."
+        },
+        "filenames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional, with formats: one exact file name per entry of formats, in the same order, when the files need different names."
+        },
+        "pageNumbers": {
+          "type": "boolean",
+          "description": "Print the page number (\"N / M\") centered in the footer of every page. Use when the user asks for page numbers."
+        },
+        "accentColor": {
+          "type": "string",
+          "pattern": "^#?[0-9A-Fa-f]{6}$",
+          "description": "Heading and table accent in RGB hex, e.g. #17324D for navy. Applies to every requested format."
+        },
+        "maxPages": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Most pages the document may have. When the user asks for a document of N pages (e.g. 'a two-page brief'), set maxPages: N. Measured and enforced for PDF; DOCX pagination is left to the word processor."
+        },
+        "content": {
+          "type": "array",
+          "description": "Document content blocks. heading/paragraph/code use text; list uses items; table uses rows; page_break takes no other fields and starts a new page.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "heading",
+                  "paragraph",
+                  "list",
+                  "table",
+                  "code",
+                  "page_break"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "description": "Block text (not needed for list, table or page_break blocks)"
+              },
+              "level": {
+                "type": "number",
+                "description": "For headings: 1-6"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "For lists: one string per list item"
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "description": "For tables: rows of cell text; the first row is the header"
+              },
+              "language": {
+                "type": "string",
+                "description": "For code blocks: language name"
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "filename",
+        "content"
+      ]
+    }
+  },
+  {
+    "name": "edit_document",
+    "description": "Edit an existing Word document (DOCX). Supports append, move_section, insert_after_section, replace_blocks, and list_sections. Use this to modify existing documents without recreating them from scratch.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "sourcePath": {
+          "type": "string",
+          "description": "Path to the existing DOCX file to edit"
+        },
+        "destPath": {
+          "type": "string",
+          "description": "Optional: Path for the output file. If not specified, the source file will be overwritten."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "append",
+            "move_section",
+            "insert_after_section",
+            "replace_blocks",
+            "list_sections"
+          ],
+          "description": "Action to perform: append adds content at end, move_section reorders a section, insert_after_section inserts content after a specific section, replace_blocks replaces contiguous parsed block IDs, list_sections lists sections"
+        },
+        "newContent": {
+          "type": "array",
+          "description": "For append/insert_after_section/replace_blocks: Content blocks to add. Use a page_break block (no other fields) where new content must start on a new page.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "heading",
+                  "paragraph",
+                  "list",
+                  "table",
+                  "page_break"
+                ],
+                "description": "Type of content block"
+              },
+              "text": {
+                "type": "string",
+                "description": "Text content for the block (not needed for page_break)"
+              },
+              "level": {
+                "type": "number",
+                "description": "For headings: level 1-6"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "For lists: array of list items"
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "description": "For tables: 2D array of cell values"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          }
+        },
+        "blockIds": {
+          "type": "array",
+          "description": "For replace_blocks: contiguous DOCX block IDs to replace",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sectionToMove": {
+          "type": "string",
+          "description": "For move_section: Section number or heading text to move (e.g., \"8\" or \"Ticket Indexing\")"
+        },
+        "afterSection": {
+          "type": "string",
+          "description": "For move_section: Section number or heading text after which to place the moved section (e.g., \"7\" or \"Data Storage\")"
+        },
+        "insertAfterSection": {
+          "type": "string",
+          "description": "For insert_after_section: Section number or heading text after which to insert new content"
+        }
+      },
+      "required": [
+        "sourcePath"
+      ]
+    }
+  },
+  {
+    "name": "glob",
+    "description": "Fast file pattern matching tool. Use glob patterns like \"**/*.ts\" or \"src/**/*.tsx\" to find files. Returns matching file paths sorted by modification time (newest first). PREFERRED over search_files when you know the file pattern you want.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "pattern": {
+          "type": "string",
+          "description": "Glob pattern to match files (e.g., \"**/*.ts\", \"src/**/*.test.ts\", \"*.{js,jsx,ts,tsx}\")"
+        },
+        "path": {
+          "type": "string",
+          "description": "Directory to search in (relative to workspace unless absolute path is allowed). Defaults to workspace root if not specified."
+        },
+        "maxResults": {
+          "type": "number",
+          "description": "Maximum number of results to return (default: 100)"
+        }
+      },
+      "required": [
+        "pattern"
+      ]
+    }
+  },
+  {
+    "name": "grep",
+    "description": "Powerful regex-based content search across files. Supports full regex syntax (e.g., \"async function.*fetch\", \"class\\s+\\w+\"). Searches text files only; binary formats like PDF/DOCX are skipped. In a git repository, files ignored by .gitignore are skipped unless path names them. Use this to find code patterns, function definitions, imports, etc. PREFERRED over search_files for content search.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "pattern": {
+          "type": "string",
+          "description": "Regular expression pattern to search for in file contents"
+        },
+        "path": {
+          "type": "string",
+          "description": "Directory or file to search in (relative to workspace). Defaults to workspace root."
+        },
+        "glob": {
+          "type": "string",
+          "description": "Glob pattern to filter files (e.g., \"*.ts\", \"**/*.{js,jsx}\")"
+        },
+        "ignoreCase": {
+          "type": "boolean",
+          "description": "Case insensitive search (default: false)"
+        },
+        "contextLines": {
+          "type": "number",
+          "description": "Number of context lines before and after match (default: 0)"
+        },
+        "maxResults": {
+          "type": "number",
+          "description": "Maximum number of matches to return (default: 50)"
+        },
+        "outputMode": {
+          "type": "string",
+          "enum": [
+            "content",
+            "files_only",
+            "count"
+          ],
+          "description": "Output mode: \"content\" shows matching lines (default), \"files_only\" shows file paths, \"count\" shows match counts"
+        }
+      },
+      "required": [
+        "pattern"
+      ]
+    }
+  },
+  {
+    "name": "edit_file",
+    "description": "Perform surgical text replacements in files. Replaces exact matches of old_string with new_string. PREFERRED over write_file when making targeted changes - safer and preserves file structure. The edit will FAIL if old_string is not found or is not unique (unless replace_all is true). If the file changes before commit, the edit is rebased only when its original match remains safe; replace_all also requires the same match count.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "file_path": {
+          "type": "string",
+          "description": "Path to the file to edit (relative to workspace)"
+        },
+        "old_string": {
+          "type": "string",
+          "description": "The exact text to find and replace (must be unique in file unless replace_all)"
+        },
+        "new_string": {
+          "type": "string",
+          "description": "The text to replace it with (can be empty to delete)"
+        },
+        "replace_all": {
+          "type": "boolean",
+          "description": "Replace all occurrences instead of requiring unique match (default: false)"
+        }
+      },
+      "required": [
+        "file_path",
+        "old_string",
+        "new_string"
+      ]
+    }
+  },
+  {
+    "name": "extract_json",
+    "description": "Extract and parse JSON objects/arrays from messy text (e.g., model output with prose and code fences). Returns parsed JSON.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "Text containing JSON."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "first",
+            "all"
+          ],
+          "description": "Return only the first JSON value or all found."
+        },
+        "allowRepair": {
+          "type": "boolean",
+          "description": "Attempt light JSON repairs (trailing commas, unquoted keys, etc.). Default: true."
+        },
+        "maxResults": {
+          "type": "number",
+          "description": "Max number of JSON values to return when mode=\"all\" (default: 5)."
+        }
+      },
+      "required": [
+        "text"
+      ]
+    }
+  },
+  {
+    "name": "web_search",
+    "description": "Search the web for information. This is the PRIMARY tool for research tasks - finding news, trends, discussions, and information on any topic. Use this FIRST for research, then use web_fetch if you need to read specific URLs from the results. Do NOT use browser_navigate for research - web_search is faster and more efficient. Using DuckDuckGo (free built-in search)",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "The search query"
+        },
+        "searchType": {
+          "type": "string",
+          "enum": [
+            "web"
+          ],
+          "description": "Type of search. Available: web"
+        },
+        "maxResults": {
+          "type": "number",
+          "description": "Maximum number of results (default: 10, max: 20)"
+        },
+        "maxUses": {
+          "type": "number",
+          "description": "Optional per-call web_search usage cap. Executor clamps this against task/step policy limits."
+        },
+        "provider": {
+          "type": "string",
+          "enum": [
+            "duckduckgo"
+          ],
+          "description": "Override the search provider. Available: duckduckgo"
+        },
+        "dateRange": {
+          "type": "string",
+          "enum": [
+            "day",
+            "week",
+            "month",
+            "year"
+          ],
+          "description": "Filter results by date range"
+        },
+        "region": {
+          "type": "string",
+          "description": "Region code for localized results (e.g., \"us\", \"uk\", \"de\")"
+        },
+        "language": {
+          "type": "string",
+          "description": "Language or locale for results (e.g., \"tr-TR\", \"en-US\")"
+        },
+        "safeSearch": {
+          "type": "boolean",
+          "description": "Enable or disable the provider safe-search filter"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "web_fetch",
+    "description": "Fetch and read content from a SPECIFIC URL. PREFERRED for reading a known page. Returns the page content as readable text/markdown; for PDFs it returns the extracted text (images and other binary files are refused with guidance). Use this when you have an exact URL to read (from search results, user-provided, or known documentation). For RESEARCH/DISCOVERY tasks (finding information on a topic), use web_search FIRST instead. Much faster than browser tools. Use browser_navigate only for interactive pages or JavaScript-heavy content.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "The URL to fetch content from"
+        },
+        "selector": {
+          "type": "string",
+          "description": "Optional CSS selector to extract specific content (e.g., \"article\", \"main\", \".content\")"
+        },
+        "includeLinks": {
+          "type": "boolean",
+          "description": "Whether to include links in the output (default: true)"
+        },
+        "maxLength": {
+          "type": "number",
+          "description": "Maximum content length to return per call (default: 50000 characters). Longer content is returned in parts; see startChar."
+        },
+        "startChar": {
+          "type": "number",
+          "description": "Character offset into the extracted content to start from (default: 0). When a result has truncated: true, call web_fetch again with the same url, selector and includeLinks and startChar set to the returned nextStartChar."
+        },
+        "credentialId": {
+          "type": "string",
+          "description": "Optional protected credential id. The secret is resolved only in the main process and is never returned to the agent."
+        },
+        "credentialHeader": {
+          "type": "string",
+          "description": "Header name for the protected credential (default: Authorization)."
+        },
+        "credentialPrefix": {
+          "type": "string",
+          "description": "Prefix placed before the protected credential (default: 'Bearer '). Use an empty string for a raw key."
+        }
+      },
+      "required": [
+        "url"
+      ]
+    }
+  },
+  {
+    "name": "run_command",
+    "description": "Execute a shell command in the workspace directory. On macOS/Linux prefer python3 for Python scripts; do not assume a python alias exists or retry python after python3 succeeded. Use get_file_info with inspectArtifact:true for saved workbook sheet/formula/chart counts and Word style structure, or parse_document for content and PDF pagination before shell dependency probes. IMPORTANT: Commands run within the active access profile. Additional authority is requested only when the operation requires it. If additional authority is needed, the request identifies that boundary. Use this for installing packages (npm, pip, brew), running build commands, git operations, or terminal commands. Commands run non-interactively, with no terminal to answer prompts: pass flags such as -y/--yes, --no-input, or git commit -m, and avoid editors and pagers. For anything that runs until stopped (dev servers such as npm run dev or vite, python -m http.server, file watchers, --watch modes), set background: true: the call returns after a short startup window with the process_id and startup output, and the process keeps running; then use process_output to read its output and stop_process to stop it. Without background, such commands block until the timeout and are killed. Do not use shell heredocs or echo/printf redirection to create artifact files when write_file or edit_file is available; use file tools for file creation and editing. To read or check the contents of .xlsx, .docx, .pptx, or .pdf files, use parse_document instead of unzipping them or parsing their XML in a script.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "description": "The shell command to execute (e.g., \"npm install\", \"git status\", \"ls -la\")"
+        },
+        "cwd": {
+          "type": "string",
+          "description": "Working directory for the command (optional, defaults to workspace root)"
+        },
+        "timeout": {
+          "type": "number",
+          "description": "Timeout in milliseconds (optional, default: 120000; build/test/install commands may infer longer timeouts automatically). Set it for long builds, test suites or downloads: max 1800000 (30 minutes), limited to the current step's time budget (just under 15 minutes outside deep work). Ignored with background: true."
+        },
+        "background": {
+          "type": "boolean",
+          "description": "Start a long-running command (dev server, file server, watcher) and return once it is ready or after a short startup window, leaving it running. The result has process_id, pid, status, startup_output and any localhost urls it printed. At most 5 per task; they stop when the task is cancelled, after 30 minutes without process_output (4 hours once completion delivery is armed), or when the app quits."
+        },
+        "startup_wait_ms": {
+          "type": "number",
+          "description": "With background: true, how long to wait for a ready line (for example 'Local: http://localhost:5173') or an early exit before returning (default 5000, max 30000)."
+        },
+        "title": {
+          "type": "string",
+          "description": "With background: true, a short name (2-4 words, e.g. 'dev server', 'https tunnel') for the terminal tab where the user can watch the process. Link it in your reply as [title](#terminal/<process_id>)."
+        }
+      },
+      "required": [
+        "command"
+      ]
+    }
+  },
+  {
+    "name": "process_output",
+    "description": "Read new output and the status (running, exit code) of a background process started with run_command background: true. Use it to wait for a dev server to become ready, to find the URL or port it printed, or to check its logs after an action. Each call returns output since the previous call; pass since_offset (from next_offset) to page, since_offset: 0 to reread what is still buffered, or tail_lines for just the end. Two empty reads enable completion delivery: when notify_on_complete is true, stop polling and follow its note; final output will arrive automatically. Call it without process_id to list this task's background processes.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "process_id": {
+          "type": "string",
+          "description": "process_id returned by run_command background: true. Omit to list processes."
+        },
+        "since_offset": {
+          "type": "number",
+          "description": "Return output after this offset (next_offset of an earlier result)."
+        },
+        "tail_lines": {
+          "type": "number",
+          "description": "Return only the last N lines of the selected output."
+        },
+        "wait_ms": {
+          "type": "number",
+          "description": "If there is no new output yet, wait up to this long for some (max 15000) before returning."
+        },
+        "max_chars": {
+          "type": "number",
+          "description": "Maximum characters of output to return (default 16000, max 64000). Longer output keeps its start and end."
+        }
+      }
+    }
+  },
+  {
+    "name": "git_status",
+    "description": "Show the current git status of the workspace (changed files, staged files, branch info). Use this to understand what files have been modified before committing. In a folder that holds several repositories it shows all of them.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "type": "string",
+          "description": "Only when the workspace folder holds several repositories: the repository's folder, such as \"shop-api\"."
+        }
+      }
+    }
+  },
+  {
+    "name": "git_diff",
+    "description": "Show the diff of changes in the workspace. Can show unstaged changes, staged changes, or changes to a specific file. Useful for reviewing what has changed.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "staged": {
+          "type": "boolean",
+          "description": "Show only staged changes. Default: false (shows unstaged changes)."
+        },
+        "file": {
+          "type": "string",
+          "description": "Path to a specific file to diff. If omitted, shows all changes."
+        },
+        "repository": {
+          "type": "string",
+          "description": "Only when the workspace folder holds several repositories: the repository's folder, such as \"shop-api\"."
+        }
+      }
+    }
+  },
+  {
+    "name": "apple_calendar_action",
+    "description": "Use the local Apple Calendar app on macOS to list and manage events. Write actions (create/update/delete) require user approval.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list_calendars",
+            "list_events",
+            "get_event",
+            "create_event",
+            "update_event",
+            "delete_event"
+          ],
+          "description": "Action to perform"
+        },
+        "calendar_id": {
+          "type": "string",
+          "description": "Calendar identifier (calendarIdentifier) or calendar name (optional; defaults to a writable calendar)"
+        },
+        "event_id": {
+          "type": "string",
+          "description": "Event UID (for get/update/delete)"
+        },
+        "query": {
+          "type": "string",
+          "description": "Search query (for list_events; matched against summary/notes/location)"
+        },
+        "time_min": {
+          "type": "string",
+          "description": "ISO start time (for list_events; default: now)"
+        },
+        "time_max": {
+          "type": "string",
+          "description": "ISO end time (for list_events; default: now + 7 days)"
+        },
+        "max_results": {
+          "type": "number",
+          "description": "Max results (for list_events; default: 50, max: 500)"
+        },
+        "summary": {
+          "type": "string",
+          "description": "Event summary (for create/update)"
+        },
+        "description": {
+          "type": "string",
+          "description": "Event notes (for create/update)"
+        },
+        "location": {
+          "type": "string",
+          "description": "Event location (for create/update)"
+        },
+        "start": {
+          "type": "string",
+          "description": "Event start ISO time (for create/update)"
+        },
+        "end": {
+          "type": "string",
+          "description": "Event end ISO time (for create/update)"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "apple_reminders_action",
+    "description": "Use the local Apple Reminders app on macOS to list and manage reminders. Write actions (create/update/complete/delete) require user approval.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list_lists",
+            "list_reminders",
+            "get_reminder",
+            "create_reminder",
+            "update_reminder",
+            "complete_reminder",
+            "delete_reminder"
+          ],
+          "description": "Action to perform"
+        },
+        "list_id": {
+          "type": "string",
+          "description": "List identifier (id) or list name (optional; defaults to the first list)"
+        },
+        "reminder_id": {
+          "type": "string",
+          "description": "Reminder identifier (for get/update/complete/delete)"
+        },
+        "query": {
+          "type": "string",
+          "description": "Search query (for list_reminders; matched against title/notes/list name)"
+        },
+        "include_completed": {
+          "type": "boolean",
+          "description": "Include completed reminders (for list_reminders; default: false)"
+        },
+        "due_min": {
+          "type": "string",
+          "description": "ISO start time for due-date filtering (for list_reminders; optional)"
+        },
+        "due_max": {
+          "type": "string",
+          "description": "ISO end time for due-date filtering (for list_reminders; optional)"
+        },
+        "max_results": {
+          "type": "number",
+          "description": "Max results (for list_reminders; default: 100, max: 500)"
+        },
+        "title": {
+          "type": "string",
+          "description": "Reminder title (for create/update)"
+        },
+        "notes": {
+          "type": "string",
+          "description": "Reminder notes (for create/update)"
+        },
+        "due": {
+          "type": "string",
+          "description": "ISO due datetime (for create/update)"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "memory_recall",
+    "description": "Search what CoWork remembers: saved facts, preferences, rules and decisions, earlier tasks' conversations, workspace notes, the knowledge graph and the user's linked notes. Use it when the task depends on past context or the user refers to earlier work or their notes. Returns a ranked index; call again with ids and detail \"full\" to read items.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Keywords, names, files or a question. Omit to list saved facts."
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "memory",
+              "conversations",
+              "knowledge",
+              "bot"
+            ]
+          },
+          "description": "Default memory, conversations, knowledge. bot: your earlier chats as a bot."
+        },
+        "since": {
+          "type": "string",
+          "description": "Since \"24h\", \"3d\" or YYYY-MM-DD."
+        },
+        "kinds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "preference",
+              "identity",
+              "rule",
+              "project_fact",
+              "decision",
+              "commitment",
+              "correction",
+              "insight",
+              "outcome"
+            ]
+          },
+          "description": "Only saved facts of these kinds."
+        },
+        "detail": {
+          "type": "string",
+          "enum": [
+            "index",
+            "full"
+          ],
+          "description": "full returns complete text; use it with ids."
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Result ids to read in full."
+        },
+        "limit": {
+          "type": "number",
+          "description": "Max results (default 10, max 30)."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "memory_remember",
+    "description": "Save a durable memory for later tasks. Use it when the user asks you to remember something, and on your own as you work when you learn what a later task would need and the user would otherwise repeat: a preference, correction, decision, project fact or hard-won lesson (command, setup step, pitfall). One self-contained fact per call; when a saved fact changes, save the new value under the same subject. Skip what is cheap to rediscover or only matters now (use scratchpad_write). Never secrets.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string",
+          "description": "One self-contained fact, e.g. 'Deploys go to staging first'."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "preference",
+            "identity",
+            "rule",
+            "project_fact",
+            "decision",
+            "commitment",
+            "correction",
+            "insight",
+            "outcome",
+            "error",
+            "note"
+          ],
+          "description": "outcome, error and note are kept as history; the rest as facts."
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "workspace",
+            "global",
+            "task",
+            "bot"
+          ],
+          "description": "global: about the user (default: identity, preference, correction); workspace: this project (default); task: this task; bot: yours as a bot (its default)."
+        },
+        "until": {
+          "type": "string",
+          "description": "Last day it applies (YYYY-MM-DD)."
+        },
+        "subject": {
+          "type": "string",
+          "description": "Key of a single-valued fact (e.g. preferred_name, timezone): a new value replaces the old."
+        },
+        "pin": {
+          "type": "boolean",
+          "description": "Keep it in every prompt; only when the user asks."
+        },
+        "user_asked": {
+          "type": "boolean",
+          "description": "true only if the user explicitly asked you to remember this."
+        },
+        "source": {
+          "type": "string",
+          "description": "File path or connector URI it was read from."
+        }
+      },
+      "required": [
+        "content",
+        "kind"
+      ]
+    }
+  },
+  {
+    "name": "task_list_create",
+    "description": "Create the initial ordered session checklist for non-trivial execution work that changes artifacts/state or spans a long workflow. Do not use for basic questions, read-only research, advice, or plan-only responses. Fails if a session checklist already exists.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "description": "Non-empty ordered checklist. kind defaults to implementation when omitted.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "Short checklist item title."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "implementation",
+                  "verification",
+                  "other"
+                ],
+                "description": "Checklist item kind. Defaults to implementation."
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "in_progress",
+                  "completed",
+                  "blocked"
+                ],
+                "description": "Current item status."
+              }
+            },
+            "required": [
+              "title",
+              "status"
+            ]
+          }
+        }
+      },
+      "required": [
+        "items"
+      ]
+    }
+  },
+  {
+    "name": "task_list_update",
+    "description": "Replace the full ordered session checklist state. Existing items keep their ids when supplied; new items may omit id and the runtime will generate one.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "description": "Non-empty ordered checklist replacement. Preserve item ids you want to keep stable.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Existing checklist item id to preserve when updating."
+              },
+              "title": {
+                "type": "string",
+                "description": "Short checklist item title."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "implementation",
+                  "verification",
+                  "other"
+                ],
+                "description": "Checklist item kind. Defaults to implementation."
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "in_progress",
+                  "completed",
+                  "blocked"
+                ],
+                "description": "Current item status."
+              }
+            },
+            "required": [
+              "title",
+              "status"
+            ]
+          }
+        }
+      },
+      "required": [
+        "items"
+      ]
+    }
+  },
+  {
+    "name": "task_list_list",
+    "description": "Return the current session checklist state, including whether a verification nudge is active.",
+    "input_schema": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    }
+  },
+  {
+    "name": "request_user_input",
+    "description": "Ask the user a structured multiple-choice question set and block until they respond. Ask for decisions that block an interactive project task, materially change the plan in plan mode, or require confirmation in debug mode.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "questions": {
+          "type": "array",
+          "description": "1 to 3 short multiple-choice questions.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "header": {
+                "type": "string",
+                "description": "Short header label, 12 characters or fewer."
+              },
+              "id": {
+                "type": "string",
+                "description": "Stable snake_case identifier used for the answer map."
+              },
+              "question": {
+                "type": "string",
+                "description": "Single-sentence prompt shown above options."
+              },
+              "options": {
+                "type": "array",
+                "description": "2 to 3 mutually exclusive options. Put the recommended option first and suffix label with '(Recommended)'.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "description"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "header",
+              "id",
+              "question",
+              "options"
+            ]
+          }
+        }
+      },
+      "required": [
+        "questions"
+      ]
+    }
+  },
+  {
+    "name": "revise_plan",
+    "description": "Revise the execution plan. Use this when you encounter unexpected obstacles, discover that the original plan is insufficient, need to stop execution, or find a better approach. Can add new steps, clear remaining steps, or both.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "description": "Brief explanation of why the plan needs to be revised (e.g., \"discovered missing dependency\", \"required path not found - need user input\")"
+        },
+        "clearRemaining": {
+          "type": "boolean",
+          "description": "Set to true to CLEAR/REMOVE all remaining pending steps. Use when the task cannot proceed (e.g., required files not found). Default is false."
+        },
+        "newSteps": {
+          "type": "array",
+          "description": "Array of new steps to add to the plan. Can be empty [] when clearing remaining steps.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "description": {
+                "type": "string",
+                "description": "Description of what this step should accomplish"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "primary",
+                  "verification"
+                ],
+                "description": "\"verification\" when the step only checks earlier work, otherwise \"primary\"."
+              },
+              "outputs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Workspace paths of every file this step creates or changes on the user's computer. A file that stays on a GPU machine or another remote computer (a program built there, frames, checkpoints) is not an output: name it in the description instead. A file the user is to receive is an output of the step that downloads it. Use [] when it changes no file there. Never list files it only reads."
+              },
+              "requiredTools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Exact names of tools the step cannot succeed without; the step fails if one is never used. Use [] when several tools could do the job."
+              }
+            },
+            "required": [
+              "description"
+            ]
+          }
+        }
+      },
+      "required": [
+        "reason"
+      ]
+    }
+  },
+  {
+    "name": "tool_search",
+    "description": "Search deferred or specialized tools by intent. Use this when the exact tool name is unknown, when a needed capability is not currently exposed, or when you suspect a long-tail integration/tool exists.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Natural-language description of the capability or task you need."
+        },
+        "limit": {
+          "type": "number",
+          "description": "Maximum number of matches to return. Default: 8."
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "scratchpad_write",
+    "description": "Write a note to your session scratchpad. Use this to record progress, discovered issues, approach decisions, or interim findings during task execution. Notes are checkpointed to disk so they survive interruptions. Each note has a key for easy retrieval and update. Writing to an existing key overwrites the previous content.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "A short key for this note (e.g., \"progress\", \"issue-ssh\", \"approach\", \"blockers\")"
+        },
+        "content": {
+          "type": "string",
+          "description": "The note content. Be concise but include enough detail to be useful."
+        }
+      },
+      "required": [
+        "key",
+        "content"
+      ]
+    }
+  },
+  {
+    "name": "scratchpad_read",
+    "description": "Read notes from your session scratchpad. Returns all notes if no key specified, or a specific note by key. Use this to review your progress and context.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Optional key to read a specific note. Omit to read all notes."
+        }
+      }
+    }
+  },
+  {
+    "name": "schedule_task",
+    "description": "Schedule a task to run at a specific time or on a recurring basis. Use this for reminders, recurring reports, automated checks, or any task that should run automatically. Supports one-time scheduling, intervals (every X minutes/hours/days), and cron expressions. Optionally configure delivery to send results to a messaging channel (WhatsApp, Telegram, Slack, Discord, etc.).",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "create",
+            "list",
+            "update",
+            "remove",
+            "run",
+            "history",
+            "status"
+          ],
+          "description": "Action to perform: create (new scheduled task), list (show all tasks), update (modify existing task), remove (delete task), run (execute immediately), history (get run history), status (get scheduler status)"
+        },
+        "name": {
+          "type": "string",
+          "description": "Name/identifier for the scheduled task"
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional description of what the task does"
+        },
+        "prompt": {
+          "type": "string",
+          "description": "The task prompt that will be executed when the schedule triggers"
+        },
+        "target": {
+          "type": "string",
+          "enum": [
+            "new_task",
+            "current_thread",
+            "task"
+          ],
+          "description": "Where the scheduled work should run. Use current_thread when the user asks to return to this conversation, continue here, remind me here, or carry this task forward. Use new_task for standalone recurring work."
+        },
+        "targetTaskId": {
+          "type": "string",
+          "description": "Required when target is \"task\". Omit for current_thread; the current task will be used."
+        },
+        "schedule": {
+          "type": "object",
+          "description": "Schedule configuration",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "once",
+                "interval",
+                "cron"
+              ],
+              "description": "Type of schedule: once (run once at specific time), interval (run every X time), cron (cron expression)"
+            },
+            "at": {
+              "type": "string",
+              "description": "For \"once\": ISO date string (e.g., \"2025-01-31T09:00:00\") or relative time description for the agent to convert"
+            },
+            "every": {
+              "type": "string",
+              "description": "For \"interval\": Duration like \"5m\" (5 minutes), \"1h\" (1 hour), \"1d\" (1 day)"
+            },
+            "cron": {
+              "type": "string",
+              "description": "For \"cron\": Standard 5-field cron expression. Examples: \"0 9 * * *\" (daily 9am), \"0 9 * * 1-5\" (weekdays 9am), \"*/15 * * * *\" (every 15 min)"
+            },
+            "timezone": {
+              "type": "string",
+              "description": "Timezone for cron schedules (e.g., \"America/New_York\")"
+            }
+          }
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the task is enabled (default: true)"
+        },
+        "deleteAfterRun": {
+          "type": "boolean",
+          "description": "Delete the task after it runs once (default: true for \"once\" type)"
+        },
+        "delivery": {
+          "type": "object",
+          "description": "Channel delivery configuration — send job results to a messaging channel",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Whether delivery is enabled"
+            },
+            "channelType": {
+              "type": "string",
+              "enum": [
+                "telegram",
+                "discord",
+                "slack",
+                "whatsapp",
+                "imessage",
+                "signal",
+                "mattermost",
+                "matrix",
+                "line",
+                "bluebubbles",
+                "email",
+                "teams",
+                "googlechat",
+                "feishu",
+                "wecom",
+                "whatsapp_cloud",
+                "twilio_sms"
+              ],
+              "description": "Type of messaging channel to deliver to"
+            },
+            "channelDbId": {
+              "type": "string",
+              "description": "Database ID of the specific channel instance (from channel list). Use this when multiple channels of the same type exist."
+            },
+            "channelId": {
+              "type": "string",
+              "description": "Chat ID / conversation ID on the target channel (e.g., WhatsApp JID, Telegram chat ID)"
+            },
+            "deliverOnSuccess": {
+              "type": "boolean",
+              "description": "Deliver results when the task succeeds (default: true)"
+            },
+            "deliverOnError": {
+              "type": "boolean",
+              "description": "Deliver notification when the task fails (default: true)"
+            },
+            "summaryOnly": {
+              "type": "boolean",
+              "description": "Send only a status summary, not the full result text (default: false)"
+            },
+            "deliverOnlyIfResult": {
+              "type": "boolean",
+              "description": "Only deliver on success when a non-empty result is available (default: false)"
+            }
+          }
+        },
+        "id": {
+          "type": "string",
+          "description": "ID of the task to update/remove/run"
+        },
+        "includeDisabled": {
+          "type": "boolean",
+          "description": "Include disabled tasks in the list (default: false)"
+        },
+        "updates": {
+          "type": "object",
+          "description": "Fields to update",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "prompt": {
+              "type": "string"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "schedule": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "once",
+                    "interval",
+                    "cron"
+                  ]
+                },
+                "at": {
+                  "type": "string"
+                },
+                "every": {
+                  "type": "string"
+                },
+                "cron": {
+                  "type": "string"
+                },
+                "timezone": {
+                  "type": "string"
+                }
+              }
+            },
+            "delivery": {
+              "type": "object",
+              "description": "Channel delivery config update",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "channelType": {
+                  "type": "string",
+                  "enum": [
+                    "telegram",
+                    "discord",
+                    "slack",
+                    "whatsapp",
+                    "imessage",
+                    "signal",
+                    "mattermost",
+                    "matrix",
+                    "line",
+                    "bluebubbles",
+                    "email",
+                    "teams",
+                    "googlechat",
+                    "feishu",
+                    "wecom",
+                    "whatsapp_cloud",
+                    "twilio_sms"
+                  ]
+                },
+                "channelDbId": {
+                  "type": "string"
+                },
+                "channelId": {
+                  "type": "string"
+                },
+                "deliverOnSuccess": {
+                  "type": "boolean"
+                },
+                "deliverOnError": {
+                  "type": "boolean"
+                },
+                "summaryOnly": {
+                  "type": "boolean"
+                },
+                "deliverOnlyIfResult": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "target": {
+              "type": "string",
+              "enum": [
+                "new_task",
+                "current_thread",
+                "task"
+              ],
+              "description": "Change where the schedule runs. current_thread continues this conversation; new_task restores standalone scheduled task creation."
+            },
+            "targetTaskId": {
+              "type": "string",
+              "description": "Required when updates.target is \"task\"."
+            }
+          }
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "browser_navigate",
+    "description": "Navigate the browser to a URL. Routing follows the Browser automation setting: background mode (the default) uses a headless browser; visible mode uses the in-app browser workbench, and an already-open workbench session is always reused. Use web_search for research and web_fetch to simply read a URL; use browser_navigate when you must interact (click, fill, screenshots) or need JavaScript rendering.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "The URL to navigate to"
+        },
+        "wait_until": {
+          "type": "string",
+          "enum": [
+            "load",
+            "domcontentloaded",
+            "networkidle"
+          ],
+          "description": "When to consider navigation complete. Default: load"
+        },
+        "headless": {
+          "type": "boolean",
+          "description": "Compatibility flag for legacy Playwright fallback. Ignored for normal visible in-app browser workbench routing."
+        },
+        "force_headless": {
+          "type": "boolean",
+          "description": "Force the legacy headless Playwright path. Use only when the user explicitly asks for background/headless browsing."
+        },
+        "profile": {
+          "type": "string",
+          "description": "Optional profile. Presets: 'user' (system Chrome signed-in), 'chrome-relay' (extension relay), 'workspace' (workspace default). Or any name for .cowork/browser-profiles/<name>."
+        },
+        "browser_channel": {
+          "type": "string",
+          "enum": [
+            "chromium",
+            "chrome",
+            "brave"
+          ],
+          "description": "Which browser binary to use (default: chromium). \"chrome\" requires Google Chrome; \"brave\" requires Brave (or BRAVE_PATH)."
+        },
+        "confirm_real_browser_control": {
+          "type": "boolean",
+          "description": "Required only when profile='user' asks CoWork to control the system Chrome profile."
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional visible in-app browser workbench session id. Defaults to the active task browser session."
+        }
+      },
+      "required": [
+        "url"
+      ]
+    }
+  },
+  {
+    "name": "browser_snapshot",
+    "description": "Get a compact accessibility snapshot of the current browser tab. Prefer refs from this snapshot over CSS selectors for browser_click, browser_fill, browser_type, browser_get_text, browser_hover, browser_drag, and browser_upload_file. Work in an observe -> act -> verify loop: snapshot, act on a ref, then snapshot again after any action that can change the page (navigation, submit, opening a menu or dialog) to confirm the effect and get fresh refs; refs from before a navigation are rejected as stale. When truncated is true, page with offset=nextOffset or narrow with interactive_only/query.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "number",
+          "description": "Visible workbench: skip this many nodes (pass nextOffset from a truncated snapshot). Default 0"
+        },
+        "limit": {
+          "type": "number",
+          "description": "Visible workbench: maximum nodes to return (default 140, max 400)."
+        },
+        "interactive_only": {
+          "type": "boolean",
+          "description": "Visible workbench: only return buttons, links, fields and other controls."
+        },
+        "query": {
+          "type": "string",
+          "description": "Visible workbench: only return nodes whose name or value contains this text (case-insensitive)."
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional visible in-app browser workbench session id."
+        }
+      }
+    }
+  },
+  {
+    "name": "open_application",
+    "description": "Open an application by name (e.g., \"Safari\", \"Terminal\", \"Visual Studio Code\")",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "appName": {
+          "type": "string",
+          "description": "Name of the application to open"
+        },
+        "purpose": {
+          "type": "string",
+          "description": "One short sentence on what you need the app for, shown to the user when they are asked to allow it"
+        }
+      },
+      "required": [
+        "appName"
+      ]
+    }
+  },
+  {
+    "name": "system_info",
+    "description": "Get system information including OS, CPU, memory, and user details",
+    "input_schema": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    }
+  },
+  {
+    "name": "parse_document",
+    "description": "Read and extract text from a local document file. Supports PDF, DOCX, XLSX, PPTX, CSV, JSON, and Markdown. Use it whenever you need to read or check the contents of an Office or PDF file, including checking a file you just created: for XLSX it reports each sheet's cell values plus every formula with its saved result and every non-General number format with the cell's stored type (text, number, date) and displayed value; for PDF it reports the page count. Do not unzip or hand-parse the OOXML XML instead. Output is capped at max_chars (default 50,000). Use format='structured' for tabular data (CSV/XLSX) to receive markdown tables. Prefer read_file for plain text files.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Absolute or workspace-relative path to the document file"
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "text",
+            "structured"
+          ],
+          "description": "\"text\" returns plain text (default). \"structured\" returns markdown tables for CSV/XLSX."
+        },
+        "max_chars": {
+          "type": "number",
+          "description": "Maximum output characters. Default: 50000. Max: 500000."
+        },
+        "start_char": {
+          "type": "number",
+          "description": "Source character offset for continuation. Use the previous result's next_start_char; default 0."
+        }
+      },
+      "required": [
+        "path"
+      ]
+    }
+  }
+]

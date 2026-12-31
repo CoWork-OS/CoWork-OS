@@ -1,0 +1,68 @@
+/** The model provider for models CoWork runs itself: starts the model when a request needs it. */
+import { LOCAL_MODELS_PROVIDER } from "../../shared/local-models";
+import { OpenAICompatibleProvider } from "../agent/llm/openai-compatible-provider";
+import type { ProviderDiagnosticFetch } from "../agent/llm/provider-diagnostic-fetch";
+import type { LLMProvider, LLMRequest, LLMResponse } from "../agent/llm/types";
+import type { EngineConnection } from "./engine";
+
+export interface LocalModelProviderOptions {
+  model: string;
+  diagnosticFetch?: ProviderDiagnosticFetch;
+  use: (model: string, signal?: AbortSignal) => Promise<EngineConnection>;
+}
+
+export class LocalModelProvider implements LLMProvider {
+  readonly type = LOCAL_MODELS_PROVIDER;
+
+  constructor(private readonly options: LocalModelProviderOptions) {}
+
+  async createMessage(request: LLMRequest): Promise<LLMResponse> {
+    try {
+      return await this.ask(request);
+    } catch (error) {
+      if (!(error instanceof ServerEnded)) throw error;
+      // Nothing of the answer was used yet, so the same request goes to a new server, once.
+      return this.ask(request);
+    }
+  }
+
+  async testConnection(): Promise<{ success: boolean; error?: string }> {
+    try {
+      const connection = await this.options.use(this.options.model);
+      connection.release();
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  private async ask(request: LLMRequest): Promise<LLMResponse> {
+    const model = request.model || this.options.model;
+    const connection = await this.options.use(model, request.signal);
+    try {
+      return await new OpenAICompatibleProvider({
+        type: LOCAL_MODELS_PROVIDER,
+        providerName: "On this computer",
+        apiKey: connection.apiKey,
+        baseUrl: connection.baseUrl,
+        defaultModel: model,
+        diagnosticFetch: this.options.diagnosticFetch,
+      }).createMessage(request);
+    } catch (error) {
+      if (!request.signal?.aborted && (await connection.crashed())) throw new ServerEnded(error);
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+}
+
+class ServerEnded extends Error {
+  constructor(cause: unknown) {
+    super(
+      "The model on this computer stopped while it was answering. It may need more memory than is free: close other apps or choose a smaller model in Settings > AI & Models.",
+      { cause },
+    );
+    this.name = "ServerEnded";
+  }
+}

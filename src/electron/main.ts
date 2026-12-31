@@ -92,6 +92,7 @@ import {
 } from "./agent/watchdog/watchdog-runtime";
 import { closeWindowsForShutdown, installGracefulShutdown } from "./utils/graceful-shutdown";
 import { closeMontyPool } from "./sandbox/monty-engine";
+import { closeLocalModels } from "./local-models";
 import { installStdioErrorGuards } from "./utils/stdio-error-guards";
 import { DatabaseManager } from "./database/schema";
 import {
@@ -5314,6 +5315,7 @@ if (isMacSafeStorageMigrationWorker) {
       app,
       [
         { name: "security monitor", run: () => NumbatService.getInstance()?.shutdown() },
+        { name: "local models", run: () => closeLocalModels() },
         {
           name: "cleanup timers",
           run: () => {

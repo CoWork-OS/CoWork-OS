@@ -766,6 +766,7 @@ import { isPersonalRuntime, personalRuntimeName } from "../../shared/connected-a
 import { ClaudeCodeSettingsManager } from "../agent/claude-code/settings";
 import { ConnectedAgentsStore } from "../agent/connected-agents/settings";
 import { setupConnectedAgentHandlers } from "./connected-agent-handlers";
+import { setupLocalModelHandlers } from "./local-model-handlers";
 import { setupMeshyHandlers } from "./meshy-handlers";
 import { AnswerDataError, readAnswerDataTable } from "../answer-surfaces/answer-data";
 import { AnswerToolDataStore } from "../answer-surfaces/AnswerToolDataStore";
@@ -11304,6 +11305,8 @@ export async function setupIpcHandlers(
 
   // Local AI (MLX-LM / hf-agents / llama.cpp) handlers
   setupLocalAIHandlers();
+  // Models CoWork downloads and runs itself.
+  setupLocalModelHandlers({ getMainWindow: computerUseMainWindow });
 
   // Notification handlers
   setupNotificationHandlers();

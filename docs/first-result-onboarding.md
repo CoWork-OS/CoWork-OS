@@ -64,6 +64,14 @@ See [Running a session in another agent](connected-agents.md). Tests:
 `src/electron/ipc/__tests__/first-task-admission.test.ts` and
 `src/electron/onboarding/__tests__/installed-agents.test.ts`.
 
+## A model on this computer
+
+On a Mac with Apple silicon, one line offers **Run a model on this computer** with the size of the
+download and one button. You can go on with the first screen while it downloads. The model is
+selected once it runs. **Options** lists the other models that fit. See
+[Run a model on this computer](providers.md#run-a-model-on-this-computer). Test:
+`src/renderer/local-models/__tests__/local-models.test.tsx`.
+
 ## Other ways to connect
 
 Open the connection list to sign in to OpenRouter, ChatGPT or Grok, use a local Ollama or

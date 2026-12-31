@@ -6,6 +6,38 @@ import { buildSavedLLMSettings } from "../llm-settings-save";
 describe("buildSavedLLMSettings", () => {
   const legacy: LLMSettingsData = { providerType: "anthropic", modelKey: "sonnet-5-5" };
 
+  it("lets a form choose among the downloaded models, but not add or lose one", () => {
+    const cachedModels = ["small", "large"].map((key) => ({
+      key,
+      displayName: key,
+      description: "",
+    }));
+    const existing: LLMSettingsData = {
+      ...legacy,
+      customProviders: { "this-computer": { model: "small", cachedModels } },
+    };
+    const save = (customProviders: LLMSettingsData["customProviders"], from = existing) =>
+      buildSavedLLMSettings(LLMSettingsSchema.parse({ ...legacy, customProviders }), from)
+        .customProviders?.["this-computer"];
+
+    expect(save({ "this-computer": { model: "large" } })).toMatchObject({
+      model: "large",
+      cachedModels,
+    });
+    // The form was opened before the download, or still shows a model that was removed.
+    expect(save({ opencode: { model: "x" } })).toMatchObject({ model: "small", cachedModels });
+    expect(save({ "this-computer": { model: "gone", cachedModels: [] } })).toMatchObject({
+      model: "small",
+      cachedModels,
+    });
+    expect(save({ "this-computer": { model: "gone", cachedModels } }, legacy)).toBeUndefined();
+  });
+
+  it("keeps the current provider while no model is on this computer", () => {
+    const form = LLMSettingsSchema.parse({ ...legacy, providerType: "this-computer" });
+    expect(buildSavedLLMSettings(form, legacy).providerType).toBe("anthropic");
+  });
+
   it("round-trips Pi, discovered models, Azure keys and custom reasoning effort across form saves", () => {
     const seed: LLMSettingsData = {
       ...legacy,

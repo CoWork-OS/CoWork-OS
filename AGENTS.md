@@ -148,6 +148,10 @@ These are not checked mechanically. Follow them in new and changed code.
 - Claude Code and Codex on the person's servers run only through `src/electron/studio/servers/`. A turn
   spends one `PersonPermit` from a click in the main window. Never read or copy a sign-in there, pass
   an API key, or switch accounts automatically.
+- Models on this computer run only through `src/electron/local-models/`. The window names a model by
+  its catalogue id, never by a URL, path or option. Everything it downloads is pinned with a SHA-256
+  in `reviewed-models.ts` there, and a model is offered only with a pass that
+  `scripts/qa/local-model-tool-use.mjs` recorded; never write one by hand.
 - Only `src/electron/studio/rentals/` may order or end a paid machine, and only for a request from the
   main window, or the ending the person agreed to when renting. Never give an agent a tool for it.
 

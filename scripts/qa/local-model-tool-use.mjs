@@ -1,0 +1,232 @@
+/** node scripts/qa/local-model-tool-use.mjs --model=<id> [--runs=3] [--case=<text>] [--root=out/local-models]
+ *
+ * Whether a model of src/electron/local-models/reviewed-models.ts uses CoWork's tools well enough
+ * to be offered. It downloads the engine and the model like the app does, runs them with the
+ * app's own code, and gives the model small jobs in a workspace that lives in memory.
+ *
+ * A full run writes src/electron/local-models/tool-use-results.json, and only a model with a pass
+ * there appears in the app. Run it again after changing the engine, a model's file or its options.
+ * Downloads are gigabytes and stay in --root. Run one at a time: it keeps the GPU busy. */
+import { build } from "esbuild";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
+import { CASES, runCase, summarize, SYSTEM } from "./local-model-tool-cases.mjs";
+import { qaTempFolder } from "./qa-temp.mjs";
+
+const repo = fileURLToPath(new URL("../../", import.meta.url));
+const RESULTS = path.join(repo, "src/electron/local-models/tool-use-results.json");
+const MIB = 1024 ** 2;
+
+const { values: options } = parseArgs({
+  options: {
+    model: { type: "string" },
+    runs: { type: "string", default: "3" },
+    case: { type: "string", default: "" },
+    root: { type: "string", default: path.join(repo, "out/local-models") },
+  },
+});
+
+/** The app's modules, bundled so that plain Node can run them. Electron itself is not needed. */
+async function loadApp() {
+  const folder = fs.mkdtempSync(path.join(qaTempFolder(), "local-model-test-"));
+  const outfile = path.join(folder, "app.cjs");
+  const from = (name, file) => `export { ${name} } from "./src/electron/local-models/${file}";`;
+  await build({
+    stdin: {
+      contents: [
+        from("LocalModels", "service"),
+        from("LocalModelEngine", "engine"),
+        from("startServer", "server-process"),
+        from("LocalModelProvider", "provider"),
+        from("detectHardware", "hardware"),
+        from("CONTEXT_STEPS, contextThatFits", "fit"),
+        from("engineBuildFor", "catalogue"),
+        from("ENGINE_VERSION, REVIEWED_MODELS", "reviewed-models"),
+      ].join("\n"),
+      resolveDir: repo,
+    },
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    outfile,
+    logLevel: "error",
+    packages: "external",
+    plugins: [
+      {
+        name: "no-electron",
+        setup(plugin) {
+          plugin.onResolve({ filter: /^electron$/ }, () => ({
+            path: "electron",
+            namespace: "none",
+          }));
+          plugin.onLoad({ filter: /.*/, namespace: "none" }, () => ({
+            contents: "module.exports = {}",
+          }));
+        },
+      },
+    ],
+  });
+  // Packages are found from the repository, not from the temporary folder.
+  const inRepo = path.join(repo, "out", "local-model-test-app.cjs");
+  fs.mkdirSync(path.dirname(inRepo), { recursive: true });
+  fs.renameSync(outfile, inRepo);
+  fs.rmdirSync(folder);
+  return import(pathToFileURL(inRepo).href).then((module) => module.default);
+}
+
+/** What the server says it took from the memory besides the weights, in bytes. */
+function memoryBesidesWeights(log) {
+  let sum = 0;
+  for (const [, kind, size] of log.matchAll(/(\S+) +(?:buffer )?size += +([\d.]+) MiB/g)) {
+    if (kind !== "model") sum += Number(size);
+  }
+  return Math.round(sum * MIB);
+}
+
+const app = await loadApp();
+const model = app.REVIEWED_MODELS.find(({ id }) => id === options.model);
+if (!model) {
+  console.error(`Choose a model: ${app.REVIEWED_MODELS.map(({ id }) => id).join(", ")}`);
+  process.exit(1);
+}
+const tools = JSON.parse(fs.readFileSync(new URL("local-model-tools.json", import.meta.url)));
+const hardware = await app.detectHardware();
+const computer = `${hardware.chip}, ${Math.round(hardware.memoryBytes / 1024 ** 3)} GB`;
+
+let log = "";
+let selected = null;
+/** The app's own service; `more` changes the computer it believes it runs on. */
+const serve = (more = {}) =>
+  new app.LocalModels({
+    root: () => path.resolve(options.root),
+    models: [{ ...model, test: {} }],
+    engineBuild: app.engineBuildFor,
+    detectHardware: async () => ({ ...hardware, ...more }),
+    selection: { get: () => selected, add: ({ id }) => (selected = id), remove: () => {} },
+    engine: (program, onChange) =>
+      new app.LocalModelEngine({
+        program,
+        onChange,
+        start: (...start) => {
+          const child = app.startServer(...start);
+          log = "";
+          const keep = (chunk) => (log += chunk);
+          child.stdout.on("data", keep);
+          child.stderr.on("data", keep);
+          return child;
+        },
+      }),
+  });
+
+async function setUp(service) {
+  let shown = 0;
+  await service.setUp(model.id);
+  for (;;) {
+    const view = (await service.state()).models[0];
+    if (view.error) throw new Error(view.error);
+    if (view.step === "ready") return;
+    if (view.step === "downloading" && Date.now() - shown > 10_000) {
+      shown = Date.now();
+      console.log(`Downloading: ${((view.downloadedBytes / view.sizeBytes) * 100).toFixed(0)}%`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+let service = serve();
+process.once("SIGINT", () => void service.close().finally(() => process.exit(130)));
+try {
+  console.log(`${model.name} on ${computer}, engine ${app.ENGINE_VERSION}`);
+  await setUp(service);
+  await service.close();
+
+  // How much memory each length of context takes, for the numbers in reviewed-models.ts.
+  const memory = {};
+  for (const tokens of app.CONTEXT_STEPS.filter((step) => step <= model.maxContextTokens)) {
+    if (options.case) break;
+    // As much as this context needs and no more, so that no longer one is taken.
+    const modelMemoryBytes =
+      model.sizeBytes + model.overheadBytes + model.bytesPerContextToken * tokens + 1;
+    if (modelMemoryBytes > hardware.modelMemoryBytes) continue;
+    service = serve({ modelMemoryBytes });
+    (await service.use(model.id)).release();
+    memory[tokens] = memoryBesidesWeights(log);
+    console.log(
+      `${tokens} tokens of context: ${(memory[tokens] / 1e9).toFixed(2)} GB besides the weights`,
+    );
+    // The last one is the shortest context, which every computer that runs the model has.
+    if (tokens !== app.CONTEXT_STEPS.at(-1)) await service.close();
+  }
+  if (options.case) service = serve();
+
+  const provider = new app.LocalModelProvider({
+    model: model.id,
+    use: (id, signal) => service.use(id, signal),
+  });
+  const quiet = console.log;
+  const tokens = { input: 0, output: 0 };
+  const ask = async (messages) => {
+    // The provider logs every request.
+    console.log = () => {};
+    try {
+      const response = await provider.createMessage({
+        model: model.id,
+        maxTokens: 8_192,
+        system: SYSTEM,
+        messages,
+        tools,
+        signal: AbortSignal.timeout(5 * 60_000),
+      });
+      tokens.input += response.usage?.inputTokens ?? 0;
+      tokens.output += response.usage?.outputTokens ?? 0;
+      return response.content;
+    } finally {
+      console.log = quiet;
+    }
+  };
+
+  const outcomes = [];
+  const transcripts = [];
+  const startedAt = Date.now();
+  const chosen = CASES.filter(({ name }) => name.includes(options.case));
+  for (let run = 1; run <= Number(options.runs); run += 1) {
+    for (const testCase of chosen) {
+      const began = Date.now();
+      const outcome = await runCase(testCase, tools, ask).catch((error) => ({
+        problem: error.message,
+        messages: [],
+      }));
+      const seconds = (Date.now() - began) / 1_000;
+      outcomes.push({ name: testCase.name, problem: outcome.problem });
+      transcripts.push({ run, name: testCase.name, seconds, ...outcome });
+      const mark = outcome.problem ? `FAILED: ${outcome.problem}` : "passed";
+      console.log(`${run}/${options.runs} ${testCase.name}: ${mark} (${seconds.toFixed(1)} s)`);
+    }
+  }
+  const minutes = (Date.now() - startedAt) / 60_000;
+  const summary = summarize(outcomes);
+  const transcript = path.resolve(options.root, `${model.id}-${app.ENGINE_VERSION}.json`);
+  fs.writeFileSync(transcript, `${JSON.stringify(transcripts, null, 2)}\n`);
+  console.log(
+    `${summary.passed} of ${summary.total} in ${minutes.toFixed(1)} minutes: ${summary.isPass ? "PASS" : "NO PASS"}. Transcripts: ${transcript}`,
+  );
+
+  if (!options.case) {
+    const results = JSON.parse(fs.readFileSync(RESULTS, "utf8"));
+    results[model.id] = {
+      engine: app.ENGINE_VERSION,
+      sha256: model.sha256,
+      date: new Date().toLocaleDateString("sv"),
+      computer,
+      ...summary,
+      minutes: Number(minutes.toFixed(1)),
+      memoryBesidesWeights: memory,
+    };
+    fs.writeFileSync(RESULTS, `${JSON.stringify(results, null, 2)}\n`);
+  }
+  process.exitCode = summary.isPass ? 0 : 1;
+} finally {
+  await service.close();
+}

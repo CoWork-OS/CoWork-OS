@@ -5,6 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { check, isFix, sortChanges, waiverReason } from "./check-fix-has-test.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 /** A repository with a bug on `main` and `files` on top of it. */
 function withFix(files, run, message = "fix: add numbers") {

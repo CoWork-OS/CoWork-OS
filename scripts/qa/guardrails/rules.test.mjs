@@ -7,6 +7,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { compare, countFindings, grownRules, RULES, runRules } from "./index.mjs";
+import { useQaTemp } from "../qa-temp.mjs";
+
+useQaTemp();
 
 const MAIN = "src/electron/a.ts";
 const VIEW = "src/renderer/A.tsx";

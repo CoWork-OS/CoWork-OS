@@ -4,6 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = path.resolve(import.meta.dirname, "../..");
 

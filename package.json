@@ -143,7 +143,7 @@
     "lint:guardrails": "node scripts/qa/check-guardrails.mjs",
     "lint:promises": "concurrently -g -m 2 -n electron,renderer,daemon,cli \"npm run -s lint:promises:run -- src/electron\" \"npm run -s lint:promises:run -- src/renderer src/shared\" \"npm run -s lint:promises:run -- src/daemon src/host\" \"npm run -s lint:promises:run -- src/cli\"",
     "lint:promises:prune": "npm run -s lint:promises:run -- --prune-suppressions src/electron && npm run -s lint:promises:run -- --prune-suppressions src/renderer src/shared && npm run -s lint:promises:run -- --prune-suppressions src/daemon src/host && npm run -s lint:promises:run -- --prune-suppressions src/cli",
-    "lint:promises:run": "eslint --no-config-lookup -c eslint.promises.config.mjs --quiet --suppressions-location eslint-suppressions.json",
+    "lint:promises:run": "node --max-old-space-size=6144 node_modules/eslint/bin/eslint.js --no-config-lookup -c eslint.promises.config.mjs --quiet --suppressions-location eslint-suppressions.json",
     "check:agent-rules": "node scripts/qa/check-agent-rules.mjs",
     "check:docs": "npm run -s qa:docs-versions && npm run -s qa:positioning-copy && npm run -s qa:docs-links",
     "skills:validate-routing": "node scripts/qa/validate-skills-routing.mjs",

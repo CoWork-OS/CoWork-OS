@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The start screens are minimal. In Calm and Modern, Home is one line of greeting and a message box near the middle of the window, without the logo, the date and **Recent work**, which the sidebar already lists. What waits for you still appears below. **Browse examples** is in the message box's **…** menu, and below the box until your first session. Build has the same layout, and its starter cards are now one line of links.
-- A small leopard stands beside **CoWork OS** at the top of the left sidebar.
+- A small leopard stands beside **CoWork OS** at the top of the left sidebar, and the name is in the interface font instead of the logo's spaced capitals.
 
 ## [0.5.70]
 

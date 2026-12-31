@@ -8,7 +8,6 @@ import {
 } from "./scripts/build/renderer-bundle-config.mjs";
 
 const require = createRequire(import.meta.url);
-const fontPackageRoot = path.dirname(require.resolve("@fontsource/montserrat/package.json"));
 const pdfPackageRoot = path.dirname(require.resolve("pdfjs-dist/package.json"));
 
 export default defineConfig({
@@ -32,9 +31,9 @@ export default defineConfig({
     port: Number(process.env.COWORK_DEV_SERVER_PORT || 5173),
     strictPort: true,
     fs: {
-      // Worktrees can share node_modules. Font and PDF worker URLs resolve to
-      // real package paths that may sit outside this checkout's workspace.
-      allow: [searchForWorkspaceRoot(import.meta.dirname), fontPackageRoot, pdfPackageRoot],
+      // Worktrees can share node_modules. The PDF worker URL resolves to a real
+      // package path that may sit outside this checkout's workspace.
+      allow: [searchForWorkspaceRoot(import.meta.dirname), pdfPackageRoot],
     },
   },
 });

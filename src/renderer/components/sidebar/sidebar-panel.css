@@ -264,18 +264,17 @@ html.visual-calm .app-layout .spreadsheet-resizable-sidebar {
   grid-area: actions;
 }
 
-/* The product name is set as the logo's wordmark: Montserrat, uppercase and
-   tracked out, in ink rather than the logo's lavender. */
+/* The product name is set in the interface font, like the rows below it; the
+   leopard beside it carries the brand. */
 .sidebar-panel-title {
   min-width: 0;
   overflow: hidden;
   color: var(--color-text-primary);
-  font-family: "Montserrat", var(--font-ui);
+  font-family: var(--font-ui);
   font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0.08em;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   line-height: 18px;
-  text-transform: uppercase;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

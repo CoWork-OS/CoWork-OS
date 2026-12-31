@@ -27,7 +27,7 @@ describe("renderer Vite configuration", () => {
     expect(loaded?.config.server?.strictPort).toBe(true);
   });
 
-  it("serves font and PDF worker assets from shared dependency packages without exposing all dependencies", async () => {
+  it("serves the PDF worker from its shared dependency package without exposing all dependencies", async () => {
     const loaded = await loadConfigFromFile(
       { command: "serve", mode: "development" },
       viteConfigPath,
@@ -35,10 +35,8 @@ describe("renderer Vite configuration", () => {
     );
     const allowedPaths = loaded?.config.server?.fs?.allow ?? [];
     const pdfRoot = path.dirname(require.resolve("pdfjs-dist/package.json"));
-    const fontRoot = path.dirname(require.resolve("@fontsource/montserrat/package.json"));
 
     expect(allowedPaths).toContain(pdfRoot);
-    expect(allowedPaths).toContain(fontRoot);
     expect(allowedPaths).not.toContain(path.dirname(pdfRoot));
   });
 });

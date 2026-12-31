@@ -3,11 +3,16 @@ import { activityIconKindForTool, type ActivityIconKind } from "../timeline/acti
 
 /** One thing the agent did, as far as the line for a finished run of steps needs to know. */
 export interface StepAction {
-  kind: "create" | "edit" | "read" | "search" | "web" | "command" | "tool" | "denied";
+  kind: "create" | "edit" | "read" | "search" | "web" | "command" | "tool" | "denied" | "failed";
   /** The file it was about. The same file read or changed twice counts once. */
   file?: string;
-  /** For a tool without a kind of its own: what it did, "Created event". */
+  /**
+   * For a tool without a kind of its own: what it did, "Created event". For a failed one: what did
+   * not work. For a command: its own line, "Ran npm test".
+   */
   label?: string;
+  /** The command ended with an error. */
+  failed?: boolean;
   icon?: ActivityIconKind;
 }
 
@@ -63,6 +68,19 @@ function describeFiles(actions: StepAction[], verb: string, manyVerb = verb): st
   return `${manyVerb} ${plural(count, "file")}`;
 }
 
+function describeCommands(commands: StepAction[]): string {
+  const failed = commands.filter((command) => command.failed).length;
+  if (commands.length === 0) return "";
+  if (failed === commands.length) return `${plural(failed, "command")} failed`;
+  return `ran ${plural(commands.length, "command")}${failed ? `, ${failed} failed` : ""}`;
+}
+
+/** Steps that did not work. An agent often tries again, so they count only when nothing else did. */
+function describeFailures(actions: readonly StepAction[]): string {
+  if (actions.length > 1) return `${plural(actions.length, "step")} failed`;
+  return actions[0]?.label ?? "";
+}
+
 /**
  * A finished run in a few words: "Edited 2 files, ran 19 commands". Undefined when nothing in it
  * has a name.
@@ -88,10 +106,7 @@ export function summarizeStepActions(
       icon: "search",
     },
     { text: of("web").length ? plural(of("web").length, "web lookup") : "", icon: "web" },
-    {
-      text: of("command").length ? `ran ${plural(of("command").length, "command")}` : "",
-      icon: "command",
-    },
+    { text: describeCommands(of("command")), icon: "command" },
     {
       text:
         toolLabels.length === 1
@@ -105,7 +120,15 @@ export function summarizeStepActions(
     { text: denied ? `${plural(denied, "request")} denied` : "", icon: "approval" },
   ];
   const shown = parts.filter(({ text }) => text);
-  if (shown.length === 0) return undefined;
+  if (shown.length === 0) {
+    const label = describeFailures(of("failed"));
+    return label ? { label, icon: of("failed")[0].icon ?? "tool" } : undefined;
+  }
+  // A command that was all there is goes by its name. Beside other things it is one of a count.
+  const [only, ...others] = of("command");
+  if (shown.length === 1 && only?.label && others.length === 0) {
+    return { label: only.label, icon: "command" };
+  }
   const label = shown.map(({ text }) => text).join(", ");
   return { label: label.charAt(0).toUpperCase() + label.slice(1), icon: shown[0].icon };
 }

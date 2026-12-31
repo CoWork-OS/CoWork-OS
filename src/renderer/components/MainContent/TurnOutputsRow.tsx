@@ -2,6 +2,7 @@ import { useContext, useId, useMemo, useState } from "react";
 import { artifactTabLabels } from "../../utils/artifact-tabs";
 import { normalizeWorkspacePathKey } from "../../utils/artifact-revisions";
 import { TaskFilePrefixContext, taskFilePath } from "../../utils/task-file-path";
+import { DockContext } from "../BranchReview/dock-controls";
 import { TurnChangesReview } from "../TurnChangesReview/TurnChangesReview";
 import { ChevronDown, Ellipsis, RefreshCw, RotateCcw } from "lucide-react";
 import {
@@ -198,6 +199,7 @@ export function TurnOutputsRow({
   workspacePath,
   onOpenFile,
   onViewAll,
+  changesTaskId,
   changeSet,
   onUndo,
   onLoadFileDiff,
@@ -207,6 +209,8 @@ export function TurnOutputsRow({
   workspacePath: string;
   onOpenFile: (path: string) => void;
   onViewAll?: (primaryPath: string) => void;
+  /** The task whose changes pane this line may open. Set only for the newest turn. */
+  changesTaskId?: string;
   /** What the turn changed through the file tools, when recorded; enables Undo. */
   changeSet?: TurnChangeSet;
   onUndo?: () => Promise<TurnChangesUndoResult>;
@@ -232,6 +236,7 @@ export function TurnOutputsRow({
   const [showChecks, setShowChecks] = useState(false);
   const [showMore, setShowMore] = useState(false);
   const filePrefix = useContext(TaskFilePrefixContext);
+  const dock = useContext(DockContext);
   const checksId = useId();
   const reviews = changeSet?.undoneAt
     ? []
@@ -262,6 +267,15 @@ export function TurnOutputsRow({
       setBusy(false);
     }
   };
+  const canReview = Boolean(changeSet && !changeSet.undoneAt && onLoadFileDiff && onRevertFile);
+  // "Review" shows the turn's own changes. Without it, or when it can't show all of them, the
+  // changes pane does.
+  const seeChanges =
+    Boolean(changesTaskId) &&
+    dock?.taskId === changesTaskId &&
+    !dock?.visible &&
+    !changeSet?.undoneAt &&
+    (!canReview || partial);
   const visibleFiles = expanded ? files : files.slice(0, MAX_VISIBLE_FILES);
   const hiddenCount = files.length - MAX_VISIBLE_FILES;
   // Only a clean check waits under "…". Findings, corrections and partial checks stay in view.
@@ -350,6 +364,16 @@ export function TurnOutputsRow({
           }}
         >
           {partial ? "Review " + coverage : "Review"}
+        </button>
+      )}
+      {seeChanges && (
+        <button
+          type="button"
+          className="turn-outputs-review"
+          title="Show the changed lines beside the conversation"
+          onClick={() => dock?.toggle()}
+        >
+          See changes
         </button>
       )}
       {reviewing && reviewTurnKey && onLoadFileDiff && onRevertFile && (

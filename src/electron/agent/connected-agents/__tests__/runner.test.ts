@@ -1136,7 +1136,12 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
     expect(ask.mock.calls[0][0]).toMatchObject({
       type: "workspace_write",
       description: "OpenCode wants to write a.txt.",
-      details: { approvalPreview: { text: `${file}\n\nhi` } },
+      details: {
+        approvalPreview: {
+          text: `${file}\n\nhi`,
+          changes: [{ path: "a.txt", target: file, after: "hi" }],
+        },
+      },
     });
     expect(said("tool_call")).toEqual([
       { tool: "write_file", input: { path: file, content: "hi" }, toolUseId: "c1" },

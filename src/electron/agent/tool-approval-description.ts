@@ -6,6 +6,8 @@
 const TOOL_ACTION_PHRASES: Record<string, string> = {
   analyze_image: "send this picture to your model provider",
   read_pdf_visual: "send pages of this PDF to your model provider",
+  write_file: "write a file",
+  edit_file: "change a file",
   canvas_create: "open a live canvas",
   canvas_push: "show content in the live canvas",
   canvas_open_url: "open a web page in the live canvas",

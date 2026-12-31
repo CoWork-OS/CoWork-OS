@@ -3374,6 +3374,17 @@ a,
   text-wrap: pretty;
 }
 
+/* Work waits for this answer. */
+.input-request-approval-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--color-attention, var(--color-warning));
+  vertical-align: 1px;
+}
+
 .input-request-approval-meta {
   display: flex;
   align-items: baseline;

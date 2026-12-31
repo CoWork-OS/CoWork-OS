@@ -3,6 +3,7 @@ import { APPROVAL_CARD_QUESTION_IDS } from "../../utils/approval-receipts";
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
 import { isTaskTurnTerminalEvent } from "../../utils/task-turn-timing";
 import {
+  failedToolLabel,
   friendlyToolLaneCompletedLabel,
   friendlyToolRunningLabel,
   isBrowserToolName,
@@ -14,7 +15,8 @@ export interface ActionBlockSummary {
   summary: string;
   /**
    * Count-free phrase for the compact (Verbose off) row, e.g. "Read files, ran commands,
-   * searched the web, fetched pages". Kinds always appear in the same order and only the first is capitalized.
+   * searched the web, fetched pages". Kinds always appear in the same order and only the first is
+   * capitalized. A single file goes by its name, and a block where nothing worked says so.
    */
   activityPhrase: string;
   /** Semantic icon category for the collapsed header. */
@@ -108,6 +110,27 @@ function getCallKey(event: TaskEvent): string | undefined {
     (value) => typeof value === "string" && value.length > 0,
   );
   return id ? `${event.taskId}:${id}` : undefined;
+}
+
+/** The calls that did not work, each once, although its error can be logged twice. */
+function findFailedCalls(
+  events: TaskEvent[],
+): Array<{ tool: string; input: Record<string, unknown> }> {
+  const inputs = new Map<string, Record<string, unknown>>();
+  const failed = new Map<string, { tool: string; input: Record<string, unknown> }>();
+  for (const event of events) {
+    const tool = getToolName(event);
+    if (!tool) continue;
+    const key = getCallKey(event);
+    if (getEffectiveTaskEventType(event) === "tool_call") {
+      if (key) inputs.set(key, asObject(asObject(event.payload).input));
+    } else if (isToolOutcomeEvent(event)) {
+      const id = key ?? `${tool}:${event.id}`;
+      if (isSuccessfulToolOutcome(event)) failed.delete(id);
+      else failed.set(id, { tool, input: (key && inputs.get(key)) || {} });
+    }
+  }
+  return [...failed.values()];
 }
 
 /** The calls that have not run yet because an approval is still open. */
@@ -368,7 +391,8 @@ export function buildActionBlockSummary(
     (summaryToolCounts.get("grep") || 0) +
     (summaryToolCounts.get("search_files") || 0) +
     (summaryToolCounts.get("context_recall") || 0);
-  const countFileTargets = (toolName: string): number => {
+  /** How many files a tool was used on, and their paths as far as they are known. */
+  const fileTargets = (toolName: string): { count: number; paths: string[] } => {
     const pathsByCall = new Map<string, string>();
     const targets = new Set<string>();
     const unknownTargets = new Set<string>();
@@ -410,10 +434,15 @@ export function buildActionBlockSummary(
       if (target) targets.add(`${event.taskId}:${target}`);
       else unknownTargets.add(key || event.id);
     }
-    return targets.size + unknownTargets.size;
+    return {
+      count: targets.size + unknownTargets.size,
+      paths: [...targets].map((target) => target.slice(target.indexOf(":") + 1)),
+    };
   };
-  const createdFiles = countFileTargets("write_file");
-  const editedFiles = countFileTargets("edit_file");
+  const created = fileTargets("write_file");
+  const edited = fileTargets("edit_file");
+  const createdFiles = created.count;
+  const editedFiles = edited.count;
   const writes = createdFiles + editedFiles;
   const commands =
     (summaryToolCounts.get("run_command") || 0) +
@@ -526,14 +555,22 @@ export function buildActionBlockSummary(
       ([tool, count]) => count > 0 && !summarizedToolNames.has(tool) && !isBrowserToolName(tool),
     )
     .map(([tool]) => tool);
+  const onlyFile = ({ count, paths }: { count: number; paths: string[] }) =>
+    count === 1 ? paths[0]?.split("/").filter(Boolean).at(-1) : undefined;
+  const readCalls = summaryToolCounts.get("read_file") || 0;
+  const readFile =
+    searches === 0 && readFiles === readCalls ? onlyFile(fileTargets("read_file")) : undefined;
   const phraseParts: string[] = [];
   if (browserActions > 0) phraseParts.push("used the browser");
   // Same split as the summary line: write_file creates files, edit_file edits them.
   if (createdFiles > 0 && editedFiles > 0) phraseParts.push("created and edited files");
   else if (createdFiles > 0)
-    phraseParts.push(createdFiles === 1 ? "created a file" : "created files");
-  else if (editedFiles > 0) phraseParts.push(editedFiles === 1 ? "edited a file" : "edited files");
-  if (readFiles > 0 || searches > 0) phraseParts.push("read files");
+    phraseParts.push(
+      createdFiles === 1 ? `created ${onlyFile(created) ?? "a file"}` : "created files",
+    );
+  else if (editedFiles > 0)
+    phraseParts.push(editedFiles === 1 ? `edited ${onlyFile(edited) ?? "a file"}` : "edited files");
+  if (readFiles > 0 || searches > 0) phraseParts.push(`read ${readFile ?? "files"}`);
   if (commands > 0) phraseParts.push(commands === 1 ? "ran a command" : "ran commands");
   if (webSearches > 0) phraseParts.push("searched the web");
   if (pageFetches > 0) phraseParts.push(pageFetches === 1 ? "fetched a page" : "fetched pages");
@@ -548,12 +585,17 @@ export function buildActionBlockSummary(
       phraseParts.push(label.charAt(0).toLowerCase() + label.slice(1));
     }
   }
+  const failures = isActive ? [] : findFailedCalls(eventsInRange);
+  const failedLabel =
+    failures.length > 1
+      ? `${failures.length} steps failed`
+      : failures[0] && failedToolLabel(failures[0].tool, failures[0].input);
   const joinedPhrase = [...new Set(phraseParts)].join(", ");
   const activityPhrase = joinedPhrase
     ? joinedPhrase.charAt(0).toUpperCase() + joinedPhrase.slice(1)
     : waitsForApproval
       ? "Waiting for approval"
-      : "Worked";
+      : (failedLabel ?? "Worked");
 
   if (isActive) {
     if (showApprovalNarration && approvedRequests > 0) {
@@ -621,6 +663,7 @@ export function buildActionBlockSummary(
       parts.push(friendlyToolLaneCompletedLabel(latestUnclassifiedTool, false));
     }
     if (parts.length === 0 && waitsForApproval) parts.push("Waiting for approval");
+    if (parts.length === 0 && failedLabel) parts.push(failedLabel);
     if (stepCount > 0 && parts.length === 0)
       parts.push(`${stepCount} step${stepCount === 1 ? "" : "s"}`);
   }

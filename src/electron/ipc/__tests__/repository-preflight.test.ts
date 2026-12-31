@@ -79,6 +79,15 @@ describe("Read-only preview before a prompt", () => {
       "changed name.txt": "R ",
       "new.md": "??",
     });
+    // A new file is not read for a count, and one that moved counts as a whole, as in its preview.
+    expect(
+      Object.fromEntries(result.paths.map((name, i) => [name, result.lineCounts?.[i]])),
+    ).toEqual({
+      "draft.txt": { added: 1, removed: 1 },
+      "old.txt": { added: 0, removed: 1 },
+      "changed name.txt": { added: 1, removed: 0 },
+      "new.md": null,
+    });
     expect(result).not.toHaveProperty("diff");
     expect((await inspect("draft.txt")).diff).toContain("-before\n+edited");
     expect((await inspect("old.txt")).diff).toContain("-retired");
@@ -113,6 +122,18 @@ describe("Read-only preview before a prompt", () => {
     ]) {
       await expect(inspect(name)).rejects.toThrow("no longer available");
     }
+  });
+
+  it("counts only files it may name, and lists them also when Git can't count", async () => {
+    write("draft.txt", Buffer.from([1, 0, 255]));
+    write("../other.txt", "outside\n");
+    const count = vi.spyOn(GitService, "lineCountsFromLastCommit");
+    expect((await inspect()).lineCounts).toEqual([null]);
+    expect(count.mock.calls.map(([, files]) => files)).toEqual([["draft.txt"]]);
+    count.mockRejectedValueOnce(new Error("stopped"));
+    const result = await inspect();
+    expect(result.paths).toEqual(["draft.txt"]);
+    expect(result.lineCounts).toBeUndefined();
   });
 
   it("refuses a stale HEAD or unreadable project", async () => {

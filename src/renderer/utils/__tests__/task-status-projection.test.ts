@@ -38,6 +38,33 @@ describe("deriveTaskStatusStrip for a finished task", () => {
       outputSummary: null,
     }).visible;
 
+  it("leaves a plain success to the conversation, and speaks up about anything else", () => {
+    const strip = (overrides: Record<string, unknown> = {}, kinds: string[] = []) =>
+      deriveTaskStatusStrip({
+        task: {
+          id: "task-1",
+          status: "completed",
+          terminalStatus: "ok",
+          updatedAt: 1,
+          ...overrides,
+        } as Any,
+        events: [event("completed", 3, "task_completed")],
+        planSteps: [],
+        activityGroups: [],
+        outcomeMetrics: kinds.map((kind) => ({ kind, value: 2, sourceEventIds: ["e"] })) as Any,
+        outputSummary: null,
+      });
+    // The line under the answer names the files, so their number is not repeated.
+    expect(strip({}, ["files_changed", "artifacts_created"])).toMatchObject({
+      saidByConversation: true,
+      compactMetricSlots: [],
+    });
+    expect(strip({}, ["sources_collected"]).saidByConversation).toBeUndefined();
+    const failed = strip({ status: "failed" }, ["files_changed"]);
+    expect(failed.saidByConversation).toBeUndefined();
+    expect(failed.compactMetricSlots).toHaveLength(1);
+  });
+
   it("stays while a follow-up is recorded but its run has not started", () => {
     const finished = [
       event("prompt", 1, "user_message"),

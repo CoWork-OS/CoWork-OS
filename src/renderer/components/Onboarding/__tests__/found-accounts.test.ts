@@ -186,6 +186,18 @@ describe("what the first task runs with", () => {
       route: { runtime: "agent" },
       problem: expect.stringContaining("needs Full access"),
     });
+    const status = { state: "ready" as const, signIn: [] };
+    withAgent({ program: "codex", name: "Codex", status });
+    expect(await readFirstTaskAccess()).toMatchObject({ ready: true, agent: "Codex" });
+    withAgent({
+      program: "codex",
+      name: "Codex",
+      status: { ...status, cannotAsk: "rules let commands run." },
+    });
+    expect(await readFirstTaskAccess()).toMatchObject({
+      ready: false,
+      problem: "Codex can't work with Ask for approval here: rules let commands run.",
+    });
     withAgent({ status: { state: "sign_in", signIn: [] } });
     expect((await readFirstTaskAccess()).problem).toContain("isn't signed in");
     withAgent({ enabled: false });

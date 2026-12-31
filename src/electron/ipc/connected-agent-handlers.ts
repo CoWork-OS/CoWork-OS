@@ -73,16 +73,26 @@ export function setupConnectedAgentHandlers(deps: ConnectedAgentIpcDeps): void {
   const locate = deps.locate ?? locateAgent;
   const checking = new Map<string, { model?: string; done: Promise<void> }>();
 
-  const state = async (): Promise<ConnectedAgentsState> => ({
-    agents: ConnectedAgentsStore.list().map(toView),
-    programs: await Promise.all(
+  const state = async (): Promise<ConnectedAgentsState> => {
+    const agents = ConnectedAgentsStore.list().map(toView);
+    const programs = await Promise.all(
       CONNECTED_AGENT_PROGRAMS.map(async (program) => ({
         program,
         installed: (await locate(program)) !== null,
       })),
-    ),
-    chosen: ConnectedAgentsStore.getChosen(),
-  });
+    );
+    // Codex doesn't need its adapter any more. It stays for those who use it, or have only that.
+    const hasCodex = programs.some(({ program, installed }) => program === "codex" && installed);
+    const usesAdapter = agents.some(({ program }) => program === "codex-acp");
+    return {
+      agents,
+      programs: programs.filter(
+        ({ program, installed }) =>
+          program !== "codex-acp" || usesAdapter || (installed && !hasCodex),
+      ),
+      chosen: ConnectedAgentsStore.getChosen(),
+    };
+  };
 
   /** One at a time for an agent: two would only compete for its own files. */
   const runCheck = (id: string, signInWith?: string, model?: string): Promise<void> => {

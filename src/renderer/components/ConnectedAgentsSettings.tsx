@@ -249,6 +249,11 @@ export function AgentCard({
           : `${agent.enabled ? "" : "Turned off. "}${describeAgentStatus(status)}`}
         {!checking && status.message ? ` It said: ${status.message}` : ""}
       </p>
+      {status.cannotAsk && !checking && (
+        <p className="settings-description">
+          It needs Full access here. With Ask for approval: {status.cannotAsk}
+        </p>
+      )}
       {setup && (
         <p className="settings-description">
           {setup.description} {status.state === "sign_in" && !checking ? setup.signIn : ""}

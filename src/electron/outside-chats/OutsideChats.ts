@@ -91,9 +91,8 @@ export class OutsideChats {
         ...(on ? {} : { needs: "turning_on" as const }),
       });
     }
-    // Codex itself speaks no protocol CoWork can use: that takes its adapter.
-    if (hasCodex && !agents.some((agent) => agent.program === "codex-acp")) {
-      sources.push({ id: "codex", name: "Codex", program: "codex-acp", needs: "adding" });
+    if (hasCodex && !agents.some(({ program }) => /^codex(-acp)?$/.test(program))) {
+      sources.push({ id: "codex", name: "Codex", program: "codex", needs: "adding" });
     }
     for (const { id, name, program, enabled } of agents) {
       sources.push({

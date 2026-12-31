@@ -39,9 +39,11 @@ async function chosenAgent(): Promise<ConnectedAgentView | null> {
 function firstTaskAgentProblem(agent: ConnectedAgentView): string | null {
   const problem = describeAgentProblem(agent);
   if (problem) return problem;
-  return canAskFirst(agent.program)
-    ? null
-    : `${agent.name} needs Full access, which you choose in the workspace.`;
+  if (!canAskFirst(agent.program)) {
+    return `${agent.name} needs Full access, which you choose in the workspace.`;
+  }
+  const { cannotAsk } = agent.status;
+  return cannotAsk ? `${agent.name} can't work with Ask for approval here: ${cannotAsk}` : null;
 }
 
 /** What the first task runs with now, and whether that is ready to take it. */

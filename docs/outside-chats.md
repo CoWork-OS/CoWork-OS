@@ -23,8 +23,8 @@ A chat marked **In CoWork** already has a session here; choosing it opens that s
 | Program | First |
 | --- | --- |
 | Claude Code | [Turn it on](claude-code-runtime.md#set-it-up) in **Settings > AI & Models > Claude Code** |
-| Codex | Codex itself has no way for CoWork to talk to it. [Install and add its adapter](connected-agents.md#set-it-up), Codex ACP |
-| Other agents | [Add the agent](connected-agents.md#set-it-up). It must be able to list its chats; CoWork says so when it can't. Agents run only with **Full access**, and CoWork asks you before it opens the first chat. OpenCode also works with [**Ask for approval**](connected-agents.md#ask-for-approval-with-opencode) |
+| Codex | [Add Codex](connected-agents.md#set-it-up) in **Settings > AI & Models > Agents** |
+| Other agents | [Add the agent](connected-agents.md#set-it-up). It must be able to list its chats; CoWork says so when it can't. Agents run only with **Full access**, and CoWork asks you before it opens the first chat. [Codex](connected-agents.md#ask-for-approval-with-codex) and [OpenCode](connected-agents.md#ask-for-approval-with-opencode) also work with **Ask for approval** |
 
 ## What the session shows
 

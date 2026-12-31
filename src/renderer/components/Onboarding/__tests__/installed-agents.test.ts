@@ -113,6 +113,30 @@ describe("the agents on the first screen", () => {
     expect(next({ state: "ready" }, { enabled: false }).button).toBe("Turn on");
   });
 
+  it("offers a new check when Codex can't ask first here", () => {
+    const limited = agent({
+      program: "codex",
+      name: "Codex",
+      status: { state: "ready", signIn: [], cannotAsk: "rules let commands run." },
+    });
+    const row = { key: "codex", program: limited.program, name: "Codex", agent: limited };
+    expect(describeAgentRow(row)).toEqual({
+      detail: "Signed in · Needs Full access",
+      button: "Check again",
+    });
+    const markup = view(
+      state({ agents: [limited], programs: [{ program: "codex", installed: true }] }),
+      "one",
+    );
+    expect(markup).toContain('aria-label="Check again: Codex"');
+    expect(markup).not.toContain("Ready");
+    const ready = { ...limited, status: { state: "ready" as const, signIn: [] } };
+    expect(describeAgentRow({ ...row, agent: ready }).detail).toBe(
+      "Signed in · Asks before every change",
+    );
+    expect(connectedAgentNotice("codex").join(" ")).toContain("Its web search is off");
+  });
+
   it("says which agents ask first and which need Full access", () => {
     const [codex, opencode] = listAgentRows(state());
     expect(describeAgentRow(opencode).detail).toContain("Asks before every change");

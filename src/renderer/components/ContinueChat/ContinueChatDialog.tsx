@@ -20,9 +20,7 @@ import "./continue-chat.css";
 /** What a source shows instead of its chats, until the person changed something in Settings. */
 function whatItNeeds({ name, needs }: OutsideChatSource): string | null {
   if (needs === "turning_on") return `Turn on ${name} in Settings to continue its chats here.`;
-  if (needs === "adding") {
-    return `${name} works in CoWork OS through the separate Codex ACP adapter. Install it and add it in Settings to continue your ${name} chats here.`;
-  }
+  if (needs === "adding") return `Add ${name} in Settings to continue its chats here.`;
   return null;
 }
 

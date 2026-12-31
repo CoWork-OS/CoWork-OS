@@ -44,7 +44,7 @@ of Claude Code or another agent for new sessions.
 
 ## Other agents on this computer
 
-Every agent program CoWork OS can start, such as OpenCode or Codex ACP, has its own row. Finding it
+Every agent program CoWork OS can start, such as OpenCode or Codex, has its own row. Finding it
 only looks for the program and starts none. **Use** shows what applies to this agent. After **Turn
 on**, CoWork OS starts it once in an empty folder to check its account; no task is sent. The row then
 says **Ready**, and new sessions start in that agent until you use something else on this page.
@@ -53,6 +53,7 @@ again**, **Sign in** or **Turn on**.
 
 | Agent | First task on this page |
 | --- | --- |
+| Codex | Runs in it with Ask for approval, because it asks before every change. With saved rules in Codex that allow commands, it needs Full access, and the page says which file holds them |
 | OpenCode | Runs in it with Ask for approval, because it asks before every change |
 | Every other one | Needs Full access, which you choose in the workspace. The page says so, and the request doesn't move to another AI |
 

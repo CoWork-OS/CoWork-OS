@@ -57,11 +57,15 @@ export function describeAgentRow({ program, agent }: AgentRow): {
   /** Signing in is done by the agent itself. */
   signInWith?: string;
 } {
-  const asks = canAskFirst(program) ? "Asks before every change" : "Needs Full access";
+  const cannotAsk = agent?.status.cannotAsk !== undefined;
+  const asks =
+    canAskFirst(program) && !cannotAsk ? "Asks before every change" : "Needs Full access";
   if (!agent) return { detail: `Installed · ${asks}`, button: "Use" };
   if (!agent.enabled) return { detail: "Turned off", button: "Turn on" };
   const { state, message, signIn } = agent.status;
-  if (state === "ready") return { detail: `Signed in · ${asks}`, button: "Use" };
+  if (state === "ready") {
+    return { detail: `Signed in · ${asks}`, button: cannotAsk ? "Check again" : "Use" };
+  }
   if (state === "unchecked") return { detail: `Installed · ${asks}`, button: "Use" };
   if (state === "sign_in") {
     const own = INSTALLED_AGENT_SETUP[program]?.signIn;
@@ -88,9 +92,14 @@ export function describeAgentRow({ program, agent }: AgentRow): {
   };
 }
 
-/** A chosen agent that can't start now keeps its button, which says what to do. */
+/** A chosen agent that can't take the first task now keeps its button, which says what to do. */
 export function isAgentInUse({ agent }: AgentRow, chosen: string | null): boolean {
-  return agent !== undefined && agent.id === chosen && describeAgentProblem(agent) === null;
+  return (
+    agent !== undefined &&
+    agent.id === chosen &&
+    describeAgentProblem(agent) === null &&
+    agent.status.cannotAsk === undefined
+  );
 }
 
 /** Adds, turns on, checks or signs in as far as needed. True once the agent can be used. */
@@ -111,7 +120,7 @@ async function prepareAgent(state: ConnectedAgentsState, row: AgentRow): Promise
   } else if (!row.agent?.enabled) {
     take(await api.updateConnectedAgent!({ id, enabled: true }));
   }
-  if (row.agent?.status.state === "ready") return id;
+  if (row.agent?.status.state === "ready" && row.agent.status.cannotAsk === undefined) return id;
   const { signInWith } = describeAgentRow(row);
   const checked = take(
     signInWith

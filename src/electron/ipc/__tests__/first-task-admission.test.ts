@@ -234,7 +234,8 @@ describe("first task IPC owner", () => {
     expect(() => admit("opencode", { collaborativeMode: true })).toThrow("Added can't run a team");
     expect(repo.createOnce).not.toHaveBeenCalled();
     admit("opencode");
-    expect(repo.createOnce).toHaveBeenCalledOnce();
+    admit("codex");
+    expect(repo.createOnce).toHaveBeenCalledTimes(2);
   });
 
   it("admits only text onboarding submissions from the renderer", () => {

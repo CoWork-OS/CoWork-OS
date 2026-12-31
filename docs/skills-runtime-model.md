@@ -143,7 +143,8 @@ Compatibility field:
 When `use_skill` succeeds:
 
 - the executor records a structured `SkillApplication`
-- additive skill context is appended to the execution prompt stack
+- additive skill context is appended to the execution prompt stack, which the next step of the plan reads
+- the skill's instructions are also returned with the tool result, so the step or follow-up that called the skill can use them at once. The task's timeline keeps the short result without them
 - tool restrictions or allowlists from `context_directives` are merged into runtime state
 - the original task text remains unchanged
 
@@ -161,6 +162,7 @@ Natural-language skill routing is still proactive, but it is now shortlist-based
 - the planner sees concise relevant-skill hints
 - the model can decide to call `use_skill`
 - explicit mentions like "use the frontend skill" can boost or pin a skill in that shortlist
+- skills saved in the project's own `skills/` folder are offered separately, by the words of their name and description, and don't compete with bundled skills. See [Skill Suggestions](skill-suggestions.md#how-a-saved-skill-is-used)
 - implementation-focused skills such as `react-best-practices` can be shortlisted for React/Next.js workspace changes while preserving the original feature or refactor request
 
 ### What No Longer Happens

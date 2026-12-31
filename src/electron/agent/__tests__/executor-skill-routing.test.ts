@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const rankModelInvocableSkillsForQuery = vi.fn();
 const listSkills = vi.fn();
 const getSkill = vi.fn();
+const listModelInvocableSkills = vi.fn();
 
 vi.mock("../custom-skill-loader", () => ({
   getCustomSkillLoader: () => ({
@@ -12,6 +13,7 @@ vi.mock("../custom-skill-loader", () => ({
     rankModelInvocableSkillsForQuery,
     listSkills,
     getSkill,
+    listModelInvocableSkills,
   }),
 }));
 
@@ -107,7 +109,9 @@ describe("TaskExecutor skill shortlist routing", () => {
     rankModelInvocableSkillsForQuery.mockReset();
     listSkills.mockReset();
     getSkill.mockReset();
+    listModelInvocableSkills.mockReset();
     listSkills.mockReturnValue([]);
+    listModelInvocableSkills.mockReturnValue([]);
     getSkill.mockReturnValue(undefined);
   });
 
@@ -789,6 +793,157 @@ describe("TaskExecutor skill shortlist routing", () => {
         `Routing test\n${prompt}`,
         expect.objectContaining({ includePrereqBlockedSkills: true }),
       );
+    });
+  });
+
+  describe("the project's own skills", () => {
+    const prompt =
+      "Write a short report of the sales in sales-december.csv: every sale with its date and amount, and the total. Save it as report-december.md";
+    const saved = {
+      id: "report-formatting-conventions",
+      name: "Report Formatting Conventions",
+      description:
+        "When writing a short report or summary file (sales, figures, itemised records).",
+      prompt: "Write dates as DD.MM.YYYY. Put the total first.",
+      source: "workspace",
+    };
+    const match = (id: string, score: number) => ({
+      skill: { id, name: id, description: `Handle ${id}.`, metadata: {}, source: "bundled" },
+      score,
+    });
+    const offer = `- Skill "${saved.id}" (${saved.name}): ${saved.description}`;
+    const call = (executor: Any, method: string, ...args: Any[]) =>
+      (TaskExecutor as Any).prototype[method].call(executor, ...args);
+    const planned = (executor: Any) => call(executor, "getHighConfidenceSkillHints", prompt);
+    /** An executor in the middle of one step, as after a restart: nothing is left of planning. */
+    const inStep = (description: string) => {
+      const executor = createExecutor(prompt) as Any;
+      executor.task.agentConfig = {};
+      executor.plan = { description, steps: [{ id: "1", description, status: "in_progress" }] };
+      executor.currentStepId = "1";
+      executor.lastUserMessage = prompt;
+      executor.toolUsageCounts = new Map();
+      executor.planningHintedSkillIds = null;
+      return executor;
+    };
+    const catalog = ["read_file", "list_directory", "write_file", "Skill"].map((name) => ({
+      name,
+      description: "",
+      input_schema: { type: "object", properties: {} },
+    }));
+    const stepTools = (executor: Any, tools: Any[] = catalog) =>
+      call(executor, "applyStepScopedToolPolicy", tools).map((tool: Any) => tool.name);
+
+    beforeEach(() => {
+      listModelInvocableSkills.mockReturnValue([saved]);
+      rankModelInvocableSkillsForQuery.mockReturnValue([]);
+    });
+
+    it("shows a saved skill to the planner when bundled skills score the same", () => {
+      const executor = createExecutor(prompt);
+      rankModelInvocableSkillsForQuery.mockReturnValue([
+        match("analyze-csv", 0.469),
+        { skill: saved, score: 0.454 },
+      ]);
+      const hint = planned(executor);
+      expect(hint).toContain(offer);
+      expect(hint).toContain("add a plan step that applies it with Skill");
+      expect(hint).not.toContain("analyze-csv");
+      expect(hint).not.toContain("Put the total first");
+      expect(executor.emitEvent).toHaveBeenCalledWith(
+        "log",
+        expect.objectContaining({ hintedSkillIds: [], savedSkillIds: [saved.id] }),
+      );
+    });
+
+    it("leaves the hints for bundled skills as they are without it", () => {
+      const executor = createExecutor(prompt);
+      for (const lead of [0.61, 0.82]) {
+        const bundled = [match("analyze-csv", lead), match("summarize", 0.45)];
+        listModelInvocableSkills.mockReturnValue([]);
+        rankModelInvocableSkillsForQuery.mockReturnValue(bundled);
+        const before = planned(executor);
+        expect(before).toContain('Skill "analyze-csv"');
+
+        listModelInvocableSkills.mockReturnValue([saved]);
+        rankModelInvocableSkillsForQuery.mockReturnValue([
+          { skill: saved, score: lead + 0.01 },
+          ...bundled,
+        ]);
+        const after = planned(executor);
+        expect(after).toContain(offer);
+        expect(after.endsWith(`\n\n${before}`)).toBe(true);
+      }
+      executor.getAvailableTools.mockReturnValue([{ name: "read_file" }]);
+      expect(planned(executor)).toBe("");
+    });
+
+    it.each([
+      "Write report-december.md with every sale and the total",
+      "Kaydedilen rapor kurallarını uygula ve raporu yaz",
+      "List the files in the project folder",
+    ])("lets a step call it whatever the plan says: %s", (description) => {
+      expect(stepTools(inStep(description))).toContain("Skill");
+    });
+
+    it("adds no tool for other work, to a check or against an earlier filter", () => {
+      const step = "Write report-december.md with every sale and the total";
+      expect(
+        stepTools(
+          inStep(step),
+          catalog.filter(({ name }) => name !== "Skill"),
+        ),
+      ).not.toContain("Skill");
+      expect(
+        stepTools(inStep("Verify that report-december.md has every sale and the total")),
+      ).not.toContain("Skill");
+      listModelInvocableSkills.mockReturnValue([{ ...saved, source: "managed" }]);
+      expect(stepTools(inStep(step))).not.toContain("Skill");
+    });
+
+    it("gives a step and a follow-up its ID, a step only until it is active", () => {
+      const executor = inStep("Write the file");
+      expect(call(executor, "buildSavedSkillTurnGuidance")).toContain(offer);
+      executor.appliedSkills = [{ skillId: saved.id }];
+      expect(call(executor, "buildSavedSkillTurnGuidance")).toBe("");
+
+      executor.currentStepId = null;
+      executor.lastUserMessage = "Now write the same report for January";
+      expect(call(executor, "buildSavedSkillTurnGuidance")).toContain(offer);
+      executor.getAvailableTools.mockReturnValue([{ name: "read_file" }]);
+      expect(call(executor, "buildSavedSkillTurnGuidance")).toBe("");
+      executor.getAvailableTools.mockReturnValue([{ name: "Skill" }]);
+      executor.lastUserMessage = "What's the weather in Izmir?";
+      expect(call(executor, "buildSavedSkillTurnGuidance")).toBe("");
+    });
+
+    it("returns what a called skill says with its result, and keeps it out of the event", () => {
+      const executor = inStep("Write the file");
+      const callSkill = (invocationId: string) => {
+        const result = { success: true, skill: saved.id, skill_invocation_id: invocationId };
+        executor.__resolvedInvocations.set(invocationId, {
+          skillId: saved.id,
+          skillName: saved.name,
+          trigger: "model",
+          content: saved.prompt,
+          reason: "test",
+        });
+        call(executor, "consumeResolvedSkillInvocationResult", result, saved.id, "model");
+        return call(executor, "emitNormalizedToolExecutionResult", {
+          toolName: "Skill",
+          toolUseId: invocationId,
+          result,
+          rawResult: JSON.stringify(result),
+          correlation: {},
+        });
+      };
+      // The second call finds the skill active already, as in a follow-up.
+      for (const id of ["one", "two"]) expect(callSkill(id).content).toContain(saved.prompt);
+      const results = executor.emitEvent.mock.calls.filter(
+        ([type]: Any[]) => type === "tool_result",
+      );
+      expect(results).toHaveLength(2);
+      expect(JSON.stringify(results)).not.toContain(saved.prompt);
     });
   });
 });

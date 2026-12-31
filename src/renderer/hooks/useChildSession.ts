@@ -2,7 +2,11 @@ import { useEffect, useState } from "react";
 import type { Task, TaskEvent } from "../../shared/types";
 import { isStartedTaskStatusEvent } from "../components/MainContent/SuggestedTasksCard";
 import { getEffectiveTaskEventType } from "../utils/task-event-compat";
-import { childSessionModel, childSessionStep } from "../components/MainContent/child-sessions";
+import {
+  childSessionModel,
+  childSessionStep,
+  withNewerEvents,
+} from "../components/MainContent/child-sessions";
 
 /** Enough to find what the session did last; the whole history stays in the session. */
 const RECENT_EVENTS = 60;
@@ -51,9 +55,7 @@ export function useChildSession(taskId: string): ChildSessionState {
       api
         .getTaskTimelinePage?.({ taskId, limit: RECENT_EVENTS })
         .then((page) => {
-          // Events that arrived while the page was read are newer than it.
-          const known = new Set(page.events.map((event) => event.id));
-          events = [...page.events, ...events.filter((event) => !known.has(event.id))];
+          events = withNewerEvents(page.events, events);
           show();
         })
         .catch(() => undefined);

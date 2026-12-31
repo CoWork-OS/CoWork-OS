@@ -6,7 +6,7 @@ Ask for a new session from inside one, in your own words: "open a new session an
 
 A card appears where the session was started. It shows the title, the model it uses, a status dot and one line on how it is going: what it does now, what it needs from you, or what came out. Click the card to open the session.
 
-The conversation you asked in does not wait. It says what it started and ends its turn. Work you handed over counts as the new session's: this one is not marked as failed because a file is written over there.
+The conversation you asked in does not wait. It says what it started and ends its turn. Work you handed over counts as the new session's: this one is not marked as failed because a file is written over there. A file you asked for that the new session was not told about is still expected here.
 
 ## In the sidebar
 
@@ -24,7 +24,7 @@ The agent uses the `start_session` tool. These rules are checked in the main pro
 
 - **Only you can ask.** It works only in a turn that you started by typing or speaking. An automation, a message from another agent, or text in a file or on a web page cannot start one. For work the agent noticed by itself, it uses [suggested tasks](suggested-tasks.md), which wait for your click.
 - **At most eight sessions per message**, and the same one is not started twice.
-- **Same folder, unless you name another project.** The agent can start the session in another of your projects only when your message names it. For code changes it can give the session its own git worktree and branch.
+- **Same folder, unless you name another project.** The agent can start the session in another of your projects only when your message names it. For code changes it can give the session its own git worktree and branch. When the first session works in a worktree, the new one always gets its own, and changes that are not merged yet are not in it.
 - **No more access than the first session.** The new session keeps its access profile and every limit: tools and connectors that are off, read-only and spending limits, and the computer it works on. It also keeps the untrusted sources the first session had read, and a model you pinned.
 - **The task is the agent's words.** It never counts as text you typed, so the new session cannot start more sessions until you write in it.
 

@@ -6,6 +6,7 @@ import { WorkspaceArtifactEvidenceInspector } from "../../sessions/WorkspaceArti
 import { modifiedSince } from "../../utils/file-freshness";
 import { hasMp4Header, MAX_VIDEO_BYTES } from "../skills/video-file";
 import type { ArtifactReviewSession } from "../artifact-review/session";
+import { outputsStillOwed } from "../executor-child-sessions";
 import {
   detectReadOnlyConstraint,
   extractExplicitOutputRequirements,
@@ -56,10 +57,8 @@ export class TurnOutputEvidence {
   private readonly paths: Set<string>;
   private readonly extensions: Set<string>;
   /** Files the user named as a choice ("a.txt or b.txt"): one of each group is enough. */
-  private readonly alternatives: string[][];
+  private alternatives: string[][];
   private readonly writes = new Map<string, string>();
-
-  private handedOver = false;
 
   constructor(
     private readonly workspace: Workspace,
@@ -127,13 +126,24 @@ export class TurnOutputEvidence {
     }
   }
 
-  /** The turn started a session for its work: saving the files is up to that session. */
-  handOver(): void {
-    this.handedOver = true;
+  /** The turn started a session: saving the files that session was told about is up to it. */
+  handOver(outputs: readonly string[]): void {
+    const owed = outputsStillOwed(
+      {
+        paths: [...this.paths],
+        extensions: [...this.extensions],
+        alternatives: this.alternatives,
+      },
+      outputs,
+    );
+    for (const file of this.paths) if (!owed.paths.includes(file)) this.paths.delete(file);
+    for (const extension of this.extensions) {
+      if (!owed.extensions.includes(extension)) this.extensions.delete(extension);
+    }
+    this.alternatives = owed.alternatives;
   }
 
   missing(): string[] {
-    if (this.handedOver) return [];
     const missingPaths = new Set(this.paths);
     const missingExtensions = new Set(this.extensions);
     for (const [filename, digest] of this.writes) {

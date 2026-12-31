@@ -183,6 +183,16 @@ describe("ChildSessionService", () => {
     ).toEqual(["worktree", "local"]);
   });
 
+  it("stays out of the project's folder when this session does", async () => {
+    const task = { worktreePath: "/work/app/.trees/a", worktreeStatus: "active" } as Partial<Task>;
+    const inside = setup({ task });
+    expect(await inside.start({ worktree: false })).toMatchObject({ ok: true, worktree: true });
+    const elsewhere = setup({ task });
+    expect(await elsewhere.start({ project: "website" }, "in website")).toMatchObject({
+      worktree: false,
+    });
+  });
+
   it("does not start the same session twice or too many from one message", async () => {
     const { start, events } = setup({});
     expect(await start()).toMatchObject({ ok: true });

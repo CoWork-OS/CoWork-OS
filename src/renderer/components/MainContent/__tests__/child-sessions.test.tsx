@@ -14,6 +14,7 @@ import {
   childSessionStatus,
   childSessionStep,
   collectChildSessions,
+  withNewerEvents,
 } from "../child-sessions";
 import { SuggestedTasksContext, type SuggestedTasksContextValue } from "../suggested-tasks-context";
 
@@ -49,6 +50,14 @@ describe("collectChildSessions", () => {
     expect(filterVerboseTimelineNoise(events)).toEqual([]);
     expect(events.some(shouldShowTaskEventInStepFeed)).toBe(false);
   });
+});
+
+it("puts only events newer than the page after it", () => {
+  const at = (id: string, timestamp: number) => ({ ...event(id, "tool_call"), timestamp });
+  const page = [at("b", 2), at("c", 3)];
+  const held = [at("a", 1), at("c", 3), at("d", 4)];
+  expect(withNewerEvents(page, held).map(({ id }) => id)).toEqual(["b", "c", "d"]);
+  expect(withNewerEvents([], held)).toEqual(held);
 });
 
 it("names the newest call and the model a session uses, not the rows of a batch", () => {

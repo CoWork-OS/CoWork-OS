@@ -43,7 +43,8 @@ export class ChildSessionTools {
               type: "string",
               description:
                 "What the new session should do, written to it: the goal, any constraints the " +
-                "user gave, and what done looks like",
+                "user gave, and what done looks like. Name every file it must save, with the name " +
+                "the user gave it: files you leave out are still expected from you here",
             },
             context: {
               type: "string",
@@ -61,7 +62,7 @@ export class ChildSessionTools {
               type: "boolean",
               description:
                 "true to give it its own git worktree and branch: for code changes, so they " +
-                "do not mix with the ones made here",
+                "do not mix with the ones made here. Always on when this session has one",
             },
           },
           required: ["title", "task"],
@@ -93,7 +94,11 @@ export class ChildSessionTools {
       own_worktree: result.worktree,
       message:
         "The session is running, and the user sees a card for it here. Say in one sentence what " +
-        "it will do. To see later how it went, read it with task_get and this session_id.",
+        "it will do. To see later how it went, read it with task_get and this session_id." +
+        (result.worktree
+          ? " It works in its own checkout: changes made here that are not merged are not in it, " +
+            "so tell the user if its work depends on them."
+          : ""),
     };
   }
 }

@@ -5784,6 +5784,8 @@ export interface PlanStep {
   checkFindings?: string;
   /** The session this step started (start_session), which now does the work. */
   startedSessionId?: string;
+  /** File names and formats that session was told about, so this task no longer owes them. */
+  handedOverOutputs?: string[];
 }
 
 export interface Plan {

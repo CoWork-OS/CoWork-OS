@@ -656,8 +656,9 @@ import { createTimelineEmitter } from "./timeline-emitter";
 import { FinishHookGate } from "./executor-finish-hooks";
 import { LifecycleMutex } from "./executor-lifecycle-mutex";
 import {
-  handedOverStepContract,
+  handedOverOutputs,
   startedSessionId,
+  stepContractAfterHandOver,
   withoutHandedOverWork,
 } from "./executor-child-sessions";
 import {
@@ -15282,7 +15283,13 @@ ${transcript}
   }
 
   private resolveStepExecutionContract(step: PlanStep): StepExecutionContract {
-    if (step.startedSessionId) return handedOverStepContract();
+    const contract = this.resolveOwnStepContract(step);
+    return step.startedSessionId
+      ? stepContractAfterHandOver(contract, step, this.getContractPrompt())
+      : contract;
+  }
+
+  private resolveOwnStepContract(step: PlanStep): StepExecutionContract {
     const descriptionRaw = String(step.description || "");
     const description = descriptionRaw.toLowerCase();
     const requiredTools = this.getDeclaredRequiredTools(step);
@@ -17232,7 +17239,9 @@ ${transcript}
     if (activeGoal) contract.requiresVerificationEvidence = false;
     // An agent of a film's crew hands its work over in the channel; others and the person check it.
     if (this.toolRegistry?.hasFilmSeat?.()) contract.requiresVerificationEvidence = false;
-    return this.scopeCompletionContractToWorkerRole(withoutHandedOverWork(contract, this.plan));
+    return this.scopeCompletionContractToWorkerRole(
+      withoutHandedOverWork(contract, this.plan, this.getContractPrompt()),
+    );
   }
 
   /**
@@ -40479,10 +40488,21 @@ Return ONLY a JSON object:
                         if (toolSucceeded) {
                           const newSessionId = startedSessionId(canonicalContentName, result);
                           if (newSessionId) {
-                            this.nativeOutputCheck?.outputs.handOver();
+                            const handedOver = handedOverOutputs(content.input);
+                            this.nativeOutputCheck?.outputs.handOver(handedOver);
                             step.startedSessionId = newSessionId;
+                            step.handedOverOutputs = [
+                              ...(step.handedOverOutputs ?? []),
+                              ...handedOver,
+                            ];
                             Object.assign(stepContract, this.resolveStepExecutionContract(step));
-                            requiredArtifactExtensions.length = 0;
+                            requiredArtifactExtensions.splice(
+                              0,
+                              Infinity,
+                              ...requiredArtifactExtensions.filter((extension) =>
+                                stepContract.requiredExtensions.includes(extension),
+                              ),
+                            );
                           }
                           this.toolFailureTracker.recordSuccess(content.name, content.input);
                           this.recordToolUsage(content.name);
@@ -47571,7 +47591,9 @@ Return ONLY a JSON object:
                             workbookSort.attemptedWrite = true;
                           }
                           this.taskHadAnyToolSuccess = true;
-                          if (startedSessionId(content.name, result)) outputEvidence.handOver();
+                          if (startedSessionId(content.name, result)) {
+                            outputEvidence.handOver(handedOverOutputs(content.input));
+                          }
                           this.recordToolUsage(content.name);
                           if (content.name === "Skill") {
                             this.consumeResolvedSkillInvocationResult(

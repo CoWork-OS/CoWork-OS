@@ -13941,16 +13941,20 @@ describe("a step that needs the result of a sub-agent it started", () => {
 });
 
 describe("a step that starts a session for its work", () => {
-  const description = "Open a new session that writes the comparison table to venues.md";
-  const run = async (result: Record<string, Any>) => {
+  const handOver = "Open a new session that writes the comparison table to venues.md";
+  const run = async (
+    result: Record<string, Any>,
+    description = handOver,
+    prompt = "Open a new session and write a comparison table to venues.md.",
+  ) => {
     const executor = createExecutorWithStubs(
       [
-        toolUseResponse("start_session", { title: "Venues", task: "Write the table" }),
+        toolUseResponse("start_session", { title: "Venues", task: "Write the table to venues.md" }),
         textResponse("I started a session that writes the table."),
       ],
       { start_session: result },
     );
-    executor.task.prompt = "Open a new session and write a comparison table to venues.md.";
+    executor.task.prompt = prompt;
     executor.getAvailableTools = vi.fn().mockReturnValue([
       { name: "start_session", description: "", input_schema: { type: "object", properties: {} } },
       { name: "write_file", description: "", input_schema: { type: "object", properties: {} } },
@@ -13969,6 +13973,17 @@ describe("a step that starts a session for its work", () => {
       requiresArtifactEvidence: false,
       requiredArtifactExtensions: [],
     });
+  });
+
+  it("still owes a file that the new session was not told about", async () => {
+    const work = "Create report.md here and open a new session to write venues.md";
+    const { executor, step } = await run(
+      { success: true, started: true, session_id: "child-1" },
+      work,
+      work,
+    );
+    expect(step).toMatchObject({ status: "failed", startedSessionId: "child-1" });
+    expect(executor.buildCompletionContract().requiresArtifactEvidence).toBe(true);
   });
 
   it("still owes the file when no session was started", async () => {

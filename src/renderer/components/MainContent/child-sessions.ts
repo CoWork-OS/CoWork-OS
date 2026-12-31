@@ -29,6 +29,13 @@ export function collectChildSessions(events: readonly TaskEvent[]): StartedChild
   return [...sessions.values()];
 }
 
+/** A page just read, plus the held events that arrived meanwhile. Older ones that no longer fit go. */
+export function withNewerEvents(page: TaskEvent[], held: readonly TaskEvent[]): TaskEvent[] {
+  const known = new Set(page.map((event) => event.id));
+  const newest = page.at(-1)?.timestamp ?? 0;
+  return [...page, ...held.filter((event) => !known.has(event.id) && event.timestamp >= newest)];
+}
+
 /** The newest thing a session did in its current turn. */
 export function childSessionStep(task: Task, events: readonly TaskEvent[]): string | undefined {
   // Next to a call, its batch adds rows that count ("2 succeeded") and name the tool

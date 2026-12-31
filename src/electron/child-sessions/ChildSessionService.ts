@@ -50,6 +50,14 @@ function refuse(error: string): StartSessionResult {
   return { ok: false, error };
 }
 
+function worksInWorktree(task: Task): boolean {
+  return Boolean(
+    task.agentConfig?.requireWorktree ||
+    task.agentConfig?.worktreeMode === "worktree" ||
+    (task.worktreePath && task.worktreeStatus === "active"),
+  );
+}
+
 /**
  * Whether the agent of this session may start others. Sub-agents, side chats and bots have
  * their own ways to hand work on, a temporary session must leave nothing behind, and a chat
@@ -125,11 +133,14 @@ export class ChildSessionService {
     const place = this.findWorkspace(origin, text(input.project), turn.personRequest);
     if ("error" in place) return refuse(place.error);
     const { workspace } = place;
+    // The person keeps this session out of the project's own folder, so the new one stays out too.
+    const isolated = workspace.id === origin.workspaceId && worksInWorktree(origin);
     const worktree =
-      input.worktree === true &&
+      (isolated || input.worktree === true) &&
       !workspace.isTemp &&
       workspace.permissions.write &&
-      (await GitService.isGitRepo(workspace.path).catch(() => false));
+      // An isolated project may hold several repositories, which this check does not see.
+      (isolated || (await GitService.isGitRepo(workspace.path).catch(() => false)));
 
     const child = await this.host.createTask({
       title,

@@ -8392,6 +8392,7 @@ export interface ElectronAPI extends ReleaseReviewAPI {
     uiDensity?: "focused" | "full" | "power";
     timelineVerbosity?: "summary" | "verbose";
     typography?: import("../shared/typography").Typography;
+    colorThemes?: import("../shared/color-themes").ColorThemeSettings;
     commandOutputStyle?: "terminal" | "minimal";
     language?: string;
     devRunLoggingEnabled?: boolean;
@@ -8430,6 +8431,7 @@ export interface ElectronAPI extends ReleaseReviewAPI {
     uiDensity?: "focused" | "full" | "power";
     timelineVerbosity?: "summary" | "verbose";
     typography?: import("../shared/typography").Typography;
+    colorThemes?: import("../shared/color-themes").ColorThemeSettings;
     commandOutputStyle?: "terminal" | "minimal";
     language?: string;
     devRunLoggingEnabled?: boolean;

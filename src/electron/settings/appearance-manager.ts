@@ -5,6 +5,7 @@
  * Settings are stored encrypted in the database using SecureSettingsRepository.
  */
 
+import { normalizeColorThemes } from "../../shared/color-themes";
 import { normalizeTypography } from "../../shared/typography";
 import * as fs from "fs";
 import * as path from "path";
@@ -249,6 +250,7 @@ export class AppearanceManager {
     }
 
     settings.typography = normalizeTypography(settings.typography);
+    settings.colorThemes = normalizeColorThemes(settings.colorThemes);
     this.cachedSettings = settings;
     syncDevLogSettingsFile(settings.devRunLoggingEnabled === true);
 
@@ -353,6 +355,7 @@ export class AppearanceManager {
           : existingSettings.themeMode,
         visualTheme: normalizedVisualTheme,
         typography: normalizeTypography(settings.typography, existingSettings.typography),
+        colorThemes: normalizeColorThemes(settings.colorThemes, existingSettings.colorThemes),
         accentColor: isValidAccentColor(settings.accentColor)
           ? settings.accentColor
           : existingSettings.accentColor,

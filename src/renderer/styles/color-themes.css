@@ -1,0 +1,75 @@
+/* Color themes set the color variables (src/renderer/utils/color-theme.ts). These surfaces
+   have fixed colors in light or dark mode, so a theme needs its own rule for them. */
+html.own-colors .right-panel {
+  --right-panel-text-primary: var(--color-text);
+  --right-panel-text-secondary: var(--color-text-secondary);
+  --right-panel-text-muted: var(--color-text-muted);
+  background: var(--color-bg-elevated) !important;
+}
+
+html.own-colors:not(.visual-calm) .main-content {
+  background: var(--color-bg-primary) !important;
+}
+
+html.own-colors:not(.visual-calm)
+  :is(.cli-task-item.task-item-selected, .devices-sidebar-home-btn.active, .sidebar-bots-search) {
+  background: var(--color-bg-elevated) !important;
+}
+
+html.own-colors:not(.visual-calm) :is(.agents-panel, .agents-studio) {
+  --agents-ink-contrast: var(--color-bg-primary);
+}
+
+html.own-colors .main-footer {
+  background: var(--color-bg-primary) !important;
+}
+
+html.own-colors .main-footer::before {
+  background: linear-gradient(to bottom, transparent, var(--color-bg-primary)) !important;
+}
+
+html.own-colors :is(.input-container, .cli-input-container, .welcome-input-container) {
+  border-color: var(--color-border) !important;
+  background: var(--color-bg-elevated) !important;
+}
+
+html.own-colors :is(.input-container, .cli-input-container, .welcome-input-container):focus-within {
+  border-color: color-mix(in srgb, var(--color-text) 45%, transparent) !important;
+}
+
+html.own-colors :is(.input-container, .cli-input-container, .welcome-input-container).drag-over {
+  background: var(--color-bg-hover) !important;
+}
+
+/* White text on the accent color, which is pale in dark themes. */
+html.own-colors
+  :is(
+    .bubble-feedback-btn.retry:hover:not(:disabled),
+    .bubble-feedback-btn.drift:hover:not(:disabled),
+    .reply-retry-send,
+    .file-viewer-open-btn,
+    .web-element-edit-send,
+    .mc-v2-filter-btn.active,
+    .mc-v2-comment-submit,
+    .insights-period-btn.active,
+    .insights-awu-toggle-btn.active,
+    .browser-workbench-page-dialog-actions button.is-primary,
+    .browser-annotation-primary,
+    .browser-newtab-send,
+    .dp-primary-btn,
+    .dp-filter-chip.active,
+    .mcp-update-badge,
+    .builtin-tools-saving,
+    .registry-featured-badge,
+    .skill-param-modal-footer .button-primary,
+    .onboarding-btn-primary,
+    .provider-option .provider-badge,
+    .chatgpt-import-step-number,
+    .chatgpt-import-btn-primary
+  ) {
+  color: var(--color-on-accent);
+}
+
+html.own-colors .command-menu-input {
+  background: transparent;
+}

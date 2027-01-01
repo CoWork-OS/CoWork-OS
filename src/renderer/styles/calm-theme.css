@@ -2669,6 +2669,10 @@ html.visual-calm:not(.theme-light) .calm-sidebar {
   --calm-sidebar-active-shadow: none;
 }
 
+html.visual-calm.own-colors.theme-light .calm-sidebar {
+  --calm-sidebar-active: var(--calm-surface-raised);
+}
+
 html.platform-darwin.visual-calm .app-layout,
 html.platform-darwin.visual-calm .sidebar.cli-sidebar,
 html.platform-darwin.theme-light.visual-calm .app-layout,

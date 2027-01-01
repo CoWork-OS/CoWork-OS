@@ -8,6 +8,7 @@ import "./styles/index.css";
 import "./styles/browser-workbench.css";
 import "./components/right-panel.css";
 import "./styles/calm-theme.css";
+import "./styles/color-themes.css";
 
 startInSavedLanguage(() =>
   ReactDOM.createRoot(document.getElementById("root")!).render(

@@ -1250,6 +1250,76 @@ describe("a pause", () => {
     expect(f.sent.map(({ taskId }) => taskId)).toEqual([cut.taskId]);
   });
 
+  it("does not leave an agent stopped when it is switched off again at once", async () => {
+    const opus = await f.seat("opus", CLAUDE_CODE, "working");
+    let answer!: () => void;
+    const slow = new Promise<void>((resolve) => (answer = resolve));
+    const state = f.deps.sessions.state;
+    f.deps.sessions.state = async (taskId) => {
+      await slow;
+      return state(taskId);
+    };
+    f.setFilm({ paused: true });
+    const on = f.crew.pauseChanged("film", true, permitFor);
+    await pass(10);
+    f.setFilm({ paused: false });
+    const off = f.crew.pauseChanged("film", false, permitFor);
+    await pass(10);
+    answer();
+    await Promise.all([on, off]);
+    await pass(100);
+    expect(f.told.map(({ taskId }) => taskId)).toEqual([opus.taskId]);
+    expect(f.sent.map(({ text }) => text.includes(GO_ON_MESSAGE))).toEqual([true]);
+  });
+
+  it("does not give its note to a turn that the person starts during it", async () => {
+    const glm = await f.seat("glm", PROVIDER, "working");
+    f.deaf.add(glm.taskId!);
+    await pause(true);
+    f.states.set(glm.taskId!, "idle");
+    const send = f.deps.sessions.sendAsPerson;
+    let first = "";
+    f.deps.sessions.sendAsPerson = async (input) => {
+      first = (await f.crew.call({ seatId: glm.id, tool: "studio_status", input: {} })).text;
+      return send(input);
+    };
+    await f.crew.sendMessage(
+      { filmId: "film", body: "Show me s1", toSeatIds: [glm.id], toEveryone: false },
+      permitFor,
+    );
+    await pass(100);
+    expect(first).not.toBe("");
+    expect(first).not.toContain(PAUSE_NOTE);
+  });
+
+  it("lets an agent on a server go on once the turn that it still ends is over", async () => {
+    const far = await f.seat("far", SERVER, "working");
+    await pause(true);
+    await f.crew.call({ seatId: far.id, tool: "studio_status", input: {} });
+    await pause(false);
+    await pass(6_000);
+    expect(f.turns).toHaveLength(0);
+    // Paused again before it had ended: only the end of that pause starts it.
+    await pause(true);
+    f.serverStates.set(far.id, "idle");
+    await pass(11_000);
+    expect(f.turns).toHaveLength(0);
+    await pause(false);
+    await pass(11_000);
+    expect(f.turns).toHaveLength(1);
+    expect(f.turns[0].prompt).toContain(GO_ON_MESSAGE);
+  });
+
+  it("starts an agent on a server by itself when its turn ends after the pause", async () => {
+    const far = await f.seat("far", SERVER, "working");
+    await pause(true);
+    await f.crew.call({ seatId: far.id, tool: "studio_status", input: {} });
+    await pause(false);
+    f.serverStates.set(far.id, "idle");
+    await pass(11_000);
+    expect(f.turns.map(({ seatId }) => seatId)).toEqual([far.id]);
+  });
+
   it("does not mark a turn the person starts during it", async () => {
     const opus = await f.seat("opus", CLAUDE_CODE, "working");
     await pause(true);

@@ -11,12 +11,16 @@ export function useSessionCrew(taskId: string | null): StudioSessionCrew | null 
     const api = studioApi();
     if (!api || !taskId) return;
     let current = true;
-    let filmId: string | null = null;
+    let reads = 0;
+    /** Undefined until the first answer. */
+    let filmId: string | null | undefined;
     // Without an answer the session is shown like any other.
-    const read = () =>
-      studioRequest("seats.ofSession", { taskId }).then(
+    const read = () => {
+      const number = (reads += 1);
+      return studioRequest("seats.ofSession", { taskId }).then(
         (crew) => {
-          if (!current) return;
+          // A later read knows better.
+          if (!current || number !== reads) return;
           filmId = crew?.filmId ?? null;
           setFound((last) =>
             last?.taskId === taskId && JSON.stringify(last.crew) === JSON.stringify(crew)
@@ -26,9 +30,11 @@ export function useSessionCrew(taskId: string | null): StudioSessionCrew | null 
         },
         () => undefined,
       );
+    };
     // Other sessions do not ask again when something changes in Studio.
     const stop = api.onChanged((change) => {
-      if (filmId !== null && change.scope === "film" && change.filmId === filmId) void read();
+      if (change.scope === "film" && (filmId === undefined || change.filmId === filmId))
+        void read();
     });
     void read();
     return () => {

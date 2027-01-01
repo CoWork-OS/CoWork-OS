@@ -135,7 +135,9 @@ const Update = memo(function Update({
   handles: ReadonlySet<string>;
 }) {
   const [all, setAll] = useState(false);
-  const [open, setOpen] = useState<number | null>(null);
+  // By name: a picture the agent looks at again moves to the end of the list.
+  const [openName, setOpenName] = useState<string | null>(null);
+  const open = update.pictures.findIndex((picture) => picture.name === openName);
   const at = new Date(update.at);
   const work = describeWork(update);
   const more = update.pictures.length - PICTURES_AT_FIRST;
@@ -153,13 +155,13 @@ const Update = memo(function Update({
         {work && <p className="fs-message-note">{work}</p>}
         {shown.length > 0 && (
           <ul className="fs-update-pictures" aria-label="Pictures">
-            {shown.map((picture, index) => (
+            {shown.map((picture) => (
               <li key={picture.id}>
                 <Thumbnail
                   filmId={filmId}
                   seatId={update.seatId}
                   picture={picture}
-                  onOpen={() => setOpen(index)}
+                  onOpen={() => setOpenName(picture.name)}
                 />
               </li>
             ))}
@@ -177,13 +179,13 @@ const Update = memo(function Update({
           </Button>
         )}
       </div>
-      {open !== null && update.pictures[open] && (
+      {open >= 0 && (
         <LargePicture
           filmId={filmId}
           update={update}
           index={open}
-          onSelect={setOpen}
-          onClose={() => setOpen(null)}
+          onSelect={(index) => setOpenName(update.pictures[index]?.name ?? null)}
+          onClose={() => setOpenName(null)}
         />
       )}
     </li>

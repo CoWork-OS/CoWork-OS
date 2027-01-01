@@ -51,6 +51,8 @@ function kindOfStep(tool: string): "commands" | "reads" | "pages" | null {
 export function updatesOfSession(events: readonly UpdateEvent[]): SessionUpdate[] {
   const updates: SessionUpdate[] = [];
   let current: SessionUpdate | null = null;
+  /** Where the updates of the present turn begin. */
+  let turn = 0;
 
   const begin = (event: UpdateEvent, text?: string): SessionUpdate => {
     current = {
@@ -76,11 +78,18 @@ export function updatesOfSession(events: readonly UpdateEvent[]): SessionUpdate[
     pictures.push({ id: pictureId(file, event.at), name, seen, file });
   };
 
+  const forget = (file: string) => {
+    for (const update of updates) {
+      update.pictures = update.pictures.filter((picture) => picture.name !== file);
+    }
+  };
+
   for (const event of [...events].sort((a, b) => a.at - b.at)) {
     const payload = isRecord(event.payload) ? event.payload : {};
     switch (event.type) {
       case "user_message":
         current = null;
+        turn = updates.length;
         break;
       case "assistant_message": {
         const text = textOf(payload.message);
@@ -93,12 +102,13 @@ export function updatesOfSession(events: readonly UpdateEvent[]): SessionUpdate[
       case "task_completed": {
         const summary = textOf(payload.resultSummary).slice(0, TEXT_LENGTH);
         // The end repeats the last answer, or says it in full for the first time.
-        const last = updates.findLast((update) => update.text !== undefined);
+        const last = updates.slice(turn).findLast((update) => update.text !== undefined);
         if (summary && !last?.text?.includes(summary)) {
           if (last?.text && summary.includes(last.text)) last.text = summary;
           else begin(event, summary);
         }
         current = null;
+        turn = updates.length;
         break;
       }
       case "tool_result": {
@@ -113,8 +123,11 @@ export function updatesOfSession(events: readonly UpdateEvent[]): SessionUpdate[
       }
       case "file_created":
       case "file_modified": {
-        const file = textOf(payload.path);
+        // A rename has no path of its own. The old name leads nowhere from now on.
+        const renamed = payload.action === "rename" ? textOf(payload.from) : "";
+        const file = renamed ? textOf(payload.to) : textOf(payload.path);
         if (!file || payload.type === "directory") break;
+        if (renamed) forget(renamed);
         if (PICTURE.test(file)) addPicture(event, file, file, false);
         else {
           const { files } = during(event);
@@ -125,7 +138,12 @@ export function updatesOfSession(events: readonly UpdateEvent[]): SessionUpdate[
       }
     }
   }
-  return updates.slice(-UPDATES_KEPT).reverse();
+  // A renamed picture can have been all there was to an update.
+  const filled = updates.filter(
+    ({ text, commands, reads, pages, files, pictures }) =>
+      text || commands + reads + pages + files.length + pictures.length > 0,
+  );
+  return filled.slice(-UPDATES_KEPT).reverse();
 }
 
 /**

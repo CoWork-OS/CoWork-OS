@@ -90,6 +90,29 @@ describe("the updates of a session", () => {
     expect(updatesOfSession(only).map(({ text }) => text)).toEqual([answer]);
   });
 
+  it("shows a renamed picture under its new name only", () => {
+    const updates = updatesOfSession([
+      event("file_created", 1, { path: "draft.png" }),
+      event("user_message", 2, {}),
+      event("file_modified", 3, { action: "rename", from: "draft.png", to: "stills/ridge.png" }),
+    ]);
+    expect(updates.map(({ pictures }) => pictures.map(({ name }) => name))).toEqual([
+      ["stills/ridge.png"],
+    ]);
+  });
+
+  it("leaves the answer of an earlier turn as it was", () => {
+    const done = (minute: number, resultSummary: string) =>
+      event("task_completed", minute, { resultSummary });
+    const updates = updatesOfSession([
+      says(1, "Done."),
+      done(1, "Done."),
+      event("user_message", 2, {}),
+      done(3, "Done. The ridge is rendered."),
+    ]);
+    expect(updates.map(({ text }) => text)).toEqual(["Done. The ridge is rendered.", "Done."]);
+  });
+
   it("takes events in any order, damaged ones too, and keeps the newest", () => {
     const many = Array.from({ length: 60 }, (_, index) => says(index, `Step ${index}`));
     const updates = updatesOfSession([

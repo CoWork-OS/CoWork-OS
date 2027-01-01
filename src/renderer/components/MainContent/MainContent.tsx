@@ -10835,7 +10835,7 @@ function MainContentComponent({
           )}
           {voiceNotice}
           {claudeCodeNotice}
-          <CrewPausedNotice crew={studioCrew} working={isTurnOpen} />
+          <CrewPausedNotice key={`crew:${task.id}`} crew={studioCrew} working={isTurnOpen} />
           {!remoteSession && !isReplayMode && (
             <RunRecoveryPanel
               // Not by revision: each saved decision raises it, and the open list must stay.

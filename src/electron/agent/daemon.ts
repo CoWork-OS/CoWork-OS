@@ -9691,10 +9691,7 @@ export class AgentDaemon extends EventEmitter {
   }
 
   /** A plan is used up (a hit), the model or agent answered (or null), or a later run failed. */
-  reportUsageLimit(
-    taskId: string,
-    hit: UsageLimitHit | OtherFailure | ModelAnswer | null,
-  ): void {
+  reportUsageLimit(taskId: string, hit: UsageLimitHit | OtherFailure | ModelAnswer | null): void {
     this.emit(USAGE_LIMIT_EVENT, taskId, hit);
   }
 

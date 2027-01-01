@@ -564,6 +564,23 @@ export const HOSTED_MCP_SERVERS: MCPRegistryEntry[] = [
     verified: true,
   },
   {
+    id: "prefectures-japan-trip",
+    name: "Prefectures Japan Trip",
+    description:
+      "Prefectures Japan Trip: 23 read-only Japan travel tools covering weather, sakura odds, 2027 holidays, visas, customs, rail passes, airport transfers, hotel tax, and food labels. No auth required.",
+    version: "1.0.0",
+    author: "Prefectures Tea",
+    homepage: "https://www.prefecturestea.com/japan-trip-connector",
+    installMethod: "manual",
+    transport: "streamable-http",
+    defaultUrl: "https://www.prefecturestea.com/mcp/japan-trip",
+    remoteAuth: "none",
+    tools: [],
+    tags: ["japan", "travel", "customs", "transit", "streamable-http"],
+    category: "productivity",
+    verified: true,
+  },
+  {
     id: "prisma-postgres",
     name: "Prisma Postgres",
     description: "Create and manage Prisma Postgres databases. Sign in with OAuth.",

@@ -212,8 +212,8 @@ describe("MCPRegistryManager install defaults", () => {
     const registry = await MCPRegistryManager.fetchRegistry();
     const hosted = registry.servers.filter((server) => server.remoteAuth);
 
-    expect(hosted).toHaveLength(48);
-    expect(new Set(hosted.map((server) => server.id)).size).toBe(48);
+    expect(hosted).toHaveLength(49);
+    expect(new Set(hosted.map((server) => server.id)).size).toBe(49);
     for (const server of hosted) {
       expect(server.transport).toBe("streamable-http");
       expect(server[REGISTRY_ENTRY_PROVENANCE as keyof typeof server]).toBe("bundled");

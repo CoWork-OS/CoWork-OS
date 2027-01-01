@@ -29,6 +29,18 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+.browser-private-dialog p + p {
+  margin-top: 10px;
+}
+.browser-private-dialog p[role="alert"] {
+  color: var(--color-error);
+}
+.browser-private-dialog .browser-private-warning {
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 34%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-warning) 9%, var(--color-bg-primary));
+}
 .browser-private-dialog label {
   display: grid;
   gap: 5px;
@@ -60,6 +72,8 @@
   padding: 8px 14px;
   border-radius: 6px;
   border: 1px solid #8888;
+  background: transparent;
+  color: inherit;
   font: inherit;
   cursor: pointer;
 }

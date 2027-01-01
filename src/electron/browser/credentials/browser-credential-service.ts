@@ -96,9 +96,20 @@ export class BrowserCredentialService {
   prompts(): BrowserVaultPrompt[] {
     return [...this.pending.values()].map(({ prompt }) => ({ ...prompt }));
   }
+  /**
+   * Ends what a task's own vault commands asked. A page's sign-in belongs to its tab, which the
+   * person may still be using after the run ends; `BrowserPageSignIn` ends it with the page.
+   */
   cancelTask(taskId: string) {
-    for (const { prompt } of this.pending.values())
-      if (prompt.taskId === taskId) this.respond(prompt.id, null);
+    for (const prompt of this.commandPrompts(taskId)) this.respond(prompt.id, null);
+  }
+  private commandPrompts(taskId: string, sessionId?: string): BrowserVaultPrompt[] {
+    return this.prompts().filter(
+      (prompt) =>
+        prompt.kind !== "page_login" &&
+        prompt.taskId === taskId &&
+        (!sessionId || prompt.sessionId === sessionId),
+    );
   }
   hasPrompt(taskId?: string, sessionId?: string): boolean {
     return this.prompts().some(
@@ -156,14 +167,36 @@ export class BrowserCredentialService {
     this.dismissClosedPrompts();
     for (const clear of this.sensitiveDocuments.values()) clear();
   }
+  /**
+   * Asks for the name and password a web server wants before it shows a page. Used once and never
+   * stored. Null when no one can answer. `BrowserPageSignIn` decides when a page may ask.
+   */
+  askForPage(data: {
+    taskId: string;
+    sessionId: string;
+    origin: string;
+    insecure: boolean;
+    retry: boolean;
+  }): { id: string; answer: Promise<BrowserVaultAnswer | null> } | null {
+    if (!this.canOpenPrompt()) return null;
+    return this.openPrompt({ ...data, kind: "page_login", canRemember: false });
+  }
+  private canOpenPrompt(): boolean {
+    return this.deps.canPrompt() && this.pending.size < 32;
+  }
   private prompt(
     data: Omit<BrowserVaultPrompt, "id" | "expiresAt">,
   ): Promise<BrowserVaultAnswer | null> {
-    if (!this.deps.canPrompt() || this.pending.size >= 32)
-      throw new FlowError("prompt_unavailable");
+    if (!this.canOpenPrompt()) throw new FlowError("prompt_unavailable");
     const key = `${data.taskId}\0${data.sessionId}\0${data.origin}\0${data.kind}`;
     if ((this.declined.get(key) || 0) > this.now()) throw new FlowError("user_declined");
     for (const [key, until] of this.declined) if (until <= this.now()) this.declined.delete(key);
+    return this.openPrompt(data, () => this.declined.set(key, this.now() + this.promptTtl)).answer;
+  }
+  private openPrompt(
+    data: Omit<BrowserVaultPrompt, "id" | "expiresAt">,
+    onDeclined?: () => void,
+  ): { id: string; answer: Promise<BrowserVaultAnswer | null> } {
     const prompt: BrowserVaultPrompt = {
       ...data,
       id: randomUUID(),
@@ -172,14 +205,14 @@ export class BrowserCredentialService {
         ? { canRemember: this.vault.canStore() }
         : {}),
     };
-    return new Promise((resolve) => {
+    const answer = new Promise<BrowserVaultAnswer | null>((resolve) => {
       const timer = setTimeout(() => this.respond(prompt.id, null), this.promptTtl);
       this.pending.set(prompt.id, {
         prompt,
         timer,
         releasePrivacy: beginPrivateSurface(),
         resolve: (answer) => {
-          if (!answer) this.declined.set(key, this.now() + this.promptTtl);
+          if (!answer) onDeclined?.();
           resolve(answer);
         },
       });
@@ -192,6 +225,7 @@ export class BrowserCredentialService {
       });
       this.deps.changed();
     });
+    return { id: prompt.id, answer };
   }
   executeFromUser(taskId: string, command: BrowserVaultCommand) {
     const prefix = `${taskId}\0${command.session_id || "default"}\0`;
@@ -232,15 +266,13 @@ export class BrowserCredentialService {
       let changed = false;
       const invalidate = () => {
         changed = true;
-        for (const { prompt } of this.pending.values())
-          if (prompt.taskId === taskId && prompt.sessionId === sessionId)
-            this.respond(prompt.id, null);
+        for (const prompt of this.commandPrompts(taskId, sessionId)) this.respond(prompt.id, null);
       };
       signal?.addEventListener("abort", invalidate, { once: true });
       first.contents.on?.("did-start-navigation", invalidate);
       first.contents.on?.("destroyed", invalidate);
       const authorityWatch = setInterval(() => {
-        if (this.hasPrompt(taskId, sessionId)) void assertCurrent().catch(invalidate);
+        if (this.commandPrompts(taskId, sessionId).length) void assertCurrent().catch(invalidate);
       }, 1000);
       cleanUp = () => {
         clearInterval(authorityWatch);

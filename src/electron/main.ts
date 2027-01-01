@@ -6,6 +6,7 @@ import {
   configureBrowserCredentialService,
   getBrowserCredentialService,
 } from "./browser/credentials/browser-credential-service";
+import { configureBrowserPageSignIn } from "./browser/browser-page-sign-in";
 import { registerBrowserVaultIpc } from "./browser/credentials/browser-vault-ipc";
 import { installGuestEventGate } from "./security/guest-event-gate";
 import { installGuestIpcGate } from "./security/guest-ipc-gate";
@@ -928,6 +929,29 @@ function syncNativeThemeWithAppearance(): void {
   nativeThemeFollowsAppearance = true;
   AppearanceManager.onChange((settings) => apply(settings.themeMode));
 }
+
+// Set up here, not with the rest of the browser: a tab can open while the app is still starting.
+// The private window is looked up when a page asks.
+configureBrowserPageSignIn({
+  findOwner: (contentsId) => getBrowserSessionManager().findTabOwner(contentsId),
+  ask: (request) => getBrowserCredentialService()?.askForPage(request) ?? null,
+  cancel: (promptId) => void getBrowserCredentialService()?.respond(promptId, null),
+  isAgentActing: (owner) => {
+    const service = getBrowserWorkbenchService();
+    return (
+      !service.isPausedByUser(owner.taskId, owner.sessionId) &&
+      service.wasRecentlyDriven(owner.taskId, owner.sessionId)
+    );
+  },
+  setPopupHidden: (contents, hidden) => {
+    const live = webContents.fromId(contents.id);
+    const popup = live ? BrowserWindow.fromWebContents(live) : null;
+    if (!popup || popup.isDestroyed() || popup === mainWindow) return;
+    if (!hidden) return popup.show();
+    popup.hide();
+    mainWindow?.focus();
+  },
+});
 
 /** Guest handling for an in-app browser page: the same for a <webview> tab and a native tab view. */
 function attachBrowserWorkbenchGuest(guest: Electron.WebContents, partition: string): void {

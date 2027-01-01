@@ -409,7 +409,8 @@ export default async function run(context) {
   const before = (await film()).messages.length;
   await page
     .getByRole("textbox", { name: "Message", exact: true })
-    .fill("@scenes check the seam between s3 and s4 with @light.");
+    // One name only: every agent named in the text gets the message, and would start a chain of its own.
+    .fill("@scenes check the seam between s3 and s4.");
   await page.waitForTimeout(300);
   await shot("08-composer");
   await page.keyboard.press("Enter");

@@ -75,23 +75,6 @@ export function shotVersions(
   return cuts.filter((cut) => cut.shotId === shot.id).sort((a, b) => b.createdAt - a.createdAt);
 }
 
-/**
- * How wide each shot is in the strip: as wide as it is long. One without a frames folder gets
- * the usual width of the others, or a soundtrack as long as the film would fill the strip.
- */
-export function stripWidths(shots: readonly StudioShot[]): Map<string, number> {
-  const drawn = shots.filter((shot) => shot.framesDir).map(shotFrameCount);
-  const usual = drawn.length
-    ? Math.round(drawn.reduce((sum, frames) => sum + frames, 0) / drawn.length)
-    : null;
-  return new Map(
-    shots.map((shot) => [
-      shot.id,
-      Math.max(1, shot.framesDir ? shotFrameCount(shot) : (usual ?? shotFrameCount(shot))),
-    ]),
-  );
-}
-
 export interface FilmTotals {
   frames: number;
   /** Finished frames of the shots that were counted. */

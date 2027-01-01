@@ -14,6 +14,8 @@ import {
   type OpenDialogOptions,
   type WebContents,
 } from "electron";
+import * as os from "node:os";
+import * as path from "node:path";
 import { z } from "zod";
 import {
   isShotCode,
@@ -375,6 +377,15 @@ export const STUDIO_REQUEST_SCHEMAS: Schemas = {
   "clouds.saveKey": z.object({ cloud, key: someLine(2_000) }).strict(),
   "clouds.removeKey": z.object({ cloud }).strict(),
   "clouds.offers": nothing,
+  "clouds.sshKeys": nothing,
+  "clouds.setSshKey": z
+    .object({
+      cloud,
+      // Never a path: a file comes from one of the person's machines or from the system's dialog.
+      from: z.union([z.enum(["own", "file"]), z.object({ machineId: id }).strict()]),
+    })
+    .strict(),
+  "rentals.ofTask": z.object({ taskId: id }).strict(),
   "rentals.rent": z
     .object({
       offerId: someLine(600),
@@ -474,6 +485,8 @@ const RATE_LIMITS: Partial<Record<StudioMethodName, RateLimit>> = {
   // Money and keys.
   "clouds.saveKey": RATE_LIMIT_CONFIGS.limited,
   "clouds.removeKey": RATE_LIMIT_CONFIGS.limited,
+  "clouds.setSshKey": RATE_LIMIT_CONFIGS.limited,
+  "rentals.ofTask": RATE_LIMIT_CONFIGS.frequent,
   "machines.follow": RATE_LIMIT_CONFIGS.limited,
   "machines.monthLimit": RATE_LIMIT_CONFIGS.limited,
   "rentals.rent": RATE_LIMIT_CONFIGS.limited,
@@ -563,6 +576,15 @@ export function setupStudioHandlers(deps: StudioIpcDeps): void {
           await openDialog(event, {
             title: "Choose a project folder",
             properties: ["openDirectory", "createDirectory"],
+          })
+        ).at(0) ?? null,
+      pickKeyFile: async () =>
+        (
+          await openDialog(event, {
+            title: "Choose a private SSH key",
+            defaultPath: path.join(os.homedir(), ".ssh"),
+            // Key files are often in a hidden folder and have no extension.
+            properties: ["openFile", "showHiddenFiles"],
           })
         ).at(0) ?? null,
       pickMedia: (startIn) =>

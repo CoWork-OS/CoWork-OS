@@ -42,9 +42,22 @@ const notesSchema = z.object({
   forgotten: z.boolean().optional(),
   reopenedAt: time.optional(),
   restoreMachineId: z.string().optional(),
+  task: z
+    .object({
+      taskId: z.string().min(1),
+      estimateMinutes: z.number().finite().nonnegative(),
+      estimateUsd: z.number().finite().nonnegative(),
+    })
+    .optional(),
+  disk: z.object({ name: z.string(), mountPoint: z.string() }).optional(),
+  identityFile: z.string().optional(),
 });
 
-const endOrderSchema = z.object({ at: time, reason: z.enum(["person", "done"]) });
+const endOrderSchema = z.object({
+  at: time,
+  // An order is an order: a reason that a newer version wrote must not make it disappear.
+  reason: z.enum(["person", "done", "budget", "task"]).catch("person"),
+});
 
 export interface RentalChange {
   expectedBudget?: string;

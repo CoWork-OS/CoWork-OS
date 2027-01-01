@@ -156,6 +156,7 @@ export class FakeLambda {
   hidden = new Set<string>();
   cents = 436;
   regions = [{ name: "us-south-1", description: "Dallas, Texas" }];
+  disks: Any[] = [];
   /** What happens to the next launch: it is carried out or not, and answered or not. */
   launch: "ok" | "lost" | "sold_out" | "hang" = "ok";
   release: () => void = () => undefined;
@@ -211,6 +212,7 @@ export class FakeLambda {
     const missing = () =>
       json({ error: { code: "global/object-does-not-exist", message: "x", suggestion: "y" } }, 404);
     if (route === "GET /ssh-keys") return json({ data: this.keys });
+    if (route === "GET /file-systems") return json({ data: this.disks });
     if (route === "POST /ssh-keys") {
       this.keys.push({ id: `k${this.keys.length}`, ...request.body });
       return json({ data: this.keys.at(-1) });

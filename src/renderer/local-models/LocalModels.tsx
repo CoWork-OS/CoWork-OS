@@ -128,7 +128,12 @@ export function LocalModelsView({
   const status = describe(focus, state, time, t);
   const isHere = focus.step === "ready";
   const isSelected = isHere && !state.needsEngine && state.selectedId === focus.id;
-  const problem = error || focus.error;
+  // Another model can fail while the line is about the one in use.
+  const failed = state.models.find((model) => model.error);
+  const problem =
+    error ||
+    focus.error ||
+    (failed?.error && t("problemNamed", { name: failed.name, problem: failed.error }));
   return (
     <div className="local-models" data-place={place}>
       {place === "settings" && <p className="local-models-note">{t("about")}</p>}
@@ -197,6 +202,7 @@ export function LocalModelsView({
               buttonClass={other}
               disabled={disabled || state.models.some(isBusy)}
               onSetUp={() => control.setUp(model.id)}
+              onCancel={() => control.cancel(model.id)}
               onRemove={() => control.remove(model.id)}
               t={t}
             />
@@ -221,6 +227,7 @@ function ModelOption({
   buttonClass,
   disabled,
   onSetUp,
+  onCancel,
   onRemove,
   t,
 }: {
@@ -229,6 +236,7 @@ function ModelOption({
   buttonClass: string;
   disabled: boolean;
   onSetUp: () => void;
+  onCancel: () => void;
   onRemove: () => void;
   t: Text;
 }) {
@@ -285,6 +293,16 @@ function ModelOption({
             : step === "ready"
               ? t(state.needsEngine ? "update" : "use")
               : t("download")}
+        </button>
+      )}
+      {step === "paused" && (
+        <button
+          type="button"
+          className={buttonClass}
+          aria-label={t("cancelNamed", { name })}
+          onClick={onCancel}
+        >
+          {t("cancel")}
         </button>
       )}
       {step === "ready" && (

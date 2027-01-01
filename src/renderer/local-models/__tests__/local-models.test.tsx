@@ -155,6 +155,26 @@ describe("Run a model on this computer", () => {
     expect(show(failed, { error: "Not enough space." }).line).toContain("Not enough space.");
   });
 
+  it("shows why another model failed while one is in use", () => {
+    const state = withStep("tiny", { error: "The disk is full." }, { selectedId: "small" });
+    const { line, options } = show(state);
+    expect(line).toContain('role="alert">Model tiny: The disk is full.');
+    expect(options).not.toContain("The disk is full.");
+  });
+
+  it("cancels the paused download of another model than the one in use", () => {
+    const state = withStep(
+      "tiny",
+      { step: "paused", downloadedBytes: 1_200_000_000 },
+      { selectedId: "small" },
+    );
+    expect(show(state).optionButtons).toEqual([
+      "Download Model small",
+      "Resume the download of Model tiny",
+      "Cancel the download of Model tiny",
+    ]);
+  });
+
   it("says plainly when nothing fits, unless the page asks it not to", () => {
     const nothing = stateOf({
       recommendedId: null,

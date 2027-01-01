@@ -249,7 +249,7 @@ def parse_snapshot(json_text: str, state: str) -> list[dict]:
         email = _norm(row.get("email") or "")
         rights = _norm(row.get("rights_url") or "")
         dom = _domain(website)
-        dedupe_key = f"{dom}|{slug(name, website)}" if dom else slug(name, website)
+        dedupe_dedupe_key = f"{dom}|{slug(name, website)}" if dom else slug(name, website)
         if dedupe_key in seen:
             continue
         seen.add(dedupe_key)
@@ -366,10 +366,10 @@ def refresh_all(cache_path: Path, fetched: dict[str, str] | None = None) -> dict
         added = 0
         for r in recs:
             dom = _domain(r["search"]["url"])
-            key = f"{dom}|{slug(r['name'], r['search']['url'])}" if dom else r["id"]
-            if key in seen_domains:
+            dedupe_key = f"{dom}|{slug(r['name'], r['search']['url'])}" if dom else r["id"]
+            if dedupe_key in seen_domains:
                 continue
-            seen_domains.add(key)
+            seen_domains.add(dedupe_key)
             if r["id"] in seen_ids:
                 r["id"] = _unique_id(r["id"], seen_ids)
             else:

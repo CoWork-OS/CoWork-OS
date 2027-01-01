@@ -468,7 +468,8 @@
 .br-file {
   border-radius: 9px;
   border: 1px solid var(--br-border);
-  overflow: hidden;
+  /* Not "hidden", which would keep the heading from staying in view. */
+  overflow: clip;
   margin-top: 10px;
 }
 .br-file summary {

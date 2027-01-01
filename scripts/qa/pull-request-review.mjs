@@ -395,6 +395,12 @@ export default async function pullRequestReview({ model, relaunch, seeded, shot,
   await button("Side by side").click();
   await shot("4-side-by-side");
   await button("Side by side").click();
+  // A file ticked off is folded, and counted.
+  const viewed = orders.getByRole("checkbox", { name: "Viewed src/orders.js" });
+  await viewed.click();
+  await page.getByText("1 of 3 viewed", { exact: true }).waitFor();
+  assert.equal(await orders.evaluate((file) => file.open), false);
+  await shot("4-viewed");
   await button("Finish your review").click();
   await page.getByRole("textbox", { name: "Review text" }).fill("Close, with two questions.");
   await page.getByRole("radio", { name: /Request changes/ }).check();
@@ -434,6 +440,10 @@ export default async function pullRequestReview({ model, relaunch, seeded, shot,
   await page.locator(".prfu-chip").filter({ hasText: "#40" }).click();
   await button("Review changes").click();
   await page.getByRole("button", { name: /^Changes/ }).click();
+  await page.getByText("1 of 3 viewed", { exact: true }).waitFor();
+  const again = block("src/orders.js");
+  assert.equal(await again.evaluate((file) => file.open), false, "The tick survives a restart");
+  await again.locator("summary").click();
   await page.getByText("Say what happens without an ID.").waitFor();
   assert.match(await bar().innerText(), /3 comments wait to be sent · 1 unsent reply/);
   assert.equal(
@@ -454,6 +464,8 @@ export default async function pullRequestReview({ model, relaunch, seeded, shot,
   await shot("5-newer-commit");
   await button("Show the newer commit").click();
   await page.getByRole("heading", { name: "One of your comments has lost its line" }).waitFor();
+  await again.getByText("Changed since", { exact: true }).waitFor();
+  assert.equal(await page.getByText(/of 1 viewed|All viewed/).count(), 0);
   await shot("6-lost-line");
   assert.equal(await page.locator(".prr-panel").getByRole("alert").count(), 0);
   await button("Move to the review text").click();

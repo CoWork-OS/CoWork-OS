@@ -20,6 +20,8 @@ It works in the desktop app, for the repositories of your projects and for pull 
 
 **Changes** has the files. Pick one from the list, or scroll. **Side by side** shows old and new next to each other, and **Wrap lines** breaks long lines. In a large pull request the first files are open, up to about 3,000 lines, and the rest are folded. At most 300 files are read, and CoWork says so when there are more. A file GitHub shows no lines for, such as a picture, has a link to GitHub.
 
+Tick **Viewed** on a file you have read. It folds, and the count beside the buttons says how far you are. The tick goes when a newer commit changes that file, and **Changed since** shows which ones to read again. A file without lines to show loses its tick with every newer commit. Ticks stay on this computer: GitHub doesn't get them, and doesn't pass on those you made there.
+
 Pictures in comments are links and are not loaded, because loading one can tell its owner who looked. Characters that change the reading direction of a line are written out, such as `[U+202E]`, so code can't look different from what it is.
 
 ## Review it
@@ -75,6 +77,7 @@ What is different:
 | Merging, shared with watched pull requests | `src/electron/git/pull-request-watch-service.ts` |
 | IPC, only for the owner in the main window | `src/electron/ipc/pull-request-review-handlers.ts` |
 | What you wrote and haven't sent | `src/renderer/state/pull-request-draft-store.ts` |
+| Files you ticked off | `src/renderer/state/viewed-files-store.ts` |
 | The page | `src/renderer/components/PullRequestReview/` |
 
 The window names a repository and a number, never a folder, a command or GitHub's own id of the pull request. The main process accepts only the repositories above, a conversation it has just read, and lines that are in the changes. The window also passes on the account name it showed, which is only compared with the one GitHub reports for `gh`, or GitLab for `glab`; no token is read. `glab` is always told to ask gitlab.com, so an address in a session can't send your sign-in elsewhere. Comments go to `gh` and `glab` through their input, not as arguments, and are not logged. What other people wrote is shown, never put into a message to an agent.
@@ -83,6 +86,7 @@ The window names a repository and a number, never a folder, a command or GitHub'
 npx vitest run src/shared/__tests__/pull-request-review.test.ts src/electron/git/__tests__/pull-request-review.test.ts \
   src/shared/__tests__/gitlab-merge-request.test.ts src/electron/git/__tests__/gitlab.test.ts src/electron/git/__tests__/gitlab-review.test.ts \
   src/electron/ipc/__tests__/pull-request-review-handlers.test.ts src/renderer/state/__tests__/pull-request-draft-store.test.ts \
+  src/renderer/state/__tests__/viewed-files-store.test.ts \
   src/renderer/components/PullRequestReview
 ```
 

@@ -44,7 +44,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
   },
   {
     title: "Sessions",
-    places: ["Session", "Git session", "New Git session", "Branch review"],
+    places: ["Session", "Git session", "New Git session", "Branch review", "Terminal"],
     named: "Session",
   },
   {

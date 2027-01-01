@@ -95,7 +95,8 @@ const BROWSER_SHORTCUTS: Record<BrowserShortcutCommand, string> = {
 };
 
 /** Places that need an open session, so a new session's message box never sees their keys. */
-const OPEN_SESSION_PLACES = new Set(["Git session", "Session", "Browser"]);
+// The terminal can stand below a draft, but takes its keys only while the cursor is in it.
+const OPEN_SESSION_PLACES = new Set(["Git session", "Session", "Browser", "Terminal"]);
 
 function canMeet(one: string, other: string): boolean {
   const places = [one, other];

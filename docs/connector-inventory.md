@@ -10,7 +10,7 @@ Every row here is **available** in the build. Whether it is **configured**, **co
 | --- | ---: |
 | Native app integrations | 14 |
 | Gateway channels | 17 |
-| MCP connectors (Settings > Tools & Integrations > Connectors) | 122 |
+| MCP connectors (Settings > Tools & Integrations > Connectors) | 123 |
 | Bundled skills | 157 |
 
 Requirement keys: `macos-only`, `local-service` (a local app or server must be running), `public-webhook` (a reachable HTTPS URL is needed in production), `oauth-consent`, `api-key`, `cli-binary`, `personal-account-session`.
@@ -163,6 +163,7 @@ Requirement keys: `macos-only`, `local-service` (a local app or server must be r
 | `servicenow` | ServiceNow | read, write | api-key | first-party-api |
 | `shadcn-ui` | Shadcn UI | read |  | third-party-package |
 | `shadeform` | Shadeform |  | api-key | first-party-api |
+| `signalbeam-sitelens` | SignalBeam SiteLens |  |  | first-party-api |
 | `smartsheet` | Smartsheet | read, write | api-key | third-party-package |
 | `socket` | Socket | read | api-key | third-party-package |
 | `square` | Square | read | api-key | third-party-package |

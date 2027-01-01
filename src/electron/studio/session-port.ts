@@ -31,7 +31,8 @@ import type { StartPersonTask } from "../ipc/start-person-task";
 import { redactSecrets } from "../memory/sensitive-content";
 import { createLogger } from "../utils/logger";
 import { TaskCreateSchema, validateInput } from "../utils/validation";
-import type { LocalRuntime, SessionPort } from "./contracts";
+import type { LocalRuntime, SessionPort, SessionUpdate } from "./contracts";
+import { UPDATE_EVENTS, updatesOfSession } from "./crew/session-updates";
 import {
   assertStudioDelivery,
   ONLY_THE_PERSON,
@@ -49,6 +50,8 @@ const DETAIL_LENGTH = 200;
 const MAX_LIVE_STEPS = 200;
 /** The daemon reports a message again when its state changes; these were passed on already. */
 const MAX_KNOWN_MESSAGES = 200;
+/** Sessions whose updates are kept until something new happens in them. */
+const MAX_KEPT_UPDATES = 50;
 
 /** Daemon events after which a session's state or step can be another one. */
 const SESSION_EVENTS = [
@@ -188,6 +191,7 @@ export class StudioSessions implements SessionPort {
   private readonly pending = new Map<string, NodeJS.Timeout>();
   /** What a working session did last. Kept here because these events are not a plan's steps. */
   private readonly steps = new Map<string, string>();
+  private readonly updatesOf = new Map<string, SessionUpdate[]>();
   private readonly detach: () => void;
   private readonly permits: MessagePermits;
   private readonly catalog: RuntimeCatalog;
@@ -202,6 +206,7 @@ export class StudioSessions implements SessionPort {
     const listeners = [
       ...SESSION_EVENTS.map((name) => listen(name, (event) => this.onEvent(name, event))),
       listen("user_message", (event) => this.onMessage(event)),
+      ...UPDATE_EVENTS.map((name) => listen(name, (event) => this.onWork(event))),
     ];
     this.detach = () => listeners.forEach((remove) => remove());
   }
@@ -214,6 +219,7 @@ export class StudioSessions implements SessionPort {
     this.writeListeners.clear();
     this.knownMessages.clear();
     this.steps.clear();
+    this.updatesOf.clear();
   }
 
   onChanged(listener: (taskId: string) => void): () => void {
@@ -346,6 +352,25 @@ export class StudioSessions implements SessionPort {
 
   planProviders(): string[] {
     return LLM_PROVIDER_TYPES.filter((providerType) => this.catalog.onPlan(providerType));
+  }
+
+  updates(taskId: string): SessionUpdate[] {
+    const kept = this.updatesOf.get(taskId);
+    if (kept) return kept;
+    const { daemon } = this.deps;
+    const updates = updatesOfSession(
+      UPDATE_EVENTS.flatMap((type) =>
+        daemon
+          .getDurableTaskEvents(taskId, type)
+          .map(({ id, timestamp, payload }) => ({ type, id, at: timestamp, payload })),
+      ),
+    );
+    this.updatesOf.set(taskId, updates);
+    if (this.updatesOf.size > MAX_KEPT_UPDATES) {
+      const [oldest] = this.updatesOf.keys();
+      this.updatesOf.delete(oldest);
+    }
+    return updates;
   }
 
   currentRuntime(taskId: string): LocalRuntime | null {
@@ -586,6 +611,18 @@ export class StudioSessions implements SessionPort {
     } else if (TURN_ENDS.has(name)) {
       this.steps.delete(taskId);
     }
+    this.tellSoon(taskId);
+  }
+
+  /** Something the crew page shows of this session is new. */
+  private onWork(event: unknown): void {
+    const taskId = isRecord(event) ? textOf(event.taskId) : "";
+    if (!taskId) return;
+    this.updatesOf.delete(taskId);
+    this.tellSoon(taskId);
+  }
+
+  private tellSoon(taskId: string): void {
     if (this.listeners.size === 0 || this.pending.has(taskId)) return;
     const timer = setTimeout(() => {
       this.pending.delete(taskId);

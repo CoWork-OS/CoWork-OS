@@ -58,7 +58,7 @@ export const STUDIO_TOOLS: readonly StudioToolDefinition[] = [
   {
     name: "studio_inbox",
     description:
-      "Reads the messages for you that you have not read yet, from the director and the other agents, and marks them as read. Use it at the start of a turn and between longer steps.",
+      "Reads the messages for you that you have not read yet, from the director and the other agents, and marks them as read. Use it at the start of a turn, between longer steps and right before you end your turn.",
     inputSchema: { type: "object", properties: {} },
   },
   {

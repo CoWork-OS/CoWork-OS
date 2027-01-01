@@ -168,6 +168,7 @@ remainder for the next turn. The message that prompted the turn is included even
 earlier announcements are waiting.
 
 Choose **Open** on a local agent to read the session, answer questions or change its model.
+**Crew** at the top of the session leads back to the project's crew.
 Its card follows the session's current selection. If a provider becomes unavailable, messages
 wait until you reconnect it or pick another model. A switch to a plan requires **Hand over**.
 For OpenAI, the agent card identifies API or ChatGPT plan use. If a provider or model changes
@@ -176,6 +177,12 @@ session refuses to continue, open it and check what ran before you send the mess
 Deleting a session leaves its agent in the crew. Only your next message or handover can start a
 new session for it.
 
+**Latest work**, under the agents, shows what they do in their own sessions, newest first: what
+each one wrote about its work, a line with what it ran, read and wrote since, and the pictures it
+made or looked at. Click a picture to see it large. An agent that works for a while without a word
+gets a new entry every five minutes. An agent on a server has no pictures here and shows the time
+at which its turn began. What agents write to one another is in the channel.
+
 ### The channel
 
 You and the agents write to each other in one channel. Address one agent, several or
@@ -183,23 +190,26 @@ You and the agents write to each other in one channel. Address one agent, severa
 same way, and a message for you is marked. If a selected recipient or shot disappears, resolve
 the missing selection before sending. A failed send keeps the original recipients with the draft.
 
-**Crew → Between agents** shows up to six recent messages sent directly from one agent to
-others. Expand a row to read it. Each recipient has its own status. **Waiting** means the
-message is queued. **Delivered** means the session accepted it for a turn. The model may
+Drag the channel's left edge to change its width, or focus the edge and use the Left and Right
+arrow keys. Double-click it to go back to the normal width. CoWork OS remembers the width for all
+projects. In a narrow window the channel is a tab instead.
+
+The line under a message from one agent to another says who has it. **Not handed over** and
+**Not read** mean the message is queued. **Handed to @name with its turn** means the message is
+part of what the agent's turn starts with, so the agent has no need to fetch it. The model may
 still be waiting to start or the turn may fail later. **Read** means the agent fetched the
 message or a server turn processed its opening prompt. Check the reply or submitted file to
 see what the agent did with it. If a waiting call ends while Studio is preparing an answer,
 the message stays queued. After a server turn ends, an inbox message with no confirmed
 receipt can appear again. Check the channel, submissions and jobs before repeating a command
 whose result is unknown.
-Opening a row does not start an agent. The channel also shows broadcasts and older messages.
-Messages display Markdown, including lists, quotes and code. External images stay unloaded.
+Reading the channel does not start an agent. Messages display Markdown, including lists, quotes and code. External images stay unloaded.
 Links in file reviews are shown as text.
 
 Two limits stop agents from talking in circles: a chain of messages ends after a few steps
 without you, and an agent is started only so many times an hour. The channel says when a limit
 was reached. The steps count from the beginning when you write to an agent, in the channel or in
-its own session. **Pause crew** stops automatic starts. A waiting agent’s card shows when
+its own session. **Pause crew** stops automatic starts. An agent that is in a turn finishes it; to end it now, choose **Stop** in the menu on its card. While the crew is paused, each card has a pause icon and each agent's session says **Paused by the director** above the message box, with a button that ends the pause. A waiting agent’s card shows when
 a limit, pause or failed start is holding its messages and when **Hand over** is available.
 
 ### Working on the same files

@@ -218,7 +218,11 @@ describe("ComputerUseTools platform exposure", () => {
         // The yes lasts for the window until the task ends, so the card must say so.
         taskConsentLabel: "Allow for this task",
       }),
-      { allowAutoApprove: false, appAccess: expect.objectContaining({ level: "visible" }) },
+      {
+        allowAutoApprove: false,
+        askInFullAccess: true,
+        appAccess: expect.objectContaining({ level: "visible" }),
+      },
     );
     expect(provider.mouseClick).not.toHaveBeenCalled();
     expect(provider.activateApp).not.toHaveBeenCalled();

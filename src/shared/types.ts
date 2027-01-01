@@ -10172,6 +10172,7 @@ export const CUSTOM_LLM_PROVIDER_TYPES = [
   "bf16",
   "cheaperinference",
   "scrokroad",
+  "trustedrouter",
   "nodecode",
   "kimi-code",
   "kimi-coding",

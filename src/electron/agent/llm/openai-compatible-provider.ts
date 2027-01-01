@@ -189,7 +189,9 @@ function resolveChatCompletionsUrl(baseUrl: string, providerType?: LLMProviderTy
 }
 
 function resolveModelsUrl(baseUrl: string, providerType?: LLMProviderType): string {
-  return joinUrl(normalizeBaseUrl(baseUrl, providerType), "/models");
+  const url = joinUrl(normalizeBaseUrl(baseUrl, providerType), "/models");
+  // TrustedRouter's list also holds image, audio and embedding models unless text is asked for.
+  return providerType === "trustedrouter" ? `${url}?output_modalities=text&view=compact` : url;
 }
 
 export interface OpenAICompatibleProviderOptions {

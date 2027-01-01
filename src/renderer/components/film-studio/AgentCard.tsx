@@ -4,7 +4,15 @@
  * crew can be read down a column.
  */
 import { memo, useState } from "react";
-import { Ellipsis, MessageSquare, MessageSquarePlus, Pencil, Square, Trash2 } from "lucide-react";
+import {
+  Ellipsis,
+  MessageSquare,
+  MessageSquarePlus,
+  Pause,
+  Pencil,
+  Square,
+  Trash2,
+} from "lucide-react";
 import type { StudioClaim, StudioItem, StudioSeat, StudioShot } from "../../../shared/studio";
 import type { StudioActions } from "../../state/film-studio-store";
 import { formatCount } from "../../utils/plural";
@@ -33,6 +41,8 @@ export interface AgentCardProps {
   shots: ReadonlyArray<Pick<StudioShot, "id" | "code">>;
   work?: ReadonlyArray<Pick<StudioItem, "code">>;
   claims: readonly StudioClaim[];
+  /** The director paused the crew. */
+  paused?: boolean;
   actions: StudioActions;
   onOpen: (seatId: string) => void;
   onWrite: (seatIds: string[]) => void;
@@ -47,6 +57,7 @@ export const AgentCard = memo(function AgentCard({
   shots,
   work = [],
   claims,
+  paused = false,
   actions,
   onOpen,
   onWrite,
@@ -125,7 +136,7 @@ export const AgentCard = memo(function AgentCard({
           <Ellipsis size={16} aria-hidden="true" />
         </Menu>
       </header>
-      <AgentState seat={seat} stopping={stopping} />
+      <AgentState seat={seat} stopping={stopping} paused={paused} />
       <p className="fs-agent-role" title={seat.role || undefined}>
         {seat.role || "No job written down"}
       </p>
@@ -229,28 +240,63 @@ export const AgentCard = memo(function AgentCard({
 
 const HOLD_TEXT: Record<NonNullable<StudioSeat["wakeHold"]>, string> = {
   retry: "The last start failed. Hand over to try again.",
-  paused: "Automatic turns are paused.",
+  paused: "Messages wait until the pause ends.",
   hops: "The agents reached the message limit. Hand over to continue.",
   rate: "Hourly limit reached. Hand over now or wait for the next slot.",
   broadcast: "Announcements wait for the next turn.",
 };
 
-/** State and present step in one line. */
-export function AgentState({ seat, stopping = false }: { seat: StudioSeat; stopping?: boolean }) {
+/**
+ * State and present step in one line. In a paused crew an idle agent is "Paused". Any other keeps its
+ * state, since a pause lets a turn finish, and has the icon beside it.
+ */
+export function AgentState({
+  seat,
+  stopping = false,
+  paused = false,
+}: {
+  seat: StudioSeat;
+  stopping?: boolean;
+  paused?: boolean;
+}) {
   const state = SEAT_STATE[seat.state];
   const working = seat.state === "working" && !stopping;
   const step = seat.wakeHold ? HOLD_TEXT[seat.wakeHold] : seat.detail?.trim();
+  const resting = paused && seat.state === "idle";
+  const pause = paused && (
+    <span
+      className="fs-agent-pause"
+      role="img"
+      aria-label="Crew paused"
+      title={
+        IN_A_TURN.has(seat.state)
+          ? "The crew is paused. This turn still comes to its end."
+          : "The crew is paused. Write to this agent to start it."
+      }
+    >
+      <Pause size={12} fill="currentColor" strokeWidth={0} aria-hidden="true" />
+    </span>
+  );
   return (
     <div className="fs-agent-state" data-tone={state.tone}>
-      <StatusDot tone={state.tone} />
-      <span className="fs-agent-state-label">{stopping ? "Stopping" : state.label}</span>
+      {resting ? pause : <StatusDot tone={state.tone} />}
+      <span className="fs-agent-state-label">
+        {stopping ? "Stopping" : resting ? "Paused" : state.label}
+      </span>
+      {!resting && pause}
       {step ? (
         <span className="fs-agent-step" title={step}>
           {/* Its own element: the sweep paints the text, which the cut-off line would clip. */}
           <span className={working ? "work-sweep" : undefined}>{step}</span>
         </span>
       ) : (
-        !working && seat.lastActiveAt !== undefined && <RelativeTime at={seat.lastActiveAt} />
+        !working &&
+        seat.lastActiveAt !== undefined && (
+          <span>
+            {resting && "Last turn "}
+            <RelativeTime at={seat.lastActiveAt} />
+          </span>
+        )
       )}
     </div>
   );

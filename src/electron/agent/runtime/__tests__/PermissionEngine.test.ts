@@ -34,8 +34,9 @@ it("classifies only host-resolved guest browsers inside task authority", () => {
       ...workspace,
       permissions: {
         ...workspace.permissions,
-        accessProfileId: "full_access",
-        accessSandboxMode: "danger-full-access" as const,
+        // Bounded: Full access covers the host's browser too (see "Full access" below).
+        accessProfileId: "bounded_never",
+        accessSandboxMode: "workspace-write" as const,
         accessApprovalPolicy: "never" as const,
         accessNetworkMode: "enabled" as const,
       },
@@ -68,6 +69,89 @@ it("classifies only host-resolved guest browsers inside task authority", () => {
       ],
     }).decision,
   ).toBe("deny");
+});
+
+describe("the browser and apps in Full access", () => {
+  const inFullAccess = (
+    request: Omit<Parameters<typeof evaluate>[0], "workspace">,
+    permissions: Partial<Workspace["permissions"]> = {},
+  ) =>
+    evaluate({
+      mode: "bypass_permissions",
+      ...request,
+      workspace: {
+        ...workspace,
+        permissions: {
+          ...workspace.permissions,
+          accessProfileId: "full_access",
+          accessSandboxMode: "danger-full-access",
+          accessApprovalPolicy: "never",
+          accessNetworkMode: "enabled",
+          ...permissions,
+        },
+      },
+    }).decision;
+  const link = { url: "https://www.example.com/share/abc" };
+  const navigate = {
+    toolName: "browser_navigate",
+    approvalType: "network_access" as const,
+    toolInput: link,
+  };
+
+  it.each(["browser_navigate", "browser_snapshot", "browser_click", "browser_screenshot"])(
+    "opens and uses a page without asking: %s",
+    (toolName) => {
+      expect(inFullAccess({ ...navigate, toolName })).toBe("allow");
+      // An agent in another program, whose calls may ask, gets the same answer.
+      expect(inFullAccess({ ...navigate, toolName, askInFullAccess: true })).toBe("allow");
+    },
+  );
+
+  it.each(["native_app", "screenshot", "click", "type_text", "open_application", "computer_use"])(
+    "controls apps without asking: %s",
+    (toolName) => {
+      expect(inFullAccess({ toolName, approvalType: "computer_use" })).toBe("allow");
+    },
+  );
+
+  it("opens a link in the person's browser", () => {
+    expect(inFullAccess({ toolName: "open_url", toolInput: link })).toBe("allow");
+  });
+
+  it("does not take over the person's own signed-in Chrome", () => {
+    const wants = (toolInput: object) => inFullAccess({ ...navigate, toolInput });
+    expect(wants({ ...link, profile: "user", confirm_real_browser_control: true })).toBe("deny");
+    expect(wants({ ...link, personalBrowser: true })).toBe("deny");
+    expect(inFullAccess({ ...navigate, toolName: "browser_attach" })).toBe("deny");
+    expect(wants({ ...link, profile: "workspace" })).toBe("allow");
+  });
+
+  it("keeps deny rules, blocked sites and what always needs the person", () => {
+    const denyBrowser: PermissionRule = {
+      source: "workspace_db",
+      effect: "deny",
+      scope: { kind: "tool", toolName: "browser_navigate" },
+    };
+    expect(inFullAccess({ ...navigate, rules: [denyBrowser] })).toBe("deny");
+    expect(
+      inFullAccess(navigate, {
+        accessDomainRules: [{ pattern: "www.example.com", access: "deny" }],
+      }),
+    ).toBe("deny");
+    expect(inFullAccess(navigate, { accessNetworkMode: "disabled", network: false })).toBe("deny");
+    for (const toolName of ["read_clipboard", "run_applescript", "get_env"]) {
+      expect(inFullAccess({ toolName })).toBe("deny");
+    }
+    expect(inFullAccess({ toolName: "android_phone_dispatch", approvalType: "computer_use" })).toBe(
+      "deny",
+    );
+    expect(inFullAccess({ ...navigate, approvalType: "protected_credential" })).toBe("deny");
+  });
+
+  it("covers no profile that is bounded or asks", () => {
+    expect(inFullAccess(navigate, { accessSandboxMode: "workspace-write" })).toBe("deny");
+    expect(inFullAccess(navigate, { accessApprovalPolicy: "on-request" })).toBe("ask");
+  });
 });
 
 describe("PermissionEngine", () => {

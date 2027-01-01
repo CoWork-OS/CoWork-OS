@@ -10847,11 +10847,12 @@ export class AgentDaemon extends EventEmitter {
       this.getTaskWithTransientAgentConfig(task),
       permission.workspace,
     );
-    // A profile that never asks grants no task consent, except the export consents that
-    // still ask in Full access (isExplicitExportConsentRequest).
+    // A profile that never asks grants no task consent, except for controlling an app and for
+    // the export consents that still ask in Full access (isExplicitExportConsentRequest).
     if (
       permission.evaluation.decision === "deny" ||
       (profile.definition.approval === "never" &&
+        approvalType !== "computer_use" &&
         !isExplicitExportConsentRequest(details?.tool, approvalType))
     )
       return null;
@@ -12349,8 +12350,9 @@ export class AgentDaemon extends EventEmitter {
       /**
        * Show the card even in Full access, which otherwise never asks. For work that runs
        * outside CoWork's own tools (the Claude Code runtime), where the profile's "no
-       * questions" was chosen for CoWork's tools only. It can add a question, never skip one,
-       * and a task that can't show a card is still refused.
+       * questions" was chosen for CoWork's tools only, and for controlling an app, where a
+       * question that is still needed was refused unseen. It can add a question, never skip
+       * one, and a task that can't show a card is still refused.
        */
       askInFullAccess?: boolean;
       /** Full access of an external runtime: everyday deletes ask nothing (ordinary-deletes.ts). */
@@ -12437,10 +12439,19 @@ export class AgentDaemon extends EventEmitter {
             settings: PermissionSettingsManager.loadSettings(),
             adminPolicies: loadPolicies(),
           });
+    // Full access covers controlling apps, but not silently for those that hold passwords, run
+    // commands, reach all files or change system settings, CoWork OS itself included.
+    const asksForSensitiveApp =
+      accessProfile.definition.approval === "never" &&
+      type === "computer_use" &&
+      Boolean(
+        opts?.appAccess &&
+        (opts.appAccess.sensitive ?? sensitiveAppCategory(opts.appAccess.bundleId)),
+      );
     // A workspace script or unknown runtime requirement can demand consent even
     // when the ordinary resource policy allows the operation. It cannot override a deny.
     if (
-      (opts?.requireExplicitApproval || !allowAutoApprove) &&
+      (opts?.requireExplicitApproval || !allowAutoApprove || asksForSensitiveApp) &&
       permission.evaluation.decision === "allow"
     ) {
       permission.evaluation = {

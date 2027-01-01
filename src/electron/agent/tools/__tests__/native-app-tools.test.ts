@@ -129,6 +129,7 @@ describe("strict background native app control", () => {
     await f.tools.run({ action: "windows", pid: 42 });
     expect(f.daemon.requestApproval).toHaveBeenCalledTimes(1);
     expect((f.daemon.requestApproval.mock.calls as unknown[][])[0][4]).toEqual({
+      askInFullAccess: true,
       appAccess: expect.objectContaining({
         bundleId: "com.example.target",
         level: "background",

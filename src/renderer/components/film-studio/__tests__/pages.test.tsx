@@ -354,6 +354,7 @@ describe("the parts around the tabs", () => {
     const html = whole("shots", 1200);
     expect(html).toContain('<aside class="fs-channel-side" aria-label="Channel">');
     expect(html).not.toMatch(/role="tab"[^>]*>Channel/);
+    expect(html).toMatch(/role="separator"[^>]*aria-label="Resize channel"/);
     expect(html).toContain("&lt;b&gt;Not&lt;/b&gt; bold.");
     preview("film-wide", html, true);
   });
@@ -361,6 +362,7 @@ describe("the parts around the tabs", () => {
   it("makes the channel a tab in a narrow one, and closes it on request in a wide one", () => {
     const narrow = whole("channel", 900);
     expect(narrow).not.toContain("<aside");
+    expect(narrow).not.toContain("Resize channel");
     expect(narrow).toMatch(/aria-selected="true"[^>]*>Channel/);
     const closed = whole("channel", 1200, { channelOpen: false });
     expect(closed).toContain('aria-label="Show the channel"');

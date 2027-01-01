@@ -43,6 +43,8 @@ import type {
   StudioShot,
   StudioShotProgress,
   StudioTurn,
+  StudioUpdate,
+  StudioUpdatePicture,
   StudioTurnEvent,
 } from "../../shared/studio";
 import type { StudioToolName } from "./tools";
@@ -273,6 +275,12 @@ export interface FilmPort extends ProjectPort {
   }): Promise<StudioCut>;
   /** A small JPEG of a picture file as a data URL; the result is kept on disk. */
   picture(absolutePath: string, width: number): Promise<{ dataUrl: string } | { problem: string }>;
+  /** The same for a picture of a session, which may lie anywhere in the project's workspace. */
+  workspacePicture(
+    filmId: string,
+    file: string,
+    width: number,
+  ): Promise<{ dataUrl: string } | { problem: string }>;
 }
 
 /**
@@ -437,6 +445,11 @@ export class PersonPermit {
 
 export type LocalRuntime = Exclude<StudioRuntime, { kind: "server" }>;
 
+/** An update with the files of its pictures, relative to the workspace or absolute. */
+export type SessionUpdate = Omit<StudioUpdate, "seatId" | "pictures"> & {
+  pictures: Array<StudioUpdatePicture & { file: string }>;
+};
+
 /**
  * CoWork sessions on this computer, as the crew needs them. The implementation creates them with
  * the same code as the window's "new session", so access, admission and limits are the same.
@@ -483,6 +496,8 @@ export interface SessionPort {
    * only for models of the others.
    */
   planProviders(): string[];
+  /** What the agent wrote and did in this session, newest first. */
+  updates(taskId: string): SessionUpdate[];
   /** The session's current program or pinned model. Null if unavailable or using a fallback. */
   currentRuntime(taskId: string): LocalRuntime | null;
   /** A turn started by the Studio. Refused for every runtime but `provider`. */

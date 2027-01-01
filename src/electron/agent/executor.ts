@@ -272,6 +272,7 @@ import {
 } from "./tools/proof-lab-tools";
 import { ToolBatchExecutor } from "./runtime/tool-batch-executor";
 import { ToolScheduler, type ToolScheduleCallReport } from "./runtime/ToolScheduler";
+import { buildCrewPlanningGuidance } from "./executor-crew-guidance";
 import {
   WebToolLimits,
   type WebFetchPolicyCheck,
@@ -35482,6 +35483,7 @@ Return ONLY a JSON object:
           this.buildWebPagePreviewGuidancePrompt(planTextPrompt),
           this.buildCodeFirstUiGuidancePrompt(planTextPrompt),
           gamePlanningFull ? buildGamePlanningGuidance() : undefined,
+          this.toolRegistry?.hasStudioSeat?.() ? buildCrewPlanningGuidance() : undefined,
           adaptiveRecoveryGuidance,
           this.getDataUnitGuidance(),
         ],

@@ -14,10 +14,12 @@ import {
   STUDIO_PROFILES,
   type StudioJob,
   type StudioMachine,
+  type StudioRentalStartup,
   type StudioSeat,
   type StudioShot,
   type StudioShotProgress,
 } from "../../../shared/studio";
+import type { CrewRental } from "../contracts";
 import { doubtOf, fitLines } from "./briefing";
 import { clipText, clockTime, oneLine } from "./message-text";
 
@@ -39,6 +41,8 @@ export interface StatusInput {
   claims: StudioClaim[];
   jobs: StudioJob[];
   machines: StudioMachine[];
+  /** Rented for this project or open to its crew. */
+  rentals?: CrewRental[];
   waiting: number;
   now: number;
 }
@@ -122,7 +126,47 @@ export function jobLine(job: StudioJob, handles: ReadonlyMap<string, string>): s
   ].join(", ")}`;
 }
 
-export function machineLine(machine: StudioMachine): string {
+const STARTUP: Record<StudioRentalStartup, string> = {
+  address: "it has no address yet",
+  booting: "it boots",
+  connecting: "CoWork OS is connecting to it",
+};
+
+const startingText = ({ startup }: CrewRental) =>
+  `still starting${startup ? `, ${STARTUP[startup]}` : ""}`;
+
+/** When it really ends, and by what: a cost limit can come before the planned hours are over. */
+function rentalEnd({ endsAt, endedBy }: CrewRental): string {
+  const at = clockTime(endsAt);
+  switch (endedBy) {
+    case "cost":
+      return `ends ${at}, when its cost limit is used up`;
+    case "time":
+      return `ends ${at}, its planned end`;
+    case "nobody":
+      return `planned end ${at}, which the director has to carry out`;
+  }
+}
+
+/** Rented machines the crew can't use yet, so that nobody asks for one that is on its way. */
+export function closedRentalLines(
+  rentals: readonly CrewRental[],
+  openIds: readonly string[],
+): string[] {
+  return rentals
+    .filter((rental) => rental.state !== "ending")
+    .filter((rental) => !rental.machineId || !openIds.includes(rental.machineId))
+    .map(
+      (rental) =>
+        `- ${oneLine(rental.name, 60)}: ${
+          rental.state === "starting"
+            ? `${startingText(rental)}. The director can open it to the crew when it is ready`
+            : "ready, but the director has not opened it to the crew"
+        }. You get a message when it is open.`,
+    );
+}
+
+export function machineLine(machine: StudioMachine, rental?: CrewRental): string {
   const busy = machine.gpus.map((gpu) => gpu.utilization).filter((value) => value !== null);
   const load = busy.length
     ? `, load ${Math.round(busy.reduce((sum, value) => sum + value, 0) / busy.length)} %`
@@ -138,11 +182,16 @@ export function machineLine(machine: StudioMachine): string {
       : machine.reachable === "unknown"
         ? ", not checked yet"
         : ", cannot be reached now";
-  return `- ${oneLine(machine.name, 60)}: ${cards}, ${machine.runningJobs} running jobs${reach}`;
+  const rented = !rental
+    ? ""
+    : rental.state === "ending"
+      ? ", is being ended: start nothing there"
+      : `, ${rental.state === "starting" ? `${startingText(rental)}, ` : ""}${rentalEnd(rental)}`;
+  return `- ${oneLine(machine.name, 60)}: ${cards}, ${machine.runningJobs} running jobs${reach}${rented}`;
 }
 
 export function statusText(input: StatusInput): string {
-  const { film, handles, now } = input;
+  const { film, handles, now, rentals = [] } = input;
   const me = input.seats.find((seat) => seat.id === input.seatId);
   const section = (title: string, lines: string[], none: string) =>
     lines.length ? [`${title}:`, ...lines].join("\n") : none;
@@ -195,11 +244,26 @@ export function statusText(input: StatusInput): string {
   );
   const machines = section(
     "Machines open to the crew",
-    fitLines(input.machines.map(machineLine), 400, (left) => `- and ${left} more`),
+    fitLines(
+      input.machines.map((machine) =>
+        machineLine(
+          machine,
+          rentals.find((rental) => rental.machineId === machine.id),
+        ),
+      ),
+      600,
+      (left) => `- and ${left} more`,
+    ),
     "Machines open to the crew: none. The owner can open one.",
   );
+  const closed = section(
+    "Rented, not open to the crew",
+    fitLines(closedRentalLines(rentals, film.crewMachineIds), 400, (left) => `- and ${left} more`),
+    "",
+  );
+  const places = [machines, closed].filter(Boolean).join("\n");
 
-  const others = [head, crew, claims, jobs, machines].join("\n\n").length;
+  const others = [head, crew, claims, jobs, places].join("\n\n").length;
   const room = TOOL_TEXT_LIMIT - others - 150;
   const shotsRoom = Math.min(Math.max(600, room - 500), 2_400);
   const board = workLines(input, Math.min(shotsRoom, isFilmProject(film) ? 650 : 2400));
@@ -218,7 +282,7 @@ export function statusText(input: StatusInput): string {
   const briefRoom = Math.max(200, room - shots.length - 20);
   const brief = `Brief: ${clipText(film.brief, briefRoom) || "none written yet."}`;
   return clipText(
-    [head, brief, shots, crew, claims, jobs, machines].join("\n\n"),
+    [head, brief, shots, crew, claims, jobs, places].join("\n\n"),
     TOOL_TEXT_LIMIT - 1,
   );
 }

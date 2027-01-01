@@ -235,6 +235,7 @@ export class StudioService implements StudioPart {
         await this.machines.check(machineId);
         return this.machines.machines().find((machine) => machine.id === machineId)?.reachable;
       },
+      machineReady: (machineId) => this.tellCrewsOf(machineId),
       hasBooted: (machineId) => this.machines.hasBooted(machineId),
       keyStore: deps.keyStore,
       runKeygen: deps.runKeygen,
@@ -257,6 +258,7 @@ export class StudioService implements StudioPart {
       machines: this.machines,
       servers: this.servers,
       sessions: this.sessions,
+      rentals: this.rentals,
       notes: this.films,
       onSeatRemoved: (seatId) => this.mcp.revoke(seatId),
     });
@@ -852,6 +854,26 @@ export class StudioService implements StudioPart {
       filmId,
       machineIds.filter((id) => known.has(id)),
     );
+    for (const id of machineIds) {
+      if (!film.crewMachineIds.includes(id)) await this.tellCrewOf(filmId, id);
+    }
+  }
+
+  /** One that still starts is told of once it is ready (`tellCrewsOf`): nobody can use it yet. */
+  private async tellCrewOf(filmId: string, machineId: string): Promise<void> {
+    const machine = this.machines.machine(machineId);
+    const rental = this.rentals.rentalOfMachine(machineId);
+    if (!machine || (rental && rental.state !== "ready")) return;
+    // The machine is open already, so a message that fails must not look like a failed change.
+    await this.crew.machineOpened(filmId, machine.name).catch((error) => {
+      logger.warn("The crew could not be told about a machine:", error);
+    });
+  }
+
+  private async tellCrewsOf(machineId: string): Promise<void> {
+    for (const film of await this.store.listFilms(false)) {
+      if (film.crewMachineIds.includes(machineId)) await this.tellCrewOf(film.id, machineId);
+    }
   }
 
   private async seat(filmId: string, seatId: string): Promise<StoredSeat> {

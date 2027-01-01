@@ -94,6 +94,11 @@ function describeEndedJob(job: StudioJob): string {
   }
 }
 
+/** Sent to several agents at once, so it says how they avoid doing the same work twice. */
+export function machineOpenedText(machineName: string): string {
+  return `The GPU machine "${oneLine(machineName, 60)}" is ready and open to the crew now. The Studio status shows it and when it ends. Before you prepare or start anything on it, look at what the others reserved and reserve your own part. If you have no work for it, end your turn without an answer.`;
+}
+
 function stableId(text: string): string {
   const hex = digest(text);
   return [

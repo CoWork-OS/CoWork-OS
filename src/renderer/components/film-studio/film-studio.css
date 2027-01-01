@@ -361,9 +361,11 @@ html:root .film-studio .fs-toggle[aria-pressed="true"] {
   color: var(--calm-text);
 }
 
+/* Each tab has 4px at its sides, so that the focus ring doesn't cut into its name. */
 html:root .film-studio .fs-tabs {
   display: flex;
-  gap: var(--fs-4);
+  gap: var(--fs-2);
+  margin-inline: -4px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -372,7 +374,7 @@ html:root .film-studio .fs-tab {
   flex-shrink: 0;
   gap: 6px;
   height: 40px;
-  padding: 0;
+  padding: 0 4px;
   overflow: visible;
   border-radius: 0;
   background: transparent;
@@ -382,7 +384,7 @@ html:root .film-studio .fs-tab {
 
 html:root .film-studio .fs-tab::after {
   position: absolute;
-  inset: auto 0 0;
+  inset: auto 4px 0;
   height: 2px;
   border-radius: 1px;
   background: transparent;

@@ -127,7 +127,7 @@ export const STUDIO_TOOLS: readonly StudioToolDefinition[] = [
   {
     name: "studio_item_update",
     description:
-      "Add a work item with a title or update your own item by its stable code. An unassigned item becomes yours. New work is todo until you set it to working. Ask the owner to mark it done.",
+      "Add a work item with a title or update your own item by its stable code. The owner sees work items under To-dos. An unassigned item becomes yours. New work is todo until you set it to working. Ask the owner to mark it done.",
     inputSchema: {
       type: "object",
       properties: {

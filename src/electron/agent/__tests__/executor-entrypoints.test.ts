@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
+import { claudeCodeTurnPermits } from "../claude-code/provenance";
 import { LLMProviderFactory } from "../llm/provider-factory";
 import { testToolAttemptStore } from "./helpers/tool-attempt-store";
 import { describeArrivedEvent } from "../event-wait";
@@ -532,6 +533,58 @@ describe("TaskExecutor entrypoint guards", () => {
           await expect(request()).rejects.toThrow("Reconnect its provider");
           expect(createMessage).toHaveBeenCalledTimes(2);
         } finally {
+          settings.mockRestore();
+        }
+      });
+
+      it("uses a plan for a message of the crew only where the person allowed that", async () => {
+        const settings = vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue(plan);
+        try {
+          const { executor, createMessage, request } = prepare();
+          const wake = (messageId: string) =>
+            sendFollowUp(executor, "From @scenes", {
+              messageSource: "agent",
+              notificationKind: "studio",
+              messageId,
+            });
+          await expect(wake("w-1")).rejects.toThrow("Only you can start");
+          claudeCodeTurnPermits.permitProjectMessage("studio", "w-1", "film");
+          await wake("w-1");
+          await request();
+          expect(createMessage).toHaveBeenCalledOnce();
+          // A turn that recovers takes up the same message again; the next message needs its own.
+          await wake("w-1");
+          await expect(wake("w-2")).rejects.toThrow("Only you can start");
+          expect(claudeCodeTurnPermits.takeProjectMessage("studio", "w-1")).toBe(false);
+        } finally {
+          settings.mockRestore();
+        }
+      });
+
+      it("starts a first turn on a plan only while the person still allows it", async () => {
+        const settings = vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue(plan);
+        try {
+          const start = () => {
+            const { executor } = prepare();
+            executor.task.agentConfig.studioInitialTurn = "project";
+            return executor;
+          };
+          claudeCodeTurnPermits.permitProjectTask("studio", "film");
+          const running = start();
+          await running.execute();
+          // Switched off: a turn that began may recover, but one still in the queue is refused.
+          claudeCodeTurnPermits.revokeProject("film");
+          await running.execute();
+          expect(running.executeUnlocked).toHaveBeenCalledTimes(2);
+          const queued = start();
+          await expect(queued.execute()).rejects.toThrow("Only you can start");
+          expect(queued.executeUnlocked).not.toHaveBeenCalled();
+          // The person's own Resume starts it.
+          claudeCodeTurnPermits.permitResume("studio");
+          await queued.execute();
+          expect(queued.executeUnlocked).toHaveBeenCalledOnce();
+        } finally {
+          claudeCodeTurnPermits.takeResume("studio");
           settings.mockRestore();
         }
       });

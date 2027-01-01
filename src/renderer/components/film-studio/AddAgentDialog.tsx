@@ -65,9 +65,16 @@ const unfinished = new Map<string, AgentDraft>();
 export const hasUnfinishedAgent = (filmId: string): boolean => unfinished.has(filmId);
 
 /** Whether messages of the crew start this agent, or wait for the person. */
-export function describeWaking(runtime: StudioRuntime, planProviders: readonly string[]): string {
+export function describeWaking(
+  runtime: StudioRuntime,
+  planProviders: readonly string[],
+  planStarts = false,
+): string {
   if (runtimeWakesItself(runtime, planProviders)) {
     return "It takes messages of the crew by itself, also while you are away.";
+  }
+  if (planStarts) {
+    return "Messages of the crew start it by themselves and use your plan, as you allowed for this project.";
   }
   if (runtime.kind === "provider" && runtime.providerType === "moa") {
     return "A model in this mixture could use your plan. Messages wait until you hand them over.";
@@ -207,7 +214,11 @@ export function AddAgentDialog({
             openSettings={leaveFor}
             onSignIn={(account) => setSignIn({ account })}
             note={
-              runtime && <p className="fs-field-note">{describeWaking(runtime, planProviders)}</p>
+              runtime && (
+                <p className="fs-field-note">
+                  {describeWaking(runtime, planProviders, film.planStarts)}
+                </p>
+              )
             }
           />
         </Part>

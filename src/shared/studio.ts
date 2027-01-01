@@ -209,7 +209,7 @@ export interface StudioSeat {
   /**
    * True when messages start its next turn by themselves. Agents that run on the person's own
    * sign-in (Claude Code, added agents, programs on servers) or on a plan of a provider take a
-   * turn only when the person asks for it.
+   * turn only when the person asks for it, unless the project has `planStarts` on.
    */
   wakesItself: boolean;
   /** Reason this seat's current queue cannot start an automatic turn. */
@@ -786,7 +786,7 @@ export interface StudioFilmSnapshot {
   jobs: StudioJob[];
   cuts: StudioCut[];
   notes: StudioNote[];
-  /** Providers used with a plan or a sign-in now: their models start only on a click. */
+  /** Providers used with a plan or a sign-in now: see `runtimeWakesItself`. */
   planProviders: string[];
 }
 
@@ -853,6 +853,8 @@ export interface StudioMethods {
     { workspaceId: string; workspaceName: string; folder: string; suggestedName: string } | null
   >;
   "films.pause": Method<InFilm & { paused: boolean }, void>;
+  /** Whether messages may start agents on the person's own sign-ins and plans. */
+  "films.planStarts": Method<InFilm & { on: boolean }, void>;
   "films.crewMachines": Method<InFilm & { machineIds: string[] }, void>;
   /** The film page is open: progress and machine readings are refreshed more often. */
   "films.watch": Method<{ filmId: string | null; machines: boolean }, void>;
@@ -1036,12 +1038,20 @@ export function formatFrameTime(frame: number, fps: number): string {
 }
 
 /**
- * Whether messages may start this agent's turns without a click by the person. `planProviders`
- * are the providers whose models run on a plan or a sign-in (`StudioFilmSnapshot`).
+ * Whether messages may start this agent's turns without a click by the person: always with an API
+ * key, and on the person's own sign-in or plan only where they switched it on for the project
+ * (`StudioProjectCore.planStarts`). `planProviders` are the providers whose models run on a plan
+ * or a sign-in (`StudioFilmSnapshot`).
  */
 export function runtimeWakesItself(
   runtime: StudioRuntime,
   planProviders: readonly string[],
+  planStarts = false,
 ): boolean {
-  return runtime.kind === "provider" && !planProviders.includes(runtime.providerType);
+  return planStarts || !runsOnPlan(runtime, planProviders);
+}
+
+/** It works with the person's own sign-in or plan, whose limits it uses up. */
+export function runsOnPlan(runtime: StudioRuntime, planProviders: readonly string[]): boolean {
+  return runtime.kind !== "provider" || planProviders.includes(runtime.providerType);
 }

@@ -63,6 +63,7 @@ export class ProjectService implements ProjectPort {
       const next: StudioProject = {
         id: before?.id ?? randomUUID(),
         paused: before?.paused ?? false,
+        ...(before?.planStarts ? { planStarts: true } : {}),
         crewMachineIds: before?.crewMachineIds ?? [],
         createdAt: before?.createdAt ?? now(),
         ...(before?.archivedAt !== undefined ? { archivedAt: before.archivedAt } : {}),
@@ -103,6 +104,10 @@ export class ProjectService implements ProjectPort {
 
   async pause(projectId: string, paused: boolean): Promise<void> {
     await this.changeProject(projectId, (project) => ({ ...project, paused: paused === true }));
+  }
+
+  async setPlanStarts(projectId: string, on: boolean): Promise<void> {
+    await this.changeProject(projectId, (project) => ({ ...project, planStarts: on === true }));
   }
 
   /** The caller checks that the machines exist. */

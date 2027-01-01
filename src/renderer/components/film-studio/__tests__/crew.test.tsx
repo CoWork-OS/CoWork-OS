@@ -122,6 +122,38 @@ afterEach(() => {
 describe("crew", () => {
   const crew = (page = pageOf()) => renderToStaticMarkup(<CrewTab {...page} />);
 
+  it("offers to let messages start agents on the person's plans, and says what that does", () => {
+    const shown = (
+      film: Partial<StudioFilmSnapshot["film"]>,
+      seats?: StudioFilmSnapshot["seats"],
+    ) => {
+      const snapshot = filmSnapshot();
+      const html = crew(
+        pageOf({
+          ...snapshot,
+          film: { ...snapshot.film, ...film },
+          seats: seats ?? snapshot.seats,
+        }),
+      );
+      return html.match(/<div class="fs-plan-starts">.*?<\/div>/s)?.[0] ?? "";
+    };
+    expect(shown({})).toContain('aria-checked="false"');
+    expect(words(shown({}))).toMatch(/Messages to @.* wait until you hand them over\./);
+    expect(shown({ planStarts: true })).toContain('aria-checked="true"');
+    expect(words(shown({ planStarts: true }))).toMatch(
+      /Messages start @.* without your click and use your plan, up to 12 times an hour/,
+    );
+    // A crew on API keys has nothing to switch, unless it is on.
+    const keys = filmSnapshot().seats.filter(
+      ({ runtime }) => runtime.kind === "provider" && runtime.providerType !== "xai",
+    );
+    expect(keys.length).toBeGreaterThan(0);
+    expect(shown({}, keys)).toBe("");
+    expect(words(shown({ planStarts: true }, keys))).toContain(
+      "Messages start agents on your plans",
+    );
+  });
+
   it("distinguishes an assignment from its temporary reservation on the same card", () => {
     const snapshot = filmSnapshot();
     const seat = snapshot.seats[0];
@@ -475,6 +507,7 @@ describe("adding an agent", () => {
       "This model runs on your plan, so messages of other agents wait until you hand them over.",
     );
     expect(describeWaking({ kind: "claude_code" }, [])).toContain("your own sign-in");
+    expect(describeWaking({ kind: "claude_code" }, [], true)).toContain("use your plan, as you");
   });
 
   it("has Opus through Claude Code ready to add", () => {

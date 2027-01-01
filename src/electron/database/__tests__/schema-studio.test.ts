@@ -180,6 +180,29 @@ describeWithSqlite("the Studio in an existing database", () => {
     manager.close();
   });
 
+  it("leaves the plans of a project from the release before to the person's click", async () => {
+    const [{ DatabaseManager }, { StudioSqlStore }] = await Promise.all([
+      import("../schema"),
+      import("../../studio/store/studio-sql"),
+    ]);
+    const { manager, db } = await upgraded();
+    // That release has the other tables of the Studio, with the person's project in them.
+    db.exec("DROP TABLE studio_plan_starts");
+    manager.close();
+
+    const next = new DatabaseManager();
+    const studio = new StudioSqlStore(next.getDatabase());
+    const film = studio.getFilm("f")!;
+    expect(film).toMatchObject({ name: "Film" });
+    expect(film).not.toHaveProperty("planStarts");
+    studio.putFilm({ ...film, planStarts: true });
+    next.close();
+
+    const reopened = new DatabaseManager();
+    expect(new StudioSqlStore(reopened.getDatabase()).getFilm("f")?.planStarts).toBe(true);
+    reopened.close();
+  });
+
   it("keeps a decision on a cut from before its file was remembered", async () => {
     const { manager, db, studio } = await upgraded();
     const cut = {

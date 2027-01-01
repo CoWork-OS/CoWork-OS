@@ -310,8 +310,8 @@ function ProjectCard({
         <div className="fs-film-line">
           <span>
             {project.itemCount
-              ? `${formatOf(project.doneItems, project.itemCount)} ${pluralize(project.itemCount, "item")} done`
-              : "No work items yet"}
+              ? `${formatOf(project.doneItems, project.itemCount)} ${pluralize(project.itemCount, "to-do")} done`
+              : "No to-dos yet"}
           </span>
           {project.runningJobs > 0 && (
             <span>{formatCount(project.runningJobs, "job")} running</span>
@@ -320,7 +320,7 @@ function ProjectCard({
       </div>
       <ProgressBar
         label={"Work in " + project.name}
-        unit="work item"
+        unit="to-do"
         done={project.doneItems}
         total={project.itemCount}
       />

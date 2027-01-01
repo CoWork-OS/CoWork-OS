@@ -1,6 +1,7 @@
 import {
   buildComposerDraftKey,
   composerDraftMatchesOwner,
+  isComposerDraftSurface,
   normalizeComposerDraft,
   type ComposerDraft,
   type ComposerDraftClearRequest,
@@ -280,10 +281,7 @@ function validateOwner(value: unknown): BrowserComposerDraftOwner {
   const scope = value.scope === "local" || value.scope === "remote" ? value.scope : null;
   if (!scope) throw new Error("Invalid composer draft scope.");
   const workspaceId = normalizedRequiredString(value.workspaceId, "workspaceId", 256);
-  const surface =
-    value.surface === "main" || value.surface === "side-chat" || value.surface === "build"
-      ? value.surface
-      : null;
+  const surface = isComposerDraftSurface(value.surface) ? value.surface : null;
   if (!surface) throw new Error("Invalid composer draft surface.");
   const taskId = normalizedOptionalString(value.taskId);
   const remoteDeviceId = normalizedOptionalString(value.remoteDeviceId);

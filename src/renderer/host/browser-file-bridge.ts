@@ -2,6 +2,7 @@ import {
   COMPOSER_DRAFT_MAX_ATTACHMENT_SIZE,
   COMPOSER_DRAFT_MAX_ATTACHMENT_TOTAL_BYTES,
   COMPOSER_DRAFT_MAX_ATTACHMENTS,
+  isComposerDraftSurface,
   type ComposerDraftAttachmentPutRequest,
   type ComposerDraftAttachmentReleaseRequest,
   type ComposerDraftAttachmentResolveRequest,
@@ -834,7 +835,7 @@ function parseDraftOwner(value: unknown): DraftOwner {
     typeof workspaceId !== "string" ||
     !workspaceId.trim() ||
     workspaceId.length > 128 ||
-    (surface !== "main" && surface !== "side-chat" && surface !== "build") ||
+    !isComposerDraftSurface(surface) ||
     (surface === "build" && (scope !== "local" || Boolean(taskId))) ||
     (taskId !== undefined &&
       taskId !== null &&

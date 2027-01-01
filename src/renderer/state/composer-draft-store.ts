@@ -1,6 +1,7 @@
 import { sameDraftCheckout } from "../../shared/draft-checkout";
 import {
   buildComposerDraftKey,
+  COMPOSER_DRAFT_DEFAULT_TTL_MS,
   composerDraftMatchesOwner,
   createEmptyComposerDraft,
   isNewLocalMainDraft,
@@ -8,6 +9,7 @@ import {
   normalizeDraftConnectorsOff,
   type ComposerDraft,
   type ComposerDraftAttachmentPutRequest,
+  type ComposerDraftAttachmentReleaseRequest,
   type ComposerDraftClearRequest,
   type ComposerDraftGetRequest,
   type ComposerDraftKeyInput,
@@ -25,6 +27,7 @@ export interface ComposerDraftTransport {
     releasedAttachments: number;
   }>;
   putAttachment?: (request: ComposerDraftAttachmentPutRequest) => Promise<unknown>;
+  releaseAttachment?: (request: ComposerDraftAttachmentReleaseRequest) => Promise<unknown>;
 }
 
 export type ComposerDraftListener = (draft: ComposerDraft | null) => void;
@@ -52,6 +55,7 @@ export class ComposerDraftStore {
   private readonly dirtyRevisions = new Map<string, number>();
   private readonly writeChains = new Map<string, Promise<void>>();
   private readonly clearChains = new Map<string, Promise<boolean>>();
+  private readonly keptSwaps = new Set<string>();
   private readonly debounceMs: number;
   private readonly transport: ComposerDraftTransport;
   private readonly now: () => number;
@@ -141,7 +145,12 @@ export class ComposerDraftStore {
         this.drafts.set(key, normalized);
         this.emit(key, normalized);
       }
-    } else if (!this.drafts.has(key)) {
+    } else if (
+      !this.drafts.has(key) ||
+      // Another window brought it back or discarded it.
+      (input.surface === "kept" && !this.dirtyRevisions.has(key))
+    ) {
+      this.drafts.delete(key);
       this.emit(key, null);
     }
     if (isLaunchDraft(input)) this.restoredNewTasks.add(key);
@@ -192,6 +201,10 @@ export class ComposerDraftStore {
       ...otherFields,
       revision: current.revision + 1,
       updatedAt: this.now(),
+      // A slot that is filled again holds a new message, which gets its own 30 days.
+      ...(input.surface === "kept"
+        ? { expiresAt: this.now() + COMPOSER_DRAFT_DEFAULT_TTL_MS }
+        : {}),
     };
     if (isLaunchDraft(input)) {
       const edits = this.newTaskEdits.get(current.draftKey) ?? {
@@ -488,8 +501,13 @@ export class ComposerDraftStore {
     const source = await this.readForSubmission(from);
     if (!source || isEmptyComposerDraft(source)) return false;
     const destination = await this.readForSubmission(to);
-    // Each folder may already have its own unsubmitted Build. Never overwrite it.
-    if (to.surface === "build" && destination && !isEmptyComposerDraft(destination)) return false;
+    // Each folder may already have its own unsubmitted Build or kept message. Never overwrite it.
+    if (
+      (to.surface === "build" || to.surface === "kept") &&
+      destination &&
+      !isEmptyComposerDraft(destination)
+    )
+      return false;
     await this.flush(fromKey);
 
     const attachments: DraftAttachmentRef[] = [];
@@ -535,6 +553,122 @@ export class ComposerDraftStore {
     }
     await this.clearAfterAcceptedDraft(source, source.revision);
     return true;
+  }
+
+  /** The message set aside from this message box. Rejects when it cannot be read. */
+  async loadKept(main: ComposerDraftKeyInput): Promise<ComposerDraft | null> {
+    const kept = keptOwner(main);
+    return this.restore(kept, buildComposerDraftKey(kept));
+  }
+
+  /**
+   * Trade the message in the box for the one set aside from it. Either may be empty, so this
+   * keeps a message, brings one back, or swaps the two. The choices for a new session, such as
+   * its model, stay with the box. `onApply` runs right before the box's draft changes.
+   */
+  async swapKept(main: ComposerDraftKeyInput, onApply?: () => void): Promise<KeptSwap | null> {
+    const kept = keptOwner(main);
+    const mainKey = buildComposerDraftKey(main);
+    const keptKey = buildComposerDraftKey(kept);
+    if (this.keptSwaps.has(keptKey)) return null;
+    this.keptSwaps.add(keptKey);
+    const copies: { owner: ComposerDraftKeyInput; refs: DraftAttachmentRef[] }[] = [];
+    try {
+      const aside = withMessage(await this.loadKept(main));
+      const files = withMessage(await this.readForSubmission(main))?.attachments ?? [];
+      const toKept: DraftAttachmentRef[] = [];
+      const toMain: DraftAttachmentRef[] = [];
+      copies.push({ owner: kept, refs: toKept }, { owner: main, refs: toMain });
+      for (const file of files) {
+        const copied = await this.copyAttachment(file, main, mainKey, kept, keptKey);
+        if (!copied) throw new Error(`Could not keep ${file.name}.`);
+        toKept.push(copied);
+      }
+      let missingFiles = 0;
+      for (const file of aside?.attachments ?? []) {
+        const copied = await this.copyAttachment(file, kept, keptKey, main, mainKey);
+        if (copied) toMain.push(copied);
+        else missingFiles += 1;
+      }
+
+      // Words typed while the files were copied go along; other files would be left behind.
+      const typed = withMessage(this.get(mainKey));
+      if (!typed && !aside) return null;
+      const before = files.map((file) => file.refId).join();
+      if ((typed?.attachments ?? []).map((file) => file.refId).join() !== before) {
+        throw new Error("The files changed meanwhile.");
+      }
+
+      if (typed) {
+        this.update(kept, messageOf(typed, toKept));
+        // A second try follows a revision another window saved meanwhile.
+        for (let attempt = 0; attempt < 2 && this.dirtyRevisions.has(keptKey); attempt += 1) {
+          await this.flush(keptKey);
+        }
+        if (this.transport.upsert && this.dirtyRevisions.has(keptKey)) {
+          if (aside) this.update(kept, messageOf(aside, aside.attachments));
+          else this.forget(keptKey);
+          throw new Error("Could not save the message.");
+        }
+        // What was typed during that save stays in the box rather than being lost.
+        if (this.get(mainKey)?.text !== typed.text) {
+          if (aside) this.update(kept, messageOf(aside, aside.attachments));
+          else await this.clearKept(kept);
+          throw new Error("The message changed meanwhile.");
+        }
+      }
+      copies.length = 0;
+      onApply?.();
+      this.update(main, messageOf(aside, toMain));
+      await this.flush(mainKey);
+      if (typed) {
+        await this.releaseAttachments(main, files);
+        await this.releaseAttachments(kept, aside?.attachments ?? []);
+      } else if (!this.transport.upsert || !this.dirtyRevisions.has(mainKey)) {
+        // Only once the box's draft is saved may the kept one go.
+        await this.clearKept(kept);
+      }
+      return { result: typed ? (aside ? "swapped" : "kept") : "restored", missingFiles };
+    } finally {
+      for (const { owner, refs } of copies) await this.releaseAttachments(owner, refs);
+      this.keptSwaps.delete(keptKey);
+    }
+  }
+
+  async discardKept(main: ComposerDraftKeyInput): Promise<void> {
+    await this.loadKept(main);
+    await this.clearKept(keptOwner(main));
+  }
+
+  /** A new session's kept message follows its folder, unless that folder has one already. */
+  async carryKept(from: ComposerDraftKeyInput, to: ComposerDraftKeyInput): Promise<void> {
+    await Promise.all([this.loadKept(from), this.loadKept(to)]);
+    await this.carry(keptOwner(from), keptOwner(to));
+  }
+
+  private async clearKept(kept: ComposerDraftKeyInput): Promise<void> {
+    const draft = this.get(buildComposerDraftKey(kept));
+    if (draft) await this.clearAfterAcceptedDraft(draft, draft.revision);
+  }
+
+  private forget(key: string): void {
+    const timer = this.timers.get(key);
+    if (timer) clearTimeout(timer);
+    this.timers.delete(key);
+    this.drafts.delete(key);
+    this.dirtyRevisions.delete(key);
+    this.emit(key, null);
+  }
+
+  private async releaseAttachments(
+    owner: ComposerDraftKeyInput,
+    refs: readonly DraftAttachmentRef[],
+  ): Promise<void> {
+    const request = toOwnerRequest(owner, buildComposerDraftKey(owner));
+    for (const { refId } of refs) {
+      // Best effort: the next start removes files that no draft names.
+      await this.transport.releaseAttachment?.({ ...request, refId }).catch(() => undefined);
+    }
   }
 
   private async copyAttachment(
@@ -595,6 +729,32 @@ export class ComposerDraftStore {
   }
 }
 
+export interface KeptSwap {
+  result: "kept" | "restored" | "swapped";
+  /** Files of the message that came back which no longer exist. */
+  missingFiles: number;
+}
+
+function keptOwner(main: ComposerDraftKeyInput): ComposerDraftKeyInput {
+  return { ...main, surface: "kept" };
+}
+
+function withMessage(draft: ComposerDraft | null): ComposerDraft | null {
+  return draft && hasComposerDraftMessage(draft) ? draft : null;
+}
+
+function messageOf(
+  draft: ComposerDraft | null,
+  attachments: DraftAttachmentRef[],
+): ComposerDraftPatch {
+  return {
+    text: draft?.text ?? "",
+    mentions: draft?.mentions ?? [],
+    quotedAssistantMessage: draft?.quotedAssistantMessage,
+    attachments,
+  };
+}
+
 function isLaunchDraft(input: ComposerDraftKeyInput): boolean {
   return (
     isNewLocalMainDraft(input) ||
@@ -612,7 +772,7 @@ function isEmptyComposerDraft(draft: ComposerDraft): boolean {
   );
 }
 
-function hasComposerDraftMessage(draft: ComposerDraft): boolean {
+export function hasComposerDraftMessage(draft: ComposerDraft): boolean {
   return Boolean(
     draft.text.trim() ||
     draft.mentions.length ||
@@ -649,6 +809,7 @@ export function createWindowComposerDraftTransport(): ComposerDraftTransport {
     upsert: api?.upsertComposerDraft,
     clear: api?.clearComposerDraft,
     putAttachment: api?.putComposerDraftAttachment,
+    releaseAttachment: api?.releaseComposerDraftAttachment,
   };
 }
 

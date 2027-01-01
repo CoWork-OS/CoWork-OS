@@ -216,10 +216,7 @@ function validateComposerDraftOwner(
   if (!scope) throw new Error("Invalid composer draft scope.");
   const workspaceId = requireString(request.workspaceId, "workspaceId");
   if (workspaceId.length > 256) throw new Error("workspaceId is too long.");
-  const surface =
-    request.surface === "side-chat" || request.surface === "main" || request.surface === "build"
-      ? request.surface
-      : null;
+  const surface = isComposerDraftSurface(request.surface) ? request.surface : null;
   if (!surface) throw new Error("Invalid composer draft surface.");
   const taskId = optionalString(request.taskId) ?? null;
   const remoteDeviceId = optionalString(request.remoteDeviceId);
@@ -393,6 +390,7 @@ import {
   COMPOSER_DRAFT_MAX_ATTACHMENT_SIZE,
   COMPOSER_DRAFT_MAX_ATTACHMENT_TOTAL_BYTES,
   composerDraftMatchesOwner,
+  isComposerDraftSurface,
   normalizeComposerDraft,
   type ComposerDraft,
 } from "../../shared/composer-drafts";

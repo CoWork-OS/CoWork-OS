@@ -1,0 +1,69 @@
+.kept-draft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 6px 6px 6px 12px;
+  color: var(--color-text-secondary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.kept-draft > svg,
+.kept-draft-files,
+.kept-draft-action,
+.kept-draft-discard {
+  flex-shrink: 0;
+}
+
+.kept-draft-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kept-draft-files {
+  color: var(--color-text-muted);
+}
+
+.kept-draft-action,
+.kept-draft-discard {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.kept-draft-action {
+  padding: 0 10px;
+  color: var(--color-text-primary);
+  font-weight: 500;
+}
+
+.kept-draft-discard {
+  width: 24px;
+  padding: 0;
+  color: var(--color-text-muted);
+}
+
+.kept-draft-action:hover,
+.kept-draft-discard:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.kept-draft-action:focus-visible,
+.kept-draft-discard:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-accent) 72%, transparent);
+  outline-offset: 2px;
+}

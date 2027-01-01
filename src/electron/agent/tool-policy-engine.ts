@@ -17,6 +17,7 @@ import { isCanonicalWriteToolName, isMemoryWriteToolName } from "./tool-semantic
 import { MEETING_ARTIFACT_TOOLS, hasMeetingArtifactIntent } from "./meeting-tool-intent";
 import { CREDENTIAL_REQUEST_TOOL, hasCredentialIntent } from "./credential-tool-intent";
 import { hasGpuMachineIntent } from "./gpu-tool-intent";
+import { WEB_PAGE_PREVIEW_TOOL, hasWebPagePreviewIntent } from "./web-page-preview-intent";
 import { asksForLinuxApp } from "./linux-app-intent";
 import { isGpuRentalToolName, isGpuToolName } from "../../shared/gpu-machines";
 import { STUDIO_TOOL_NAMES } from "../studio/tools";
@@ -676,6 +677,13 @@ export function evaluateToolAvailability(
     return hasPdfVisualIntent(taskText)
       ? { decision: "allow", metadata }
       : { decision: "defer", reason: "pdf_visual_intent_missing", metadata };
+  }
+
+  // The agent's own check of a page it made: offered when the task is about one.
+  if (normalizedToolName === WEB_PAGE_PREVIEW_TOOL) {
+    return hasWebPagePreviewIntent(taskText)
+      ? { decision: "allow", metadata }
+      : { decision: "defer", reason: "web_page_intent_missing", metadata };
   }
 
   if (SESSION_CHECKLIST_TOOLS.has(normalizedToolName)) {

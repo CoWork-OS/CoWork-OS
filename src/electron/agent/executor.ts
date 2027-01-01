@@ -527,6 +527,11 @@ import {
   resolveTaskGameActivation,
 } from "./executor-game-guidance";
 import {
+  WEB_PAGE_PREVIEW_TOOL,
+  hasWebPagePreviewIntent,
+  previewShowedPage,
+} from "./web-page-preview-intent";
+import {
   canvasHintIsAboutCanvas,
   descriptionHintsCanvasCheck,
   isCanvasToolName,
@@ -20644,12 +20649,19 @@ ${transcript}
     const userText = this.getUserAuthoredToolIntentText();
     const policyContext = this.getToolPolicyContext();
     const keepSubAgentTools = this.keepsSubAgentTools();
+    const keepWebPreviewForGame = gameStepToolAdditions(
+      this.getGameActivation(),
+      "analysis",
+      [],
+    ).includes(WEB_PAGE_PREVIEW_TOOL);
     let deferredCount = 0;
     const filtered = tools.filter((tool) => {
       if (tool.name === "send_agent_message" && policyContext.botMessagingAuthorized) {
         return true;
       }
       if (keepSubAgentTools && SUB_AGENT_TOOLS.has(tool.name)) return true;
+      // A game's prompt need not say "web page", so its activation decides here.
+      if (keepWebPreviewForGame && tool.name === WEB_PAGE_PREVIEW_TOOL) return true;
       const availability = evaluateToolAvailability(
         tool.name,
         {
@@ -21459,7 +21471,7 @@ ${transcript}
       "WEB PAGE PREVIEW GUIDANCE:",
       "- For HTML, React, Vite, Next.js, landing page, website, and frontend page design/edit/debug tasks, plan to render the page and inspect it in the visible in-app browser when practical.",
       "- For React/Vite/Next.js projects, start the existing dev server with the repo's script using run_command background: true (read its URL from startup_output or process_output, stop it with stop_process), or use qa_run with server_command when automated QA is more appropriate; use an available localhost port.",
-      "- For standalone HTML, open the file or local preview URL in the browser instead of inventing a complex server.",
+      "- For standalone HTML, check the file with preview_web_page; if that tool is not offered, open the file in the browser instead of inventing a complex server.",
       "- Use browser_navigate, browser_snapshot, browser_screenshot, and browser_emulate for desktop/mobile checks, screenshots, layout overlap, interaction, console, and network issues.",
       "- Fix issues found in the rendered page, then re-check before finalizing. Skip browser checks only for pure design-token/component refactors where rendered-page evidence would not change the outcome.",
     ].join("\n");
@@ -22616,6 +22628,17 @@ ${transcript}
       WEB_PAGE_INTERACTION_TOOLS,
     )) {
       base.add(gameTool);
+    }
+    // A plan step such as "Check that it works" need not name the page, so the task's own
+    // words count too.
+    if (
+      hasWebPagePreviewIntent(
+        [this.task?.title, this.task?.prompt, this.lastUserMessage, stepText]
+          .filter(Boolean)
+          .join("\n"),
+      )
+    ) {
+      base.add(WEB_PAGE_PREVIEW_TOOL);
     }
     for (const requiredTool of stepContract.requiredTools.values()) {
       base.add(requiredTool);
@@ -40817,8 +40840,12 @@ Return ONLY a JSON object:
                           ) {
                             foundBrowserNavigationEvidence = true;
                           }
-                          if (gameFull && previewRanGameKeyAction(content.name, result)) {
-                            // A game's page is checked in the hidden preview, but only a
+                          if (
+                            gameFull
+                              ? previewRanGameKeyAction(content.name, result)
+                              : previewShowedPage(content.name, result, step.description)
+                          ) {
+                            // A page is checked in the hidden preview. For a game, only a
                             // preview that sent key input counts as a played take.
                             foundBrowserNavigationEvidence = true;
                             foundBrowserInspectionEvidence = true;

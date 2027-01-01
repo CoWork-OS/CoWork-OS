@@ -8,7 +8,7 @@ import type {
   RuntimeToolSideEffectLevel,
 } from "../../../shared/types";
 import { isComputerUseToolName } from "../../../shared/computer-use-contract";
-import { isGpuToolName } from "../../../shared/gpu-machines";
+import { isGpuRentalToolName, isGpuToolName } from "../../../shared/gpu-machines";
 import { STUDIO_READ_TOOLS, STUDIO_TOOL_NAMES, isStudioToolName } from "../../studio/tools";
 import type { LLMTool } from "../llm/types";
 import { getToolExposureMetadata } from "../tool-policy-engine";
@@ -31,6 +31,9 @@ const READ_PARALLEL_TOOLS = new Set([
   // Look at a GPU machine or a job on it.
   "gpu_machines",
   "gpu_job_status",
+  // Prices, and how a rented machine is doing.
+  "gpu_rental_offers",
+  "gpu_rental_status",
   ...STUDIO_READ_TOOLS,
   "read_file",
   "read_files",
@@ -321,6 +324,8 @@ function inferReadOnly(toolName: string, concurrencyClass: RuntimeToolConcurrenc
 
 function inferInterruptBehavior(toolName: string, readOnly: boolean): RuntimeToolInterruptBehavior {
   if (toolName === "run_command" || isGpuToolName(toolName)) return "cancel";
+  // What was ordered is written down and looked after without the call.
+  if (isGpuRentalToolName(toolName)) return "cancel";
   // A wait or an upload must not hold up a stop.
   if (isStudioToolName(toolName)) return "cancel";
   if (toolName.startsWith("browser_") || isComputerUseToolName(toolName)) return "cancel";
@@ -357,6 +362,8 @@ function inferSideEffectLevel(toolName: string, readOnly: boolean): RuntimeToolS
   if (readOnly) return "none";
   if (toolName === "analyze_image" || toolName === "read_pdf_visual") return "high";
   if (toolName === "delete_file" || toolName.endsWith("_action")) return "high";
+  // Spends money, or erases a machine.
+  if (isGpuRentalToolName(toolName)) return "high";
   if (
     toolName === "run_command" ||
     toolName.startsWith("browser_") ||

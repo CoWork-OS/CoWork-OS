@@ -21,7 +21,19 @@ export function namesGpuMachine(text: string): boolean {
   });
 }
 
+const RENTS = String.raw`\b(?:rent(?:s|ed|ing|al)?|spin(?:ning)? up|hire)\b`;
+const GPU_MACHINE_WORDS = String.raw`\b(?:gpus?|lambda|runpod|shadeform|(?:h|a|b|l)\d{2,3}s?|gh200|rtx|(?:cloud|remote|render) (?:machine|server|instance|box|computer)s?)\b`;
+const RENT_INTENT_PATTERN = new RegExp(
+  `${RENTS}[^.!?\\n]{0,80}${GPU_MACHINE_WORDS}|${GPU_MACHINE_WORDS}[^.!?\\n]{0,40}${RENTS}|\\bgpu\\b[^.!?\\n]{0,40}\\bkirala|\\bgpu_rent`,
+  "i",
+);
+
+/** "Rent a Lambda GPU for this render": the person asks for a new machine, not for one they have. */
+export function asksToRentGpu(text: string): boolean {
+  return RENT_INTENT_PATTERN.test(text || "");
+}
+
 /** Whether the person asks for work on a GPU machine, not for a picture from an image model. */
 export function requestsGpuMachine(text: string): boolean {
-  return RUNS_ON_GPU.test(text) || namesGpuMachine(text);
+  return RUNS_ON_GPU.test(text) || asksToRentGpu(text) || namesGpuMachine(text);
 }

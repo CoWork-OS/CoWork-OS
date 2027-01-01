@@ -56,6 +56,67 @@ function remember(key: string, taskId: string, authority: string): void {
   grants.set(key, { askedBy: taskId, authorities: new Map([[taskId, authority]]) });
 }
 
+/**
+ * The person's yes to renting a machine is also the yes to use it, for the session that asked. It
+ * waits here until the machine is first used: a provider that gives no host key up front leaves
+ * it to the person to trust one, and only then is the machine complete.
+ */
+const rented = new Map<string, { address: string; taskId: string; authority: string }>();
+
+const rentedKey = (rootTaskId: string, machineId: string) => `${rootTaskId}:${machineId}`;
+const withoutHostKey = (machine: GpuMachine) =>
+  machineFingerprint({ ...machine, hostKey: undefined });
+
+/** What the session may do now. The yes to a rental counts only while that is unchanged. */
+export async function rentalConsentAuthority(
+  daemon: GpuConsentDaemon,
+  taskId: string,
+): Promise<string | null> {
+  return (
+    (await daemon.getTaskConsentAuthority?.(
+      taskId,
+      { tool: "gpu_machines" },
+      "external_service",
+    )) ?? null
+  );
+}
+
+export async function allowRentedMachine(
+  daemon: GpuConsentDaemon,
+  taskId: string,
+  machine: GpuMachine,
+  /** Read before the person was asked. */
+  authority: string | null,
+): Promise<void> {
+  if (!authority || (await rentalConsentAuthority(daemon, taskId)) !== authority) return;
+  const rootTaskId = await findRootTaskId(daemon, taskId);
+  rented.set(rentedKey(rootTaskId, machine.id), {
+    address: withoutHostKey(machine),
+    taskId,
+    authority,
+  });
+}
+
+/** Turns a yes to a rental into the consent for its machine, the first time it is used. */
+async function useRentalConsent(
+  daemon: GpuConsentDaemon,
+  taskId: string,
+  machine: GpuMachine,
+  key: string,
+  readAuthority: ReadAuthority,
+): Promise<void> {
+  const rootTaskId = await findRootTaskId(daemon, taskId);
+  const id = rentedKey(rootTaskId, machine.id);
+  const yes = rented.get(id);
+  if (!yes || grants.has(key)) return;
+  // Without a host key the machine can't be reached yet, so the yes is not used up.
+  if (machine.hostKey) rented.delete(id);
+  if (yes.address !== withoutHostKey(machine)) return;
+  if ((await rentalConsentAuthority(daemon, yes.taskId)) !== yes.authority) return;
+  const current = await readAuthority(yes.taskId);
+  if (current) remember(key, yes.taskId, current);
+}
+
 type ReadAuthority = (taskId: string) => Promise<string | null>;
 
 /**
@@ -108,6 +169,7 @@ export async function hasGpuMachineConsent(
   machine: GpuMachine,
 ): Promise<boolean> {
   const { key, readAuthority } = await consentContext(daemon, taskId, machine);
+  await useRentalConsent(daemon, taskId, machine, key, readAuthority);
   return (
     grants.has(key) &&
     (await isCovered(daemon, key, taskId, await readAuthority(taskId), readAuthority))
@@ -135,6 +197,7 @@ export async function requestGpuMachineConsent(
   }
 
   const decide = async (): Promise<boolean> => {
+    await useRentalConsent(daemon, taskId, machine, key, readAuthority);
     const authority = await readAuthority(taskId);
     if (authority && (await isCovered(daemon, key, taskId, authority, readAuthority))) {
       grants.get(key)?.authorities.set(taskId, authority);
@@ -184,4 +247,5 @@ async function askPerson(
 export function clearGpuMachineConsentsForTesting(): void {
   grants.clear();
   questions.clear();
+  rented.clear();
 }

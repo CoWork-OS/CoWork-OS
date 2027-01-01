@@ -17,6 +17,10 @@ import {
   approvalActionCardFromDetails,
 } from "../../shared/approval-action-card";
 import { normalizeApprovalAppCard, type ApprovalAppCard } from "../../shared/approval-app-card";
+import {
+  normalizeApprovalRentalCard,
+  type ApprovalRentalCard,
+} from "../../shared/approval-rental-card";
 import { approvalEmailCardFromDetails } from "./approval-email-card";
 import { ownFileChangePreview, readFileChanges } from "./approval-file-changes";
 import { formatApprovalWindow } from "./approval-timeouts";
@@ -233,6 +237,13 @@ function approvalAppCard(details: unknown): ApprovalAppCard | undefined {
   return { ...card, ...(alwaysCovers ? { alwaysCovers } : {}) };
 }
 
+/** The card for renting a GPU machine or raising its budget, filled by the main process. */
+function approvalRentalCard(details: unknown): ApprovalRentalCard | undefined {
+  return details && typeof details === "object" && !Array.isArray(details)
+    ? normalizeApprovalRentalCard((details as Record<string, unknown>).rentalCard)
+    : undefined;
+}
+
 /** "Continue this <noun> only once": the approval type in words, not its code. */
 const APPROVAL_OPERATION_NOUNS: Record<string, string> = {
   delete_file: "deletion",
@@ -319,6 +330,7 @@ export function buildAssistantApprovalRequest(
     ? undefined
     : (approvalActionCardFromDetails(detailsRecord) ?? approvalEmailCardFromDetails(detailsRecord));
   const appCard = requiresExactWriteReview ? undefined : approvalAppCard(details);
+  const rentalCard = requiresExactWriteReview ? undefined : approvalRentalCard(details);
   const operation =
     APPROVAL_OPERATION_NOUNS[approvalType] ??
     (normalizeText(approvalType, 80).replace(/_/g, " ") || "operation");
@@ -380,6 +392,7 @@ export function buildAssistantApprovalRequest(
         ...(preview ? { preview } : {}),
         ...(actionCard ? { actionCard } : {}),
         ...(appCard ? { appCard } : {}),
+        ...(rentalCard ? { rentalCard } : {}),
         options,
       },
     ],
@@ -397,7 +410,11 @@ export function buildAssistantApprovalMessage(
   details?: unknown,
 ): string {
   const request = buildAssistantApprovalRequest(approvalType, description, details);
-  const { actionCard, appCard, options } = request.questions[0];
+  const { actionCard, appCard, rentalCard, options } = request.questions[0];
+  if (rentalCard)
+    return rentalCard.kind === "rent"
+      ? `Asking to rent ${rentalCard.machine} at ${rentalCard.cloud}`
+      : `Asking for a higher budget for ${rentalCard.name}`;
   if (appCard) return `Asking to ${appCard.level === "open" ? "open" : "use"} ${appCard.name}`;
   // Name the buttons as the card draws them ("Send invite", not "Allow once").
   const labels = options.map(

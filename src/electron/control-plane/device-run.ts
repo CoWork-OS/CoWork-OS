@@ -454,6 +454,7 @@ export async function deviceRunRequest(
             q.id.startsWith("application_decision_") ||
             q.preview ||
             q.appCard ||
+            q.rentalCard ||
             q.actionCard ||
             q.connector,
         )

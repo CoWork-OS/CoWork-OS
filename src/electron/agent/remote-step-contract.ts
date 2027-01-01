@@ -5,7 +5,12 @@
  * This decides only how the step is described. Tool policy, approvals and role limits still apply.
  */
 import type { PlanStep } from "../../shared/types";
-import { isGpuToolName, type GpuToolName } from "../../shared/gpu-machines";
+import {
+  isGpuRentalToolName,
+  isGpuToolName,
+  type GpuRentalToolName,
+  type GpuToolName,
+} from "../../shared/gpu-machines";
 import { isStudioToolName, type StudioToolName } from "../studio/tools";
 import {
   descriptionHasDiscoveryIntent,
@@ -25,16 +30,22 @@ export const REMOTE_ACTION_CONTRACT_NOTE =
   `No local file is expected as proof, so do not write a local copy instead.`;
 
 /** The tools that change or run something on the machine. The others look, wait or fetch. */
-const REMOTE_ACTION_TOOLS: ReadonlySet<string> = new Set<GpuToolName | StudioToolName>([
+const REMOTE_ACTION_TOOLS: ReadonlySet<string> = new Set<
+  GpuToolName | GpuRentalToolName | StudioToolName
+>([
   "gpu_run_command",
   "gpu_upload",
   "gpu_job_start",
   "gpu_job_stop",
+  "gpu_rent",
+  "gpu_rental_extend",
+  "gpu_end_rental",
   "studio_job_start",
   "studio_job_stop",
 ]);
 
-const isRemoteTool = (name: string) => isGpuToolName(name) || name.startsWith("studio_job_");
+const isRemoteTool = (name: string) =>
+  isGpuToolName(name) || isGpuRentalToolName(name) || name.startsWith("studio_job_");
 
 // "List the frames", "Verify golet.cu exists": looking, even when a later word names a write.
 const LEADING_LOOK_REGEX =

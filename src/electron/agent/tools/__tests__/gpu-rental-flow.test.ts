@@ -224,6 +224,18 @@ describe("gpu_rent", () => {
     });
   });
 
+  it("tells the agent how far the start is, so that it waits instead of connecting", async () => {
+    // The longest wait of the call is over while the machine still sets itself up.
+    world.booted = () => {
+      world.now += 11 * MINUTE;
+      return false;
+    };
+    const { call } = setup({ root: started({ accessProfileId: "full_access" }) });
+    const result = await call("root", "gpu_rent", rentCall);
+    expect(result).toMatchObject({ success: true, state: "starting", startup: "connecting" });
+    expect(result.message).toContain("is no error. Don't connect");
+  });
+
   it("shows the provider's facts, with the agent's words apart, and no lasting yes", async () => {
     const { call, questions } = setup({ root: started({ accessProfileId: "full_access" }) });
     await call("root", "gpu_rent", rentCall);

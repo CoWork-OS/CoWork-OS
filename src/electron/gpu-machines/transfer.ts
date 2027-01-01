@@ -8,7 +8,7 @@ import {
   assertWorkspaceFilesystemAccess,
   evaluateWorkspaceFilesystemAccess,
 } from "../security/access-profile-paths";
-import { GpuMachineSshError, machineScript, type RemoteRunner } from "./ssh";
+import { GpuMachineSshError, machineScript, retryUnanswered, type RemoteRunner } from "./ssh";
 import { createTarStream, readTar, type TarSource } from "./tar";
 
 export const MAX_TRANSFER_FILES = 20_000;
@@ -176,15 +176,21 @@ export async function uploadToMachine(
     }
   }
 
-  const response = await run(
+  const command = machineScript(
     machine,
-    machineScript(
-      machine,
-      `mkdir -p "$base/$1/$2" && cd "$base/$1/$2" && exec tar --no-same-owner -xf -`,
-      [input.workFolder, input.remoteFolder],
-    ),
-    { input: createTarStream(sources()), timeoutMs: GPU_TRANSFER_TIMEOUT_MS, signal: input.signal },
+    `mkdir -p "$base/$1/$2" && cd "$base/$1/$2" && exec tar --no-same-owner -xf -`,
+    [input.workFolder, input.remoteFolder],
   );
+  const response = await retryUnanswered((connectSeconds) => {
+    // An attempt that never connected has read some files already.
+    Object.assign(result, { names: [], files: 0, bytes: 0 });
+    return run(machine, command, {
+      input: createTarStream(sources()),
+      timeoutMs: GPU_TRANSFER_TIMEOUT_MS,
+      connectSeconds,
+      signal: input.signal,
+    });
+  }, input.signal);
   if (response.exitCode !== 0) {
     throw new GpuMachineSshError(
       `The upload failed on ${machine.name}: ${response.stderr.trim().slice(-300) || `exit code ${response.exitCode}`}`,

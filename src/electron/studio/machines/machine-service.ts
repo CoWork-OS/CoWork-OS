@@ -30,7 +30,7 @@ import {
   workFolderFor,
 } from "../../gpu-machines/remote";
 import type { GpuMachineSettingsManager } from "../../gpu-machines/settings";
-import type { RemoteRunner } from "../../gpu-machines/ssh";
+import { remoteScript, type RemoteRunner } from "../../gpu-machines/ssh";
 import { redactShellOutput } from "../../agent/tools/shell-tools";
 import { createLogger } from "../../utils/logger";
 import type {
@@ -58,6 +58,7 @@ const log = createLogger("StudioMachines");
 const TICK_MS = 5_000;
 /** Several changes at once reach the window as one. */
 const PUBLISH_MS = 300;
+const BOOT_QUESTION_MS = 30_000;
 const DISMISSED_KEY = "machines.dismissed-alerts";
 const MAX_DISMISSED = 300;
 const MAX_PREVIEW_BYTES = 1024 ** 3;
@@ -256,6 +257,18 @@ export class MachineService implements MachinePort, StudioPart {
 
   async check(machineId: string): Promise<void> {
     await this.during(this.telemetry.check(this.requireMachine(machineId)));
+  }
+
+  /** Asks over a connection of its own. Rented machines set themselves up with cloud-init. */
+  async hasBooted(machineId: string): Promise<boolean> {
+    const { stdout } = await this.deps.run(
+      this.requireMachine(machineId),
+      remoteScript(
+        "command -v cloud-init >/dev/null 2>&1 || exit 0; cloud-init status 2>/dev/null | head -n 1",
+      ),
+      { timeoutMs: BOOT_QUESTION_MS, signal: this.closing.signal },
+    );
+    return !/^status: *(running|not started|not run)\b/im.test(stdout);
   }
 
   async trust(machineId: string, fingerprint: string): Promise<void> {

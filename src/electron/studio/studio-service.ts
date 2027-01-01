@@ -234,6 +234,7 @@ export class StudioService implements StudioPart {
         await this.machines.check(machineId);
         return this.machines.machines().find((machine) => machine.id === machineId)?.reachable;
       },
+      hasBooted: (machineId) => this.machines.hasBooted(machineId),
       keyStore: deps.keyStore,
       runKeygen: deps.runKeygen,
       ...(deps.onResume ? { onResume: deps.onResume } : {}),

@@ -52,6 +52,7 @@ const notesSchema = z.object({
   consent: z.string().optional(),
   disk: z.object({ name: z.string(), mountPoint: z.string() }).optional(),
   identityFile: z.string().optional(),
+  startup: z.enum(["address", "booting", "connecting"]).optional().catch(undefined),
 });
 
 const endOrderSchema = z.object({

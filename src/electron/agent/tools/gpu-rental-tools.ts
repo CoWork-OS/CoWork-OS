@@ -22,6 +22,7 @@ import {
   STUDIO_CLOUDS,
   type StudioOffer,
   type StudioRental,
+  type StudioRentalStartup,
 } from "../../../shared/studio";
 import type { Task } from "../../../shared/types";
 import { rentalConsentAuthority, type GpuConsentDaemon } from "../../gpu-machines/consent";
@@ -620,6 +621,7 @@ export class GpuRentalTools {
       success: rental.state !== "failed",
       ...budget,
       state: rental.state,
+      ...(rental.startup ? { startup: rental.startup } : {}),
       ...(machine && !closed ? { machine: machine.name } : { name: rental.name }),
       gpus: rental.title,
       provider: STUDIO_CLOUD_LABELS[rental.cloud],
@@ -680,7 +682,18 @@ function estimateResult({ minutes, usd: cost }: { minutes: number; usd: number }
   return { estimated_minutes_with_setup: minutes, estimated_cost_usd: cost };
 }
 
-function stateMessage({ state, name, disk, cloud }: StudioRental, needsTrust: boolean): string {
+/** How far the start is, for the agent to tell the person instead of guessing. */
+const STARTUP_MESSAGES: Record<StudioRentalStartup, (cloud: string) => string> = {
+  address: (cloud) => `${cloud} is setting the machine up and has not given it an address yet.`,
+  booting: (cloud) => `The machine has an address, and ${cloud} reports that it still boots.`,
+  connecting: (cloud) =>
+    `${cloud} reports that the machine runs. CoWork OS waits until its own start is over and it answers over SSH every time.`,
+};
+
+function stateMessage(
+  { state, name, disk, cloud, startup }: StudioRental,
+  needsTrust: boolean,
+): string {
   const label = STUDIO_CLOUD_LABELS[cloud];
   const kept = disk ? ` The disk ${disk.name} stays in the user's account.` : "";
   switch (state) {
@@ -692,7 +705,7 @@ function stateMessage({ state, name, disk, cloud }: StudioRental, needsTrust: bo
     case "unknown":
       return `${label} gave no clear answer, so nobody knows yet whether the machine was started. CoWork OS is looking for it. Do not rent another one; check with gpu_rental_status and wait_minutes.`;
     case "starting":
-      return "The machine is starting. Check with gpu_rental_status and wait_minutes.";
+      return `${startup ? STARTUP_MESSAGES[startup](label) : "The machine is starting."} This often takes several minutes and is no error. Don't connect, order again or end it for that; check with gpu_rental_status and wait_minutes.`;
     case "ending":
       return `The end is ordered, but ${label} has not confirmed it yet, so it may still cost money. CoWork OS keeps trying until it is confirmed. Tell the user so, or check again with gpu_rental_status and wait_minutes.`;
     case "ended":

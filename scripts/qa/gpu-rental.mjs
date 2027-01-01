@@ -200,6 +200,10 @@ export default async function gpuRental({ app, page, model, seeded, shot, relaun
 
   const panel = page.locator(".gpu-rental-section");
   await panel.waitFor({ timeout: 30_000 });
+  for (const step of ["Waiting for an address", "Connecting"]) {
+    await until(`The start-up step "${step}"`, async () => (await panel.innerText()).includes(step));
+    await shot(`3-${step.split(" ")[0].toLowerCase()}`);
+  }
   await until("The line of the running machine", async () =>
     /Running[\s\S]*The budget ends it in/.test(await panel.innerText()),
   );

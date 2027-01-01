@@ -645,6 +645,13 @@ export type StudioRentalState =
   /** The provider gave no clear answer; it is looked for by its tag and never asked twice. */
   | "unknown";
 
+/**
+ * address      the provider has not given it an address yet
+ * booting      it has one, and the provider still reports that it boots
+ * connecting   the provider reports it as running; CoWork OS waits for a steady connection
+ */
+export type StudioRentalStartup = "address" | "booting" | "connecting";
+
 export interface StudioRental {
   id: string;
   cloud: StudioCloudId;
@@ -657,6 +664,8 @@ export interface StudioRental {
   requestedAt: number;
   readyAt?: number;
   endedAt?: number;
+  /** While it is starting: how far it is. */
+  startup?: StudioRentalStartup;
   /** Planned end and most it may cost. */
   endsAt: number;
   capUsd: number;

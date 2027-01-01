@@ -108,6 +108,10 @@ const BUSY_TICK_MS = 15_000;
 const TICK_MS = 30_000;
 const DOUBT_TICK_MS = 30 * MINUTE_MS;
 const LIST_EVERY_MS = 3 * MINUTE_MS;
+/** What a new machine has to show before it is called ready, and how long that may take. */
+const STEADY_ANSWERS = 3;
+const STEADY_GAP_MS = 4_000;
+const STEADY_WITHIN_MS = 5 * MINUTE_MS;
 /** A timer this late means that the computer slept. */
 const SLEPT_MS = 90_000;
 const DOUBT_MS = 24 * 60 * MINUTE_MS;
@@ -223,6 +227,8 @@ export interface RentalServiceDeps extends StudioBase {
    * up, and the person has to confirm its host key.
    */
   checkMachine: (machineId: string) => Promise<StudioMachine["reachable"] | undefined>;
+  /** Over a new connection: whether the machine's own start is over. Fails without an answer. */
+  hasBooted: (machineId: string) => Promise<boolean>;
   keyStore: ProviderKeyStore;
   runKeygen: RunKeygen;
   /** Whether a session is over: finished, failed, cancelled or deleted. */
@@ -261,6 +267,8 @@ export class RentalService implements RentalPort, StudioPart {
   private readonly machines: RentedMachines;
   private readonly providers: Record<StudioCloudId, CloudProvider>;
   private readonly cloudStates = new Map<StudioCloudId, CloudState>();
+  /** When a machine that is not ready yet first answered. */
+  private readonly answeredSince = new Map<string, number>();
   /** Kept in memory only: after a restart or a sleep the person gets the full time again. */
   private readonly countdowns = new Map<string, { startedAt: number; endsAt: number }>();
   /** Machines that could end but don't, and when their files were last looked through. */
@@ -294,12 +302,16 @@ export class RentalService implements RentalPort, StudioPart {
     };
   }
 
+  private pause(ms: number): Promise<void> {
+    return this.deps.pause?.(ms) ?? new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
   private connect(cloud: StudioCloudId, key: () => string): CloudProvider {
     const shared: ProviderDeps = {
       fetch: this.deps.fetch,
       key,
       now: this.deps.now,
-      pause: this.deps.pause ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+      pause: (ms) => this.pause(ms),
     };
     if (cloud === "lambda") return new LambdaProvider(shared);
     if (cloud === "shadeform") return new ShadeformProvider(shared);
@@ -659,6 +671,7 @@ export class RentalService implements RentalPort, StudioPart {
     if (isClosed(entry.rental.state)) {
       this.countdowns.delete(id);
       this.held.delete(id);
+      this.answeredSince.delete(id);
       if (entry.notes.task && missingSince(entry) === undefined) {
         await this.deps
           .rentalEnded?.(id)
@@ -767,11 +780,34 @@ export class RentalService implements RentalPort, StudioPart {
     const answers = await this.deps.checkMachine(machineId).catch(() => undefined);
     // A found machine may belong to another computer whose key this one doesn't have.
     if (answers !== "yes" && answers !== "needs_trust" && !entry.rental.recovered) return;
+    if (answers === "yes" && !entry.rental.recovered && !(await this.isSteady(id, machineId)))
+      return;
+    this.answeredSince.delete(id);
     await this.ledger.change(id, (fresh) =>
       fresh.rental.state === "starting"
-        ? { rental: { state: "ready", readyAt: fresh.rental.readyAt ?? this.deps.now() } }
+        ? {
+            notes: { startup: undefined },
+            rental: { state: "ready", readyAt: fresh.rental.readyAt ?? this.deps.now() },
+          }
         : null,
     );
+  }
+
+  /**
+   * The first login can come while the machine still sets itself up and restarts its SSH server,
+   * and the next ones then fail. So it has to have finished that and answer several times in a row.
+   */
+  private async isSteady(id: string, machineId: string): Promise<boolean> {
+    const since = this.answeredSince.get(id) ?? this.deps.now();
+    this.answeredSince.set(id, since);
+    // It costs money meanwhile: one that never gets there is still of more use than none.
+    if (this.deps.now() - since >= STEADY_WITHIN_MS) return true;
+    for (let answers = 0; answers < STEADY_ANSWERS; answers += 1) {
+      if (answers > 0) await this.pause(STEADY_GAP_MS);
+      if (this.stopping.signal.aborted) return false;
+      if (!(await this.deps.hasBooted(machineId).catch(() => false))) return false;
+    }
+    return true;
   }
 
   /**
@@ -2053,7 +2089,7 @@ export class RentalService implements RentalPort, StudioPart {
       lastBusyAt: _busy,
       ...rental
     } = entry.rental;
-    const { task, disk } = entry.notes;
+    const { task, disk, startup } = entry.notes;
     const now = this.deps.now();
     const stopsAt = budgetStopAt(entry, now);
     const countdown = this.countdowns.get(rental.id);
@@ -2072,6 +2108,7 @@ export class RentalService implements RentalPort, StudioPart {
           }
         : {}),
       ...(disk ? { disk } : {}),
+      ...(startup && rental.state === "starting" ? { startup } : {}),
       costUsd: costOf(entry, now),
       endWhenDone: !rental.recovered && rental.endWhenDone,
       canEndWhenDone: !rental.recovered && (await this.canEndWhenDone(_film)),

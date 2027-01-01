@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { rentalDuration, rentalUsd } from "../../shared/approval-rental-card";
-import { STUDIO_CLOUD_LABELS, type StudioRental } from "../../shared/studio";
+import {
+  STUDIO_CLOUD_LABELS,
+  type StudioRental,
+  type StudioRentalStartup,
+} from "../../shared/studio";
 import { isOpenRental } from "../hooks/use-task-rentals";
 import { studioRequest } from "../state/film-studio-store";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
@@ -16,6 +20,12 @@ const STATE_LABELS: Record<StudioRental["state"], string> = {
   ending: "Ending, not confirmed yet",
   ended: "Ended",
   failed: "Not started",
+};
+
+const STARTUP_LABELS: Record<StudioRentalStartup, string> = {
+  address: "Waiting for an address",
+  booting: "Booting",
+  connecting: "Connecting",
 };
 
 const clock = (at: number) =>
@@ -95,7 +105,8 @@ export function GpuRentalSection({
                     )}
                   </div>
                   <div className="gpu-job-detail">
-                    {STATE_LABELS[state]} · {rental.title} at {STUDIO_CLOUD_LABELS[rental.cloud]}
+                    {rental.startup ? STARTUP_LABELS[rental.startup] : STATE_LABELS[state]} ·{" "}
+                    {rental.title} at {STUDIO_CLOUD_LABELS[rental.cloud]}
                   </div>
                   <div className="gpu-job-detail" data-urgent={urgent ? "true" : undefined}>
                     {rentalOutlook(rental, now)}

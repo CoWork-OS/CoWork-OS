@@ -307,6 +307,8 @@ export interface World {
   lambda: FakeLambda;
   keys: MemoryKeys;
   reachable: "yes" | "no" | "needs_trust";
+  /** What a new connection finds: still booting, done, or an error for no answer. */
+  booted: () => boolean;
   unfinished: { running: StudioJob[]; unsaved: StudioJob[] };
   busyAt: number | undefined;
   /** When the machine was last read as resting. */
@@ -329,6 +331,7 @@ export function makeWorld(dataDir: string): World {
     lambda: new FakeLambda(() => world.now),
     keys: new MemoryKeys({ lambda: "test-key-lambda" }),
     reachable: "yes",
+    booted: () => true,
     unfinished: { running: [], unsaved: [] },
     busyAt: undefined,
     idleAt: () => world.now,
@@ -354,6 +357,7 @@ export function makeWorld(dataDir: string): World {
         progress: async () => world.progress,
         machineEnded: async (machineId) => void world.ended.push(machineId),
         checkMachine: async () => world.reachable,
+        hasBooted: async () => world.booted(),
         keyStore: world.keys,
         runKeygen: fakeKeygen(),
         pause: async () => undefined,

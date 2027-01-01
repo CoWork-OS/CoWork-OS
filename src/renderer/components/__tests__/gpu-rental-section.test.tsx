@@ -46,6 +46,15 @@ describe("the rented machine in the task panel", () => {
     expect(html).not.toContain("data-urgent");
   });
 
+  it("says how far a start is", () => {
+    const starting = (startup?: StudioRental["startup"]) =>
+      render([rental({ state: "starting", startup })]);
+    expect(starting("address")).toContain("Waiting for an address · 4 ×");
+    expect(starting("booting")).toContain("Booting · 4 ×");
+    expect(starting("connecting")).toContain("Connecting · 4 ×");
+    expect(starting()).toContain("Starting · 4 ×");
+  });
+
   it("stands out when the budget is nearly used up, and when the machine was kept", () => {
     expect(render([rental({}, { warnsAt: Date.now() - 1 })])).toContain("data-urgent");
     const kept = render([rental({}, { kept: "240 files are only on the machine." })]);

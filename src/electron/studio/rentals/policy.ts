@@ -5,6 +5,7 @@
 import {
   rentalPriceUnknown,
   type StudioCloudId,
+  type StudioRentalStartup,
   type StudioRentalState,
 } from "../../../shared/studio";
 import type { StoredRental } from "../contracts";
@@ -77,6 +78,8 @@ export interface RentalNotes {
   disk?: { name: string; mountPoint: string };
   /** The private key file it was rented with; absent: CoWork OS's own. */
   identityFile?: string;
+  /** What the provider last said about a machine that is not ready yet. */
+  startup?: StudioRentalStartup;
 }
 
 /** What the person agreed to when a session asked for a machine. */

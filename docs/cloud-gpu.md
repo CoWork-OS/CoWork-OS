@@ -58,6 +58,9 @@ The agent normally writes the code in your folder, uploads it, tries one small f
 starts the long work as jobs and downloads the result. For a film with several shots it
 can give each sub-agent one shot and its own GPUs.
 
+If a machine does not answer, CoWork OS tries to connect up to four times, about 40 seconds in
+all. Only an attempt that never reached the machine is repeated, so no command runs twice.
+
 ### Jobs
 
 Work that takes more than a few minutes runs as a job. A job
@@ -104,8 +107,11 @@ Add the API key of your provider once, under **Studio > Machines > Clouds**. The
    there is no **Always allow**. If the price rises before the order, nothing is rented and you are
    asked again.
 3. After your yes, CoWork OS rents the machine, connects to it and works there without the question
-   for a GPU machine. **Rented GPU** in the task panel shows its state, the cost so far and when the
-   budget ends it.
+   for a GPU machine. Starting takes several minutes: **Rented GPU** in the task panel shows when the
+   machine waits for its address, boots and is being connected to. It counts as running once the
+   provider reports it as active, its own set-up is over and it has answered three times in a row;
+   after five minutes of trying it is handed over anyway, since it costs money. The same place
+   shows the cost so far and when the budget ends it.
 4. When the result is on your computer, the agent ends the machine, waits until the provider
    confirms it and tells you the cost. It can't end the machine while a job runs or while files in
    the task's folder were not downloaded, unless it has listed them and gives them up. While other

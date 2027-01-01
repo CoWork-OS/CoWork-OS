@@ -153,6 +153,54 @@ describe("renting", () => {
     expect(service.rentalOfMachine(machine.id)?.id).toBe(id);
   });
 
+  it("follows the provider's status, and is ready only once it answers every time", async () => {
+    const service = world.window();
+    await service.rent(rentInput);
+    const startup = async () => {
+      world.now += 20_000;
+      await service.tick();
+      const [{ state, startup: step }] = await service.rentals();
+      return step ?? state;
+    };
+    expect(await startup()).toBe("address");
+    // Lambda can show the address while the machine still boots: nothing connects to it yet.
+    const machine = world.lambda.instances[0];
+    machine.ip = "198.51.100.2";
+    let asked = 0;
+    world.booted = () => (asked += 1) > 0;
+    expect(await startup()).toBe("booting");
+    expect(asked).toBe(0);
+
+    world.lambda.boot();
+    world.booted = () => false;
+    expect(await startup()).toBe("connecting");
+    // The SSH server restarts once more after the first login.
+    asked = 0;
+    world.booted = () => {
+      if ((asked += 1) === 2) throw new Error("Could not reach Render box.");
+      return true;
+    };
+    expect(await startup()).toBe("connecting");
+    expect(asked).toBe(2);
+    expect(await startup()).toBe("ready");
+    expect(asked).toBe(5);
+    // Ready stays ready.
+    world.booted = () => false;
+    expect(await startup()).toBe("ready");
+  });
+
+  it("does not wait for a steady connection for ever, since the machine costs money", async () => {
+    const service = world.window();
+    await service.rent(rentInput);
+    world.lambda.boot();
+    world.booted = () => false;
+    await service.tick();
+    expect((await service.rentals())[0].state).toBe("starting");
+    world.now += 5 * MINUTE;
+    await service.tick();
+    expect((await service.rentals())[0].state).toBe("ready");
+  });
+
   it("asks again when the price went up, and rents nothing", async () => {
     world.lambda.cents = 500;
     const service = world.window();

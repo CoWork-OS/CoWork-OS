@@ -89,16 +89,20 @@ function cleanCustomProviders(
 
 /**
  * The models on this computer have their own buttons, which save their entry at once. A form that
- * was opened before that would bring back an older choice, so what it says about them is ignored.
+ * was opened before that would bring back an older choice, so only its backup providers count.
  */
 function keepLocalModels(
   incoming: LLMSettingsData["customProviders"],
   existing: LLMSettingsData["customProviders"],
 ): LLMSettingsData["customProviders"] {
   if (!incoming) return existing;
-  const { [LOCAL_MODELS_PROVIDER]: _form, ...others } = incoming;
-  const saved = existing?.[LOCAL_MODELS_PROVIDER];
-  return saved ? { ...others, [LOCAL_MODELS_PROVIDER]: saved } : others;
+  const { [LOCAL_MODELS_PROVIDER]: form, ...others } = incoming;
+  const entry = { ...existing?.[LOCAL_MODELS_PROVIDER] };
+  if (form?.fallbackProviders) entry.fallbackProviders = form.fallbackProviders;
+  if (form && "failoverPrimaryRetryCooldownSeconds" in form) {
+    entry.failoverPrimaryRetryCooldownSeconds = form.failoverPrimaryRetryCooldownSeconds;
+  }
+  return Object.keys(entry).length > 0 ? { ...others, [LOCAL_MODELS_PROVIDER]: entry } : others;
 }
 
 function normalizeAzureSettings(

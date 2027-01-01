@@ -6,7 +6,7 @@ import { buildSavedLLMSettings } from "../llm-settings-save";
 describe("buildSavedLLMSettings", () => {
   const legacy: LLMSettingsData = { providerType: "anthropic", modelKey: "sonnet-5-5" };
 
-  it("lets a form choose among the downloaded models, but not add or lose one", () => {
+  it("leaves the models on this computer as they are, whatever a form says", () => {
     const cachedModels = ["small", "large"].map((key) => ({
       key,
       displayName: key,
@@ -31,6 +31,15 @@ describe("buildSavedLLMSettings", () => {
       cachedModels,
     });
     expect(save({ "this-computer": { model: "gone", cachedModels } }, legacy)).toBeUndefined();
+
+    // Backup providers have no other button, also before the first download.
+    const backups = {
+      fallbackProviders: [{ providerType: "openai" as const, modelKey: "gpt" }],
+      failoverPrimaryRetryCooldownSeconds: 30,
+    };
+    const form = { "this-computer": { model: "large", ...backups } };
+    expect(save(form)).toMatchObject({ model: "small", cachedModels, ...backups });
+    expect(save(form, legacy)).toEqual(backups);
   });
 
   it("keeps the current provider while no model is on this computer", () => {

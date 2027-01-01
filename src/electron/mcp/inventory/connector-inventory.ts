@@ -280,6 +280,7 @@ export function inferMcpRequirements(entry: MCPRegistryEntry): IntegrationRequir
     envKeys.some((key) => /REFRESH_TOKEN|CLIENT_SECRET|OAUTH/.test(key)) ||
     /\boauth\b/.test(text);
   if (hasOAuth) requirements.add("oauth-consent");
+  if (entry.remoteAuth === "api-key") requirements.add("api-key");
   if (
     envKeys.some((key) => /(API_KEY|_TOKEN|_SECRET|_KEY|PASSWORD)$/.test(key)) &&
     !(hasOAuth && envKeys.every((key) => !key.endsWith("API_KEY")))

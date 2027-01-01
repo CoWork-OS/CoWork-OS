@@ -49,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The line under the message box that said CoWork OS can make mistakes. The message box sits lower in its place.
 - The **Terminal** visual style. If you used it, CoWork now opens in Calm, with your color mode and accent color unchanged. The built-in terminal and shell commands work as before.
 
 ### Fixed

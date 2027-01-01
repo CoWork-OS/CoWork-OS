@@ -20295,11 +20295,6 @@ a,
   display: none;
 }
 
-/* Always show footer disclaimer even in focused mode */
-.density-focused .footer-disclaimer {
-  display: block;
-}
-
 /* Hide right panel footer */
 .density-focused .cli-panel-footer {
   display: none;

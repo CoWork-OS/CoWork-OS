@@ -2,7 +2,6 @@ import type { TaskEvent } from "../../../shared/types";
 import type { LucideIcon } from "lucide-react";
 import {
   AlertTriangle,
-  Bot,
   Check,
   Circle,
   CircleStop,
@@ -19,6 +18,7 @@ import {
   SquareTerminal,
   Wrench,
 } from "lucide-react";
+import { BotIcon } from "../BotGlyph";
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
 import { isSkillToolName } from "../../utils/timeline-tool-labels";
 import { ACTIVITY_ICONS, activityIconKindForTool } from "./activity-icons";
@@ -310,19 +310,19 @@ export function resolveTimelineIndicator(
   }
 
   if (effectiveType === "agent_spawn_requested") {
-    return { icon: Bot, tone: "active", label: "Creating an agent" };
+    return { icon: BotIcon, tone: "active", label: "Creating an agent" };
   }
 
   if (effectiveType === "agent_spawned") {
-    return { icon: Bot, tone: "neutral", label: "Created an agent" };
+    return { icon: BotIcon, tone: "neutral", label: "Created an agent" };
   }
 
   if (effectiveType === "agent_failed") {
-    return { icon: Bot, tone: "error", label: "Agent failed" };
+    return { icon: BotIcon, tone: "error", label: "Agent failed" };
   }
 
   if (effectiveType === "agent_completed") {
-    return { icon: Bot, tone: "success", label: "Agent finished" };
+    return { icon: BotIcon, tone: "success", label: "Agent finished" };
   }
 
   if (
@@ -330,14 +330,14 @@ export function resolveTimelineIndicator(
     effectiveType === "agent_follow_up_scheduled" ||
     effectiveType === "agent_follow_up_started"
   ) {
-    return { icon: Bot, tone: "neutral", label: "Agent message" };
+    return { icon: BotIcon, tone: "neutral", label: "Agent message" };
   }
 
   if (
     effectiveType === "agent_interrupt_requested" ||
     effectiveType === "agent_interrupt_confirmed"
   ) {
-    return { icon: Bot, tone: "warning", label: "Agent interruption" };
+    return { icon: BotIcon, tone: "warning", label: "Agent interruption" };
   }
 
   if (effectiveType === "tool_call" || effectiveType === "tool_result") {

@@ -67,7 +67,6 @@ import {
   Rocket,
   Hammer,
   Bike,
-  Bot,
   Egg,
   Brain,
   Puzzle,
@@ -95,6 +94,7 @@ import {
   Flag,
   type LucideProps,
 } from "lucide-react";
+import { BotIcon } from "../components/BotGlyph";
 
 export type { LucideProps };
 
@@ -176,7 +176,7 @@ export const EMOJI_ICON_MAP: Record<string, ComponentType<LucideProps>> = {
   "🛠️": Hammer,
   "🛡️": Shield,
   "🛵": Bike,
-  "🤖": Bot,
+  "🤖": BotIcon,
   "🥡": Egg,
   "🧠": Brain,
   "🧩": Puzzle,
@@ -217,11 +217,14 @@ for (const [key, value] of Object.entries(EMOJI_ICON_MAP)) {
 
 /**
  * Resolve emoji to a Lucide icon. Always returns a Lucide component;
- * uses Bot as fallback when no mapping exists (never shows raw emoji).
+ * uses the bot mark as fallback when no mapping exists (never shows raw emoji).
  */
 export function getEmojiIcon(emoji: string): ComponentType<LucideProps> {
   const normalized = emoji.replace(VS_REGEX, "").replace(SKIN_TONE_REGEX, "");
   return (
-    NORMALIZED[emoji] || NORMALIZED[normalized] || NORMALIZED[emoji.replace(VS_REGEX, "")] || Bot
+    NORMALIZED[emoji] ||
+    NORMALIZED[normalized] ||
+    NORMALIZED[emoji.replace(VS_REGEX, "")] ||
+    BotIcon
   );
 }

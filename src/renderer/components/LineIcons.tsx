@@ -1,4 +1,5 @@
 import React from "react";
+import { BotIcon as BotMark } from "./BotGlyph";
 
 export type IconProps = React.SVGProps<SVGSVGElement> & {
   size?: number;
@@ -85,14 +86,7 @@ export function ClipboardIcon(props: IconProps) {
 }
 
 export function BotIcon(props: IconProps) {
-  return (
-    <BaseIcon {...props}>
-      <path d="M12 4v2" />
-      <rect x="4" y="8" width="16" height="10" rx="2" />
-      <circle cx="9" cy="13" r="1" />
-      <circle cx="15" cy="13" r="1" />
-    </BaseIcon>
-  );
+  return <BotMark size={20} strokeWidth={1.8} aria-hidden="true" {...props} />;
 }
 
 export function CalendarIcon(props: IconProps) {

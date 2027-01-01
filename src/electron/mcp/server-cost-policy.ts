@@ -1,6 +1,7 @@
 /**
  * Which MCP servers have a cost policy (see tool-costs.ts): Meshy with its published price
- * list, and the GPU clouds, where a call can rent a machine or erase one.
+ * list, Automatio, where some tools have no fixed price, and the GPU clouds, where a call can
+ * rent a machine or erase one.
  *
  * A GPU cloud's server acts on the person's own account, outside the app's rental flow with
  * its price, estimate and budget. So every tool that is not a known read asks each time, also
@@ -128,7 +129,27 @@ export const SHADEFORM_COST_POLICY = gpuCloudPolicy("Shadeform", [
   "volumes_list_types",
 ]);
 
-const GPU_CLOUDS = [
+/** Prices from https://automatio.ai/api/v1/catalog. Tools not listed here ask. */
+export const AUTOMATIO_COST_POLICY: ToolCostPolicy = {
+  vendor: "Automatio",
+  unit: "credits",
+  limit: 0,
+  costs: {
+    web_search: { low: 1, high: 1 },
+    web_read_url: { low: 1, high: 1 },
+    web_screenshot: { low: 2, high: 2 },
+  },
+  unlistedNote:
+    "This uses your Automatio credits. CoWork OS does not know the price of this tool, so it asks. Your daily limit from the Automatio sign-in still applies.",
+};
+
+const SERVERS = [
+  {
+    registryId: "automatio",
+    hosts: ["automatio.ai"],
+    packageName: null,
+    policy: AUTOMATIO_COST_POLICY,
+  },
   {
     registryId: "runpod",
     hosts: ["mcp.runpod.io", "mcp.getrunpod.io"],
@@ -160,12 +181,12 @@ export function costPolicyForServer(server: ServerIdentity | undefined): ToolCos
   if (isMeshyServerConfig(server)) return MESHY_COST_POLICY;
   const args = (server.args ?? []).filter((arg) => typeof arg === "string");
   const hosts = [server.url, ...args].map(hostOf);
-  const cloud = GPU_CLOUDS.find(
+  const match = SERVERS.find(
     ({ registryId, hosts: known, packageName }) =>
       server.registryId === registryId ||
       hosts.some((host) => host !== null && known.includes(host)) ||
       (packageName !== null &&
         args.some((arg) => arg === packageName || arg.startsWith(`${packageName}@`))),
   );
-  return cloud?.policy ?? null;
+  return match?.policy ?? null;
 }

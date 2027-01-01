@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MESHY_COST_POLICY } from "../../meshy/meshy-server";
 import {
+  AUTOMATIO_COST_POLICY,
   costPolicyForServer,
   RUNPOD_COST_POLICY,
   SHADEFORM_COST_POLICY,
@@ -25,6 +26,10 @@ describe("costPolicyForServer", () => {
       expect(costPolicyForServer(server), JSON.stringify(server)).toBe(RUNPOD_COST_POLICY);
     expect(costPolicyForServer({ registryId: "shadeform" })).toBe(SHADEFORM_COST_POLICY);
     expect(costPolicyForServer({ url: "https://mcp.shadeform.ai" })).toBe(SHADEFORM_COST_POLICY);
+    expect(costPolicyForServer({ registryId: "automatio" })).toBe(AUTOMATIO_COST_POLICY);
+    expect(costPolicyForServer({ url: "https://automatio.ai/api/v1/mcp" })).toBe(
+      AUTOMATIO_COST_POLICY,
+    );
   });
 
   it("has none for other servers", () => {
@@ -71,5 +76,14 @@ describe("GPU cloud tools", () => {
   it("says what the card's question is about, without naming a price", () => {
     const charge = pendingCharge(RUNPOD_COST_POLICY, "task", "server", "create-pod")!;
     expect(chargeLines(charge)).toEqual([RUNPOD_COST_POLICY.unlistedNote]);
+  });
+});
+
+describe("Automatio tools", () => {
+  it("names the published price, and asks for a tool without one", () => {
+    const charge = pendingCharge(AUTOMATIO_COST_POLICY, "task", "server", "web_read_url")!;
+    expect(chargeLines(charge)).toEqual(["Costs about 1 credit."]);
+    expect(asks(AUTOMATIO_COST_POLICY, "web_read_url")).toBe(false);
+    expect(asks(AUTOMATIO_COST_POLICY, "image_analyze")).toBe(true);
   });
 });

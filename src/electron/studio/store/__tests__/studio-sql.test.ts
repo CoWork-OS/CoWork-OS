@@ -210,6 +210,20 @@ describeWithSqlite("StudioSqlStore", () => {
     expect(db.pragma("foreign_key_check")).toEqual([]);
   });
 
+  it("adds pictures of messages to an existing database and keeps its messages", () => {
+    store.appendMessage(message("old"));
+    db.exec("DROP TABLE studio_message_pictures");
+    db.exec(STUDIO_SCHEMA);
+    store.appendMessage(message("new", { pictures: ["picture-2.png", "picture-1.png"] }));
+    const [old, added] = store.listMessages("f1", null, 9);
+    expect(old).toMatchObject({ id: "old", body: "old" });
+    expect(old).not.toHaveProperty("pictures");
+    expect(added.pictures).toEqual(["picture-2.png", "picture-1.png"]);
+    expect(store.getMessage("new")?.pictures).toEqual(added.pictures);
+    db.exec("DELETE FROM studio_messages");
+    expect(db.prepare("SELECT * FROM studio_message_pictures").all()).toEqual([]);
+  });
+
   it("keeps retired revisions across reopening and forgets them with the project", () => {
     const item = {
       projectId: "f1",

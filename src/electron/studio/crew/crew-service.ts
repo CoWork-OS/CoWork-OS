@@ -13,12 +13,14 @@ import { randomUUID } from "node:crypto";
 import {
   describeHandleProblem,
   isFilmProject,
+  messageWords,
   runtimeWakesItself,
   serverSignInKey,
   STUDIO_FIRST_TASK,
   STUDIO_LIMITS,
   type StudioClaim,
   type StudioHandover,
+  type StudioNewPicture,
   type StudioProject,
   type StudioMessage,
   type StudioRuntime,
@@ -587,6 +589,7 @@ export class CrewService implements CrewPort, StudioPart {
       body: string;
       toSeatIds: string[];
       toEveryone: boolean;
+      pictures?: StudioNewPicture[];
       shotId?: string;
       replyToId?: string;
       handover?: StudioHandover;
@@ -641,7 +644,8 @@ export class CrewService implements CrewPort, StudioPart {
     }
     const film = await this.openFilm(input.filmId);
     const body = input.body.trim();
-    if (!body) throw new Error("Write a message first.");
+    const { pictures = [] } = input;
+    if (!body && pictures.length === 0) throw new Error("Write a message first.");
     if (body.length > STUDIO_LIMITS.message) {
       throw new Error(`A message can have up to ${STUDIO_LIMITS.message} characters.`);
     }
@@ -667,7 +671,11 @@ export class CrewService implements CrewPort, StudioPart {
       const answered = await this.deps.store.getMessage(input.replyToId);
       if (answered?.filmId !== film.id) throw new Error("The message you answer is not here.");
     }
+    const messageId = randomUUID();
+    const names =
+      pictures.length > 0 ? await this.deps.films.savePictures(film, messageId, pictures) : [];
     const message = await this.append(film, {
+      eventId: messageId,
       kind,
       fromSeatId: null,
       toSeatIds: input.toEveryone ? [] : receivers.map((seat) => seat.id),
@@ -675,8 +683,16 @@ export class CrewService implements CrewPort, StudioPart {
       recipients: receivers.map((seat) => seat.id),
       body,
       hop: 0,
+      ...(names.length > 0 ? { pictures: names } : {}),
       ...(input.shotId ? { shotId: input.shotId } : {}),
       ...(input.replyToId ? { replyToId: input.replyToId } : {}),
+    }).catch(async (error: unknown) => {
+      if (names.length > 0) {
+        await this.deps.films
+          .removePictures(film, messageId)
+          .catch((problem: unknown) => logger.warn("Pictures were left behind:", problem));
+      }
+      throw error;
     });
     // The message is safe; the starts can take a while on a server, so the window does not wait.
     for (const seat of receivers)
@@ -1834,7 +1850,8 @@ export class CrewService implements CrewPort, StudioPart {
   }
 
   private async write(seat: StoredSeat, messages: UnreadMessage[]): Promise<string> {
-    const [seats, shots, answered] = await Promise.all([
+    const withPictures = messages.filter((message) => message.pictures);
+    const [seats, shots, answered, pictures] = await Promise.all([
       this.deps.store.listSeats(seat.filmId, true),
       messages.some((message) => message.shotId) ? this.deps.store.listShots(seat.filmId) : [],
       Promise.all(
@@ -1842,12 +1859,34 @@ export class CrewService implements CrewPort, StudioPart {
           message.replyToId ? this.deps.store.getMessage(message.replyToId) : null,
         ),
       ),
+      withPictures.length > 0 && seat.runtime.kind !== "server"
+        ? this.picturesOf(seat.filmId, withPictures)
+        : null,
     ]);
     return formatMessages(seat.id, messages, {
       handle: (id) => seats.find((entry) => entry.id === id)?.handle ?? "removed agent",
       shotCode: (id) => shots.find((shot) => shot.id === id)?.code,
-      quote: (id) => answered.find((message) => message?.id === id)?.body,
+      quote: (id) => {
+        const message = answered.find((entry) => entry?.id === id);
+        return message ? messageWords(message) : undefined;
+      },
+      pictures: (id) => pictures?.get(id) ?? null,
     });
+  }
+
+  private async picturesOf(
+    filmId: string,
+    messages: readonly UnreadMessage[],
+  ): Promise<Map<string, string[]>> {
+    const film = await this.deps.films.project(filmId);
+    return new Map(
+      await Promise.all(
+        messages.map(
+          async ({ id, pictures = [] }) =>
+            [id, await this.deps.films.picturePaths(film, id, pictures)] as const,
+        ),
+      ),
+    );
   }
 
   private async append(
@@ -1862,6 +1901,7 @@ export class CrewService implements CrewPort, StudioPart {
       forDirector?: boolean;
       body: string;
       hop: number;
+      pictures?: string[];
       shotId?: string;
       replyToId?: string;
     },

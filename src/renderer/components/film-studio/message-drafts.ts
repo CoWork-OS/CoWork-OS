@@ -5,11 +5,13 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { StudioMessage } from "../../../shared/studio";
 import type { Receivers } from "./crew-model";
+import { releasePictures, type DraftPicture } from "./message-pictures";
 
 export interface MessageDraftText {
   body: string;
   /** Null until the person chooses or starts to write: then whom the last message went to. */
   to: Receivers | null;
+  pictures?: DraftPicture[];
   shotId?: string;
   answers?: Pick<StudioMessage, "id" | "body">;
 }
@@ -45,7 +47,12 @@ export class MessageBoxes {
   }
 
   clearError(key: string): void {
-    if (this.get(key).error) this.put(key, { ...this.get(key), error: null });
+    if (this.get(key).error) this.fail(key, null);
+  }
+
+  /** Says under the box what went wrong. */
+  fail(key: string, error: string | null): void {
+    this.put(key, { ...this.get(key), error });
   }
 
   /** Whom this box wrote to last. Messages sent from elsewhere do not change it. */
@@ -79,8 +86,11 @@ export class MessageBoxes {
     }
     // Subscribers read the default recipients as soon as the sent draft disappears.
     if (to) this.remember(key, to);
+    releasePictures(draft.pictures);
     const left =
-      now === draft ? NO_DRAFT : { ...now, body: now.body === draft.body ? "" : now.body };
+      now === draft
+        ? NO_DRAFT
+        : { ...now, body: now.body === draft.body ? "" : now.body, pictures: undefined };
     this.put(key, { draft: left, sending: false, error: null });
     return true;
   }

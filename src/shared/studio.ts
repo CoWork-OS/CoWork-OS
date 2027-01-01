@@ -34,6 +34,9 @@ export const STUDIO_LIMITS = {
   handle: 24,
   role: 2_000,
   message: 8_000,
+  /** Pictures in one message of the person. */
+  messagePictures: 5,
+  pictureBytes: 20 * 1024 * 1024,
   messagesShown: 200,
   path: 1_000,
   command: 20_000,
@@ -253,11 +256,25 @@ export interface StudioMessage {
   toEveryone: boolean;
   /** An agent wrote to the person and waits for an answer or a decision. */
   forDirector: boolean;
+  /** Empty only when the person sent nothing but pictures. */
   body: string;
+  /** Names of the pictures the person put in. The window asks for them by name, never by a path. */
+  pictures?: string[];
   shotId?: string;
   replyToId?: string;
   createdAt: number;
   deliveries: StudioDelivery[];
+}
+
+/** The words of a message, or what was sent in place of words. */
+export function messageWords({ body, pictures = [] }: Pick<StudioMessage, "body" | "pictures">) {
+  return body || (pictures.length === 1 ? "1 picture" : `${pictures.length} pictures`);
+}
+
+/** A picture on its way into a message. */
+export interface StudioNewPicture {
+  /** Base64. */
+  data: string;
 }
 
 export interface StudioDelivery {
@@ -945,11 +962,16 @@ export interface StudioMethods {
       body: string;
       toSeatIds: string[];
       toEveryone: boolean;
+      pictures?: StudioNewPicture[];
       shotId?: string;
       replyToId?: string;
       handover?: StudioHandover;
     },
     StudioMessage
+  >;
+  "messages.picture": Method<
+    InFilm & { messageId: string; name: string; width: number },
+    { dataUrl: string } | { problem: string }
   >;
   "messages.older": Method<InFilm & { beforeSeq: number }, StudioMessage[]>;
   "claims.release": Method<InFilm & { claimId: string }, void>;

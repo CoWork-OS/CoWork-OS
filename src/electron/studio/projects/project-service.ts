@@ -6,13 +6,17 @@ import * as path from "node:path";
 import {
   isFilmProject,
   STUDIO_LIMITS,
+  type StudioNewPicture,
   type StudioProject,
   type StudioProjectInput,
 } from "../../../shared/studio";
 import { NamedMutexManager } from "../../security/concurrency";
+import { FileProvenanceRegistry } from "../../security/file-provenance-registry";
 import type { ProjectPort, StudioBase, StudioWorkspace } from "../contracts";
+import { messagePicturePath, removeMessagePictures, saveMessagePictures } from "./message-pictures";
 import {
   assertLastingFolder,
+  realPath,
   relativeToWorkspace,
   resolveProjectFolder,
   resolveInside,
@@ -182,6 +186,42 @@ export class ProjectService implements ProjectPort {
 
   async pathInProject(project: StudioProject, relative: string): Promise<string> {
     return resolveInside(await this.projectPath(project), relative);
+  }
+
+  async savePictures(
+    project: StudioProject,
+    messageId: string,
+    pictures: readonly StudioNewPicture[],
+  ): Promise<string[]> {
+    const names = await saveMessagePictures(await this.workspaceRoot(project), messageId, pictures);
+    // As for everything pasted into a session: what the picture says did not come from the person.
+    for (const file of await this.picturePaths(project, messageId, names)) {
+      FileProvenanceRegistry.record({
+        path: file,
+        workspaceId: project.workspaceId,
+        sourceKind: "clipboard_or_drag_data",
+        trustLevel: "untrusted",
+        sourceLabel: path.basename(file),
+      });
+    }
+    return names;
+  }
+
+  async removePictures(project: StudioProject, messageId: string): Promise<void> {
+    await removeMessagePictures(await this.workspaceRoot(project), messageId);
+  }
+
+  async picturePaths(
+    project: StudioProject,
+    messageId: string,
+    names: string[],
+  ): Promise<string[]> {
+    const root = await this.workspaceRoot(project);
+    return names.map((name) => path.join(root, messagePicturePath(messageId, name)));
+  }
+
+  private async workspaceRoot(project: StudioProject): Promise<string> {
+    return realPath((await this.workspaceOf(project.workspaceId)).path);
   }
 
   protected async workspaceOf(id: string): Promise<StudioWorkspace> {

@@ -169,6 +169,8 @@ export function createCrew(overrides: Partial<CrewDeps> = {}) {
 
   const cuts: Array<Parameters<FilmPort["addCut"]>[0]> = [];
   const filmLocks = new NamedMutexManager();
+  /** Names of the pictures that were kept, by message. */
+  const savedPictures = new Map<string, string[]>();
   const films: FilmPort = {
     async project(id) {
       const found = sql.getFilm(id);
@@ -182,6 +184,15 @@ export function createCrew(overrides: Partial<CrewDeps> = {}) {
         throw new Error("This path must be inside the film's folder.");
       return full;
     },
+    async savePictures(_film, messageId, pictures) {
+      const names = pictures.map((_picture, index) => `picture-${index + 1}.png`);
+      savedPictures.set(messageId, names);
+      return names;
+    },
+    removePictures: async (_film, messageId) => void savedPictures.delete(messageId),
+    picturePaths: async (_film, messageId, names) =>
+      names.map((name) => `/films/uploads/${messageId}/${name}`),
+    workspacePicture: async () => ({ problem: "none" }),
     shotByCode: async (filmId, code) =>
       sql.listShots(filmId).find((shot) => shot.code === code) ?? null,
     progress: async (filmId) =>
@@ -313,6 +324,7 @@ export function createCrew(overrides: Partial<CrewDeps> = {}) {
       states.set(taskId, state);
       return { ...seat, taskId };
     },
+    savedPictures,
     say: (from: StudioSeat, to: string[], body: string) =>
       crew.call({ seatId: from.id, tool: "studio_send", input: { to, body } }),
     systemLines: () =>

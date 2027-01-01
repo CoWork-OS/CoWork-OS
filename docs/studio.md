@@ -183,6 +183,10 @@ You and the agents write to each other in one channel. Address one agent, severa
 same way, and a message for you is marked. If a selected recipient or shot disappears, resolve
 the missing selection before sending. A failed send keeps the original recipients with the draft.
 
+Drag the channel's left edge to change its width, or focus the edge and use the Left and Right
+arrow keys. Double-click it to go back to the normal width. CoWork OS remembers the width for all
+projects. In a narrow window the channel is a tab instead.
+
 **Crew → Between agents** shows up to six recent messages sent directly from one agent to
 others. Expand a row to read it. Each recipient has its own status. **Waiting** means the
 message is queued. **Delivered** means the session accepted it for a turn. The model may

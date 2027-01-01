@@ -41,6 +41,7 @@ import {
 } from "../../state/film-studio-store";
 import type { SettingsTarget } from "../SettingsNav/settings-pages";
 import { ChannelPanel } from "./ChannelPanel";
+import { ChannelResizeHandle } from "./ChannelResizeHandle";
 import { ConversationSheet } from "./ConversationSheet";
 import { CrewTab } from "./CrewTab";
 import { FilmHeader } from "./FilmHeader";
@@ -500,6 +501,7 @@ export function FilmPage({
         </TabPanel>
         {channelBeside && (
           <aside className="fs-channel-side" aria-label="Channel">
+            <ChannelResizeHandle />
             <ChannelPanel
               {...page}
               draft={draft}

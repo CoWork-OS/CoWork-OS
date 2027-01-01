@@ -70,7 +70,7 @@ Composer predictions are off by default. To opt in, use **Settings â†’ General â
 If you need to configure a route manually, choose the path that fits your setup:
 
 1. **Sign in with ChatGPT** if CoWork supports the account route you want to use. Browser sign-in avoids copying an API key, but model eligibility, limits, and charges remain governed by OpenAI and your account plan.
-2. **Use local Ollama** if CoWork detects a model already running on your computer. On an Apple Silicon Mac, configure [MLX-LM](mlx-lm.md) immediately afterward in Settings for a local inference route. Model inference stays on that machine; connected tools and integrations can still send data to services you explicitly configure.
+2. **Run a model on this computer** with one button on a Mac with Apple silicon: CoWork OS downloads a [model that fits](providers.md#run-a-model-on-this-computer) and runs it itself. Or **use local Ollama** if CoWork detects a model already running on your computer. On an Apple Silicon Mac, configure [MLX-LM](mlx-lm.md) immediately afterward in Settings for a local inference route. Model inference stays on that machine; connected tools and integrations can still send data to services you explicitly configure.
 3. **Use an API key** for Claude, OpenAI API, Gemini, OpenRouter, Groq, xAI, DeepSeek, Kimi, NanoGPT, Bedrock, or another supported or compatible route. Provider pricing and free allowances can change, so confirm current terms with the provider.
 4. **Start without AI** if you only want to look around. AI tasks stay gated until one route is connected and tested.
 
@@ -93,6 +93,7 @@ If you use the API-key path, open **Settings > AI & Models > Model Access** and 
 - **Grok OAuth** - browser sign-in for supported models available to an eligible xAI account
 - **xAI API Key** - Grok models billed through your xAI API account
 - **AWS Bedrock** - Enterprise AWS (requires AWS credentials)
+- **On this computer** - CoWork OS downloads and runs a [tested model](providers.md#run-a-model-on-this-computer) on a Mac with Apple silicon; no account or other program
 - **Ollama** - Local inference with [Ollama](https://ollama.ai) installed; there is no hosted-model usage charge from CoWork, but compute runs on your hardware
 - **MLX (Apple Silicon)** - Native Apple Silicon local inference through [MLX-LM](mlx-lm.md); install `mlx-lm`, select a quantized model, and start the local server
 

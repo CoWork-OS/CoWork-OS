@@ -6,6 +6,47 @@ import { buildSavedLLMSettings } from "../llm-settings-save";
 describe("buildSavedLLMSettings", () => {
   const legacy: LLMSettingsData = { providerType: "anthropic", modelKey: "sonnet-5-5" };
 
+  it("leaves the models on this computer as they are, whatever a form says", () => {
+    const cachedModels = ["small", "large"].map((key) => ({
+      key,
+      displayName: key,
+      description: "",
+    }));
+    const existing: LLMSettingsData = {
+      ...legacy,
+      customProviders: { "this-computer": { model: "small", cachedModels } },
+    };
+    const save = (customProviders: LLMSettingsData["customProviders"], from = existing) =>
+      buildSavedLLMSettings(LLMSettingsSchema.parse({ ...legacy, customProviders }), from)
+        .customProviders?.["this-computer"];
+
+    // The form was opened before another model was chosen, downloaded or removed.
+    expect(save({ "this-computer": { model: "large" } })).toMatchObject({
+      model: "small",
+      cachedModels,
+    });
+    expect(save({ opencode: { model: "x" } })).toMatchObject({ model: "small", cachedModels });
+    expect(save({ "this-computer": { model: "gone", cachedModels: [] } })).toMatchObject({
+      model: "small",
+      cachedModels,
+    });
+    expect(save({ "this-computer": { model: "gone", cachedModels } }, legacy)).toBeUndefined();
+
+    // Backup providers have no other button, also before the first download.
+    const backups = {
+      fallbackProviders: [{ providerType: "openai" as const, modelKey: "gpt" }],
+      failoverPrimaryRetryCooldownSeconds: 30,
+    };
+    const form = { "this-computer": { model: "large", ...backups } };
+    expect(save(form)).toMatchObject({ model: "small", cachedModels, ...backups });
+    expect(save(form, legacy)).toEqual(backups);
+  });
+
+  it("keeps the current provider while no model is on this computer", () => {
+    const form = LLMSettingsSchema.parse({ ...legacy, providerType: "this-computer" });
+    expect(buildSavedLLMSettings(form, legacy).providerType).toBe("anthropic");
+  });
+
   it("round-trips Pi, discovered models, Azure keys and custom reasoning effort across form saves", () => {
     const seed: LLMSettingsData = {
       ...legacy,

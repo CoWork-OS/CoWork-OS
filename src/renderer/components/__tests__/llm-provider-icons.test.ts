@@ -23,6 +23,7 @@ describe("LLM provider icons", () => {
       "hopscotch",
       "anthropic-compatible",
       "rapid-mlx",
+      "this-computer",
     ]);
     for (const provider of LLM_PROVIDER_TYPES) {
       const markup = icon(provider);

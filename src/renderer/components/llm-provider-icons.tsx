@@ -1,4 +1,4 @@
-import { Server, UsersRound } from "lucide-react";
+import { Laptop, Server, UsersRound } from "lucide-react";
 import type { LLMProviderType } from "../../shared/types";
 import "./llm-provider-icons.css";
 
@@ -60,6 +60,7 @@ const PROVIDER_LOGOS: Record<LLMProviderType | "claude-code", string | null> = {
   mlx: "mlx.png",
   omlx: "omlx.svg",
   "rapid-mlx": null,
+  "this-computer": null,
 };
 
 const svgSources = import.meta.glob<string>("../assets/provider-icons/*.svg", {
@@ -78,7 +79,7 @@ export function LLMProviderIcon({ provider, size = 16 }: { provider: string; siz
     ? PROVIDER_LOGOS[provider as keyof typeof PROVIDER_LOGOS]
     : null;
   if (!file) {
-    const Icon = provider === "moa" ? UsersRound : Server;
+    const Icon = provider === "moa" ? UsersRound : provider === "this-computer" ? Laptop : Server;
     return <Icon className="llm-provider-icon" size={size} strokeWidth={1.5} aria-hidden="true" />;
   }
   return <BrandLogo file={file} size={size} />;

@@ -67,7 +67,7 @@ async function readChatGptReady(): Promise<boolean> {
 }
 
 /** Asks Claude Code and Codex whether they are signed in. Null until both have answered. */
-export function useFoundAccounts(signingIn: boolean) {
+export function useFoundAccounts(signingIn: boolean, localModelChanges = 0) {
   const [found, setFound] = useState<FoundAccountsState | null>(null);
   const [checks, setChecks] = useState(0);
 
@@ -88,7 +88,8 @@ export function useFoundAccounts(signingIn: boolean) {
     };
   }, [checks]);
 
-  // Signing in to ChatGPT changes the provider and takes the choice away from Claude Code.
+  // Signing in to ChatGPT changes the provider and takes the choice away from Claude Code, and so
+  // does a model that is ready on this computer.
   useEffect(() => {
     if (signingIn) return;
     let current = true;
@@ -102,7 +103,7 @@ export function useFoundAccounts(signingIn: boolean) {
     return () => {
       current = false;
     };
-  }, [signingIn]);
+  }, [signingIn, localModelChanges]);
 
   const setClaude = useCallback(
     (claude: ClaudeCodeState) => setFound((known) => known && { ...known, claude }),

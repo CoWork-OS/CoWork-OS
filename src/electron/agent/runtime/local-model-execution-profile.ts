@@ -56,6 +56,7 @@ const LOCAL_PROVIDER_TYPES = new Set([
   "omlx",
   "rapid-mlx",
   "hf-agents",
+  "this-computer",
 ]);
 
 export function isLocalInferenceProvider(providerType: string, baseUrl?: string): boolean {

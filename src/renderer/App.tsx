@@ -80,6 +80,7 @@ import {
   subscribeSessionCommands,
 } from "./utils/session-commands";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
+import { useLocalModelSelection } from "./local-models/use-local-models";
 import { useReplayMode, type ReplayControls } from "./hooks/useReplayMode";
 import { useTaskDuration } from "./hooks/useTaskDuration";
 import { useMeetingRecorder } from "./hooks/useMeetingRecorder";
@@ -4612,6 +4613,8 @@ export function App() {
   useEffect(() => {
     loadLLMConfig();
   }, []);
+  // A download can end long after its screen was left.
+  useLocalModelSelection(() => void loadLLMConfig());
 
   useEffect(() => {
     const handler = (event: Event) => {

@@ -63,6 +63,7 @@ const ACCESS_KIND_OVERRIDES: Partial<Record<LLMProviderType, ModelAccessKind>> =
   mlx: "local",
   omlx: "local",
   "rapid-mlx": "local",
+  "this-computer": "local",
   moa: "orchestration",
 };
 
@@ -116,6 +117,7 @@ export const FEATURED_PROVIDER_TYPES: readonly LLMProviderType[] = [
   "kimi",
   "minimax",
   "opencode-go",
+  "this-computer",
   "ollama",
 ];
 

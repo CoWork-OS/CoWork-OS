@@ -1848,6 +1848,16 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     }
   }, []);
 
+  /** A model finished its download on the first screen and is selected; the main process saved it. */
+  const confirmLocalModel = useCallback(() => {
+    pendingLlmSettingsRef.current = null;
+    setAccountSignInError(null);
+    setOwnAgent(null);
+    accessChosenRef.current = true;
+    setData((d) => ({ ...d, apiKey: "", selectedProvider: "this-computer" }));
+    setCurrentText("");
+  }, []);
+
   /** Goes on with the ChatGPT account that is already connected. */
   const confirmChatGPT = useCallback(() => {
     clearPendingTransition();
@@ -2346,6 +2356,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     confirmOwnAgent,
     returnToProvider,
     confirmChatGPT,
+    confirmLocalModel,
     skipLLMSetup,
     acceptOllamaDetection,
     acceptLmStudioDetection,

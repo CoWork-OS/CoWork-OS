@@ -387,6 +387,12 @@ import {
   ProviderResponseError,
   type ProviderStopDiagnostic,
 } from "./llm/provider-outcome";
+import {
+  answerTimeoutMs,
+  isSmallLocalProvider,
+  LOCAL_MODELS_PROVIDER,
+} from "../../shared/local-models";
+import { localModels } from "../local-models";
 import { getOllamaEffectiveContextWindow } from "./llm/ollama-provider";
 import {
   getProviderImageCaps,
@@ -2912,7 +2918,7 @@ export class TaskExecutor {
   }
 
   private shouldCompactToolResultsForLocalModel(): boolean {
-    return this.provider?.type === "ollama";
+    return isSmallLocalProvider(this.provider?.type);
   }
 
   private isFileDiscoveryOnlyStepDescription(description: string): boolean {
@@ -3207,8 +3213,8 @@ export class TaskExecutor {
     const toolName = String(params.toolUse?.name || "tool");
     const isMutationTool = this.isMutationSatisfyingTool(toolName);
     const message = isMutationTool
-      ? "This write/edit was deferred because local Ollama execution needs to see the current read/search results before creating or editing artifacts. After summarizing the completed tool results, request the write/edit again with complete content."
-      : "This tool call was deferred to keep the local Ollama context small. Summarize the completed tool results first, then request the next small batch if more evidence is still needed.";
+      ? "This write/edit was deferred because a local model needs to see the current read/search results before creating or editing artifacts. After summarizing the completed tool results, request the write/edit again with complete content."
+      : "This tool call was deferred to keep the local model's context small. Summarize the completed tool results first, then request the next small batch if more evidence is still needed.";
 
     return {
       type: "tool_result",
@@ -3217,7 +3223,7 @@ export class TaskExecutor {
         success: true,
         deferred: true,
         reason: params.reason,
-        provider: "ollama",
+        provider: this.provider?.type,
         phase: params.phase,
         executedLimit: params.executedLimit,
         requestedTool: toolName,
@@ -10340,11 +10346,11 @@ ${transcript}
         providerRetryReason = classification.reason;
         const errorText = String(error?.message || "").toLowerCase();
         // Replaying a timed-out request repeats the same wait without reducing the
-        // cause, so it is replayed at most once (never for a local Ollama model,
+        // cause, so it is replayed at most once (never for a local model,
         // where it consumes another full deadline window; callers must split or
         // compact instead). A configured fallback provider may still take over.
         const isTimeout = classification.reason === "timeout";
-        const isIdenticalLocalTimeoutRetry = isTimeout && this.provider?.type === "ollama";
+        const isIdenticalLocalTimeoutRetry = isTimeout && isSmallLocalProvider(this.provider?.type);
         const timeoutReplayExhausted =
           isTimeout && !isIdenticalLocalTimeoutRetry && timeoutReplays >= 1;
         const isRetryable =
@@ -10747,7 +10753,7 @@ ${transcript}
           signal: requestAbort.signal,
           ...(onStreamProgress ? { onStreamProgress } : {}),
         }),
-        timeoutMs,
+        answerTimeoutMs(effectiveProvider.type, timeoutMs),
         operation,
         () => requestAbort.abort(),
       );
@@ -21443,11 +21449,11 @@ ${transcript}
   }
 
   private buildLocalModelExecutionGuidancePrompt(scope: "planning" | "execution"): string {
-    if (this.provider?.type !== "ollama") return "";
+    if (!isSmallLocalProvider(this.provider?.type)) return "";
     if (scope === "planning") {
       return [
         "LOCAL MODEL PLANNING:",
-        "- Use smaller, atomic steps because local Ollama models are slower on long tool-result contexts.",
+        "- Use smaller, atomic steps because local models are slower on long tool-result contexts.",
         "- Split repository identification, current stats, contributors, releases, star history, event research, dashboard creation, and verification into separate steps.",
         "- Each step should have one objective that can usually finish after a few tool calls.",
       ].join("\n");
@@ -22218,8 +22224,12 @@ ${transcript}
   private static readonly MAX_EXPLICIT_MCP_TOOLS = 8;
 
   private getToolCountCaps(): { baseCap: number; softCap: number } {
-    const defaultBase = this.provider?.type === "ollama" ? 40 : TaskExecutor.BASE_MAX_TOOLS_OFFERED;
-    const defaultSoft = this.provider?.type === "ollama" ? 56 : TaskExecutor.SOFT_MAX_TOOLS_OFFERED;
+    const defaultBase = isSmallLocalProvider(this.provider?.type)
+      ? 40
+      : TaskExecutor.BASE_MAX_TOOLS_OFFERED;
+    const defaultSoft = isSmallLocalProvider(this.provider?.type)
+      ? 56
+      : TaskExecutor.SOFT_MAX_TOOLS_OFFERED;
     const configuredBase = Number(process.env.COWORK_LLM_MAX_TOOLS_BASE ?? defaultBase);
     const configuredSoft = Number(process.env.COWORK_LLM_MAX_TOOLS_SOFT ?? defaultSoft);
 
@@ -35478,7 +35488,9 @@ Return ONLY a JSON object:
       // Local Ollama models can take close to two minutes to return a compact
       // plan after evaluating a large prompt. Keep planning below Ollama's
       // provider-level five-minute timeout while allowing that normal latency.
-      const planBaseTimeoutMs = this.provider.type === "ollama" ? 4 * 60_000 : LLM_TIMEOUT_MS;
+      const planBaseTimeoutMs = isSmallLocalProvider(this.provider.type)
+        ? 4 * 60_000
+        : LLM_TIMEOUT_MS;
       response = await this.callLLMWithRetry((attempt) => {
         const requestTimeoutMs = this.getRetryTimeoutMs(planBaseTimeoutMs, attempt);
         const cappedTokens = this.applyRetryTokenCap(planMaxTokens, attempt, requestTimeoutMs);
@@ -35599,7 +35611,7 @@ Return ONLY a JSON object:
           ).trim();
           const fallbackStepDescription =
             (sanitizedCombinedPlanText.hadToolCallText ||
-              (this.provider?.type === "ollama" && recoveredSteps.length === 0)) &&
+              (isSmallLocalProvider(this.provider?.type) && recoveredSteps.length === 0)) &&
             cleanUserTaskPrompt
               ? cleanUserTaskPrompt
               : planParsingText.slice(0, 500);
@@ -36045,7 +36057,7 @@ Return ONLY a JSON object:
     recoveredSteps: Array<{ id: string; description: string }>,
     rawPlanText: string,
   ): boolean {
-    if (this.provider?.type !== "ollama") return false;
+    if (!isSmallLocalProvider(this.provider?.type)) return false;
     const explicitStepLines = String(rawPlanText || "")
       .split(/\r?\n/)
       .filter((line) => /^(?:[-*]\s*)?(?:step\s*)?\d+\s*[).:-]\s*\S/i.test(line.trim()));
@@ -36257,7 +36269,7 @@ Return ONLY a JSON object:
         system,
         prompt: buildPrompt(chunk.content, `${chunk.start}-${chunk.end}`),
         label: `Document chunk ${chunk.index + 1}/${chunkCount}`,
-        maxTokens: this.provider?.type === "ollama" ? 500 : 2_200,
+        maxTokens: isSmallLocalProvider(this.provider?.type) ? 500 : 2_200,
         rejectMaxTokens: true,
       });
     } catch (error) {
@@ -36287,7 +36299,7 @@ Return ONLY a JSON object:
               system,
               prompt: buildPrompt(part, `${relativeStart}-${relativeEnd}`),
               label: `Document chunk ${chunk.index + 1}/${chunkCount} split ${index + 1}/2`,
-              maxTokens: this.provider?.type === "ollama" ? 500 : 1_600,
+              maxTokens: isSmallLocalProvider(this.provider?.type) ? 500 : 1_600,
               timeoutMs: 120_000,
               rejectMaxTokens: true,
             }),
@@ -36442,7 +36454,7 @@ Return ONLY a JSON object:
                 : "Consolidate chunk findings from the same document while retaining evidence ranges. Do not invent findings.",
               prompt: group.join("\n\n"),
               label: `Document evidence reduction ${Math.floor(index / 6) + 1}`,
-              maxTokens: this.provider?.type === "ollama" ? 900 : 2_400,
+              maxTokens: isSmallLocalProvider(this.provider?.type) ? 900 : 2_400,
               rejectMaxTokens: true,
             }),
           );
@@ -36491,8 +36503,8 @@ Return ONLY a JSON object:
           : "You are a senior editor completing an evidence-grounded long-document review.",
         prompt: synthesisPrompt,
         label: "Document review synthesis",
-        maxTokens: this.provider?.type === "ollama" ? 900 : 4_000,
-        timeoutMs: this.provider?.type === "ollama" ? 150_000 : 180_000,
+        maxTokens: isSmallLocalProvider(this.provider?.type) ? 900 : 4_000,
+        timeoutMs: isSmallLocalProvider(this.provider?.type) ? 150_000 : 180_000,
         rejectMaxTokens: true,
       });
     } catch (error) {
@@ -45010,7 +45022,9 @@ Return ONLY a JSON object:
     this.contextManager = new ContextManager(selection.contextModelKey || this.modelKey, {
       ...(selection.providerType === "ollama"
         ? { contextWindowLimit: () => getOllamaEffectiveContextWindow(selection.modelId) }
-        : {}),
+        : selection.providerType === LOCAL_MODELS_PROVIDER
+          ? { contextWindowLimit: () => localModels().contextTokens(selection.modelId) }
+          : {}),
       ...(modelOptions?.contextWindow ? { contextWindow: modelOptions.contextWindow } : {}),
     });
   }

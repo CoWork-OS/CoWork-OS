@@ -227,6 +227,7 @@ export const STUDIO_REQUEST_SCHEMAS: Schemas = {
   "films.archive": z.object({ ...inFilm, archived: z.boolean() }).strict(),
   "films.pickFolder": nothing,
   "films.pause": z.object({ ...inFilm, paused: z.boolean() }).strict(),
+  "films.planStarts": z.object({ ...inFilm, on: z.boolean() }).strict(),
   "films.crewMachines": z.object({ ...inFilm, machineIds: z.array(id).max(50) }).strict(),
   "films.watch": z.object({ filmId: id.nullable(), machines: z.boolean() }).strict(),
 

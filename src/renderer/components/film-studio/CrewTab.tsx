@@ -14,6 +14,7 @@ import { handleNames, seatsToHandOver } from "./crew-model";
 import { shotsInOrder } from "./film-model";
 import { handOver, handOverKey, handOverLabel } from "./HandOver";
 import { LatestWork } from "./LatestWork";
+import { PlanStarts } from "./PlanStarts";
 import { Button, EmptyState, InlineError, Section } from "./primitives";
 import type { ProjectPageContext } from "./studio-page";
 import "./crew.css";
@@ -27,6 +28,7 @@ export function CrewTab({
   openSettings,
   openSeat,
   writeTo,
+  notify,
 }: CrewTabProps) {
   const { film, seats, shots, claims } = snapshot;
   const [adding, setAdding] = useState(() => hasUnfinishedAgent(film.id));
@@ -97,6 +99,7 @@ export function CrewTab({
                 ` ${handleNames(working)} ${working.length === 1 ? "finishes the turn it is in" : "finish the turns they are in"}. To end one now, choose Stop in its menu.`}
             </p>
           )}
+          <PlanStarts snapshot={snapshot} actions={actions} />
           {error && <InlineError onDismiss={() => actions.clearError(key)}>{error}</InlineError>}
           <ul className="fs-crew" aria-label="Agents">
             {seats.map((seat) => (
@@ -117,7 +120,15 @@ export function CrewTab({
           </ul>
         </Section>
       )}
-      {seats.length > 0 && <LatestWork filmId={film.id} seats={seats} handles={names} />}
+      {seats.length > 0 && (
+        <LatestWork
+          filmId={film.id}
+          seats={seats}
+          handles={names}
+          actions={actions}
+          notify={notify}
+        />
+      )}
       {adding && (
         <AddAgentDialog
           snapshot={snapshot}

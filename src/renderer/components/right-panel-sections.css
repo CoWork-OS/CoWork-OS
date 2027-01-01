@@ -138,12 +138,7 @@ html.visual-calm .right-panel {
   text-align: left;
 }
 
-.right-panel
-  :is(
-    .context-row,
-    .in-flight-row,
-    .session-members-card-trigger
-  ) {
+.right-panel :is(.context-row, .in-flight-row, .session-members-card-trigger) {
   cursor: pointer;
 }
 

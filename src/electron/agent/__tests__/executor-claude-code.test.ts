@@ -327,6 +327,32 @@ describe("a task that runs in the person's Claude Code", () => {
     expect(steps).toEqual(["accepted", "running", "sent", "prompt", "answered"]);
   });
 
+  it("takes a crew's message only while the project lets it start agents", async () => {
+    const executor = create();
+    const { id } = executor.task;
+    const wake = (messageId: string, onAccepted = vi.fn()) =>
+      executor.sendMessageUnlocked("From @light", undefined, undefined, {
+        messageSource: "agent",
+        notificationKind: "studio",
+        messageId,
+        onAccepted,
+      });
+    await expect(wake("w1")).rejects.toThrow("you send yourself");
+
+    // As the daemon sends it: with a receipt, to a session that has worked before.
+    claudeCodeTurnPermits.permitProjectMessage(id, "w1", "film");
+    const onAccepted = vi.fn();
+    await wake("w1", onAccepted);
+    expect(onAccepted).toHaveBeenCalledOnce();
+    expect(prompt).toHaveBeenCalledExactlyOnceWith("From @light", []);
+
+    // Switched off while the next one waited in the queue.
+    claudeCodeTurnPermits.permitProjectMessage(id, "w2", "film");
+    claudeCodeTurnPermits.revokeProject("film");
+    await expect(wake("w2")).rejects.toThrow("you send yourself");
+    expect(prompt).toHaveBeenCalledOnce();
+  });
+
   it("refuses messages from other agents, surfaces and callers without a permit", async () => {
     const executor = create();
     const send = (options: Any) =>

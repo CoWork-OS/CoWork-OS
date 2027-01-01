@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createSelectionQuote,
   getSelectionReplySource,
@@ -39,7 +39,7 @@ describe("keyboard passage selection", () => {
 });
 
 function fakeSource(dataset: Record<string, string> = {}) {
-  return { dataset, nodeType: 1 } as unknown as HTMLElement;
+  return { dataset, nodeType: 1, childNodes: [] } as unknown as HTMLElement;
 }
 
 function fakeTextNode(source: HTMLElement) {
@@ -80,6 +80,34 @@ describe("getSelectionReplySource", () => {
   it("ignores a selection spanning two messages", () => {
     const selection = fakeSelection("text", fakeTextNode(fakeSource()), fakeTextNode(fakeSource()));
     expect(getSelectionReplySource(selection, container)).toBeNull();
+  });
+
+  it("keeps a triple click, which ends at the start of the next message", () => {
+    const source = fakeSource();
+    const select = (inSource: string) => {
+      const range = {
+        startContainer: fakeTextNode(source),
+        endContainer: fakeTextNode(fakeSource()),
+        endOffset: 0,
+        cloneRange: () => range,
+        setEnd: vi.fn(),
+        toString: () => inSource,
+      };
+      const selection = { rangeCount: 1, isCollapsed: false, getRangeAt: () => range };
+      return {
+        range,
+        found: getSelectionReplySource(
+          { ...selection, toString: () => "The whole\nparagraph\n\n" } as unknown as Selection,
+          container,
+        ),
+      };
+    };
+    const { range, found } = select("The whole paragraph");
+    expect(found?.source).toBe(source);
+    expect(found?.text).toBe("The whole\nparagraph");
+    expect(range.setEnd).toHaveBeenCalledOnce();
+    // The same end after the words of another message is more than one message.
+    expect(select("The whole").found).toBeNull();
   });
 
   it("ignores empty, collapsed and out-of-feed selections", () => {

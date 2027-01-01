@@ -46,13 +46,20 @@ export function getSelectionReplySource(
   if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null;
   const text = selection.toString().replace(/\s+\n/g, "\n").trim();
   if (!text) return null;
-  const range = selection.getRangeAt(0);
+  const range = selection.getRangeAt(0).cloneRange();
   const elementOf = (node: Node | null): Element | null =>
     node?.nodeType === 1 ? (node as Element) : (node?.parentElement ?? null);
   const startSource = elementOf(range.startContainer)?.closest<HTMLElement>(REPLY_SOURCE_SELECTOR);
+  if (!startSource || !container.contains(startSource)) return null;
   const endSource = elementOf(range.endContainer)?.closest<HTMLElement>(REPLY_SOURCE_SELECTOR);
-  if (!startSource || startSource !== endSource || !container.contains(startSource)) return null;
-  return { range: range.cloneRange(), text, source: startSource };
+  if (startSource !== endSource) {
+    // A triple click on the last paragraph ends before the first letter of what comes next.
+    if (range.endOffset !== 0) return null;
+    range.setEnd(startSource, startSource.childNodes.length);
+    const letters = (words: string) => words.replace(/\s+/g, "");
+    if (letters(range.toString()) !== letters(text)) return null;
+  }
+  return { range, text, source: startSource };
 }
 
 export function createSelectionQuote(text: string, source: HTMLElement): QuotedAssistantMessage {

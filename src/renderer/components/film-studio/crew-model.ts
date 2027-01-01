@@ -177,6 +177,12 @@ export function describeSend(receivers: readonly StudioSeat[]): string {
   ].join(" ");
 }
 
+/** A message about what an agent wrote: the words first, as a quote. */
+export function quoteMessage(quote: string, body: string): string {
+  const quoted = quote.split("\n").map((line) => `> ${line}`.trimEnd());
+  return `${quoted.join("\n")}\n\n${body}`;
+}
+
 /**
  * The line under a message about who has it, or null. What an agent wrote to another one also says
  * that it arrived; for the person's own messages and those to everyone only what waits is said.

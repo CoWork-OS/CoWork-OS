@@ -1432,6 +1432,11 @@ export class TaskExecutor {
   private provider!: LLMProvider;
   /** A Studio wake grants no permission to use a plan. Replaced on each new turn. */
   private studioTurn?: AgentConfig["studioInitialTurn"];
+  /**
+   * The crew's message that may use the person's plan, because they allowed that for its project.
+   * Kept after its permit is used up: a turn that recovers comes here again with the same message.
+   */
+  private allowedStudioMessage?: string;
   /** The route and saved connection settings `provider` was built from. */
   private providerConnection?: {
     type: LLMProviderType;
@@ -3962,7 +3967,7 @@ export class TaskExecutor {
     return isPersonalRuntime(this.task.agentConfig) ? name : `${name} via ACP`;
   }
 
-  /** A person's own program runs only turns they started here; acpx agents need no permit. */
+  /** A person's own program runs only turns they allowed here; acpx agents need no permit. */
   private admitExternalRuntimeTurn(turn: ClaudeCodeTurn): void {
     if (!isPersonalRuntime(this.task.agentConfig)) return;
     if (isClaudeCodeRuntime(this.task.agentConfig)) admitClaudeCodeTurn(this.task, turn);
@@ -34330,7 +34335,15 @@ ${this.formatGoalStatusMessage()}`;
     await this.getLifecycleMutex().runExclusive(async () => {
       if (this.shutdownRequested) return;
       // The first task can wait in the daemon's queue long after Studio accepted it.
-      this.studioTurn = this.task.agentConfig?.studioInitialTurn;
+      const origin = this.task.agentConfig?.studioInitialTurn;
+      if (origin !== "project") this.studioTurn = origin;
+      // The person can take the project's yes back while this waits. A turn that began goes on.
+      else if (this.studioTurn !== "person") {
+        const { id } = this.task;
+        const allowed =
+          claudeCodeTurnPermits.hasProjectTask(id) || claudeCodeTurnPermits.hasResume(id);
+        this.studioTurn = allowed ? "person" : "automatic";
+      }
       if (this.studioTurn) this.assertStudioTurn();
       this.restoreLostTemporaryFolder();
       this.appendTaskContextNote("BEFORE YOU START:", this.task.agentConfig?.startNote ?? "");
@@ -45470,8 +45483,11 @@ Return ONLY a JSON object:
     }
     if (this.isAcpxExternalRuntimeTask()) {
       this.nativeOutputCheck = undefined;
+      // A message of a Studio crew goes on to the program's admission, which refuses it without
+      // the permit of a project where the person let messages start agents.
       const acceptsQueued =
-        isPersonalRuntime(this.task.agentConfig) && options?.messageSource !== "agent";
+        isPersonalRuntime(this.task.agentConfig) &&
+        (options?.messageSource !== "agent" || options.notificationKind === "studio");
       if (options?.onAccepted && !acceptsQueued) {
         throw new Error(
           "Queued agent message delivery is unavailable for external ACP runtimes because they do not expose a durable prompt-acceptance boundary.",
@@ -45741,8 +45757,17 @@ Return ONLY a JSON object:
     const studioWake =
       opts?.messageContext?.messageSource === "agent" &&
       opts.messageContext.notificationKind === "studio";
+    if (
+      studioWake &&
+      followUpMessageId &&
+      claudeCodeTurnPermits.takeProjectMessage(this.task.id, followUpMessageId)
+    ) {
+      this.allowedStudioMessage = followUpMessageId;
+    }
     this.studioTurn = studioWake
-      ? "automatic"
+      ? followUpMessageId && this.allowedStudioMessage === followUpMessageId
+        ? "person"
+        : "automatic"
       : this.task.agentConfig?.studioInitialTurn && this.task.agentConfig.modelPinned
         ? "person"
         : undefined;

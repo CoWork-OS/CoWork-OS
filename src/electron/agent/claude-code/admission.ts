@@ -15,10 +15,42 @@ export type ClaudeCodeTurn =
   | { kind: "resume" }
   | { kind: "follow_up"; message: string; messageId?: string; fromPerson: boolean };
 
+type TurnPermits = Pick<
+  ClaudeCodeTurnPermits,
+  "takeTask" | "takeMessage" | "takeResume" | "takeProjectTask" | "takeProjectMessage"
+>;
+
 export interface AdmissionDeps {
   isEnabled?: () => boolean;
   headless?: () => boolean;
-  permits?: Pick<ClaudeCodeTurnPermits, "takeTask" | "takeMessage" | "takeResume">;
+  permits?: TurnPermits;
+}
+
+/**
+ * Uses up the permit of this turn and says whether there was one: the person's own, or that of a
+ * Studio project where they let the crew's messages start agents. Shared with added agents.
+ */
+export function takeTurnPermit(
+  task: Task,
+  turn: ClaudeCodeTurn,
+  permits: TurnPermits = claudeCodeTurnPermits,
+): boolean {
+  switch (turn.kind) {
+    case "initial":
+      return (
+        permits.takeTask({
+          id: task.id,
+          parentTaskId: task.parentTaskId,
+          prompt: task.rawPrompt || task.userPrompt || task.prompt,
+        }) || permits.takeProjectTask(task.id)
+      );
+    case "resume":
+      return permits.takeResume(task.id);
+    case "follow_up":
+      return turn.fromPerson
+        ? permits.takeMessage(task.id, turn.message, turn.messageId)
+        : turn.messageId !== undefined && permits.takeProjectMessage(task.id, turn.messageId);
+  }
 }
 
 export function admitClaudeCodeTurn(
@@ -27,17 +59,7 @@ export function admitClaudeCodeTurn(
   deps: AdmissionDeps = {},
 ): void {
   // The permit is used up first, so a refused turn can't be replayed later without the person.
-  const permits = deps.permits ?? claudeCodeTurnPermits;
-  const permitted =
-    turn.kind === "initial"
-      ? permits.takeTask({
-          id: task.id,
-          parentTaskId: task.parentTaskId,
-          prompt: task.rawPrompt || task.userPrompt || task.prompt,
-        })
-      : turn.kind === "resume"
-        ? permits.takeResume(task.id)
-        : turn.fromPerson && permits.takeMessage(task.id, turn.message, turn.messageId);
+  const permitted = takeTurnPermit(task, turn, deps.permits);
 
   if (!(deps.isEnabled ?? ClaudeCodeSettingsManager.isEnabled.bind(ClaudeCodeSettingsManager))()) {
     throw claudeCodeErrors.disabled();

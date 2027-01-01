@@ -28,7 +28,7 @@ import {
 } from "../NoteList";
 import { decisionOn, isReplaced, waitsForDecision } from "../format";
 import { firstCut, keepCut, ReviewTab } from "../ReviewTab";
-import { useCutVersion } from "../use-cut-player";
+import { useCutVersion, watchFrames } from "../use-cut-player";
 import type { FilmPageContext } from "../studio-page";
 import { emptyFilmSnapshot, filmSnapshot, STUDIO_NOW } from "./fixtures";
 import { preview } from "./preview";
@@ -95,6 +95,53 @@ describe("frames", () => {
     stop();
     clock.set(5);
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the frame while it plays", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is that of each picture as it is drawn", () => {
+    const video = {
+      videoWidth: 1920,
+      requestVideoFrameCallback: vi.fn(() => 7),
+      cancelVideoFrameCallback: vi.fn(),
+    };
+    const frames: number[] = [];
+    const stop = watchFrames(video as never, 24, (frame) => frames.push(frame));
+    const draw = (mediaTime: number) =>
+      (video.requestVideoFrameCallback.mock.lastCall as unknown as [Function])[0](0, { mediaTime });
+    draw(0);
+    draw(0.5);
+    expect(frames).toEqual([0, 12]);
+    stop();
+    expect(video.cancelVideoFrameCallback).toHaveBeenCalledWith(7);
+  });
+
+  it("follows the sound of a cut without a picture", () => {
+    const refresh = vi.fn((_tick: () => void) => 9);
+    const cancel = vi.fn();
+    vi.stubGlobal("requestAnimationFrame", refresh);
+    vi.stubGlobal("cancelAnimationFrame", cancel);
+    const video = {
+      videoWidth: 0,
+      readyState: 4,
+      currentTime: 0,
+      requestVideoFrameCallback: vi.fn(),
+    };
+    const frames: number[] = [];
+    const stop = watchFrames(video as never, 24, (frame) => frames.push(frame));
+    for (const time of [0, 0.02, 0.5, 1.99]) {
+      video.currentTime = time;
+      refresh.mock.lastCall![0]();
+    }
+    // Its file opens again: the place it was at stays until there is sound.
+    Object.assign(video, { readyState: 0, currentTime: 0 });
+    refresh.mock.lastCall![0]();
+    expect(frames).toEqual([0, 0, 12, 47]);
+    expect(video.requestVideoFrameCallback).not.toHaveBeenCalled();
+    stop();
+    expect(cancel).toHaveBeenCalledWith(9);
   });
 });
 

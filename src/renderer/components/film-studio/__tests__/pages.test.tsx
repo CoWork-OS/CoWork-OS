@@ -221,7 +221,7 @@ describe("projects", () => {
   ] as const)("keeps %s on a usable project tab at %i", (tab, at) => {
     const html = render(tab, at);
     expect(words(html)).toContain("Write one chapter.");
-    expect(html).toContain('aria-valuetext="0 / 1 work item"');
+    expect(html).toContain('aria-valuetext="0 / 1 to-do"');
     expect(words(html)).toContain("Opening");
     expect(words(html)).toContain("Message @author");
     expect(words(html)).toContain("Author account");
@@ -243,15 +243,15 @@ describe("projects", () => {
     expect(edit).toMatch(/<option[^>]*selected[^>]*>Agent removed/);
     expect(edit).toContain(">Unassigned</option>");
     const submit = renderToStaticMarkup(<AddFile page={page} initialItem="removed" close={noop} />);
-    expect(submit).toMatch(/<option[^>]*selected[^>]*>Work item removed/);
+    expect(submit).toMatch(/<option[^>]*selected[^>]*>To-do removed/);
     expect(submit).toContain(">Entire project</option>");
   });
 
-  it("distinguishes work items from frame counts for screen readers", () => {
+  it("distinguishes to-dos from frame counts for screen readers", () => {
     const work = renderToStaticMarkup(
-      <ProgressBar label="Work in Field notes" unit="work item" done={1} total={2} />,
+      <ProgressBar label="Work in Field notes" unit="to-do" done={1} total={2} />,
     );
-    expect(work).toContain('aria-valuetext="1 / 2 work items"');
+    expect(work).toContain('aria-valuetext="1 / 2 to-dos"');
     const film = renderToStaticMarkup(<ProgressBar label="Shots" done={1} total={2} />);
     expect(film).toContain('aria-valuetext="1 / 2 frames"');
   });
@@ -351,15 +351,22 @@ describe("the parts around the tabs", () => {
   };
 
   it("has the crew first among its tabs", () => {
-    const names = [...whole("shots", 1200).matchAll(/role="tab"[^>]*>([A-Za-z]+)/g)];
+    const names = [...whole("shots", 1200).matchAll(/role="tab"[^>]*>([A-Za-z-]+)/g)];
     expect(names.map(([, name]) => name)).toEqual([
       "Crew",
       "Shots",
-      "Work",
+      "To-dos",
       "Machines",
       "Files",
       "Review",
     ]);
+  });
+
+  it("says what the to-dos of a film are for before there is one", () => {
+    const text = words(whole("work", 1200));
+    expect(text).toContain("Work that isn’t a shot, such as the story, the music or the titles.");
+    expect(text).toContain("Only you can mark one done.");
+    expect(text).not.toMatch(/0 of 0|Files · 0/);
   });
 
   it("has the channel beside the tabs in a wide window", () => {

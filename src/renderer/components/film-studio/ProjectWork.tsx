@@ -11,6 +11,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import {
+  isFilmProject,
   isStudioItemCode,
   STUDIO_ITEM_STATUSES,
   STUDIO_LIMITS,
@@ -214,30 +215,43 @@ export function WorkTab(page: ProjectPageContext) {
             <StudioMarkdown text={project.brief} inert />
           </div>
         )}
-        <div className="fs-work-summary">
-          <span className="fs-num">
-            {done} of {items.length} done
-          </span>
-          <ProgressBar label="Completed work" unit="work item" done={done} total={items.length} />
-          <Button size="sm" variant="plain" icon={FileText} onClick={() => openTab("files")}>
-            Files · {outputs.length}
-          </Button>
-        </div>
+        {items.length + outputs.length > 0 && (
+          <div className="fs-work-summary">
+            {items.length > 0 && (
+              <>
+                <span className="fs-num">
+                  {done} of {items.length} done
+                </span>
+                <ProgressBar label="To-dos done" unit="to-do" done={done} total={items.length} />
+              </>
+            )}
+            <Button size="sm" variant="plain" icon={FileText} onClick={() => openTab("files")}>
+              Files · {outputs.length}
+            </Button>
+          </div>
+        )}
       </Section>
       <Section
-        title="Work items"
+        title="To-dos"
         actions={
           <Button variant="primary" size="sm" icon={Plus} onClick={() => setEdit("new")}>
-            Add work item
+            Add to-do
           </Button>
         }
       >
+        <p className="fs-quiet">
+          {isFilmProject(project)
+            ? "Work that isn’t a shot, such as the story, the music or the titles."
+            : "What has to be done for this project."}{" "}
+          Each to-do shows who does it and how far it is. You and the agents can add them. Only you
+          can mark one done.
+        </p>
         {items.length === 0 ? (
           <NoWorkYet example={profile.exampleTitle} seats={seats} onCrew={() => openTab("crew")} />
         ) : (
           <>
             <Segmented
-              label="Show work"
+              label="Show to-dos"
               value={filter}
               onChange={setFilter}
               options={[
@@ -312,7 +326,7 @@ export function WorkTab(page: ProjectPageContext) {
                 );
               })}
             </ul>
-            {!visible.length && <p className="fs-quiet">No work items in this view.</p>}
+            {!visible.length && <p className="fs-quiet">No to-dos in this view.</p>}
           </>
         )}
       </Section>
@@ -328,7 +342,7 @@ export function WorkTab(page: ProjectPageContext) {
   );
 }
 
-/** What happens next in a project without work items: an agent plans them, or somebody has to. */
+/** What happens next in a project without to-dos: an agent plans them, or somebody has to. */
 function NoWorkYet({
   example,
   seats,
@@ -357,7 +371,7 @@ function NoWorkYet({
   if (working) {
     return (
       <EmptyState title={`@${working.handle} is at work`}>
-        The work items it plans appear here. It writes to you in the channel when it needs you.
+        Any to-dos it adds appear here. It writes to you in the channel when it needs you.
       </EmptyState>
     );
   }
@@ -371,14 +385,14 @@ function NoWorkYet({
           </Button>
         }
       >
-        It reads the brief, plans the work and does it. You can also write the work items yourself.
+        It reads the brief, plans the work and does it. You can also write the to-dos yourself.
       </EmptyState>
     );
   }
   return (
-    <EmptyState title={example}>
-      Add a work item, assign an agent and send the instructions when you’re ready. Assignment alone
-      starts nothing.
+    <EmptyState title="No to-dos yet">
+      Add one, such as “{example}”, and choose who does it. Saving it doesn’t start the agent. Its
+      Message button does.
     </EmptyState>
   );
 }
@@ -431,7 +445,7 @@ export function ItemForm({ page, item, close }: WithPage & { item?: StudioItem }
   return (
     <>
       <Dialog
-        title={item ? "Edit work item" : "Add work item"}
+        title={item ? "Edit to-do" : "Add to-do"}
         dirty={dirty}
         busy={actions.isPending(key)}
         onClose={close}
@@ -455,7 +469,7 @@ export function ItemForm({ page, item, close }: WithPage & { item?: StudioItem }
               pending={actions.isPending(key)}
               disabled={!valid}
             >
-              {item ? "Save changes" : "Save work item"}
+              {item ? "Save changes" : "Save to-do"}
             </Button>
           </>
         }
@@ -477,7 +491,7 @@ export function ItemForm({ page, item, close }: WithPage & { item?: StudioItem }
           <Field
             label="Code"
             error={code ? codeError : null}
-            hint="Used for reservations. Fixed after saving."
+            hint="Agents use it too. Fixed after saving."
           >
             {(props) => (
               <input
@@ -539,7 +553,7 @@ export function ItemForm({ page, item, close }: WithPage & { item?: StudioItem }
           title={"Remove " + code + "?"}
           message="The reservation is released. Files and reviews stay in this project."
           danger
-          confirmLabel="Remove work item"
+          confirmLabel="Remove to-do"
           onCancel={() => setRemoving(false)}
           onConfirm={async () => {
             setRemoving(false);
@@ -599,11 +613,11 @@ export function OutputsTab(page: ProjectPageContext & { initialItem?: string }) 
             {items.length > 0 && (
               <select
                 className="fs-input"
-                aria-label="Files by work item"
+                aria-label="Files by to-do"
                 value={byItem}
                 onChange={(event) => setSelectedItem(event.target.value)}
               >
-                <option value="">All work items</option>
+                <option value="">All to-dos</option>
                 {items.map((item) => (
                   <option value={item.id} key={item.id}>
                     {item.code} · {item.title}
@@ -799,7 +813,7 @@ export function AddFile({ page, close, initialItem }: WithPage & { initialItem: 
           />
         )}
       </Field>
-      <Field label="Work item" optional>
+      <Field label="To-do" optional>
         {(props) => (
           <select
             {...props}
@@ -809,7 +823,7 @@ export function AddFile({ page, close, initialItem }: WithPage & { initialItem: 
           >
             {itemGone && (
               <option value={itemId} disabled>
-                Work item removed. Choose where to submit.
+                To-do removed. Choose where to submit.
               </option>
             )}
             <option value="">Entire project</option>

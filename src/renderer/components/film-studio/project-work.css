@@ -43,6 +43,10 @@ html:root .film-studio .fs-work-summary {
   font-size: var(--fs-text-m);
   color: var(--calm-text-secondary);
 }
+/* The files stay at the end while there is no to-do to count. */
+html:root .film-studio .fs-work-summary > :last-child {
+  grid-column: 3;
+}
 html:root .film-studio .fs-work-entry {
   display: flex;
   align-items: center;

@@ -1,9 +1,10 @@
 /** The crew, the channel and their dialogs as markup. Rules in words are in crew-model.test.ts. */
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StudioFilmSnapshot, StudioTurn } from "../../../../shared/studio";
 import type { StudioActions, StudioRead } from "../../../state/film-studio-store";
+import type { SelectionReplyPopover } from "../../MainContent/SelectionReplyPopover";
 import { AddAgentDialog, describeWaking } from "../AddAgentDialog";
 import { NEW_RUNTIME } from "../agent-runtime";
 import { AgentCard } from "../AgentCard";
@@ -45,6 +46,17 @@ vi.mock("../../../state/film-studio-store", async (load) => ({
 vi.mock("../use-agent-sources", async (load) => ({
   ...(await load<typeof import("../use-agent-sources")>()),
   useAgentSources: () => reads.sources,
+}));
+
+/** What Latest work gives to the popover over selected words; selecting needs a real window. */
+const quoting = vi.hoisted(() => ({
+  props: null as unknown as ComponentProps<typeof SelectionReplyPopover>,
+}));
+vi.mock("../../MainContent/SelectionReplyPopover", () => ({
+  SelectionReplyPopover: (props: typeof quoting.props) => {
+    quoting.props = props;
+    return null;
+  },
 }));
 
 const noop = () => undefined;
@@ -207,6 +219,45 @@ describe("crew", () => {
     expect(words(crew())).toContain("What the agents write about their work");
     reads.updates = live(null, { error: "The list could not be read." });
     expect(words(crew())).toContain("The list could not be read.");
+  });
+
+  it("sends words selected in the latest work to the agent that wrote them, as a quote", async () => {
+    const snapshot = filmSnapshot();
+    const [seat] = snapshot.seats;
+    const request = vi.fn(async () => ({ ok: true as const, value: undefined }));
+    const notify = vi.fn();
+    reads.updates = live(
+      [{ at: STUDIO_NOW, commands: 0, reads: 0, pages: 0, files: [], pictures: [] }].map(
+        (update) => ({ ...update, id: "u1", seatId: seat.id, text: "The cuts fall." }),
+      ),
+    );
+    const html = crew(
+      pageOf(snapshot, { actions: actions({ request: request as never }), notify }),
+    );
+    expect(html).toContain(`data-reply-source="" data-reply-seat-id="${seat.id}"`);
+
+    const from = (replySeatId: string) => ({ dataset: { replySeatId } }) as unknown as HTMLElement;
+    const { agentName, note, onReply } = quoting.props;
+    expect(typeof agentName === "function" && agentName(from(seat.id))).toBe(`@${seat.handle}`);
+    expect(note?.(from(seat.id))).toContain(`@${seat.handle}`);
+    const reply = (text: string, source = from(seat.id)) =>
+      onReply(text, { message: "cuts fall" }, false, source);
+    await expect(reply("Where?")).resolves.toBe(true);
+    expect(request).toHaveBeenCalledWith(`message-quote:${seat.id}`, "messages.send", {
+      filmId: snapshot.film.id,
+      body: "> cuts fall\n\nWhere?",
+      toSeatIds: [seat.id],
+      toEveryone: false,
+    });
+    expect(notify).toHaveBeenCalledOnce();
+
+    // What can't be sent says why, and what was typed stays in the box.
+    await expect(reply("x".repeat(8_000))).resolves.toContain("8,000 characters");
+    await expect(reply("Where?", from("somebody-who-left"))).resolves.toContain("left the crew");
+    expect(request).toHaveBeenCalledOnce();
+    request.mockResolvedValueOnce({ ok: false, error: "The project is archived." } as never);
+    await expect(reply("Where?")).resolves.toBe("The project is archived.");
+    expect(notify).toHaveBeenCalledOnce();
   });
 
   it("starts with one button when there is nobody", () => {

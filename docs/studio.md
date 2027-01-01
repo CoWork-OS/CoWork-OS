@@ -183,6 +183,10 @@ made or looked at. Click a picture to see it large. An agent that works for a wh
 gets a new entry every five minutes. An agent on a server has no pictures here and shows the time
 at which its turn began. What agents write to one another is in the channel.
 
+To answer what an agent wrote, select the words, click **Quote**, write your message and press
+**Enter**. It goes to that agent, with the quote above it, and shows in the channel. The line under
+the message box says whether it starts the agent now.
+
 ### The channel
 
 You and the agents write to each other in one channel. Address one agent, several or

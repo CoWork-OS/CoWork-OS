@@ -277,6 +277,84 @@ export default async function run(context) {
   await page.keyboard.press("Escape");
   await page.getByRole("dialog").waitFor({ state: "detached" });
 
+  // Words selected there go to the agent that wrote them, as a quote.
+  const quoted = "almost white from frame 150 on";
+  const drag = async (from, to) => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 5 });
+    await page.mouse.move(to.x, to.y, { steps: 5 });
+    await page.mouse.up();
+  };
+  // Measured right before each use, because a click or a drag can scroll the page.
+  const findWords = () =>
+    update.first().evaluate((entry, words) => {
+      const walker = document.createTreeWalker(entry, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const from = walker.currentNode.data.indexOf(words);
+        if (from < 0) continue;
+        const range = document.createRange();
+        range.setStart(walker.currentNode, from);
+        range.setEnd(walker.currentNode, from + words.length);
+        const [first, last] = [range.getClientRects()[0], [...range.getClientRects()].at(-1)];
+        return [
+          { x: first.left + 0.5, y: first.top + first.height / 2 },
+          { x: last.right + 0.5, y: last.top + last.height / 2 },
+        ];
+      }
+      return null;
+    }, quoted);
+  const wordEnds = async () => {
+    await update.first().scrollIntoViewIfNeeded();
+    const ends = await findWords();
+    assert(ends, "the words of @light are on the page");
+    return ends;
+  };
+  const quoteButton = button("Quote", { exact: true });
+  // Two entries are not one agent's words.
+  const [start] = await wordEnds();
+  const other = await page.locator(".fs-update", { hasNot: made }).last().boundingBox();
+  await drag(start, { x: other.x + 60, y: other.y + other.height - 16 });
+  await page.waitForTimeout(300);
+  assert.equal(await quoteButton.count(), 0, "a selection over two entries can't be quoted");
+  // A click ends each selection: a drag that starts on selected words would move them.
+  const unselect = () => page.getByRole("heading", { name: "Latest work", exact: true }).click();
+  await unselect();
+  // A triple click selects the whole paragraph.
+  const [inWords] = await wordEnds();
+  await page.mouse.click(inWords.x, inWords.y, { clickCount: 3 });
+  await quoteButton.waitFor();
+  await unselect();
+  await quoteButton.waitFor({ state: "detached" });
+  await drag(...(await wordEnds()));
+  await quoteButton.waitFor();
+  await shot("07f-selected");
+  await quoteButton.click();
+  const quoteReply = page.getByRole("textbox", { name: "Reply to @light", exact: true });
+  await quoteReply.fill("Lower it by a quarter first.");
+  await page.getByText("Starts @light.", { exact: true }).waitFor();
+  await shot("07g-quote");
+  // The reply stays when newer work pushes the quoted entry out of the list.
+  const quotedEntry = page.locator(".fs-update", { hasText: quoted }).first();
+  await quotedEntry.evaluate((entry) => (entry.style.display = "none"));
+  await page.waitForTimeout(300);
+  assert(await quoteReply.isVisible(), "a reply being written stays without its entry");
+  await quotedEntry.evaluate((entry) => (entry.style.display = ""));
+  await quoteReply.press("Enter");
+  await quoteReply.waitFor({ state: "detached" });
+  const quoting = await until("the quote in the channel", async () =>
+    (await film()).messages.find((entry) => entry.body.includes("a quarter first")),
+  );
+  assert.equal(quoting.body, `> ${quoted}\n\nLower it by a quarter first.`);
+  const light = (await film()).seats.find((seat) => seat.handle === "light");
+  assert.deepEqual([quoting.toSeatIds, quoting.toEveryone], [[light.id], false]);
+  await until("the quote in front of @light", () => seen.light.join("\n").includes(`> ${quoted}`));
+  await until("a quiet crew after the quote", async () =>
+    (await film()).seats.every((seat) => seat.state === "idle"),
+  );
+  await shot("07h-quoted");
+  console.log("Words selected in Latest work went to their agent as a quote.");
+
   // From the session of an agent, one click leads back to its crew, also from the sidebar.
   const backToCrew = button("Back to the crew of First light", { exact: true });
   const crewShows = () =>

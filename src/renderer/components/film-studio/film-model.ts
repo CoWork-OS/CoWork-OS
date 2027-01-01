@@ -7,6 +7,7 @@ import {
   isShotCounted,
   shotFrameCount,
   STUDIO_LIMITS,
+  type StudioCut,
   type StudioDetectedShot,
   type StudioFilmSnapshot,
   type StudioJob,
@@ -60,6 +61,35 @@ export function seatOf(
 
 export function shotsInOrder(snapshot: Pick<StudioFilmSnapshot, "shots">): StudioShot[] {
   return [...snapshot.shots].sort((a, b) => a.position - b.position);
+}
+
+/**
+ * The videos a shot without a frames folder was handed in as, newest first. Such a shot, the
+ * soundtrack for example, has nothing to count. With a folder, its frames are what it shows.
+ */
+export function shotVersions(
+  shot: Pick<StudioShot, "id" | "framesDir">,
+  cuts: readonly StudioCut[],
+): StudioCut[] {
+  if (shot.framesDir) return [];
+  return cuts.filter((cut) => cut.shotId === shot.id).sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/**
+ * How wide each shot is in the strip: as wide as it is long. One without a frames folder gets
+ * the usual width of the others, or a soundtrack as long as the film would fill the strip.
+ */
+export function stripWidths(shots: readonly StudioShot[]): Map<string, number> {
+  const drawn = shots.filter((shot) => shot.framesDir).map(shotFrameCount);
+  const usual = drawn.length
+    ? Math.round(drawn.reduce((sum, frames) => sum + frames, 0) / drawn.length)
+    : null;
+  return new Map(
+    shots.map((shot) => [
+      shot.id,
+      Math.max(1, shot.framesDir ? shotFrameCount(shot) : (usual ?? shotFrameCount(shot))),
+    ]),
+  );
 }
 
 export interface FilmTotals {

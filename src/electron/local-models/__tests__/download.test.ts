@@ -24,7 +24,10 @@ function server(body: Buffer = content, cutAt?: number) {
       start(controller) {
         controller.enqueue(new Uint8Array(body.subarray(from, until)));
         if (until === undefined) controller.close();
-        else setTimeout(() => controller.error(new Error("connection lost")), 5);
+      },
+      // Runs once the bytes above were read. An earlier error would throw them away.
+      pull(controller) {
+        controller.error(new Error("connection lost"));
       },
     });
     return new Response(stream, {

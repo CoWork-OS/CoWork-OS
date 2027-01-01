@@ -13,7 +13,9 @@ import {
   missingFrames,
   nextShotCode,
   pictureVersion,
+  shotVersions,
   shotWithoutClick,
+  stripWidths,
   suggestedFolders,
 } from "../film-model";
 import { coverageOf, detectedShots, filmSnapshot, FILM_ID, machinesSnapshot } from "./fixtures";
@@ -191,6 +193,38 @@ describe("a film", () => {
   it("leaves cards without a reading out of the mean load", () => {
     expect(meanLoad(machinesSnapshot())).toBeCloseTo((91 + 88 + 93 + 2) / 4);
     expect(meanLoad(machinesSnapshot({ machines: [] }))).toBeNull();
+  });
+});
+
+describe("a shot handed in as videos", () => {
+  const { shots, cuts } = filmSnapshot();
+  const sound = { ...shots[0], id: "sound", code: "soundtrack", framesDir: "", frameEnd: 719 };
+  const handedIn = [1, 3, 2].map((n) => ({
+    ...cuts[0],
+    id: `v${n}`,
+    shotId: "sound",
+    createdAt: n,
+  }));
+
+  it("lists its own videos, newest first, only while it has no frames folder", () => {
+    const all = [...cuts, ...handedIn];
+    expect(shotVersions(sound, all).map(({ id }) => id)).toEqual(["v3", "v2", "v1"]);
+    expect(shotVersions({ ...sound, framesDir: "kareler/sound" }, all)).toEqual([]);
+    expect(shotVersions(shots[0], all)).toEqual([]);
+  });
+
+  it("is as wide in the strip as the others usually are", () => {
+    const drawn = [
+      { ...shots[0], id: "short", framesDir: "a", frameStart: 1, frameEnd: 72 },
+      { ...shots[0], id: "long", framesDir: "b", frameStart: 1, frameEnd: 144 },
+    ];
+    expect([...stripWidths([sound, ...drawn])]).toEqual([
+      ["sound", 108],
+      ["short", 72],
+      ["long", 144],
+    ]);
+    // Nothing to go by yet: the planned lengths.
+    expect([...stripWidths([{ ...sound, frameStart: 1, frameEnd: 50 }])]).toEqual([["sound", 50]]);
   });
 });
 

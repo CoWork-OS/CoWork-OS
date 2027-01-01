@@ -325,6 +325,40 @@ describe("film page", () => {
   });
 });
 
+describe("a soundtrack among the shots", () => {
+  const base = filmSnapshot();
+  const sound = { ...base.shots[0], id: "sound", code: "soundtrack", framesDir: "" };
+  const snapshot = filmSnapshot({
+    shots: [sound, ...base.shots],
+    cuts: [1, 2, 3].map((n) => ({
+      ...base.cuts[0],
+      id: `sound-${n}`,
+      shotId: "sound",
+      label: `Sound v00${n}`,
+      path: `sound/v00${n}/review.mp4`,
+      createdAt: STUDIO_NOW - 10_000 + n,
+    })),
+  });
+
+  it("plays its newest version and lists them all instead of missing frames", () => {
+    width.value = 1_000;
+    const html = renderToStaticMarkup(shotsTab(pageOf(snapshot), "sound"));
+    const detail = html.slice(html.indexOf('class="fs-shot-detail"'));
+    expect(detail).toContain('<div role="group" aria-label="Sound v003">');
+    expect(detail).toContain('aria-label="Versions of soundtrack"');
+    expect(words(detail)).toMatch(/Versions 3 Open on Review.*v003.*v002.*v001/);
+    expect(words(detail)).not.toMatch(/No folder for the frames|Missing|Render on a machine/);
+    expect(html).toContain(`aria-label="soundtrack, ${sound.title}, 3 versions"`);
+  });
+
+  it("keeps the frames view for a shot that has a frames folder", () => {
+    width.value = 1_000;
+    const html = renderToStaticMarkup(shotsTab(pageOf(snapshot), "shot-3"));
+    expect(html).toContain('aria-label="Finished frames"');
+    expect(html).not.toContain("Versions of");
+  });
+});
+
 describe("the parts around the tabs", () => {
   const whole = (tab: StudioTab, at: number, place: Partial<StudioPlace> = {}) => {
     width.value = at;

@@ -96,6 +96,26 @@ export default async function run({ model, shot, app, page }) {
   assert(seen[0].includes(GOAL), "The agent reads the person's own words");
   console.log("One sentence made the folder, the project, its agent and its plan.");
 
+  // A name without a verb. The agent's first message must still be taken as work to do.
+  const FILM = "A short film about a paper snow leopard.";
+  let given;
+  model.reply = async ({ messages, tools }) => {
+    const text = JSON.stringify(messages);
+    if (!text.includes("You are @lead on the") || !text.includes(FILM)) return "Done.";
+    given ??= tools;
+    if (!tools.includes("studio_item_update")) return "I would plan the shots first.";
+    return text.includes("Plan the shots") ? "The plan is ready." : call("studio_item_update", { code: "plan", title: "Plan the shots" });
+  };
+  await button("All projects").click();
+  await button("New project").click();
+  await goal.fill(FILM);
+  await button("Start", dialog()).click();
+  await page.getByText("Plan the shots", { exact: true }).first().waitFor({ timeout: 60_000 }).catch(() => {});
+  assert(given?.includes("studio_item_update"), "The first turn has the tools to plan with");
+  assert(given.includes("run_command"), "And those to do the work");
+  await page.getByText("Plan the shots", { exact: true }).first().waitFor();
+  await capture("05-film-plan");
+
   // What was typed goes along to the full form, which starts nothing.
   await button("All projects").click();
   await button("New project").click();
@@ -108,7 +128,7 @@ export default async function run({ model, shot, app, page }) {
   assert(await dialog().getByRole("radio", { name: "Research", exact: true }).isChecked());
   await capture("06-myself");
   await button("Cancel", dialog()).click();
-  assert.equal((await ask("projects.list", { archived: false })).length, 1);
+  assert.equal((await ask("projects.list", { archived: false })).length, 2);
 
   await app.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows().find((w) =>

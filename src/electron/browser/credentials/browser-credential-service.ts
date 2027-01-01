@@ -96,9 +96,20 @@ export class BrowserCredentialService {
   prompts(): BrowserVaultPrompt[] {
     return [...this.pending.values()].map(({ prompt }) => ({ ...prompt }));
   }
+  /**
+   * Ends what a task's own vault commands asked. A page's sign-in belongs to its tab, which the
+   * person may still be using after the run ends; `BrowserPageSignIn` ends it with the page.
+   */
   cancelTask(taskId: string) {
-    for (const { prompt } of this.pending.values())
-      if (prompt.taskId === taskId) this.respond(prompt.id, null);
+    for (const prompt of this.commandPrompts(taskId)) this.respond(prompt.id, null);
+  }
+  private commandPrompts(taskId: string, sessionId?: string): BrowserVaultPrompt[] {
+    return this.prompts().filter(
+      (prompt) =>
+        prompt.kind !== "page_login" &&
+        prompt.taskId === taskId &&
+        (!sessionId || prompt.sessionId === sessionId),
+    );
   }
   hasPrompt(taskId?: string, sessionId?: string): boolean {
     return this.prompts().some(
@@ -255,15 +266,13 @@ export class BrowserCredentialService {
       let changed = false;
       const invalidate = () => {
         changed = true;
-        for (const { prompt } of this.pending.values())
-          if (prompt.taskId === taskId && prompt.sessionId === sessionId)
-            this.respond(prompt.id, null);
+        for (const prompt of this.commandPrompts(taskId, sessionId)) this.respond(prompt.id, null);
       };
       signal?.addEventListener("abort", invalidate, { once: true });
       first.contents.on?.("did-start-navigation", invalidate);
       first.contents.on?.("destroyed", invalidate);
       const authorityWatch = setInterval(() => {
-        if (this.hasPrompt(taskId, sessionId)) void assertCurrent().catch(invalidate);
+        if (this.commandPrompts(taskId, sessionId).length) void assertCurrent().catch(invalidate);
       }, 1000);
       cleanUp = () => {
         clearInterval(authorityWatch);

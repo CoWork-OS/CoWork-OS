@@ -142,7 +142,9 @@ export class BrowserPageSignIn {
     const url = String(details?.url || "");
     const origin = originOf(url);
     // A picture or frame of another site must not be able to ask for a password on this page.
-    if (!origin || origin !== originOf(state.pageUrl || contents.getURL())) return null;
+    // The page shown counts besides the one loading: a download never replaces it.
+    const pages = [originOf(state.pageUrl), originOf(contents.getURL())];
+    if (!origin || !pages.includes(origin)) return null;
     if (state.refused.has(origin)) return null;
     // A refused picture or script leaves the page itself readable.
     const refuse = (outcome: PageSignInOutcome): null => {

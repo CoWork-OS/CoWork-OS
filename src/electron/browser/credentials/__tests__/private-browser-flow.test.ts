@@ -112,10 +112,20 @@ describe("private browser credentials", () => {
     expect(f.service.hasPrompt("task", "default")).toBe(true);
     expect(f.service.prompts()[0]).toMatchObject({ kind: "page_login", canRemember: false });
     expect(() => privateCaptureGuard()).toThrow();
+    // The end of the agent's run does not take the window away from the person.
+    f.service.cancelTask("task");
+    expect(f.service.prompts()).toHaveLength(1);
     await f.answer({ username: "ada", password: "fixture-secret-canary" });
     expect((await asked.answer)?.fields.password).toBe("fixture-secret-canary");
     expect(f.raw()).toBeUndefined();
     expect(JSON.stringify(f.audit.mock.calls)).not.toContain("fixture-secret-canary");
+    // Nor does a saved-login command that is still open when its page moves on.
+    const fill = f.service.execute("task", { action: "save_login" });
+    await vi.waitFor(() => expect(f.service.prompts()).toHaveLength(1));
+    f.service.askForPage(page);
+    f.contents.emit("did-start-navigation");
+    await fill;
+    expect(f.service.prompts()).toMatchObject([{ kind: "page_login" }]);
     expect(setup({ canPrompt: false }).service.askForPage(page)).toBeNull();
   });
   it("collects, seals, and fills a first login without secret-bearing results or audit events", async () => {

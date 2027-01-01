@@ -7,6 +7,7 @@ const PAGE = "https://staging.example/report";
 function setup(options: { owner?: PageSignInOwner | null; canAsk?: boolean } = {}) {
   let now = 1_000;
   let agent = false;
+  let shown = "";
   let count = 0;
   const open = new Map<string, (answer: { fields: Record<string, string> } | null) => void>();
   const answer = (id: string, fields: Record<string, string> | null) => {
@@ -33,7 +34,7 @@ function setup(options: { owner?: PageSignInOwner | null; canAsk?: boolean } = {
     },
     () => now,
   );
-  const contents = Object.assign(new EventEmitter(), { id: 7, getURL: () => "" });
+  const contents = Object.assign(new EventEmitter(), { id: 7, getURL: () => shown });
   signIn.attach(contents);
   const go = (url: string) =>
     contents.emit("did-start-navigation", { url, isMainFrame: true, isSameDocument: false });
@@ -58,6 +59,7 @@ function setup(options: { owner?: PageSignInOwner | null; canAsk?: boolean } = {
     setPopupHidden,
     go,
     request,
+    show: (url: string) => (shown = url),
     setAgent: (value: boolean) => (agent = value),
     wait: (ms: number) => (now += ms),
   };
@@ -122,6 +124,14 @@ describe("signing in to a password-protected page", () => {
     await settled(callback);
     expect(callback).toHaveBeenCalledWith();
     expect(f.ask).not.toHaveBeenCalled();
+  });
+
+  it("still lets the shown page ask after a download from another site", () => {
+    const f = setup();
+    f.show(PAGE);
+    f.go("https://files.example/archive.zip");
+    f.request("https://staging.example/data.json");
+    expect(f.ask).toHaveBeenCalledTimes(1);
   });
 
   it("follows a redirect of the page to another site", () => {

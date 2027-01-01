@@ -81,6 +81,16 @@ See [Release Notes 0.5.71](docs/release-notes-0.5.71.md) for highlights and upgr
 
 ### Fixed
 
+- An agent that has used up the web searches of one step is told that the limit is for that step only, and how many searches the task has left. Before, it could conclude that it may not search again at all.
+- In Studio, a crew agent that runs on a model from your providers is told to read the project and the files a message names before it plans its work, and to answer the message at the end.
+- The length of a film in Studio no longer counts a try of a part of a shot on top of the shot itself.
+- The card of a rented machine in Studio says when the machine really ends and why, for example when its cost limit is used up. For Lambda, where nothing ends a machine by itself, it says so.
+- When you open a machine to a Studio crew, its agents get a message. Before, agents that had asked for one kept waiting. They can also see whether a rented machine is still starting, is ready but not open to them, or is open, and when it ends.
+- An agent looks at pictures and PDF pages with the provider and model of its own task. Before, it could be told that no provider was set up when only the task had one.
+- In Studio, a crew agent whose tools are locked because it seems stuck can still hand over what it found. Before, its result was lost to the crew.
+- In Studio, a finished render of a few picked frames is no longer described as if most of its frames were missing.
+- In Studio, an agent that waits for messages or reads its inbox sees that a message came from you. Before, your message reached it without a sender, and it could ignore what you asked.
+- The message box of a Studio channel keeps the agents you chose when your text names another one. A name counts wherever it stands in the text, and a line under the box says who will not get the message.
 - A session that waits for a [usage limit](docs/providers.md#when-a-plans-usage-limit-is-reached) to reset goes on as soon as the plan works again, not only at the time the provider stated. A reminder for Claude Code or Codex comes early too, and **Try now** sends a waiting session on at once.
 - In Studio, the card of an added agent such as Codex says "Writes a message" instead of a technical tool name, and **Latest work** no longer lists your answer to a card as if the agent had written it.
 - **Word files keep their content when you save them in the document viewer.** Pressing Enter at the end of a paragraph could delete that paragraph from the file, text in tables could change or get lost, and choosing **Title** or **Heading** for the whole text could remove the pictures, the header and the footer.

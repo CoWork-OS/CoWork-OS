@@ -169,7 +169,7 @@ describe.skipIf(process.platform === "win32")("running the person's own Codex", 
     onReady = vi.fn();
   });
   afterEach(async () => {
-    agentPlanLimits.set(agent.id, undefined);
+    agentPlanLimits.clear(agent.id);
     await closeTaskConnection("codex-task");
     await closeAgentConnections(agent.id);
     fs.rmSync(base, { recursive: true, force: true });
@@ -600,13 +600,16 @@ describe.skipIf(process.platform === "win32")("running the person's own Codex", 
       expect(onRead).toHaveBeenCalledTimes(1);
     });
 
-    it("waits for the next turn when the access changed, or the agent takes none", async () => {
+    it("waits for the next turn when the access or model changed, or the agent takes none", async () => {
       plan({ turns: [[{ hang: true }]] });
       const turn = run();
       await soon(() => expect(onReady).toHaveBeenCalled());
       access = "ask";
       expect(turn.runner.addMessage("For the next one", [], vi.fn())).toBe(false);
       access = "full";
+      choices = { model: "astra-mini" };
+      expect(turn.runner.addMessage("For the other model", [], vi.fn())).toBe(false);
+      choices = {};
       agent.enabled = false;
       expect(turn.runner.addMessage("Turned off", [], vi.fn())).toBe(false);
       agent.enabled = true;
@@ -684,11 +687,49 @@ describe.skipIf(process.platform === "win32")("running the person's own Codex", 
     });
 
     it("shows none for an API key, also after a plan was used before", async () => {
-      agentPlanLimits.set("codex-1", { state: "available", windows: [] });
+      agentPlanLimits.reporter("codex-1").merge({ primary: limit(5, 300) });
+      expect(shown()).toHaveLength(1);
       plan({ accountType: "apiKey", turns: [[says("Hello")]] });
       await run();
       expect(agentPlanLimits.get("codex-1")).toBeUndefined();
       expect(params("account/rateLimits/read")).toEqual([]);
+    });
+
+    it("keeps what another session of the agent reported", () => {
+      const main = { limitId: "codex", primary: limit(10, 300) };
+      const mini = (used: number) => ({ limitId: "mini", primary: limit(used, 1_440) });
+      const first = agentPlanLimits.reporter("codex-1");
+      first.replace({ rateLimits: main, rateLimitsByLimitId: { mini: mini(10) } });
+      agentPlanLimits.reporter("codex-1").merge(mini(95));
+      first.merge({ ...main, primary: limit(12, 300) });
+      expect(shown()).toEqual([
+        ["5-hour limit", 12],
+        ["1-day limit (mini)", 95],
+      ]);
+    });
+
+    it("ignores a program that still runs with the account from before", () => {
+      const before = agentPlanLimits.reporter("codex-1");
+      before.merge({ primary: limit(100, 300) });
+      agentPlanLimits.clear("codex-1");
+      before.merge({ primary: limit(100, 300) });
+      expect(shown()).toBeUndefined();
+      agentPlanLimits.reporter("codex-1").merge({ primary: limit(3, 300) });
+      before.replace(undefined);
+      expect(shown()).toEqual([["5-hour limit", 3]]);
+    });
+
+    it("names a reset only when it is clear which limit stopped the work", () => {
+      const resets = (...allowances: object[]) => {
+        agentPlanLimits.clear("codex-1");
+        const reporter = agentPlanLimits.reporter("codex-1");
+        for (const allowance of allowances) reporter.merge(allowance);
+        return agentPlanLimits.resetsAt("codex-1");
+      };
+      const main = { primary: limit(100, 300, 4e9), secondary: limit(100, 10_080, 5e9) };
+      expect(resets(main)).toBe(5e12);
+      expect(resets(main, { limitId: "mini", primary: limit(100, 1_440, 6e9) })).toBeUndefined();
+      expect(resets({ ...main, secondary: { usedPercent: 100 } })).toBeUndefined();
     });
 
     it("works without them, and a check waits for them", async () => {

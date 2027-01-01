@@ -2,6 +2,7 @@
  * Runs one task's turns in an agent the person added, over the Agent Client Protocol. It has the
  * same shape as ClaudeCodeRunner, so the executor treats both alike (docs/connected-agents.md).
  */
+import { isDeepStrictEqual } from "node:util";
 import {
   optionsForModel,
   type ConnectedAgentAccess,
@@ -98,6 +99,8 @@ interface ActiveTurn {
   abort: AbortController;
   /** How the program was started. A later change of the access can end what it may do, not widen it. */
   access: ConnectedAgentAccess;
+  /** The model and options the turn runs with. */
+  choices?: ConnectedAgentChoices;
   connection?: AgentConnection;
   turn?: AgentTurn;
   /** What the agent changes in its files, for Undo. */
@@ -190,7 +193,7 @@ export class ConnectedAgentRunner {
     const { connection, turn } = active ?? {};
     if (!active || !connection || !turn || active.abort.signal.aborted) return false;
     if (images.length > 0 && !connection.takesImages) return false;
-    if (!this.input.getAgent()?.enabled || !this.hasAccessOf(active)) return false;
+    if (!this.input.getAgent()?.enabled || !this.isSetAs(active)) return false;
     const content = [
       { type: "text", text: active.access === "ask" ? asPlainMessage(prompt) : prompt },
       ...images.map(({ data, mimeType }) => ({ type: "image", data, mimeType })),
@@ -201,10 +204,15 @@ export class ConnectedAgentRunner {
     });
   }
 
-  /** A turn keeps the access it began with. A message sent after a change is for the next one. */
-  private hasAccessOf({ access }: ActiveTurn): boolean {
+  /**
+   * A turn keeps the access, model and options it began with. A message sent after a change of
+   * one is for the next turn.
+   */
+  private isSetAs({ access, choices }: ActiveTurn): boolean {
     try {
-      return this.input.getAccess() === access;
+      return (
+        this.input.getAccess() === access && isDeepStrictEqual(this.input.getChoices(), choices)
+      );
     } catch {
       return false;
     }
@@ -334,6 +342,7 @@ export class ConnectedAgentRunner {
     const earlier = await this.openConversation(agent, connection, saved);
     const isNew = !continued && connection.sessionId !== saved;
     const choices = this.input.getChoices();
+    active.choices = choices;
     // A resumed program can offer different models from those saved in Settings. A Studio
     // assignment names a specific model, so never send its prompt using a substitute.
     const studioModel = studio

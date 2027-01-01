@@ -22,24 +22,18 @@ describe("ownAgentLimit", () => {
   });
 
   it("takes the time from the limit that is used up, when the words don't state one", () => {
-    const soon = Date.now() + 60_000;
-    const window = (percent: number, resetsAt: number) => ({
-      kind: "named" as const,
-      percent,
-      severity: "normal" as const,
-      resetsAt,
-    });
+    const soon = Math.floor(Date.now() / 1000) + 60;
     const error = connectedAgentErrors.agent("Codex", "You've hit your usage limit.");
-    agentPlanLimits.set("c1", {
-      state: "available",
-      windows: [window(100, soon), window(40, soon * 2)],
+    agentPlanLimits.reporter("c1").merge({
+      primary: { usedPercent: 100, resetsAt: soon },
+      secondary: { usedPercent: 40, resetsAt: soon * 2 },
     });
     expect(ownAgentLimit(error, "Codex", "c1")).toEqual({
       provider: "agent:Codex",
-      resetsAt: soon,
+      resetsAt: soon * 1000,
     });
     expect(ownAgentLimit(error, "Codex", "another")).toEqual({ provider: "agent:Codex" });
-    agentPlanLimits.set("c1", undefined);
+    agentPlanLimits.clear("c1");
     expect(ownAgentLimit(error, "Codex", "c1")).toEqual({ provider: "agent:Codex" });
   });
 

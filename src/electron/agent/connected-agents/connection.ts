@@ -179,8 +179,13 @@ export class AgentConnection {
     const stop = () => void this.stop();
     this.rpc =
       programOf(agent).protocol === "codex"
-        ? new CodexRpc(child, handlers, stop, agent.name, access === "ask", (limits) =>
-            agentPlanLimits.set(agent.id, limits),
+        ? new CodexRpc(
+            child,
+            handlers,
+            stop,
+            agent.name,
+            access === "ask",
+            agentPlanLimits.reporter(agent.id),
           )
         : new RpcConnection(child, handlers, stop);
   }

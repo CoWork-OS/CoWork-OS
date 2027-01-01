@@ -222,15 +222,15 @@ describe("the IPC of added agents", () => {
 
   it("tells the window about plan limits, and forgets those of another account", async () => {
     const id = await add("codex");
-    const limits = {
-      state: "available" as const,
-      windows: [
-        { kind: "named" as const, scope: "5-hour limit", percent: 4, severity: "normal" as const },
-      ],
+    const report = () => {
+      const primary = { usedPercent: 4, windowDurationMins: 300 };
+      agentPlanLimits.reporter(id).merge({ primary });
+      return agentPlanLimits.get(id);
     };
     const shown = async () =>
       ((await call(CHANNELS.GET_STATE)) as ConnectedAgentsState).agents[0].limits;
-    agentPlanLimits.set(id, limits);
+    const limits = report();
+    expect(limits?.windows).toHaveLength(1);
     expect(send).toHaveBeenCalledWith(CHANNELS.LIMITS_UPDATED, { agentId: id, limits });
     expect(await shown()).toEqual(limits);
     expect(JSON.stringify(data)).not.toContain("5-hour limit");
@@ -239,7 +239,7 @@ describe("the IPC of added agents", () => {
     await call(CHANNELS.UPDATE, { id, setVariable: { name: "CODEX_HOME", value: "/other" } });
     expect(await shown()).toBeUndefined();
     expect(send).toHaveBeenLastCalledWith(CHANNELS.LIMITS_UPDATED, { agentId: id });
-    agentPlanLimits.set(id, limits);
+    report();
     await call(CHANNELS.REMOVE, { id });
     expect(agentPlanLimits.get(id)).toBeUndefined();
   });

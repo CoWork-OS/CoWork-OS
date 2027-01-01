@@ -143,7 +143,7 @@ A turn that changed files ends with **Review** and **Undo**, as with CoWork's ow
 
 ## Write to Codex while it works
 
-A message you send while Codex works joins the running turn. Codex reads it as soon as it can, also while a command still runs, and may drop what it was about to do. Until then the message waits above the message box. **⌘Enter** (Ctrl+Enter on Windows and Linux) keeps it for after the run. If the turn ends first, or you changed the access meanwhile, the message starts the next turn instead. So nothing is lost or sent twice. This needs your own message in the app window, as every turn does.
+A message you send while Codex works joins the running turn. Codex reads it as soon as it can, also while a command still runs, and may drop what it was about to do. Until then the message waits above the message box. **⌘Enter** (Ctrl+Enter on Windows and Linux) keeps it for after the run. If the turn ends first, or you changed the access or the model meanwhile, the message starts the next turn instead. So nothing is lost or sent twice. This needs your own message in the app window, as every turn does.
 
 Other agents can't take a message during a turn. There it waits until the turn is done.
 

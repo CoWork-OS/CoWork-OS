@@ -178,7 +178,7 @@ export function setupConnectedAgentHandlers(deps: ConnectedAgentIpcDeps): void {
     const change = validateInput(updateSchema, raw, "agent");
     ConnectedAgentsStore.update(change);
     // A variable can choose another account, whose limits are others.
-    if (change.setVariable || change.removeVariable) agentPlanLimits.set(change.id, undefined);
+    if (change.setVariable || change.removeVariable) agentPlanLimits.clear(change.id);
     if (change.enabled === false) await closeAgentConnections(change.id);
     return state();
   });
@@ -186,7 +186,7 @@ export function setupConnectedAgentHandlers(deps: ConnectedAgentIpcDeps): void {
   handle(CHANNELS.REMOVE, RATE_LIMIT_CONFIGS.standard, async (raw) => {
     const { id } = validateInput(idSchema, raw, "agent");
     ConnectedAgentsStore.remove(id);
-    agentPlanLimits.set(id, undefined);
+    agentPlanLimits.clear(id);
     await closeAgentConnections(id);
     return state();
   });

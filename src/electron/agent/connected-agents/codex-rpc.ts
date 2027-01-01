@@ -18,7 +18,6 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { PlanLimits } from "../../../shared/connected-agents";
 import { isPathStrictlyInside } from "../../utils/path-containment";
 import type { OnMessageRead } from "../claude-code/runner";
 import {
@@ -31,9 +30,9 @@ import {
   serverToolCall,
   typedInput,
 } from "./codex-items";
-import { CodexLimits } from "./codex-limits";
 import { findAllowingRules, ruleFolders } from "./codex-rules";
 import { connectedAgentErrors } from "./errors";
+import type { PlanLimitsReporter } from "./plan-limits";
 import {
   AUTH_REQUIRED,
   isRecord,
@@ -124,7 +123,6 @@ export class CodexRpc implements AgentRpc {
   private nextCall = 0;
   /** Messages added to the turn that Codex has not read yet, by the id they were sent with. */
   private readonly unread = new Map<string, OnMessageRead>();
-  private readonly limits = new CodexLimits();
   /** Settled once the plan limits were asked for. It never fails. */
   limitsRead: Promise<void> = Promise.resolve();
 
@@ -135,8 +133,7 @@ export class CodexRpc implements AgentRpc {
     private readonly name: string,
     /** Codex has to ask before every change. */
     private readonly ask: boolean,
-    /** Undefined for a sign-in without plan limits. */
-    private readonly onLimits: (limits: PlanLimits | undefined) => void = () => {},
+    private readonly limits: PlanLimitsReporter,
   ) {
     this.rpc = new RpcConnection(
       child,
@@ -218,7 +215,7 @@ export class CodexRpc implements AgentRpc {
       await this.rpc.request("account/read", { refreshToken: false }, timeoutMs),
     );
     const hasPlan = fields(account).type === "chatgpt";
-    if (!hasPlan) this.onLimits(undefined);
+    if (!hasPlan) this.limits.replace(undefined);
     if (requiresOpenaiAuth === true && !isRecord(account)) throw new RpcError(AUTH_REQUIRED, "");
     this.models ??= await this.readModels(timeoutMs);
     const { cwd } = params;
@@ -259,7 +256,6 @@ export class CodexRpc implements AgentRpc {
       this.limits.replace(
         fields(await this.rpc.request("account/rateLimits/read", params, LIMITS_TIMEOUT_MS)),
       );
-      this.onLimits(this.limits.get());
     } catch {
       // It has none to report, or couldn't ask for them. Older figures keep their time.
     }
@@ -548,8 +544,7 @@ export class CodexRpc implements AgentRpc {
 
   private onNotification(method: string, params: RpcParams): void {
     if (method === "account/rateLimits/updated") {
-      if (this.limits.merge(params.rateLimits)) this.onLimits(this.limits.get());
-      return;
+      return this.limits.merge(params.rateLimits);
     }
     if (!this.running) return;
     const threadId = text(params.threadId);

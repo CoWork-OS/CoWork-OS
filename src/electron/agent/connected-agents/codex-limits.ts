@@ -68,6 +68,24 @@ export class CodexLimits {
     return windows.length > 0 ? { state: "available", windows, checkedAt: now } : undefined;
   }
 
+  /**
+   * When the agent can work again, if that is certain. With limits of several models used up, it
+   * isn't known which one stopped the work.
+   */
+  resetsAt(now = Date.now()): number | undefined {
+    const full = [...this.allowances.values()]
+      .map(({ primary, secondary }) =>
+        [...toWindow(primary, ""), ...toWindow(secondary, "")].filter(
+          ({ percent, resetsAt }) => percent >= 100 && (resetsAt === undefined || resetsAt > now),
+        ),
+      )
+      .filter((windows) => windows.length > 0);
+    if (full.length !== 1) return undefined;
+    const times = full[0].map(({ resetsAt }) => resetsAt ?? Number.NaN);
+    const last = Math.max(...times);
+    return Number.isNaN(last) ? undefined : last;
+  }
+
   private add(raw: unknown): void {
     if (!isRecord(raw)) return;
     const id = text(raw.limitId) || MAIN;

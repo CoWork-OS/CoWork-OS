@@ -7034,6 +7034,7 @@ export async function setupIpcHandlers(
     getMainWindow: computerUseMainWindow,
     isOwner: checkoutReview.isOwner,
     authorizeTask: authorizeTaskForEvent,
+    readClaudeCodeFigures: async () => claudeCode.readLimits("automatic"),
   });
   _app.on("will-quit", () => usageLimits.stop());
   const phoneScreens = setupPhoneScreenHandlers({ isOwner: checkoutReview.isOwner });
@@ -11657,7 +11658,7 @@ export async function setupIpcHandlers(
   setWorkspaceRootsSource(async () =>
     (await workspaceRepo.findAll()).map((workspace) => workspace.path),
   );
-  setupClaudeCodeHandlers({
+  const claudeCode = setupClaudeCodeHandlers({
     getMainWindow: computerUseMainWindow,
     authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "manage"),
     setTaskOptions: (taskId, options) => agentDaemon.setClaudeCodeOptions(taskId, options),

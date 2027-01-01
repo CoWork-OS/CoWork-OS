@@ -214,6 +214,11 @@ export function UsageLimitCard({
             Manage usage
           </button>
         )}
+        {next && !switchedTo && (
+          <button type="button" className="notice-btn" disabled={busy} onClick={goOn}>
+            Try now
+          </button>
+        )}
         {next && (
           <button
             type="button"

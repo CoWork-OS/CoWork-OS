@@ -237,7 +237,10 @@ Without a fallback, a session that reaches its plan's usage limit stops at once 
 
 - **Continue when it resets** sends the session on with the same model one minute after that time. It works while the desktop app is open, and the wait survives a restart.
 - **Continue later…** appears when the provider doesn't state a time. You pick one; CoWork never guesses it.
+- **Try now** sends the session on before that time, for example after you bought more usage. If it is refused again, the wait stays.
 - **Choose another model** opens the session's model menu. Once you pick a model, **Continue now** goes on with it.
+
+A limit can end before the stated time, for example when the provider resets it early or you change your plan. As soon as another session gets an answer from the same model, sessions that wait for the stated time go on too. If that turns out to be too early, CoWork keeps to the time the provider states next. A time you picked yourself stays as it is. CoWork doesn't send a message just to find out.
 
 It is off until you ask for it in a session. To do it for all of them, turn on **Settings > AI & Models > Continue sessions after a usage limit resets**; it applies when the provider states a time. The session waits its turn when several are due, stops trying after three refusals in a row, and isn't started if CoWork opens more than 12 hours after the chosen time: you get a notification instead. Access settings and approvals stay as they are, so a request for your approval still waits for you.
 

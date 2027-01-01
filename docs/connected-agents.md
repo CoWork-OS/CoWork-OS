@@ -159,7 +159,7 @@ The other agents have no plan mode that CoWork can hold them to, so they refuse 
 
 ## Plan limits and the size of a conversation
 
-- **Plan limits.** With a ChatGPT plan, Codex tells CoWork how much of each limit is used and when it resets. You see it as a ring beside the message box, in the model menu and in Codex's card in Settings. Codex updates the figures with every message, CoWork never asks for them in between, and they say how old they are. They cover all your use, also outside CoWork. CoWork keeps them only until it closes and never picks an account, model or agent by them. With an API key there are none. When a limit is used up, **Remind me when it resets** knows the exact time.
+- **Plan limits.** With a ChatGPT plan, Codex tells CoWork how much of each limit is used and when it resets. You see it as a ring beside the message box, in the model menu and in Codex's card in Settings. Codex updates the figures with every message, CoWork never asks for them in between, and they say how old they are. They cover all your use, also outside CoWork. CoWork keeps them only until it closes and never picks an account, model or agent by them. With an API key there are none. When a limit is used up, **Remind me when it resets** knows the exact time. If the limit ends earlier, the reminder comes as soon as a Codex session starts and reports room on every limit.
 - **Size.** After a turn, the message box shows how full the conversation is, for Codex and for other agents that report it, such as OpenCode. CoWork doesn't summarize an agent's conversation; the agent does that itself.
 
 ## Who can start it

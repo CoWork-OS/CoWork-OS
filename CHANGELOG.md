@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A session that waits for a [usage limit](docs/providers.md#when-a-plans-usage-limit-is-reached) to reset goes on as soon as the plan works again, not only at the time the provider stated. A reminder for Claude Code or Codex comes early too, and **Try now** sends a waiting session on at once.
 - A [queued message](docs/queued-inputs.md) is no longer sent with its old text while you edit it. It waits until you save or cancel, even when the run ends in the meantime, and what you wrote after it keeps its place.
 - An agent that builds a web page or web game can check it with CoWork OS's page preview again. The tool was hidden from it, also in the **Build** view, whose instructions tell the agent to use it. See [Agent checks](docs/web-page-artifacts.md#agent-checks-with-preview_web_page).
 - Sessions of a paired computer no longer count as this computer's own work in reports, usage figures and briefings, and restarting CoWork OS no longer changes their status. Two computers with a session of the same id no longer overwrite each other's.

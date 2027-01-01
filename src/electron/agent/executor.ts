@@ -276,6 +276,7 @@ import {
   WebToolLimits,
   type WebFetchPolicyCheck,
   type WebSearchBudgetCheck,
+  stepSearchLimitReason,
 } from "./executor-web-tool-limits";
 import {
   ToolExecutionCoordinator,
@@ -11401,7 +11402,12 @@ ${transcript}
     if (stepWebSearchCallCount >= stepLimit) {
       return {
         blocked: true,
-        reason: `web_search step budget exhausted: ${stepWebSearchCallCount}/${stepLimit}.`,
+        reason: stepSearchLimitReason({
+          stepUsed: stepWebSearchCallCount,
+          stepLimit,
+          taskRemaining,
+          taskLimit,
+        }),
         failureClass: "budget_exhausted",
         scope: "step",
         used: taskWebSearchCallCount,

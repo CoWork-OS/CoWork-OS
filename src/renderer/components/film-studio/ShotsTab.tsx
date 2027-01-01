@@ -12,7 +12,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
 } from "react";
-import { Plus, FolderSearch } from "lucide-react";
+import { Film, FolderSearch, Plus } from "lucide-react";
 import {
   shotFrameCount,
   STUDIO_LIMITS,
@@ -31,6 +31,7 @@ import {
   progressOf,
   seatOf,
   shotsInOrder,
+  shotVersions,
   shotWithoutClick,
 } from "./film-model";
 import { formatNumber, formatOf, formatRate, formatTimeLeft } from "./format";
@@ -174,6 +175,7 @@ export function ShotsTab({ page, selectedShotId, onSelect, onRender }: ShotsTabP
                   <ShotRow
                     shot={shot}
                     progress={progressOf(snapshot, shot.id)}
+                    versions={shotVersions(shot, snapshot.cuts).length}
                     owner={seatOf(snapshot, shot.ownerSeatId)}
                     selected={shot.id === selected?.id}
                     tabStop={shot.id === tabStop}
@@ -231,6 +233,7 @@ function moveInList(event: KeyboardEvent<HTMLElement>): void {
 export const ShotRow = memo(function ShotRow({
   shot,
   progress,
+  versions,
   owner,
   selected,
   tabStop,
@@ -239,6 +242,8 @@ export const ShotRow = memo(function ShotRow({
 }: {
   shot: StudioShot;
   progress: StudioShotProgress | undefined;
+  /** Videos it was handed in as, when it has no frames to count (`shotVersions`). */
+  versions: number;
   owner: StudioSeat | undefined;
   selected: boolean;
   /** Tab reaches this row; the arrow keys reach the others. */
@@ -253,6 +258,12 @@ export const ShotRow = memo(function ShotRow({
   const left = formatTimeLeft(done, total, counted?.perMinute);
   const gaps = counted?.gapCount ?? 0;
   const doubt = progress?.error ?? progress?.uncounted;
+  const made =
+    versions > 0
+      ? formatCount(versions, "version")
+      : counted
+        ? `${formatOf(done, total)} frames`
+        : "frames not counted";
   const statusKey = `shot-status:${shot.id}`;
   const error = actions.errorOf(statusKey);
   const notes = useUnsavedText(unsavedTexts, notesKey(shot.id));
@@ -263,18 +274,24 @@ export const ShotRow = memo(function ShotRow({
           type="button"
           className="fs-shot-open"
           aria-pressed={selected}
-          aria-label={`${shot.code}${shot.title ? `, ${shot.title}` : ""}, ${counted ? `${formatOf(done, total)} frames` : "frames not counted"}`}
+          aria-label={`${shot.code}${shot.title ? `, ${shot.title}` : ""}, ${made}`}
           aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
           tabIndex={tabStop ? 0 : -1}
           onClick={() => onOpen(shot.id)}
         />
-        <FramePicture
-          filmId={shot.filmId}
-          shotId={shot.id}
-          frame={counted?.newest?.frame ?? null}
-          version={pictureVersion(shot, counted)}
-          live
-        />
+        {versions > 0 ? (
+          <span className="fs-frame fs-shot-video" data-empty aria-hidden="true">
+            <Film size={16} />
+          </span>
+        ) : (
+          <FramePicture
+            filmId={shot.filmId}
+            shotId={shot.id}
+            frame={counted?.newest?.frame ?? null}
+            version={pictureVersion(shot, counted)}
+            live
+          />
+        )}
         <div className="fs-shot-name">
           <strong>{shot.code}</strong>
           <span className="fs-truncate">{shot.title}</span>
@@ -299,7 +316,9 @@ export const ShotRow = memo(function ShotRow({
           )}
         </div>
         <div className="fs-shot-count fs-num">
-          <span>{counted ? formatOf(done, total) : `– / ${formatNumber(total)}`}</span>
+          <span>
+            {versions > 0 ? made : counted ? formatOf(done, total) : `– / ${formatNumber(total)}`}
+          </span>
           {rate && (
             <span className="fs-shot-rate">
               {rate}
@@ -307,15 +326,17 @@ export const ShotRow = memo(function ShotRow({
             </span>
           )}
         </div>
-        <div className="fs-shot-bar">
-          <ProgressBar
-            label={`Frames of ${shot.code}`}
-            done={counted ? done : null}
-            total={total}
-            coverage={counted?.coverage}
-            tone={shot.status === "approved" ? "success" : "accent"}
-          />
-        </div>
+        {versions === 0 && (
+          <div className="fs-shot-bar">
+            <ProgressBar
+              label={`Frames of ${shot.code}`}
+              done={counted ? done : null}
+              total={total}
+              coverage={counted?.coverage}
+              tone={shot.status === "approved" ? "success" : "accent"}
+            />
+          </div>
+        )}
         <ShotStatusMenu shot={shot} actions={actions} tabIndex={tabStop ? 0 : -1} />
       </div>
       {error && (

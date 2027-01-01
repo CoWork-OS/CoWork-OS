@@ -26,6 +26,7 @@ import {
 import type { CanvasSession } from "../../shared/types";
 import { useAgentContext } from "../hooks/useAgentContext";
 import { showInFileManagerLabel } from "../utils/file-manager-label";
+import { formatCount } from "../utils/plural";
 import { ResizableDividerHandle } from "./ResizableDividerHandle";
 
 interface CanvasPreviewProps {
@@ -634,7 +635,7 @@ export function CanvasPreview({
     try {
       const result = await window.electronAPI.canvasExportToFolder({ sessionId: session.id });
       if (!result) return;
-      setCopyFeedback(`Exported ${result.files.length} files`);
+      setCopyFeedback(`Exported ${formatCount(result.files.length, "file")}`);
       setTimeout(() => setCopyFeedback(null), 2000);
     } catch (err) {
       console.error("Failed to export canvas folder:", err);

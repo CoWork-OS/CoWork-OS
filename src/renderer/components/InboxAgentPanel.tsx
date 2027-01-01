@@ -8,6 +8,7 @@ import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { remarkGfm } from "../utils/remark-gfm";
+import { formatCount } from "../utils/plural";
 import {
   AlertCircle,
   Archive,
@@ -2987,7 +2988,8 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                 <span>
                   <span className="ibx-list-row-title">{sender.name || sender.email}</span>
                   <span className="ibx-list-row-sub">
-                    {sender.threadCount} threads · {sender.cleanupCandidateCount} to clean up
+                    {formatCount(sender.threadCount, "thread")} · {sender.cleanupCandidateCount} to
+                    clean up
                   </span>
                 </span>
                 <span className="ibx-list-row-value">−{sender.estimatedWeeklyReduction}/wk</span>

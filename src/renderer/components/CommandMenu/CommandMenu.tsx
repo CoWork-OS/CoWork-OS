@@ -13,6 +13,7 @@ import {
 import type { Task, UnifiedRecallResult } from "../../../shared/types";
 import type { WorkspaceFileSearchResult } from "../../../shared/workspace-file-search";
 import { ModalDialog } from "../ModalDialog";
+import { formatCount } from "../../utils/plural";
 import {
   COMMAND_MENU_SCOPES,
   MIN_FILE_QUERY_LENGTH,
@@ -405,7 +406,9 @@ export function CommandMenu({
                           <span className="command-menu-item-detail">{item.detail}</span>
                         )}
                         {item.kind === "message-group" && (
-                          <span className="command-menu-item-detail">{item.count} matches</span>
+                          <span className="command-menu-item-detail">
+                            {formatCount(item.count, "match", "matches")}
+                          </span>
                         )}
                       </span>
                       {item.subtitle && (

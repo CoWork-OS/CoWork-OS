@@ -1,4 +1,5 @@
 import { triggerLabels } from "../../shared/connector-pause";
+import { formatCount } from "../utils/plural";
 import { IncidentCoverage } from "./IncidentCoverage";
 import { useState } from "react";
 import {
@@ -188,10 +189,10 @@ export function IncidentRecovery({
                 target.
               </p>
               <div className="incident-counts">
-                <strong>{report.total} calls</strong>
-                <span>{tasks.size} tasks</span>
-                <span>{roles.size} agent roles</span>
-                <span>{cases.size} linked cases</span>
+                <strong>{formatCount(report.total, "call")}</strong>
+                <span>{formatCount(tasks.size, "task")}</span>
+                <span>{formatCount(roles.size, "agent role")}</span>
+                <span>{formatCount(cases.size, "linked case")}</span>
                 <span>
                   {rows.filter((row) => !incidentRecords(row).length).length} calls without case
                   links

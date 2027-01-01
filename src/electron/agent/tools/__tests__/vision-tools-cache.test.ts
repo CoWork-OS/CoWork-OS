@@ -1,9 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
-import type { Workspace } from "../../../../shared/types";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AgentConfig, Workspace } from "../../../../shared/types";
 import { VisionTools } from "../vision-tools";
 import { LLMProviderFactory } from "../../llm/provider-factory";
 
-function createVisionTools() {
+function createVisionTools(agentConfig?: AgentConfig) {
   const workspace: Workspace = {
     id: "w1",
     name: "Test",
@@ -18,7 +18,10 @@ function createVisionTools() {
     },
     isTemp: true,
   };
-  const daemon = { logEvent: vi.fn() } as Any;
+  const daemon = {
+    logEvent: vi.fn(),
+    getTask: () => (agentConfig ? { id: "task-1", agentConfig } : undefined),
+  } as Any;
   return new VisionTools(workspace, daemon, "task-1") as Any;
 }
 
@@ -305,5 +308,69 @@ describe("VisionTools cache and page range guards", () => {
     } finally {
       loadSettingsSpy.mockRestore();
     }
+  });
+
+  describe("in a task on another provider than the app's default", () => {
+    const request = {
+      base64: "AA==",
+      mimeType: "image/png",
+      prompt: "describe the image",
+      maxTokens: 64,
+      toolName: "analyze_image",
+    };
+    const signedIn = {
+      authMethod: "oauth",
+      accessToken: "access-token",
+      refreshToken: "refresh-token",
+      model: "gpt-5.5",
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it("sends the picture to the task's own provider and model only", async () => {
+      // One default that can't take pictures here, and one that can but nobody chose for this task.
+      for (const providerType of ["openrouter", "anthropic"]) {
+        const vision = createVisionTools({
+          providerType: "openai",
+          modelKey: "gpt-6.3-astra",
+          modelPinned: true,
+        });
+        vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue({
+          providerType,
+          modelKey: "x",
+          openai: signedIn,
+          anthropic: { apiKey: "other-company" },
+        } as Any);
+        const openai = vi.spyOn(vision, "analyzeWithOpenAIOAuth").mockResolvedValue("A square");
+        const anthropic = vi.spyOn(vision, "analyzeWithAnthropic").mockResolvedValue("No");
+        expect(await vision.analyzeBuffer(request)).toMatchObject({
+          success: true,
+          provider: "openai",
+          model: "gpt-6.3-astra",
+        });
+        expect(openai).toHaveBeenCalledOnce();
+        expect(anthropic).not.toHaveBeenCalled();
+      }
+    });
+
+    it("sends it to no other company when its own can't be used, and doesn't blame the model", async () => {
+      const vision = createVisionTools({
+        providerType: "openrouter",
+        modelKey: "some/vision-model",
+        modelPinned: true,
+      });
+      vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue({
+        providerType: "openai",
+        modelKey: "x",
+        openai: signedIn,
+        openrouter: { apiKey: "key" },
+      } as Any);
+      const openai = vi.spyOn(vision, "analyzeWithOpenAIOAuth").mockResolvedValue("No");
+      const result = await vision.analyzeBuffer(request);
+      expect(openai).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ success: false, nonBlocking: true });
+      expect(result.error).toContain('the provider "openrouter"');
+      expect(result.error).toContain("not of the model");
+      expect(result.error).not.toContain("model cannot analyze");
+    });
   });
 });

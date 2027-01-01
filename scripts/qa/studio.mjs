@@ -493,6 +493,30 @@ export default async function run(context) {
   );
 
   // ---- Review.
+  // A cut that is only sound has no picture to follow, and its time still runs.
+  const soundOnly = makeSound(folder);
+  if (soundOnly) {
+    await ask("cuts.addPaths", {
+      filmId,
+      paths: [path.join("first-light", soundOnly)],
+      shotId: null,
+    });
+    await tab("Review").click();
+    await page
+      .getByRole("button", { name: /^sound only/i })
+      .first()
+      .click();
+    const frame = page.getByRole("slider", { name: "Frame", exact: true });
+    await until("the length of the sound", async () => (await frame.getAttribute("max")) === "95");
+    await button("Play (Space)", { exact: true }).click();
+    await page.waitForTimeout(1500);
+    const at = Number(await frame.inputValue());
+    await shot("16a-sound-only");
+    assert(at > 12 && at < 72, `the bar follows the sound: frame ${at}`);
+    await until("the end of the sound", async () => (await frame.inputValue()) === "95");
+    await button("Play (Space)", { exact: true }).waitFor();
+    console.log("The bar follows a cut that is only sound.");
+  }
   const cut = makeCut(folder);
   await ask("cuts.addPaths", {
     filmId,
@@ -696,6 +720,17 @@ function pick(shot) {
 
 function find(root, name) {
   return execFileSync("find", [root, "-name", name], { encoding: "utf8" }).split("\n")[0];
+}
+
+/** Four seconds of sound without a picture, as an agent hands in music; null without ffmpeg. */
+function makeSound(folder) {
+  fs.mkdirSync(path.join(folder, "cuts"), { recursive: true });
+  const sound = path.join("cuts", "sound only.mov");
+  const made = spawnSync("ffmpeg", [
+    ...["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=4"],
+    ...["-c:a", "pcm_s24le", path.join(folder, sound)],
+  ]);
+  return made.status === 0 ? sound : null;
 }
 
 /** The shots so far as one video, or a still picture without ffmpeg. */

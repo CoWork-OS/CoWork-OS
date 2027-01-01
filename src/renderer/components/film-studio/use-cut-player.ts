@@ -227,15 +227,11 @@ export function usePlayback(fps: number, clock: FrameClock): Playback {
       stopLoop.current = follow(video, count);
 
       function follow(playing: HTMLVideoElement, frames: number) {
-        let handle = 0;
-        const tick = (_now: number, { mediaTime }: { mediaTime: number }) => {
+        return watchFrames(playing, fps, (frame) => {
           if (speedNow.current <= 0) return;
-          clock.set(clampFrame(frameAt(mediaTime, fps), frames));
+          clock.set(clampFrame(frame, frames));
           keepTogether(playing, second.current, speedNow.current, fps);
-          handle = playing.requestVideoFrameCallback(tick);
-        };
-        handle = playing.requestVideoFrameCallback(tick);
-        return () => playing.cancelVideoFrameCallback(handle);
+        });
       }
 
       /** Browsers don't play backward, so the frames are looked up one after another. */
@@ -352,6 +348,32 @@ export function usePlayback(fps: number, clock: FrameClock): Playback {
     onPaused,
     onEnded,
   };
+}
+
+/**
+ * Tells the frame while it plays, until the returned function is called: of each picture as it is
+ * drawn, or, for a cut that is only sound and draws none, of the moment that is heard.
+ */
+export function watchFrames(
+  video: HTMLVideoElement,
+  fps: number,
+  onFrame: (frame: number) => void,
+): () => void {
+  let handle = 0;
+  if (video.videoWidth > 0) {
+    const tick = (_now: number, { mediaTime }: { mediaTime: number }) => {
+      handle = video.requestVideoFrameCallback(tick);
+      onFrame(frameAt(mediaTime, fps));
+    };
+    handle = video.requestVideoFrameCallback(tick);
+    return () => video.cancelVideoFrameCallback(handle);
+  }
+  const tick = () => {
+    handle = requestAnimationFrame(tick);
+    onFrame(Math.floor(video.currentTime * fps));
+  };
+  handle = requestAnimationFrame(tick);
+  return () => cancelAnimationFrame(handle);
 }
 
 function keepTogether(

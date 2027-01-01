@@ -1,6 +1,7 @@
 import type { EarlierToolUsage, EarlierToolUsageRequest } from "../shared/task-tool-usage";
 import { VISUAL_CHECK_CHANNELS, type VisualCheckAPI } from "../shared/visual-checks";
 import { RELATED_BRANCH_CHANNELS, type RelatedBranchesAPI } from "../shared/related-branches";
+import { PROJECT_APP_CHANNELS, type ProjectAppApi } from "../shared/project-app";
 import {
   SESSION_HANDOFF_RECEIVE,
   type ReceiveHandoffRequest,
@@ -3072,6 +3073,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
       return () => ipcRenderer.removeListener(SESSION_WINDOW_CHANNELS.MAIN_TARGET, heard);
     },
   } satisfies SessionWindowsApi,
+  projectApp: {
+    find: (taskId) => ipcRenderer.invoke(PROJECT_APP_CHANNELS.FIND, { taskId }),
+    run: (request) => ipcRenderer.invoke(PROJECT_APP_CHANNELS.RUN, request),
+  } satisfies ProjectAppApi,
   phoneScreen: {
     available: () => ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.AVAILABLE),
     list: () => ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.LIST),
@@ -7231,6 +7236,7 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   }) => Promise<Any>;
   sessionWindows: SessionWindowsApi;
   /** Missing in the browser version of the app. */
+  projectApp: ProjectAppApi;
   phoneScreen: PhoneScreenApi;
   previewMessageRerun: (target: MessageRerunTarget) => Promise<MessageRerunPreview>;
   rerunMessage: (request: MessageRerunRequest) => Promise<Task>;

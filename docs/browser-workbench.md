@@ -112,10 +112,8 @@ The toolbar's More menu also has manual desktop/tablet/mobile page sizes. These 
 
 ## Saving a visual check
 
-In the desktop app, open **More → Files → Local preview** in a task. The selected
-folder needs its own regular `package.json` with a `dev` script. Choose the package
-manager, then **Start → Open**. CoWork verifies the checkout when the server starts
-and again before recording a check.
+In the desktop app, press [**Run**](run-your-app.md) beside the session's title.
+CoWork OS verifies the checkout when the app starts and again before recording a check.
 
 1. Select **Visual checks** in the browser toolbar. Confirm the branch, short commit
    and starting page. Hide private content.
@@ -126,8 +124,8 @@ and again before recording a check.
    current verified local server. **Repeat check** copies both instructions into a
    new attempt. You perform the interaction and judge the outcome each time.
 
-A preview running from another checkout cannot supply evidence. Restart Local
-preview after a checkout change. An unverified page can be saved as a reference
+An app running from another checkout cannot supply evidence. Restart it after a
+checkout change. An unverified page can be saved as a reference
 only. URL parameters and fragments are omitted. Each task can keep up to eight
 checks in encrypted local settings. Remove a check to delete its saved screens.
 The desktop fixture `scripts/qa/visual-checks.mjs` covers the complete interaction.

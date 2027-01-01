@@ -1406,6 +1406,70 @@ html:root .film-studio .fs-film-bar {
   border-bottom: 1px solid var(--calm-border);
 }
 
+/* What an agent asks the person: in view on every tab, and never taller than half the page. */
+html:root .film-studio .fs-requests {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: var(--fs-2);
+  padding: var(--fs-3) var(--fs-4);
+  border-bottom: 1px solid var(--calm-border);
+  background: color-mix(in srgb, var(--color-attention) 6%, transparent);
+}
+
+html:root .film-studio .fs-requests > * {
+  width: 100%;
+  max-width: 860px;
+}
+
+html:root .film-studio .fs-requests > header {
+  display: flex;
+  align-items: center;
+  gap: var(--fs-2);
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-m);
+}
+
+html:root .film-studio .fs-requests > header > p {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+html:root .film-studio .fs-requests > header .fs-agent {
+  color: var(--calm-text);
+  font-weight: 600;
+}
+
+html:root .film-studio .fs-requests > header > time {
+  flex-shrink: 0;
+  color: var(--calm-text-muted);
+  font-size: var(--fs-text-s);
+}
+
+html:root .film-studio .fs-requests-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--fs-1);
+  margin-inline-start: auto;
+}
+
+html:root .film-studio .fs-requests .input-request-composer-shell {
+  margin: 0;
+}
+
+html:root .film-studio .fs-requests .input-request-card-inline {
+  max-height: min(40vh, 420px);
+}
+
+/* Its keys count only with the focus in the card, so the buttons don't name them. */
+html:root .film-studio .fs-requests kbd {
+  display: none;
+}
+
 html:root .film-studio .fs-film-body {
   display: grid;
   flex: 1;

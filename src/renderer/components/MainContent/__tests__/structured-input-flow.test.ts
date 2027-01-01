@@ -10,6 +10,7 @@ import {
   highlightedRow,
   isClickableTarget,
   isTypingTarget,
+  keyEventIsForCard,
   openNextQuestion,
   openPreviousQuestion,
   rowForKey,
@@ -224,5 +225,17 @@ describe("appCardKeyDecision", () => {
     expect(appCardKeyDecision(press("Enter"), null)).toBeNull();
     expect(appCardKeyDecision(press("Enter", { metaKey: true, repeat: true }), null)).toBeNull();
     expect(appCardKeyDecision(press("Enter", { metaKey: true }), field("wait"))).toBeNull();
+  });
+});
+
+describe("keyEventIsForCard", () => {
+  const inside = {} as EventTarget;
+  const card = { contains: (node: unknown) => node === inside } as unknown as Node;
+
+  it("takes every key above a composer, and elsewhere only those pressed in the card", () => {
+    expect(keyEventIsForCard("window", card, {} as EventTarget)).toBe(true);
+    expect(keyEventIsForCard("card", card, inside)).toBe(true);
+    expect(keyEventIsForCard("card", card, {} as EventTarget)).toBe(false);
+    expect(keyEventIsForCard("card", null, inside)).toBe(false);
   });
 });

@@ -29,9 +29,10 @@ import {
   isClickableTarget,
   isTypingTarget,
   keyEventFromModalDialog,
+  keyEventIsForCard,
   replyFieldEnterAction,
 } from "./structured-input-flow";
-import type { InputRequestAnswers } from "./structured-input-flow";
+import type { CardKeys, InputRequestAnswers } from "./structured-input-flow";
 
 export { keyEventFromModalDialog, replyFieldEnterAction };
 export type { InputRequestAnswers };
@@ -113,6 +114,7 @@ interface StructuredInputPromptCardProps {
   request: InputRequest;
   onSubmit: (answers: InputRequestAnswers) => void;
   onDismiss: () => void;
+  keys?: CardKeys;
 }
 
 /**
@@ -137,7 +139,12 @@ export function StructuredInputPromptCard(props: StructuredInputPromptCardProps)
   );
 }
 
-function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPromptCardProps) {
+function DecisionPromptCard({
+  request,
+  onSubmit,
+  onDismiss,
+  keys = "window",
+}: StructuredInputPromptCardProps) {
   const questions = Array.isArray(request.questions) ? request.questions : [];
   const [selectedOptionByQuestion, setSelectedOptionByQuestion] = useState<Record<string, number>>(
     {},
@@ -334,6 +341,7 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!questions.length || !activeQuestion) return;
+      if (!keyEventIsForCard(keys, cardRef.current, event.target)) return;
       // A modal on top (e.g. the image lightbox) handles Esc and the other shortcuts itself.
       if (keyEventFromModalDialog(event.target)) return;
 
@@ -447,6 +455,7 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
     getActiveOptionCount,
     goToNextQuestion,
     goToPreviousQuestion,
+    keys,
     onDismiss,
     onSubmit,
     questions,

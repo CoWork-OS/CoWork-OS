@@ -9,7 +9,6 @@ import {
 } from "react";
 import {
   AlertCircle,
-  Bot,
   CheckCircle2,
   ChevronDown,
   CirclePause,
@@ -17,6 +16,7 @@ import {
   ListChecks,
   Loader2,
 } from "lucide-react";
+import { BotIcon } from "./BotGlyph";
 
 import type {
   ActivityGroupViewModel,
@@ -120,7 +120,7 @@ export function SubAgentsStripButton({ count, onOpen }: { count: number; onOpen:
       onClick={onOpen}
       title="Show the sub agents in the side panel"
     >
-      <Bot size={12} aria-hidden="true" />
+      <BotIcon size={12} aria-hidden="true" />
       {count === 1 ? "Agent" : "Agents"}
       <span className="build-strip-count">{count}</span>
     </button>

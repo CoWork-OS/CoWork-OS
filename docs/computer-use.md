@@ -1,6 +1,6 @@
 # Computer use
 
-Computer use lets the agent drive **native desktop applications** on macOS and Windows through real mouse, keyboard, and screen capture—when integrations, browser automation, and shell are not the right tool for the job.
+Computer use lets the agent drive **native desktop applications** on macOS, Windows and Linux through real mouse, keyboard, and screen capture—when integrations, browser automation, and shell are not the right tool for the job.
 
 Actions run on the computer where CoWork OS is running, using that computer's
 local permissions. A bot can instead work on **its own desktop**, a separate
@@ -32,9 +32,10 @@ The planner and tool policy treat the computer-use lane as a **controlled, last-
 
 ## Platform requirements
 
-- **macOS and Windows desktop builds** are supported. The Linux desktop app and headless builds do not expose this tool family.
+- **The desktop app on macOS, Windows and Linux** is supported. Headless builds do not expose this tool family.
 - **macOS** uses a bundled Swift helper with Accessibility and Screen Recording permissions.
 - **Windows v1** uses a bundled PowerShell/Win32 helper for visible, non-minimized windows. Some protected or elevated apps may block capture or input unless CoWork is running with comparable privileges.
+- **Linux** uses a desktop driver that comes inside the `.deb` and `.rpm`. An X11 session has full control; a Wayland session has less. See [Linux behavior](#linux-behavior).
 
 ## Run computer use in a Cua Space
 
@@ -146,14 +147,14 @@ When CoWork needs your approval to open or control an app, it shows one card wit
 | **Mouse and keyboard** | Using your real mouse and keyboard in that one window until the task ends.                                              |
 | **App control**        | Control through a connected computer-use server until the task ends.                                                    |
 
-A warning is added for apps that hold passwords, run commands, reach your files or change system settings. **Esc** denies. **⌘Enter** (**Ctrl+Enter** on Windows and Linux) allows, unless you have a message typed. When **Always allow** is offered, the card says what it covers: on **Open only** it is every app in that workspace, on the others the app shown. Whether CoWork asks at all still depends on the [access profile](access-profiles.md); **Full access** doesn't ask. The icon is read from the installed app on macOS; elsewhere the card shows a plain window.
+A warning is added for apps that hold passwords, run commands, reach your files or change system settings. **Esc** denies. **⌘Enter** (**Ctrl+Enter** on Windows and Linux) allows, unless you have a message typed. When **Always allow** is offered, the card says what it covers: on **Open only** it is every app in that workspace, on the others the app shown. Whether CoWork asks at all still depends on the [access profile](access-profiles.md); **Full access** doesn't ask, except before it uses your real mouse and keyboard or controls one of the apps with a warning. The icon is read from the installed app on macOS; elsewhere the card shows a plain window.
 
 ## Always allowed apps
 
 When computer use asks to control an app (once per task for background control with `native_app`, or per window before visible control), the approval card offers **Always allow** next to **Allow for this task**. Choosing it puts the app on **Settings > Tools & Integrations > Built-in Tools > Computer Use (macOS) > Always allowed apps**, and from then on that app is controlled without asking, in the background and visibly:
 
 - **Only in sessions you start.** Sessions started by a bot, a schedule or heartbeat, the API, a hook, a bot panel, a messaging channel or `cowork run`, sessions set to never ask a person, and sub-agents under any of them, keep asking.
-- **Never past a deny.** Deny rules, the access profile (a profile that never asks still refuses), administrator policy, the **Background only** mode and the operating-system permissions all apply as before. The list only answers the question a person would otherwise be asked.
+- **Never past a deny.** Deny rules, the access profile, administrator policy, the **Background only** mode and the operating-system permissions all apply as before. The list only answers the question a person would otherwise be asked.
 - **Some apps can't be listed:** CoWork itself; password managers (Passwords, Keychain Access, 1Password, Bitwarden, LastPass, Dashlane, KeePassXC, Enpass, Keeper, Proton Pass); terminals, scripting and automation apps (Terminal, iTerm, Warp, Ghostty, kitty, Alacritty, Hyper, WezTerm, Tabby, Script Editor, Script Debugger, Automator, Shortcuts, Keyboard Maestro, Hammerspoon); code editors with a built-in terminal (VS Code, Cursor, Xcode, Zed, JetBrains IDEs); Finder, Screen Sharing and Docker; and System Settings, Activity Monitor, Disk Utility and Console. The card doesn't offer **Always allow** for them.
 - **Only from the card, in the app.** An app is added only by your answer on the inline approval card in CoWork's own window; the card names the app and its bundle ID. The same answer from the browser app or another client allows that one request. The approval dialog doesn't add apps, and Settings can only remove them.
 - It covers CoWork's built-in computer use tools, not an external computer use MCP connection, whose app consent stays per task.
@@ -188,12 +189,46 @@ Known v1 limits:
 - Some games, protected apps, or anti-cheat surfaces may block capture or input.
 - If background capture/control is unavailable, actions may briefly use the foreground mouse and keyboard.
 
+## Linux behavior
+
+**Settings > Tools & Integrations > Built-in Tools > Computer use** shows what works on your desktop, and the agent gets the same answer when it can't go on:
+
+| State | What it means |
+| --- | --- |
+| **Ready** | An X11 session. Everything below works |
+| **Works with limits (Wayland)** | A Wayland session on a desktop that gives out pictures of single windows, such as Sway. Only what apps offer to accessibility tools works |
+| **The accessibility service isn't running** | Install `at-spi2-core`, then sign out and in again. The packages bring it, so this is rare |
+| **Part of CoWork OS is missing** | The driver is gone or was changed after the installation. Install CoWork OS again |
+| **Not possible in this Wayland session** | A Wayland session on GNOME or KDE Plasma, for example. They don't give other programs a picture or the place of a single window. Sign in with an X11 session instead, if yours offers one |
+| **The display can't be reached**, **No desktop here** | This session can't do it. The card says why |
+
+CoWork OS asks before it looks at an app for the first time in a task, and then works in the background where the app allows it. Some apps take key presses, scrolling or clicks only from the real keyboard and mouse. What happens then follows **Native desktop control** in the same settings: **Background only** refuses, **Ask before visible control** asks you a second time.
+
+| In the app | X11 | Wayland, where it works |
+| --- | --- | --- |
+| See the window | Yes | Yes |
+| Buttons, menus and check boxes | Yes | Those the app offers to accessibility tools |
+| Type into text fields | Yes | Yes, the same way |
+| Keys, scrolling, dragging, right-click, double-click | Yes, in many apps only with your keyboard and mouse | No |
+| **Esc** stops the agent | Yes, unless the setting is **Background only** | No |
+
+- **Nothing is called done without a sign of it.** The driver reports whether an action was refused, sent or confirmed. A refused one is an error. For one that was only sent, the agent is told to check the new picture first. The same goes for text typed into a field that already held some, since it can land in front of it.
+- **Covered windows.** GNOME, KDE and most other desktops show the agent the whole window, also behind others. A desktop without a compositor, such as plain Openbox or i3, shows covered parts as black, and the agent is told so. While GNOME's overview is open, pictures of windows can stand still. The agent is then told that its action may have had no effect.
+- **Never sent:** combinations that close or switch windows or that desktops keep for themselves: everything with the Super key, everything with `Ctrl+Alt`, `Alt` with a function key, `Alt+Tab` and `Ctrl+Q`.
+- **Stop** in the session always works. **Esc** does too when the agent may use your keyboard and mouse. With **Background only**, which is the default, and on Wayland it never uses them, so Esc stays yours.
+- **Stopping** ends typing in the background at once. With your keyboard, up to 40 characters that are already on their way still arrive.
+- **Password fields** are never typed into when the app marks them as such, as most do. That includes single keys, pasting, and text with a tab or line break that could move on to one. When an app has a password field but doesn't show which one it is, nothing is typed into any field that may be it. Enter those yourself. Some apps hide the letters without marking the field. CoWork OS then goes by its label, such as "Password" or "PIN", or by the dots it shows. An empty field with neither looks like any other text field.
+- **Always allow** is offered only for apps with an entry in the app menu that the system installed and only an administrator can change: packages, Flatpak apps installed for all users, and snaps. Programs and Flatpak apps in your own folders, scripts, apps that run in Python or another interpreter, and password managers, terminals, code editors, file managers and settings apps are asked about in each task.
+- The driver is [Cua Driver](https://github.com/trycua/cua) (MIT licence), at a fixed version. CoWork OS checks its SHA-256 before each start, runs it only while a task uses computer use, and talks to it directly, without a network port. Its telemetry is off.
+
+Tried with a text editor, a calculator, a password manager, a terminal and forms in a test desktop: Openbox for X11, Sway for Wayland (`scripts/qa/smoke-linux-computer-use.mjs`). The app itself was tried on Debian 13 with GNOME 48 and KDE Plasma 6.3: in X11 sessions with a calculator, a text editor and a sign-in form, in Wayland sessions only to see that Settings says it isn't possible there.
+
 ## Session model (one active session)
 
 Computer use runs under a **single global session** on the machine:
 
 - Only **one** computer-use session is active at a time; starting control for a new task coordinates with the session manager.
-- **Esc** aborts the active computer-use session so you can interrupt quickly without hunting in the UI.
+- **Esc** aborts the active computer-use session so you can interrupt quickly without hunting in the UI. With **Background only** and in a Wayland session Esc stays with the app you are using; use **Stop** there.
 - **Sequential execution** and a **shortcut guard** reduce the chance of overlapping actions or global hotkeys firing at the wrong time during automation.
 
 The session is torn down when the task finishes or the session ends cleanly after abort.

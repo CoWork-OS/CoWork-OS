@@ -490,6 +490,7 @@ import {
 import { MemoryService } from "../memory/MemoryService";
 import { taskDisablesMemoryCapture } from "../memory/no-memory-directive";
 import { isThirdPartyGatewayTask } from "../gateway/gateway-sender-identity";
+import { parseGatewayRequester } from "../../shared/gateway-requester";
 import { buildSalientTaskEventCapture } from "../memory/memory-capture-salience";
 import { GuardrailManager } from "../guardrails/guardrail-manager";
 import { PermissionSettingsManager } from "../security/permission-settings-manager";
@@ -8257,6 +8258,13 @@ export class AgentDaemon extends EventEmitter {
           delete next.gatewaySenderRef;
         }
       }
+      // Whoever waits for the parent waits for its helpers; a caller can't name someone itself.
+      const parentRequester = parseGatewayRequester(parent?.agentConfig?.gatewayRequester);
+      if (parentRequester) {
+        next.gatewayRequester = parentRequester;
+      } else {
+        delete next.gatewayRequester;
+      }
       if (mergedToolRestrictions) {
         next.toolRestrictions = mergedToolRestrictions;
       }
@@ -10840,11 +10848,12 @@ export class AgentDaemon extends EventEmitter {
       this.getTaskWithTransientAgentConfig(task),
       permission.workspace,
     );
-    // A profile that never asks grants no task consent, except the export consents that
-    // still ask in Full access (isExplicitExportConsentRequest).
+    // A profile that never asks grants no task consent, except for controlling an app and for
+    // the export consents that still ask in Full access (isExplicitExportConsentRequest).
     if (
       permission.evaluation.decision === "deny" ||
       (profile.definition.approval === "never" &&
+        approvalType !== "computer_use" &&
         !isExplicitExportConsentRequest(details?.tool, approvalType))
     )
       return null;
@@ -12342,8 +12351,9 @@ export class AgentDaemon extends EventEmitter {
       /**
        * Show the card even in Full access, which otherwise never asks. For work that runs
        * outside CoWork's own tools (the Claude Code runtime), where the profile's "no
-       * questions" was chosen for CoWork's tools only. It can add a question, never skip one,
-       * and a task that can't show a card is still refused.
+       * questions" was chosen for CoWork's tools only, and for controlling an app, where a
+       * question that is still needed was refused unseen. It can add a question, never skip
+       * one, and a task that can't show a card is still refused.
        */
       askInFullAccess?: boolean;
       /** Full access of an external runtime: everyday deletes ask nothing (ordinary-deletes.ts). */
@@ -12386,12 +12396,9 @@ export class AgentDaemon extends EventEmitter {
     if (opts?.allowOrdinaryDeletes === true) enrichedDetails.allowOrdinaryDeletes = true;
     if (opts?.answerWithinMs) enrichedDetails.answerWithinMs = opts.answerWithinMs;
     if (opts?.askInFullAccess === true) enrichedDetails.askInFullAccess = true;
-    const alwaysAllowApp = computerUseAlwaysAllowCandidate(
-      this.taskRepo,
-      taskId,
-      type,
-      enrichedDetails,
-    );
+    const alwaysAllowApp = opts?.appAccess?.sensitive
+      ? null
+      : computerUseAlwaysAllowCandidate(this.taskRepo, taskId, type, enrichedDetails);
     const acceptCreatedApproval = (approval: ApprovalRequest): boolean => {
       try {
         return opts?.onApprovalCreated?.(approval) !== false;
@@ -12433,10 +12440,19 @@ export class AgentDaemon extends EventEmitter {
             settings: PermissionSettingsManager.loadSettings(),
             adminPolicies: loadPolicies(),
           });
+    // Full access covers controlling apps, but not silently for those that hold passwords, run
+    // commands, reach all files or change system settings, CoWork OS itself included.
+    const asksForSensitiveApp =
+      accessProfile.definition.approval === "never" &&
+      type === "computer_use" &&
+      Boolean(
+        opts?.appAccess &&
+        (opts.appAccess.sensitive ?? sensitiveAppCategory(opts.appAccess.bundleId)),
+      );
     // A workspace script or unknown runtime requirement can demand consent even
     // when the ordinary resource policy allows the operation. It cannot override a deny.
     if (
-      (opts?.requireExplicitApproval || !allowAutoApprove) &&
+      (opts?.requireExplicitApproval || !allowAutoApprove || asksForSensitiveApp) &&
       permission.evaluation.decision === "allow"
     ) {
       permission.evaluation = {
@@ -12501,7 +12517,7 @@ export class AgentDaemon extends EventEmitter {
         ? {
             appAccess: {
               ...opts.appAccess,
-              sensitive: sensitiveAppCategory(opts.appAccess.bundleId),
+              sensitive: sensitiveAppCategory(opts.appAccess.bundleId) ?? opts.appAccess.sensitive,
             },
           }
         : {}),
@@ -22258,13 +22274,14 @@ export class AgentDaemon extends EventEmitter {
         effectiveOptions?.notificationKind,
         waitForTurn,
       );
-      // CoWork's own agent takes it from the queue at its next step. Claude Code has to be told.
+      // CoWork's own agent takes it from the queue at its next step. An outside program has to be
+      // told; for one that takes no messages during a turn this does nothing.
       if (
         !waitForTurn &&
         effectiveOptions?.messageId &&
-        isClaudeCodeRuntime(effectiveTask.agentConfig)
+        isPersonalRuntime(effectiveTask.agentConfig)
       ) {
-        executor.steerClaudeCodeTurn(effectiveOptions.messageId);
+        executor.steerOutsideTurn(effectiveOptions.messageId);
       }
       // queueFollowUp snapshots the pending item; include that row in the return
       // boundary so the accepted queue item survives an immediate restart.

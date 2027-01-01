@@ -16,6 +16,7 @@ vi.mock("electron", () => ({
 vi.mock("../../agent/connected-agents/connection", () => ({ closeAgentConnections: closed }));
 
 import type { checkAgent } from "../../agent/connected-agents/check";
+import { agentPlanLimits } from "../../agent/connected-agents/plan-limits";
 import * as registry from "../../agent/connected-agents/registry";
 import { connectedAgentRuntime } from "../../agent/connected-agents/settings";
 import { SecureSettingsRepository } from "../../database/SecureSettingsRepository";
@@ -23,7 +24,8 @@ import { rateLimiter } from "../../utils/rate-limiter";
 import { setupConnectedAgentHandlers } from "../connected-agent-handlers";
 
 const mainFrame = {};
-const webContents = { mainFrame };
+const send = vi.fn();
+const webContents = { mainFrame, send, isDestroyed: () => false };
 const window = { sender: webContents, senderFrame: mainFrame };
 const taskId = "11111111-2222-4333-8444-555555555555";
 const model = {
@@ -71,6 +73,7 @@ describe("the IPC of added agents", () => {
       { sender: webContents, senderFrame: {} },
     ]) {
       for (const channel of Object.values(CHANNELS)) {
+        if (channel === CHANNELS.LIMITS_UPDATED) continue;
         await expect(call(channel, { program: "opencode" }, event)).rejects.toThrow("main window");
       }
     }
@@ -215,6 +218,30 @@ describe("the IPC of added agents", () => {
     await call(CHANNELS.UPDATE, { id, enabled: false });
     await call(CHANNELS.REMOVE, { id });
     expect(closed.mock.calls).toEqual([[id], [id]]);
+  });
+
+  it("tells the window about plan limits, and forgets those of another account", async () => {
+    const id = await add("codex");
+    const report = () => {
+      const primary = { usedPercent: 4, windowDurationMins: 300 };
+      agentPlanLimits.reporter(id).merge({ primary });
+      return agentPlanLimits.get(id);
+    };
+    const shown = async () =>
+      ((await call(CHANNELS.GET_STATE)) as ConnectedAgentsState).agents[0].limits;
+    const limits = report();
+    expect(limits?.windows).toHaveLength(1);
+    expect(send).toHaveBeenCalledWith(CHANNELS.LIMITS_UPDATED, { agentId: id, limits });
+    expect(await shown()).toEqual(limits);
+    expect(JSON.stringify(data)).not.toContain("5-hour limit");
+    await call(CHANNELS.UPDATE, { id, name: "Work" });
+    expect(await shown()).toEqual(limits);
+    await call(CHANNELS.UPDATE, { id, setVariable: { name: "CODEX_HOME", value: "/other" } });
+    expect(await shown()).toBeUndefined();
+    expect(send).toHaveBeenLastCalledWith(CHANNELS.LIMITS_UPDATED, { agentId: id });
+    report();
+    await call(CHANNELS.REMOVE, { id });
+    expect(agentPlanLimits.get(id)).toBeUndefined();
   });
 
   it("remembers the choice for the next new session", async () => {

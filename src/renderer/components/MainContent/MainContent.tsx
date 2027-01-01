@@ -320,6 +320,9 @@ import {
   isTurnAwaitingAnswer,
 } from "../../utils/task-working-state";
 import { normalizeEventsForTimelineUi } from "../../utils/timeline-projection";
+import { useSessionCrew } from "../film-studio/use-session-crew";
+import { CrewBackButton } from "./CrewBackButton";
+import { CrewPausedNotice } from "./CrewPausedNotice";
 import { useTitleBarContextSlot } from "../../utils/title-bar-slot";
 import { AssistantMessageContent } from "../AssistantMessageContent";
 import { BotGlyph } from "../BotGlyph";
@@ -439,6 +442,7 @@ import {
 } from "../../../shared/connected-agents";
 import { describeAgentAccess, useAgentSessions } from "../../connected-agents/use-connected-agents";
 import { ClaudeCodeSessionDropdown } from "../ClaudeCodeSessionDropdown";
+import { AgentLimitRing } from "../AgentLimits";
 import { ClaudeCodeLimitRing } from "../ClaudeCodeLimits";
 import {
   describeClaudeCodeAccess,
@@ -1541,6 +1545,7 @@ function MainContentComponent({
       : "Send message";
   const runningAgentName =
     agentSessions.running && !remoteSession ? agentSessions.running.name || "The agent" : null;
+  const runningAgentId = runningAgentName ? agentSessions.running?.agentId : undefined;
   const agentName = task ? runningAgentName : agentChosen?.name;
   const agentProgram = task ? agentSessions.runningProgram : agentChosen?.program;
   const claudeCodeChoice =
@@ -2750,6 +2755,7 @@ function MainContentComponent({
     () => !remoteOffline && isTaskActivelyWorking(task, events, hasActiveChildren),
     [task, events, hasActiveChildren, remoteOffline],
   );
+  const studioCrew = useSessionCrew(task && !task.parentTaskId && !remoteSession ? task.id : null);
   // A turn that waits for an answer goes on after it, so the feed keeps it open.
   const isTurnOpen = useMemo(
     () => isTaskWorking || isTurnAwaitingAnswer(task, events),
@@ -7842,8 +7848,8 @@ function MainContentComponent({
   );
   // How full the context was on the latest turn, for the composer's context meter.
   const contextUsage = useMemo(
-    () => (task && !remoteSession ? getLatestContextUsage(events) : null),
-    [events, remoteSession, task],
+    () => (task && !remoteSession ? getLatestContextUsage(events, runningAgentId) : null),
+    [events, remoteSession, runningAgentId, task],
   );
 
   // Keep current: file menus in this session can set a file to be updated on a schedule.
@@ -9726,6 +9732,7 @@ function MainContentComponent({
               <span>Parent thread</span>
             </button>
           )}
+          <CrewBackButton crew={studioCrew} />
           <div className="main-header-title-group">
             {isBotConversation && (
               <button
@@ -10828,6 +10835,7 @@ function MainContentComponent({
           )}
           {voiceNotice}
           {claudeCodeNotice}
+          <CrewPausedNotice key={`crew:${task.id}`} crew={studioCrew} working={isTurnOpen} />
           {!remoteSession && !isReplayMode && (
             <RunRecoveryPanel
               // Not by revision: each saved decision raises it, and the open list must stay.
@@ -11110,8 +11118,8 @@ function MainContentComponent({
               {renderSlashDropdown()}
             </div>
             <div className="input-actions">
-              {contextUsage && !runsClaudeCode && !runningAgentName && (
-                <ContextMeter usage={contextUsage} />
+              {contextUsage && !runsClaudeCode && (
+                <ContextMeter usage={contextUsage} agent={runningAgentName} />
               )}
               {uiDensity === "focused" && runsClaudeCode && claudeCodeDropdown}
               {uiDensity === "focused" && !runsClaudeCode && (
@@ -11359,6 +11367,9 @@ function MainContentComponent({
               </div>
             )}
             {runsClaudeCode && <ClaudeCodeLimitRing state={claudeCodeState} />}
+            {runningAgentName && agentSessions.runningLimits && (
+              <AgentLimitRing name={runningAgentName} limits={agentSessions.runningLimits} />
+            )}
             <div className="input-status-domain-wrap" ref={domainDropdownRef}>
               <button
                 type="button"

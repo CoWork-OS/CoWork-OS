@@ -11,15 +11,20 @@ export interface ContextUsage {
 /**
  * How full the session's context was on its latest turn, from the last usage event that
  * recorded it. Null before the first turn, and after a compaction until the next turn reports
- * the smaller size.
+ * the smaller size. An added agent has a conversation of its own: with `agentId`, only what that
+ * agent reported counts, and without it, no agent's does.
  */
-export function getLatestContextUsage(events: readonly TaskEvent[]): ContextUsage | null {
+export function getLatestContextUsage(
+  events: readonly TaskEvent[],
+  agentId?: string,
+): ContextUsage | null {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     if (!event) continue;
     const type = getEffectiveTaskEventType(event);
     if (type === "context_compaction_completed") return null;
-    if (type !== "llm_usage") continue;
+    if (type !== (agentId ? "log" : "llm_usage")) continue;
+    if (agentId && event.payload?.agentId !== agentId) continue;
     const context = event.payload?.context;
     const promptTokens = Number(context?.promptTokens);
     const windowTokens = Number(context?.windowTokens);

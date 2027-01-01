@@ -33,6 +33,24 @@ describe("ComputerUseSessionManager", () => {
     expect((sm as Any).shortcutGuard.enable).not.toHaveBeenCalled();
   });
 
+  it("tells listeners how a session ended before another task can start", async () => {
+    const sm = ComputerUseSessionManager.getInstance();
+    const seen: string[] = [];
+    const stop = sm.onSessionEnded((taskId, reason) => {
+      seen.push(`${taskId}:${reason}:${sm.getActiveTaskId()}`);
+    });
+    sm.acquire("task-a", makeDaemon());
+    await sm.abortSession("task-a");
+    sm.acquire("task-b", makeDaemon());
+    sm.endSessionIfOwner("task-b");
+    await vi.waitFor(() => expect(seen).toHaveLength(2));
+    expect(seen).toEqual(["task-a:aborted:null", "task-b:completed:null"]);
+    stop();
+    sm.acquire("task-c", makeDaemon());
+    await sm.abortSession("task-c");
+    expect(seen).toHaveLength(2);
+  });
+
   it("allows the same task to acquire repeatedly", () => {
     const sm = ComputerUseSessionManager.getInstance();
     const d = makeDaemon();

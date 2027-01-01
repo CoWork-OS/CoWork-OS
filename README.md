@@ -161,7 +161,7 @@ In **Machines**, send just `chapter.md` to a Linux machine over SSH and run `wc 
 
 **Pick up where you left off.** [Edit and rerun a message](docs/getting-started.md#editing-a-message-you-sent), [snooze a session](docs/getting-started.md#snoozing-a-session) or [open it in a separate window](docs/getting-started.md#a-session-in-its-own-window). Press **⌥↑** on Mac or **Alt+↑** on Windows and Linux to recall earlier messages. Search the 18 Settings pages for an individual setting or change your keyboard shortcuts.
 
-**More tools.** Say what you want done in the Mac app you are using ([Live session](docs/live-session-guide.md)), let the agent work in other apps on macOS and Windows ([computer use](docs/computer-use.md)), or make [3D models with Meshy](docs/meshy-3d.md). The [Feature Tour](docs/feature-tour.md) has the full list.
+**More tools.** Say what you want done in the Mac app you are using ([Live session](docs/live-session-guide.md)), let the agent work in other apps on macOS, Windows and Linux ([computer use](docs/computer-use.md)), or make [3D models with Meshy](docs/meshy-3d.md). The [Feature Tour](docs/feature-tour.md) has the full list.
 
 **From a terminal or a browser.** After `npm install -g cowork-os`, `cowork` opens a text interface and `cowork run "..."` runs one task. On Windows and Linux it has its own settings, apart from the app's. [CoWork CLI](docs/cli.md). The app can also open in a browser, as a preview without some desktop features. [Remote Access](docs/remote-access.md)
 

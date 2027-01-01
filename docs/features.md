@@ -183,7 +183,7 @@ Opt-in control of a selected Android phone or emulator through ADB and phone-har
 
 ### Computer use
 
-Desktop automation for **native apps** on macOS and Windows when MCP, browser automation, and shell are not enough. **Full guide:** [Computer use](computer-use.md).
+Desktop automation for **native apps** on macOS, Windows and Linux when MCP, browser automation, and shell are not enough. **Full guide:** [Computer use](computer-use.md).
 
 - **Session lifecycle**: One active computer-use session at a time; global **Esc** abort; cleanup when the task finishes or the session ends.
 - **Platform helpers**: macOS uses helper-targeted Accessibility and Screen Recording permissions; Windows v1 controls visible, non-minimized windows through a bundled Win32 helper.

@@ -384,6 +384,7 @@ export class NativeAppTools {
           // the app runs), and a consent bound to it would ask again for the same app.
           { ...details, ...(appName ? { targetApp: appName } : {}) },
           {
+            askInFullAccess: true,
             appAccess: {
               name: appName ?? bundleId,
               bundleId,

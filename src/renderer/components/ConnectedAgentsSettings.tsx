@@ -19,6 +19,7 @@ import {
   connectedAgentsAvailable,
 } from "../connected-agents/use-connected-agents";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
+import { AgentLimits } from "./AgentLimits";
 import { AgentIcon } from "./AgentIcon";
 import { AgentRegistry } from "./AgentRegistry";
 import { TerminalCommand } from "./ClaudeCodeSettings";
@@ -259,6 +260,7 @@ export function AgentCard({
           {setup.description} {status.state === "sign_in" && !checking ? setup.signIn : ""}
         </p>
       )}
+      {agent.limits && <AgentLimits name={agent.name} limits={agent.limits} />}
       {CONNECTED_AGENT_NEEDS[agent.program] && (
         <p className="settings-description">{CONNECTED_AGENT_NEEDS[agent.program]}</p>
       )}

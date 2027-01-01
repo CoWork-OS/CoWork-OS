@@ -19,6 +19,8 @@ export function useTurnChanges(
   refreshToken: string | number,
 ): {
   changeSets: ReadonlyMap<string, TurnChangeSet>;
+  /** Whether the record was read, so a turn without changes in it has none. */
+  loaded: boolean;
   undoTurn: (turnKey: string) => Promise<TurnChangesUndoResult>;
   /** One file's versions before and after a turn, for reviewing it. */
   loadFileDiff: (turnKey: string, path: string) => Promise<TurnFileDiff | null>;
@@ -30,6 +32,7 @@ export function useTurnChanges(
   ) => Promise<TurnFileRevertResult>;
 } {
   const [changeSets, setChangeSets] = useState<ReadonlyMap<string, TurnChangeSet>>(() => new Map());
+  const [loaded, setLoaded] = useState(false);
   const requestRef = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -43,6 +46,7 @@ export function useTurnChanges(
       const sets = await api.listTurnChanges(taskId);
       if (request !== requestRef.current) return;
       setChangeSets(new Map((Array.isArray(sets) ? sets : []).map((set) => [set.turnKey, set])));
+      setLoaded(true);
     } catch {
       if (request === requestRef.current) setChangeSets(new Map());
     }
@@ -50,6 +54,7 @@ export function useTurnChanges(
 
   useEffect(() => {
     setChangeSets(new Map());
+    setLoaded(false);
   }, [taskId]);
 
   useEffect(() => {
@@ -113,5 +118,5 @@ export function useTurnChanges(
     [taskId, refresh],
   );
 
-  return { changeSets, undoTurn, loadFileDiff, revertFile };
+  return { changeSets, loaded, undoTurn, loadFileDiff, revertFile };
 }

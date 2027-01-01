@@ -91,6 +91,21 @@ describe("paths of a film", () => {
     }
   });
 
+  it("shows a picture of a session only from inside the workspace", async () => {
+    await fs.writeFile(path.join(workspace, "seen.png"), "picture");
+    await fs.writeFile(path.join(outside, "secret.png"), "picture");
+    await fs.symlink(outside, path.join(workspace, "way-out"));
+    for (const inside of ["seen.png", path.join(workspace, "seen.png")]) {
+      expect(await films.workspacePicture("film-1", inside, 320), inside).toHaveProperty("dataUrl");
+    }
+    const secret = path.join(outside, "secret.png");
+    for (const bad of [secret, path.relative(workspace, secret), "way-out/secret.png"]) {
+      expect(await films.workspacePicture("film-1", bad, 320), bad).toEqual({
+        problem: "This picture is outside the project's folder.",
+      });
+    }
+  });
+
   it("refuses a film whose folder leads out of the workspace", async () => {
     await fs.symlink(outside, path.join(workspace, "linked"));
     await expect(films.projectPath(filmOf({ folder: "linked" }))).rejects.toThrow("workspace");

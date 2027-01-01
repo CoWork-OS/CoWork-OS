@@ -27,6 +27,7 @@ export function createConnectedAgentTaskRunner(input: {
   getTask: () => Task;
   getWorkspace: () => Workspace;
   emitEvent: (type: string, payload: Record<string, unknown>) => void;
+  onReady?: () => void;
 }): ConnectedAgentRunner {
   const { daemon } = input;
   const taskId = input.getTask().id;
@@ -47,6 +48,7 @@ export function createConnectedAgentTaskRunner(input: {
     getAccess,
     getChoices: () => runtime()?.options ?? {},
     emitEvent: input.emitEvent,
+    onReady: input.onReady,
     ask: async (question, signal, access) => {
       let unanswered = false;
       const always = access === "ask" || question.unrecognized === true;

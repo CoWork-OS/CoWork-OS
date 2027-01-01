@@ -28,8 +28,9 @@ export { countLineChanges };
  * every write, rename, copy and delete, with the bytes kept in the revision snapshot store.
  * Turns are cut at the task's user messages, so a turn's changes can be listed and put back.
  *
- * Stored as one JSON line per change in `<root>/<taskId>.jsonl`. Commands the agent runs in a
- * shell and files written by other tools are not recorded, so they are never undone.
+ * Stored as one JSON line per change in `<root>/<taskId>.jsonl`. What the person's own agent
+ * programs change comes from AgentFileChanges. Commands the agent runs in a shell and files
+ * written by other tools are not recorded, so they are never undone.
  */
 
 /**
@@ -37,6 +38,9 @@ export { countLineChanges };
  * permission bits when known.
  */
 export type FileState = { exists: false } | ({ exists: true; mode?: number } & FileSnapshot);
+
+/** A file that was changed before it could be looked at: nobody knows how it was. */
+export const UNKNOWN_STATE: FileState = { exists: true, sha256: "", size: 0, kept: false };
 
 const SECRET_FILE_NAME_RE =
   /^(?:\.env(?:\..*)?|\.npmrc|\.netrc|\.pgpass|credentials(?:\.json)?|id_(?:rsa|dsa|ecdsa|ed25519))$|\.(?:pem|key|p12|pfx|keystore|jks)$/i;
@@ -303,7 +307,11 @@ export class TurnChangeJournal {
       const target = inside ? this.undoTarget(filePath, workspaceRoot!) : "outside_workspace";
       if (target !== "ok") change.blocked = target;
       else if (before.exists && (!before.kept || !(await this.deps.snapshots.has(before.sha256)))) {
-        change.blocked = isSecretLikePath(filePath) ? "secret" : "not_kept";
+        change.blocked = !before.sha256
+          ? "no_copy"
+          : isSecretLikePath(filePath)
+            ? "secret"
+            : "not_kept";
       } else if (!(await this.matchesNow(filePath, after))) {
         change.blocked = "changed_since";
       }

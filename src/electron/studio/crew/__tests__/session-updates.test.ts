@@ -1,0 +1,156 @@
+import { describe, expect, it } from "vitest";
+import type { StudioTurn } from "../../../../shared/studio";
+import {
+  updatesOfSession,
+  updatesOfTurns,
+  type UpdateEvent,
+  type UpdateEventType,
+} from "../session-updates";
+
+const MINUTE = 60_000;
+let count = 0;
+const event = (type: UpdateEventType, minute: number, payload: unknown): UpdateEvent => ({
+  type,
+  id: `e${(count += 1)}`,
+  at: minute * MINUTE,
+  payload,
+});
+const says = (minute: number, message: string, more = {}) =>
+  event("assistant_message", minute, { message, ...more });
+const ran = (minute: number, tool: string, more = {}) =>
+  event("tool_result", minute, { tool, success: true, ...more });
+
+describe("the updates of a session", () => {
+  it("puts what an agent did under what it wrote before, newest first", () => {
+    const updates = updatesOfSession([
+      event("user_message", 0, { message: "Build the ridge" }),
+      says(1, "I start with the ridge."),
+      ran(2, "run_command"),
+      ran(2, "run_command"),
+      ran(3, "read_file"),
+      ran(3, "web_fetch"),
+      ran(3, "studio_send"),
+      event("file_created", 3, { path: "src/ridge.cpp" }),
+      event("file_modified", 4, { path: "src/ridge.cpp" }),
+      event("file_created", 4, { path: "out/ridge.png" }),
+      says(5, "The ridge stands. Next is the light."),
+    ]);
+    expect(updates).toMatchObject([
+      { text: "The ridge stands. Next is the light.", commands: 0, files: [], pictures: [] },
+      {
+        text: "I start with the ridge.",
+        at: MINUTE,
+        commands: 2,
+        reads: 1,
+        pages: 1,
+        files: ["ridge.cpp"],
+        pictures: [{ name: "out/ridge.png", file: "out/ridge.png", seen: false }],
+      },
+    ]);
+  });
+
+  it("shows work without a word, in stretches", () => {
+    const updates = updatesOfSession([
+      event("user_message", 0, {}),
+      ran(1, "run_command"),
+      ran(3, "run_command"),
+      ran(9, "run_command"),
+      event("user_message", 10, {}),
+      ran(10, "run_command"),
+    ]);
+    expect(updates.map(({ at, commands, text }) => [at / MINUTE, commands, text])).toEqual([
+      [10, 1, undefined],
+      [9, 1, undefined],
+      [1, 2, undefined],
+    ]);
+  });
+
+  it("shows the kept copy of a picture under its own name, once in its newest state", () => {
+    const look = (minute: number, copy: string) =>
+      ran(minute, "read_file", { picturePath: copy, pictureSource: "test/ridge.jpg" });
+    const [update] = updatesOfSession([look(1, "kept/a.jpg"), look(2, "kept/b.jpg")]);
+    expect(update.pictures).toMatchObject([
+      { name: "test/ridge.jpg", file: "kept/b.jpg", seen: true },
+    ]);
+    expect(update.reads).toBe(0);
+  });
+
+  it("leaves out notes on steps, and shows the full answer at the end once", () => {
+    const answer = "No frames are there yet.\n\nHold the render.";
+    const events = [
+      says(0, "I’ll start with the folder.", { kickoffSummary: true }),
+      says(1, "Checked the folder", { internal: true }),
+      says(2, "No frames are there yet."),
+      event("task_completed", 3, { resultSummary: answer }),
+    ];
+    expect(updatesOfSession(events).map(({ text }) => text)).toEqual([answer]);
+    const repeated = [says(1, answer), event("task_completed", 2, { resultSummary: answer })];
+    expect(updatesOfSession(repeated).map(({ text }) => text)).toEqual([answer]);
+    const only = [event("task_completed", 2, { resultSummary: answer })];
+    expect(updatesOfSession(only).map(({ text }) => text)).toEqual([answer]);
+  });
+
+  it("shows a renamed file under its new name only", () => {
+    const [work] = updatesOfSession([
+      event("file_created", 1, { path: "draft.md" }),
+      event("file_modified", 2, { action: "rename", from: "draft.md", to: "notes/ridge.md" }),
+    ]);
+    expect(work.files).toEqual(["ridge.md"]);
+    const updates = updatesOfSession([
+      event("file_created", 1, { path: "draft.png" }),
+      event("user_message", 2, {}),
+      event("file_modified", 3, { action: "rename", from: "draft.png", to: "stills/ridge.png" }),
+    ]);
+    expect(updates.map(({ pictures }) => pictures.map(({ name }) => name))).toEqual([
+      ["stills/ridge.png"],
+    ]);
+  });
+
+  it("leaves the answer of an earlier turn as it was", () => {
+    const done = (minute: number, resultSummary: string) =>
+      event("task_completed", minute, { resultSummary });
+    const updates = updatesOfSession([
+      says(1, "Done."),
+      done(1, "Done."),
+      event("user_message", 2, {}),
+      done(3, "Done. The ridge is rendered."),
+    ]);
+    expect(updates.map(({ text }) => text)).toEqual(["Done. The ridge is rendered.", "Done."]);
+  });
+
+  it("takes events in any order, damaged ones too, and keeps the newest", () => {
+    const many = Array.from({ length: 60 }, (_, index) => says(index, `Step ${index}`));
+    const updates = updatesOfSession([
+      ...many.reverse(),
+      event("tool_result", 1, null),
+      event("file_created", 1, {}),
+      event("file_created", 59, { path: "out", type: "directory" }),
+    ]);
+    expect(updates).toHaveLength(40);
+    expect(updates[0]).toMatchObject({ text: "Step 59", files: [] });
+  });
+});
+
+it("reads the same out of the turns on a server", () => {
+  const turn = (id: string, startedAt: number, events: StudioTurn["events"]): StudioTurn => ({
+    id,
+    seatId: "s",
+    prompt: "",
+    state: "done",
+    startedAt,
+    events,
+  });
+  const updates = updatesOfTurns([
+    turn("t2", 20, [{ type: "text", text: "Second" }]),
+    turn("t1", 10, [
+      { type: "tool", id: "a", name: "Bash", summary: "ls" },
+      { type: "text", text: "First" },
+      { type: "tool", id: "b", name: "Read", summary: "a.py" },
+    ]),
+  ]);
+  expect(updates).toMatchObject([
+    { at: 20, text: "Second" },
+    { at: 10, text: "First", reads: 1 },
+    { at: 10, commands: 1 },
+  ]);
+});

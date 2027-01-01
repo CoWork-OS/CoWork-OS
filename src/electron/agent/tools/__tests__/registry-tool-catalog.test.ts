@@ -2217,7 +2217,8 @@ describe("built-in integration tools in the catalog", () => {
 });
 
 describe("ToolRegistry tools nobody can consent to", () => {
-  const consentTools = ["browser_navigate", "browser_click", "analyze_image", "read_pdf_visual"];
+  const browserTools = ["browser_navigate", "browser_click"];
+  const pictureTools = ["analyze_image", "read_pdf_visual"];
 
   const offeredTools = async (task: Any, rules: Any[] = []) => {
     const source = createWorkspace();
@@ -2250,6 +2251,10 @@ describe("ToolRegistry tools nobody can consent to", () => {
     source: "manual",
     agentConfig: { accessProfileId: "full_access", cli: { owner: "cowork-run", runId: "run-1" } },
   };
+  const workspaceRun = {
+    ...cliRun,
+    agentConfig: { ...cliRun.agentConfig, accessProfileId: "ask_for_approval" },
+  };
 
   beforeEach(() => {
     vi.unstubAllEnvs();
@@ -2257,10 +2262,20 @@ describe("ToolRegistry tools nobody can consent to", () => {
   });
 
   it("leaves them out of an unattended run and keeps the rest", async () => {
-    const { before, after } = await offeredTools(cliRun);
+    const { before, after } = await offeredTools(workspaceRun);
+    const consentTools = [...browserTools, ...pictureTools];
     expect(before).toEqual(expect.arrayContaining(consentTools));
     for (const name of consentTools) expect(after).not.toContain(name);
-    expect(after).toEqual(expect.arrayContaining(["read_file", "write_file", "web_fetch"]));
+    expect(after).toEqual(expect.arrayContaining(["read_file", "write_file"]));
+  });
+
+  it("keeps the browser in Full access, which covers it, but not reading pictures", async () => {
+    const { before, after } = await offeredTools(cliRun);
+    expect(before).toEqual(expect.arrayContaining(pictureTools));
+    for (const name of pictureTools) expect(after).not.toContain(name);
+    expect(after).toEqual(
+      expect.arrayContaining([...browserTools, "read_file", "write_file", "web_fetch"]),
+    );
   });
 
   it("keeps them where a person can answer", async () => {
@@ -2272,7 +2287,7 @@ describe("ToolRegistry tools nobody can consent to", () => {
   });
 
   it("keeps a tool that a saved rule can allow, also for one site only", async () => {
-    const { after } = await offeredTools(cliRun, [
+    const { after } = await offeredTools(workspaceRun, [
       {
         source: "workspace_db",
         effect: "allow",

@@ -7,7 +7,7 @@ CoWork talks to the agent over the [Agent Client Protocol](https://agentclientpr
 ## Read this first
 
 - **The agent runs outside CoWork's sandbox.** It has your own rights on this computer.
-- **The agent decides itself what it asks about.** CoWork answers those questions by your permission rules. It can't see or stop what the agent doesn't ask about. OpenCode, for example, asks about little in Full access unless its own configuration says so.
+- **The agent decides itself what it asks about.** CoWork answers those questions by your permission rules. It can't see or stop what the agent doesn't ask about. In Full access OpenCode, for example, asks before it changes a file, but runs commands without asking unless its own configuration says so.
 - **So an agent works only with Full access**, and only on messages you send yourself in the desktop app. [Codex](#ask-for-approval-with-codex) and [OpenCode](#ask-for-approval-with-opencode) also work with **Ask for approval**, because CoWork can make them ask before every change.
 - Usage counts against the agent's own account, not against a provider you set up in CoWork. Whether you may use that account this way is between you and its provider.
 
@@ -133,6 +133,25 @@ You can change the access between two messages. OpenCode then starts again and g
 
 The other agents need Full access. GitHub Copilot asks before most changes, but approvals saved in it and hooks of a repository can answer for you, and CoWork can't switch those off. Factory Droid and Hermes Agent run some commands without a question, and Pi asks about nothing by itself. For the rest CoWork has no proof either way.
 
+## Undo what an agent changed
+
+A turn that changed files ends with **Review** and **Undo**, as with CoWork's own agent. CoWork keeps a copy of each file before the agent changes it, puts all of them back when you choose **Undo**, and tells the agent with your next message. See [Undoing a turn's file changes](getting-started.md#undoing-a-turns-file-changes).
+
+- **Codex and OpenCode 1.18 or later** ask CoWork before they change a file, in Full access too, so there is a copy of every file they change themselves. In Full access your permission rules answer, usually without a card, and protected places stay closed. For this CoWork adds a rule to OpenCode's own agents when it starts it. What you forbid there stays forbidden. An agent you made in OpenCode gets the rule only when its `mode` is `primary`, because OpenCode would wait forever for a sub-agent that asks.
+- **Other agents, and OpenCode 2 with Full access,** can change a file before they tell CoWork. A file that is new, or that nobody had touched since the turn began, can still be put back when the agent names it first. For any other file the end of the turn says that no copy could be kept.
+- **Commands are not covered.** What a command changes, such as `rm`, a formatter or `git`, stays as it is, and the question before the undo says when the turn ran some. The same goes for the files that OpenCode's sub-agents change.
+
+## Write to Codex while it works
+
+A message you send while Codex works joins the running turn. Codex reads it as soon as it can, also while a command still runs, and may drop what it was about to do. Until then the message waits above the message box. **⌘Enter** (Ctrl+Enter on Windows and Linux) keeps it for after the run. If the turn ends first, or you changed the access or the model meanwhile, the message starts the next turn instead. So nothing is lost or sent twice. This needs your own message in the app window, as every turn does.
+
+Other agents can't take a message during a turn. There it waits until the turn is done.
+
+## Plan limits and the size of a conversation
+
+- **Plan limits.** With a ChatGPT plan, Codex tells CoWork how much of each limit is used and when it resets. You see it as a ring beside the message box, in the model menu and in Codex's card in Settings. Codex updates the figures with every message, CoWork never asks for them in between, and they say how old they are. They cover all your use, also outside CoWork. CoWork keeps them only until it closes and never picks an account, model or agent by them. With an API key there are none. When a limit is used up, **Remind me when it resets** knows the exact time.
+- **Size.** After a turn, the message box shows how full the conversation is, for Codex and for other agents that report it, such as OpenCode. CoWork doesn't summarize an agent's conversation; the agent does that itself.
+
 ## Who can start it
 
 Only you, in the desktop window. Each message you send allows one turn. CoWork refuses an agent for scheduled tasks, bots, message channels, the browser app, remote and headless callers, sub-agents, autonomous, team and temporary sessions, and chat-only, planning and read-only sessions.
@@ -143,8 +162,8 @@ CoWork's suggested replies, automatic titles and icons, and the watchdog's progr
 
 ## Limits
 
-- A message you send while the agent works waits until the turn is done.
-- CoWork shows no plan limits or context size for an agent. When an agent's error says that a usage limit was reached, the session offers [**Continue with…**](providers.md#when-a-plans-usage-limit-is-reached).
+- Only Codex takes a message [while it works](#write-to-codex-while-it-works), and only Codex reports [plan limits](#plan-limits-and-the-size-of-a-conversation).
+- When an agent's error says that a usage limit was reached, the session offers [**Continue with…**](providers.md#when-a-plans-usage-limit-is-reached).
 - The agent keeps its own history. Deleting a session in CoWork does not delete it there, and a check can leave an empty conversation behind when the agent can't delete one.
 - Agents that an agent of CoWork starts by itself still use [acpx](acp-acpx-integration.md).
 
@@ -156,9 +175,11 @@ OpenCode 1.18 was run for real on macOS: a command, a new file, a restart of the
 
 OpenCode 2.7.0 was run for real on macOS in the same way, from a separate copy with a scripted local model. In Full access it started, listed its models, ran a command, wrote and changed a file, opened a page from Code Mode and went on with a conversation after a restart. With **Ask for approval**, commands, new, changed and deleted files, files outside the folder, web searches, skills, worktrees and server tools each asked first. Nothing was done before the answer or after a no. The settings allowed everything, approvals were saved beforehand and a plugin answered "allow". Switching between the two kinds of access kept the conversation. No other 2.x version was tried, and no real model or account.
 
+Undo was tried with the real Codex 0.180.0 and OpenCode 1.18.20 on macOS in Full access, with a scripted local model: `scripts/qa/undo-agents.mjs`. For OpenCode 2 and the other agents it was tried only with stand-ins.
+
 Hermes Agent connected and continued a conversation, but no tool call was tried. Factory Droid was asked only whether it is signed in. Windows and Linux were not tried.
 
-Codex 0.180.0 was run for real on macOS with a scripted local model in place of an account, against settings that allow everything and a trusted hook that says yes to every question: `scripts/qa/ask-first-codex.mjs`. A real ChatGPT account, plugins and Windows were not tried.
+Codex 0.180.0 was run for real on macOS with a scripted local model in place of an account, against settings that allow everything and a trusted hook that says yes to every question: `scripts/qa/ask-first-codex.mjs`. A message during a turn and the size of the conversation were tried the same way, and the plan limits with made-up figures: `scripts/qa/codex-session.mjs`. A real ChatGPT account, and so real plan limits, plugins and Windows were not tried.
 
 The automated tests are in `src/electron/agent/connected-agents/__tests__/`, `src/electron/agent/__tests__/executor-connected-agent.test.ts`, `src/electron/ipc/__tests__/connected-agent-handlers.test.ts` and `src/renderer/components/__tests__/connected-agents-ui.test.ts`.
 

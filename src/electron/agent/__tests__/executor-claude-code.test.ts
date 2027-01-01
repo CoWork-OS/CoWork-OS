@@ -200,8 +200,8 @@ describe("a task that runs in the person's Claude Code", () => {
       permits.permitMessage(executor.task.id, "How long?", "m1");
       permits.permitMessage(executor.task.id, "And why?", "m2");
       add.mockReturnValue(false);
-      executor.steerClaudeCodeTurn("m1");
-      executor.steerClaudeCodeTurn("m2");
+      executor.steerOutsideTurn("m1");
+      executor.steerOutsideTurn("m2");
       await executor.steeringChain;
       expect(executor.queuedMessageState("m1")).toBe("sending");
 
@@ -214,7 +214,7 @@ describe("a task that runs in the person's Claude Code", () => {
 
     it("does not steer with a message from someone else", async () => {
       const { executor, add } = setUp();
-      executor.steerClaudeCodeTurn("m1");
+      executor.steerOutsideTurn("m1");
       await executor.steeringChain;
       expect(add).not.toHaveBeenCalled();
       expect(executor.queuedMessageState("m1")).toBe("waiting");

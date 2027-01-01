@@ -127,6 +127,7 @@ export function createCrew(overrides: Partial<CrewDeps> = {}) {
       return () => writeListeners.delete(listener);
     },
     planProviders: () => [],
+    updates: () => [],
     currentRuntime: (taskId) => {
       const runtime = sql.seatByTask(taskId)?.runtime;
       return runtime && runtime.kind !== "server" ? runtime : null;

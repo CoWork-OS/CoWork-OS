@@ -6,6 +6,7 @@ import { execFileSync, spawn, type ChildProcess } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { PassThrough } from "stream";
 import type { GpuMachine } from "../../../../shared/gpu-machines";
 import type { StudioFilm, StudioProject, StudioServerAccess } from "../../../../shared/studio";
 import { GpuMachineSshError, type RemoteRunner } from "../../../gpu-machines/ssh";
@@ -269,6 +270,7 @@ export class FakeServer {
       child.on("close", () => this.children.delete(child));
       let stdout = "";
       let stderr = "";
+      const output = new PassThrough();
       let settled = false;
       const settle = (action: () => void) => {
         if (settled) return;
@@ -280,6 +282,7 @@ export class FakeServer {
       const fail = (message: string) => {
         child.stdin.destroy();
         child.stdout.destroy();
+        output.destroy();
         settle(() => reject(new GpuMachineSshError(message)));
       };
       const entry = {
@@ -290,6 +293,8 @@ export class FakeServer {
           if (!silently) return fail(message);
           // The far end hears nothing of it: its output goes nowhere and its input stays open.
           if (options.input && typeof options.input !== "string") options.input.unpipe(child.stdin);
+          child.stdout.unpipe(output).resume();
+          output.destroy();
           settle(() => reject(new GpuMachineSshError(message)));
         },
       };
@@ -299,8 +304,9 @@ export class FakeServer {
       if (options.signal?.aborted) return onAbort();
       child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
       let consumed: Promise<unknown> = Promise.resolve();
-      if (options.onStdout) consumed = options.onStdout(child.stdout).catch(() => undefined);
-      else child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+      if (options.onStdout) {
+        consumed = options.onStdout(child.stdout.pipe(output)).catch(() => undefined);
+      } else child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
       child.stdin.on("error", () => undefined);
       if (options.input === undefined || typeof options.input === "string") {
         child.stdin.end(options.input ?? "");

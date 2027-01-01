@@ -2,7 +2,7 @@
  * CuaSpaceProvider — runs CoWork Computer Use against a Cua Space (an isolated computer)
  * through the Cua Driver MCP tools served by cua-spacesd, instead of the host desktop.
  *
- * Mapping notes (Cua Driver v0.32 tool registry):
+ * Mapping notes (checked against the tool list of Cua Driver 0.91.0):
  * - Window-targeted pointer x/y are screenshot pixels of that window's latest
  *   get_window_state, which is the same space CoWork captures use, so they pass
  *   through unscaled. Element `screenshot_frame` is in that space too; `frame` is
@@ -10,6 +10,7 @@
  * - Input tools take either `target` or the flat `pid` form, never both.
  * - Cua accessibility is element-token based: tokens come from get_window_state and go
  *   stale after the next snapshot of the same window, so the cache is per capture.
+ * - A capture_id is good for one action, so it is dropped once it has been sent.
  * - Point-based AX focus is not exposed; axFocusAtPoint reports unsupported and the
  *   tools fall back to their existing visible-control path.
  */
@@ -32,6 +33,7 @@ import { macKeyNameForCode } from "../mac-key-codes";
 import {
   connectCuaSpace,
   cuaSpaceUnreachableMessage,
+  CuaToolError,
   type CuaSpaceClientLike,
   type CuaToolResult,
 } from "./client";
@@ -301,14 +303,26 @@ export class CuaSpaceProvider implements ComputerUseProvider {
     });
   }
 
+  /** A Linux Space marks no app as active; it names the front window instead. */
+  private async frontWindow(): Promise<{ pid: number; windowId: number } | null> {
+    const context = payloadOf(await this.client.callTool("active_context", {}));
+    const windowId = isRecord(context) ? num(context.frontmost_window_id) : undefined;
+    return windowId === undefined ? null : { windowId, pid: await this.pidForWindow(windowId) };
+  }
+
   async getFrontmost(): Promise<ComputerUseFrontmostApp> {
     const apps = await this.listApps();
-    const app = apps.find((candidate) => candidate.isFrontmost) ?? apps[0];
-    if (!app) {
+    if (apps.length === 0) {
       throw new Error("The Cua Space has no running apps to control.");
     }
+    const active = apps.find((candidate) => candidate.isFrontmost);
+    const front = active ? null : await this.frontWindow().catch(() => null);
+    const app = active ?? apps.find((candidate) => candidate.pid === front?.pid) ?? apps[0];
     const windows = await this.listWindows(app.pid);
-    const window = windows.find((candidate) => candidate.isMain) ?? windows[0];
+    const window =
+      windows.find((candidate) => front && candidate.windowId === front.windowId) ??
+      windows.find((candidate) => candidate.isMain) ??
+      windows[0];
     return {
       appName: app.appName,
       ...(app.bundleId ? { bundleId: app.bundleId } : {}),
@@ -336,6 +350,9 @@ export class CuaSpaceProvider implements ComputerUseProvider {
       pid,
       window_id: windowId,
       include_screenshot: true,
+      // Without these the driver leaves out the element list and may shrink the picture.
+      tree_format: "elements",
+      max_image_dimension: 0,
     });
     const payload = payloadOf(result);
     const structured = isRecord(payload) ? payload : {};
@@ -387,8 +404,11 @@ export class CuaSpaceProvider implements ComputerUseProvider {
   }
 
   private captureBinding(windowId: number): Json {
-    const captureId = this.snapshots.get(windowId)?.captureId;
-    return captureId ? { capture_id: captureId } : {};
+    const snapshot = this.snapshots.get(windowId);
+    const captureId = snapshot?.captureId;
+    if (!snapshot || !captureId) return {};
+    delete snapshot.captureId;
+    return { capture_id: captureId };
   }
 
   async axPressAtPoint(args: {
@@ -399,15 +419,24 @@ export class CuaSpaceProvider implements ComputerUseProvider {
     captureWidth: number;
     captureHeight: number;
   }): Promise<ComputerUseAxPressResult> {
-    const result = await this.client.callTool("click", {
-      target: this.target(args.pid, args.windowId),
-      x: args.x,
-      y: args.y,
-      button: "left",
-      count: 1,
-      delivery_mode: "background",
-      ...this.captureBinding(args.windowId),
-    });
+    const result = await this.client
+      .callTool("click", {
+        target: this.target(args.pid, args.windowId),
+        x: args.x,
+        y: args.y,
+        button: "left",
+        count: 1,
+        delivery_mode: "background",
+        ...this.captureBinding(args.windowId),
+      })
+      .catch((error: unknown) => {
+        // The app takes no clicks in the background; the tools then ask for visible control.
+        if (error instanceof CuaToolError && error.message.includes("background_unavailable")) {
+          return null;
+        }
+        throw error;
+      });
+    if (!result) return { pressed: false, reason: "cua_background_unavailable" };
     const payload = payloadOf(result);
     const effect = isRecord(payload) ? str(payload.effect) : undefined;
     if (effect === "suspected_noop") {
@@ -557,10 +586,11 @@ export class CuaSpaceProvider implements ComputerUseProvider {
     captureHeight: number;
   }): Promise<void> {
     // Window-targeted coordinates are screenshot pixels, like click.
-    await this.client.callTool("move_cursor", {
+    await this.client.callTool("hover", {
       target: this.target(args.pid, args.windowId),
       x: args.x,
       y: args.y,
+      delivery_mode: "foreground",
     });
   }
 
@@ -571,19 +601,12 @@ export class CuaSpaceProvider implements ComputerUseProvider {
     captureWidth: number;
     captureHeight: number;
   }): Promise<void> {
-    const from = args.path[0];
-    const to = args.path[args.path.length - 1];
-    if (!from || !to) {
+    if (args.path.length < 2) {
       throw new Error("drag requires at least two points.");
     }
-    // Cua drag interpolates a straight segment; intermediate path points are not replayed.
     await this.client.callTool("drag", {
       target: this.target(args.pid, args.windowId),
-      from_x: from.x,
-      from_y: from.y,
-      to_x: to.x,
-      to_y: to.y,
-      steps: Math.max(2, Math.min(100, args.path.length * 5)),
+      path: args.path.map((point) => [point.x, point.y]),
       delivery_mode: "foreground",
     });
   }
@@ -604,9 +627,12 @@ export class CuaSpaceProvider implements ComputerUseProvider {
     const direction = vertical ? (delta > 0 ? "down" : "up") : delta > 0 ? "right" : "left";
     await this.client.callTool("scroll", {
       target: this.target(args.pid, args.windowId),
+      x: args.x,
+      y: args.y,
       direction,
       amount: Math.max(1, Math.min(50, Math.abs(delta))),
       by: "line",
+      delivery_mode: "foreground",
     });
   }
 
@@ -641,13 +667,12 @@ export class CuaSpaceProvider implements ComputerUseProvider {
     const modifiers = (spec.modifiers ?? []).map(
       (modifier) => MODIFIER_NAMES[modifier.toLowerCase()] ?? modifier.toLowerCase(),
     );
-    const target = this.inputTarget(spec.pid, spec.windowId);
-    // press_key sends one key; combinations go through hotkey.
-    if (modifiers.length > 0) {
-      await this.client.callTool("hotkey", { keys: [...modifiers, key], ...target });
-    } else {
-      await this.client.callTool("press_key", { key, ...target });
-    }
+    await this.client.callTool("press_key", {
+      key,
+      ...(modifiers.length > 0 ? { modifiers } : {}),
+      ...this.inputTarget(spec.pid, spec.windowId),
+      delivery_mode: "foreground",
+    });
   }
 
   async activateApp(pid: number): Promise<void> {

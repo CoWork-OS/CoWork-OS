@@ -504,6 +504,25 @@ export class FilmService extends ProjectService implements FilmPort, StudioPart 
     return this.pictures.get(absolutePath, width);
   }
 
+  /** The path comes from a session's events, so it is checked like any other. */
+  async workspacePicture(filmId: string, file: string, width: number): Promise<FramePicture> {
+    const project = await this.deps.store.getFilm(filmId);
+    if (!project) return { problem: "This project is not there anymore." };
+    try {
+      const workspace = (await this.workspaceOf(project.workspaceId)).path;
+      const relative = path.relative(workspace, path.resolve(workspace, file));
+      const found = await resolveInside(
+        await realPath(workspace),
+        relative,
+        "This picture is outside the project's folder.",
+      );
+      return await this.pictures.get(found, width);
+    } catch (error) {
+      this.closing.signal.throwIfAborted();
+      return { problem: describePathProblem(error) };
+    }
+  }
+
   // ---- Cuts and notes ------------------------------------------------------------------------
 
   async addCut(input: {

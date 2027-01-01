@@ -3,6 +3,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../../../../shared/types";
+import { RevisionSnapshotStore } from "../../../annotations/revision-snapshots";
+import {
+  setActiveTurnChangeJournal,
+  TurnChangeJournal,
+} from "../../../turn-changes/turn-change-journal";
+import { FIRST_TURN_KEY } from "../../../../shared/turn-changes";
 import { NobodyAnswered } from "../../claude-code/permission";
 import { classifyAcpPromptResult } from "../../runtime/acp-prompt-outcome";
 import { checkAgent } from "../check";
@@ -1313,6 +1319,129 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
     ]);
     expect(said("file_created")).toEqual([{ path: "a.txt" }]);
     expect(result.changedPaths).toEqual([file]);
+  });
+
+  describe("for Undo", () => {
+    let journal: TurnChangeJournal;
+    const file = (name: string) => path.join(root, name);
+    const at = (...names: string[]) => names.map((name) => ({ path: file(name) }));
+    const undo = () => journal.undo("t1", FIRST_TURN_KEY, [], root);
+    const kinds = async () =>
+      Object.fromEntries(
+        ((await journal.list("t1", [], root))[0]?.files ?? []).map((change) => [
+          change.displayPath,
+          change.blocked ?? change.kind,
+        ]),
+      );
+
+    beforeEach(() => {
+      journal = new TurnChangeJournal({
+        root: path.join(base, "journal"),
+        snapshots: new RevisionSnapshotStore(path.join(base, "blobs")),
+        trash: async (target) => fs.rmSync(target),
+      });
+      setActiveTurnChangeJournal(journal);
+    });
+    afterEach(() => setActiveTurnChangeJournal(null));
+
+    it("keeps files as they were before a patch that only its request names", async () => {
+      for (const name of ["a.txt", "b.txt"]) fs.writeFileSync(file(name), "one");
+      plan({
+        turns: [
+          [
+            tool("tool_call", { kind: "edit", status: "pending", rawInput: {} }),
+            permission({ kind: "edit", locations: at("a.txt", "b.txt", "new.txt") }),
+            { write: { path: file("a.txt"), text: "two" } },
+            { write: { path: file("new.txt"), text: "hi" } },
+            { remove: file("b.txt") },
+            tool("tool_call_update", { status: "completed" }),
+          ],
+        ],
+      });
+      const result = await run("Patch it");
+      expect(said("file_modified")).toEqual([{ path: "a.txt" }]);
+      expect(said("file_created")).toEqual([{ path: "new.txt" }]);
+      expect(said("file_deleted")).toEqual([{ path: "b.txt" }]);
+      expect([...result.changedPaths!].sort()).toEqual([file("a.txt"), file("new.txt")]);
+      expect(await kinds()).toEqual({
+        "a.txt": "modified",
+        "b.txt": "deleted",
+        "new.txt": "created",
+      });
+      expect(await undo()).toMatchObject({ ok: true });
+      expect(fs.readdirSync(root).sort()).toEqual(["a.txt", "b.txt"]);
+      expect(fs.readFileSync(file("a.txt"), "utf8")).toBe("one");
+    });
+
+    it("says so when an agent wrote a file before it told anyone", async () => {
+      fs.writeFileSync(file("a.txt"), "one");
+      plan({
+        turns: [
+          [
+            { write: { path: file("a.txt"), text: "two" } },
+            tool("tool_call", { kind: "edit", status: "pending", locations: at("a.txt") }),
+            tool("tool_call_update", { status: "completed" }),
+          ],
+        ],
+      });
+      await run("Change it");
+      expect(await kinds()).toEqual({ "a.txt": "no_copy" });
+      expect(await undo()).toMatchObject({ ok: false });
+      expect(fs.readFileSync(file("a.txt"), "utf8")).toBe("two");
+    });
+
+    it("records what a stopped turn had already changed, and nothing for a no", async () => {
+      for (const name of ["a.txt", "no.txt"]) fs.writeFileSync(file(name), "one");
+      const second = { toolCallId: "c2", kind: "edit", locations: at("no.txt") };
+      plan({
+        turns: [
+          [
+            permission({ kind: "edit", locations: at("a.txt") }),
+            { write: { path: file("a.txt"), text: "half" } },
+            permission(second),
+            say("Working"),
+            { hang: true },
+          ],
+        ],
+      });
+      ask.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const runner = create();
+      const running = run("Go", runner);
+      await soon(() => expect(said("llm_streaming").length).toBeGreaterThan(0));
+      await runner.cancel();
+      await running;
+      expect(await kinds()).toEqual({ "a.txt": "modified" });
+      expect(await undo()).toMatchObject({ ok: true });
+      expect(fs.readFileSync(file("a.txt"), "utf8")).toBe("one");
+    });
+
+    it("has OpenCode ask before it changes a file, and lifts nothing the person forbids", async () => {
+      agent.variables = {
+        OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: "x/y", agent: { build: { top_p: 1 } } }),
+      };
+      plan({
+        version: "1.18.20",
+        settings: {
+          permission: { edit: { "*": "allow", "*.env": "deny" } },
+          agent: { build: { top_p: 1 }, helper: { mode: "subagent" } },
+        },
+      });
+      await run("Go");
+      expect(JSON.parse(starts()[0].env.OPENCODE_CONFIG_CONTENT)).toEqual({
+        model: "x/y",
+        agent: { build: { top_p: 1, permission: { edit: { "*": "ask", "*.env": "deny" } } } },
+      });
+    });
+
+    it.each([
+      ["OpenCode 2", { version: "2.0.3" }],
+      ["an older OpenCode", { version: "1.2.0" }],
+      ["settings it can't read", { version: "1.18.20", settings: null }],
+    ])("starts %s as it is", async (_name, more) => {
+      plan({ ...more, turns: [[say("Done")]] });
+      expect((await run("Go")).assistantText).toBe("Done");
+      expect(starts()[0].env).not.toHaveProperty("OPENCODE_CONFIG_CONTENT");
+    });
   });
 
   it("recognizes its folder when the agent names it by its real path", async () => {

@@ -17,7 +17,7 @@ const NOTES = path.join(import.meta.dirname, "fixtures", "notes-mcp.mjs");
 /** Nothing else on this computer runs exactly this. */
 const LONG = "sleep 47.31";
 
-const findProgram = () =>
+export const findCodex = () =>
   [
     // The driver gives this process another home folder.
     path.join(os.userInfo().homedir, ".npm-global/bin/codex"),
@@ -25,12 +25,13 @@ const findProgram = () =>
     "/usr/local/bin/codex",
   ].find((file) => fs.existsSync(file));
 
-/** Answers with the tool call the message names, once, and with "Finished" after that. */
-function startModel() {
+/** Answers with the tool call the message names, once, and with "Finished" after that. `hold` is a
+ * promise it waits for first. */
+export function startModel() {
   const server = http.createServer((request, response) => {
     let raw = "";
     request.on("data", (part) => (raw += part));
-    request.on("end", () => {
+    request.on("end", async () => {
       if (request.method === "GET") {
         response.setHeader("content-type", "application/json");
         response.end(JSON.stringify({ object: "list", data: [], models: [] }));
@@ -55,18 +56,19 @@ function startModel() {
             role: "assistant",
             content: [{ type: "output_text", text: "Finished" }],
           };
+      await server.hold;
       if (!step) server.finished += 1;
       response.setHeader("content-type", "text/event-stream");
       const send = (type, data) =>
         response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
-      const usage = { input_tokens: 1, output_tokens: 1, total_tokens: 2 };
+      const usage = { input_tokens: 1, output_tokens: 1, total_tokens: server.tokens };
       send("response.created", { response: { id } });
       send("response.output_item.done", { output_index: 0, item });
       send("response.completed", { response: { id, usage } });
       response.end();
     });
   });
-  Object.assign(server, { finished: 0, count: 0 });
+  Object.assign(server, { finished: 0, count: 0, tokens: 2 });
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
@@ -110,7 +112,7 @@ const isRunning = (command) => {
 };
 
 export default async function ({ profile, relaunch, shot }) {
-  const program = findProgram();
+  const program = findCodex();
   if (!program) {
     console.log("SKIPPED: Codex is not installed.");
     return;

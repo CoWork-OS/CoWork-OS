@@ -43,7 +43,15 @@ export default async function run(context) {
   const { model, relaunch, seeded, shot } = context;
   let { app, page } = context;
   model.names = ["scripted-model", "opus-5.6", "gemini-3.5-pro", "glm-5.2"];
-  model.reply = reply;
+  // @light copies frames in its first turn, and a step has tools for writing only when its plan
+  // names the files. That plan is asked for between the first answers of @scenes and @light.
+  const copies = ["0144", "0150", "0163"].map((frame) => `first-light/looks/s4-${frame}.png`);
+  model.reply = (request) => {
+    const answer = reply(request);
+    const lightIsNext = seen.scenes.length > 0 && seen.light.length === 0;
+    model.plan = lightIsNext ? `Save ${copies.join(", ")} and compare them` : undefined;
+    return answer;
+  };
 
   const folder = path.join(seeded.workspace.path, "first-light");
   writeFilm(folder);
@@ -82,7 +90,10 @@ export default async function run(context) {
   }, folder);
   await button("New film").first().click();
   await button("Choose folder").click();
-  await page.getByLabel("Name", { exact: true }).fill("First light");
+  // The name of the folder arrives a moment after the choice; typing before that mixes the two.
+  const filmName = page.getByLabel("Name", { exact: true });
+  await until("the suggested name", async () => (await filmName.inputValue()) === "first-light");
+  await filmName.fill("First light");
   await page
     .getByLabel("Brief")
     .fill(
@@ -197,11 +208,18 @@ export default async function run(context) {
   ];
   acts.light = [
     call("studio_inbox", {}),
+    ...copies.map((copy) =>
+      call("copy_file", {
+        sourcePath: `first-light/frames/s4/${copy.slice(-8)}`,
+        destPath: copy,
+      }),
+    ),
     call("studio_send", {
       to: ["scenes", "director"],
       shot: "s4",
       body: "s4 is too bright near the horizon. Suggest lowering the haze by a third. I have not changed anything yet. Director: shall I?",
     }),
+    "I compared three frames of **s4**. The sky near the horizon is almost white from frame 150 on, so the hills lose their edge. A third less haze should bring them back.",
   ];
   const addAgent = async ({ model: name, handle, role, first }) => {
     await button("Add agent").first().click();
@@ -245,8 +263,57 @@ export default async function run(context) {
   await until("a quiet crew", async () =>
     (await film()).seats.every((seat) => seat.state === "idle"),
   );
+  // What @light wrote and made in its own session shows here as well.
+  const update = page.locator(".fs-update", { hasText: "I compared three frames of s4" });
+  await update.first().waitFor();
+  const made = page.getByRole("button", { name: /^Made s4-\d+\.png$/ });
+  await until("the pictures of @light", async () => (await made.locator("img").count()) === 3);
   await page.waitForTimeout(800);
   await shot("07-crew");
+  await made.first().click();
+  await page.getByRole("dialog").locator("img").first().waitFor();
+  await page.waitForTimeout(400);
+  await shot("07c-picture");
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({ state: "detached" });
+
+  // From the session of an agent, one click leads back to its crew, also from the sidebar.
+  const backToCrew = button("Back to the crew of First light", { exact: true });
+  const crewShows = () =>
+    page.locator('[role="tab"][aria-selected="true"]', { hasText: "Crew" }).waitFor();
+  const lightCard = page.locator(".fs-agent-card", { hasText: "@light" });
+  await lightCard.getByRole("button", { name: "Open", exact: true }).click();
+  await backToCrew.waitFor();
+  await page.waitForTimeout(800);
+  await shot("07a-agent-session");
+  await backToCrew.click();
+  await crewShows();
+  await shot("07b-back-at-crew");
+  await tab("Shots").click();
+  await page
+    .getByText(/^@scenes · First light/)
+    .first()
+    .click();
+  await backToCrew.click();
+  await crewShows();
+  console.log("An agent's session leads back to its crew, from Studio and from the sidebar.");
+
+  // A pause shows on every card and in the session of an agent, which can end it.
+  const pauseSigns = page.locator(".fs-agent-card").getByLabel("Crew paused");
+  await page.getByRole("switch", { name: "Pause crew" }).click();
+  await until("a pause sign on both cards", async () => (await pauseSigns.count()) === 2);
+  await shot("07d-paused");
+  await lightCard.getByRole("button", { name: "Open", exact: true }).click();
+  const pausedNotice = page.getByText("Paused by the director", { exact: true });
+  await pausedNotice.waitFor();
+  await page.waitForTimeout(800);
+  await shot("07e-paused-session");
+  await button("End pause", { exact: true }).click();
+  await pausedNotice.waitFor({ state: "detached" });
+  await backToCrew.click();
+  await crewShows();
+  await until("no pause sign", async () => (await pauseSigns.count()) === 0);
+  console.log("A paused crew says so on its cards and in a session, which ends the pause.");
 
   // Two agents that always answer each other are stopped, and the channel says so.
   const chatter = (to) => [

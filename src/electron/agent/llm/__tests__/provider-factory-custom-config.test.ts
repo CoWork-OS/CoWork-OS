@@ -392,6 +392,32 @@ describe("LLMProviderFactory custom provider config resolution", () => {
     expect(url).toBe("https://api.scrokroad.com/v1/chat/completions");
     expect(init?.method).toBe("POST");
     expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer test-key");
+    expect(new Headers(init?.headers).get("X-Title")).toBeNull();
+    expect(JSON.parse(String(init?.body))).toMatchObject({ model: expected });
+  });
+
+  it.each([
+    ["", "anthropic/claude-sonnet-4.6"],
+    ["z-ai/glm-5.3", "z-ai/glm-5.3"],
+  ])("routes TrustedRouter chat through its preset with model %j", async (model, expected) => {
+    const reply = Response.json({
+      choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+    });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(reply);
+    const provider = LLMProviderFactory.createProviderFromConfig({
+      type: "trustedrouter",
+      model,
+      providerApiKey: " test-key\r\n",
+    });
+
+    await expect(provider.testConnection()).resolves.toEqual({ success: true });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe("https://api.trustedrouter.com/v1/chat/completions");
+    expect(init?.method).toBe("POST");
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer test-key");
+    expect(new Headers(init?.headers).get("X-Title")).toBe("CoWork-OS");
     expect(JSON.parse(String(init?.body))).toMatchObject({ model: expected });
   });
 
@@ -840,5 +866,24 @@ describe("LLMProviderFactory custom provider config resolution", () => {
     const headers = fetchSpy.mock.calls[0]?.[1]?.headers as Record<string, string>;
     expect(headers["User-Agent"]).toMatch(/^CoWork-OS(\/\S+)?$/);
     expect(headers.Authorization).toBe("Bearer zai-test");
+  });
+
+  it("reads TrustedRouter's live list and asks for text models only", async () => {
+    vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue({
+      providerType: "trustedrouter",
+      modelKey: "sonnet-3-5",
+      customProviders: { trustedrouter: { apiKey: "sk-tr-test" } },
+    } as Any);
+    vi.spyOn(LLMProviderFactory, "saveSettings").mockImplementation(() => {});
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({ data: [{ id: "mistralai/live-only" }] }));
+
+    const models = await LLMProviderFactory.getCustomProviderModels("trustedrouter");
+
+    expect(models.map((model) => model.key)).toContain("mistralai/live-only");
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe("https://api.trustedrouter.com/v1/models?output_modalities=text&view=compact");
+    expect(new Headers(init?.headers).get("X-Title")).toBe("CoWork-OS");
   });
 });

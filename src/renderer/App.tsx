@@ -8,6 +8,7 @@ import {
 } from "./hooks/useTemporarySessionCleanup";
 import { OPEN_TERMINAL_TAB_EVENT, type OpenTerminalTabRequest } from "./utils/code-block-runs";
 import { SessionFolderContext, getSessionFolderState } from "./utils/preview-files";
+import { OPEN_CREW_EVENT } from "./utils/open-crew";
 import { OPEN_SESSION_EVENT, type OpenSessionRequest } from "./utils/session-links";
 import type { TerminalTabFocusRequest } from "./components/TerminalTabsDock";
 import { requestBotMemoryContext } from "./components/memory/memory-hub-focus";
@@ -3068,6 +3069,8 @@ export function App() {
   const [currentWorkspace, setCurrentWorkspace] = useState<Workspace | null>(null);
   // The folder of the open session, when it could not be opened.
   const [missingWorkspaceId, setMissingWorkspaceId] = useState<string | null>(null);
+  /** The Studio project whose crew opens next, asked for by the session of one of its agents. */
+  const [openStudioCrew, setOpenStudioCrew] = useState<string | null>(null);
   // The folder whose project plan is open when it was picked from the sidebar's folder menu;
   // null shows the current workspace's.
   const [openStudioFolder, setOpenStudioFolder] = useState<Pick<Workspace, "id" | "name"> | null>(
@@ -9521,6 +9524,15 @@ export function App() {
     [closeSidebarDrawer, setCurrentView],
   );
 
+  useEffect(() => {
+    const openCrew = (event: Event) => {
+      setOpenStudioCrew((event as CustomEvent<{ filmId: string }>).detail.filmId);
+      setCurrentView("studio");
+    };
+    window.addEventListener(OPEN_CREW_EVENT, openCrew);
+    return () => window.removeEventListener(OPEN_CREW_EVENT, openCrew);
+  }, [setCurrentView]);
+
   const handleOpenWorkspacePlan = useCallback(
     (workspace: Workspace) => {
       closeSidebarDrawer();
@@ -11398,6 +11410,8 @@ export function App() {
                 <StudioView
                   folder={openStudioFolder}
                   onFolderOpened={() => setOpenStudioFolder(null)}
+                  crewOf={openStudioCrew}
+                  onCrewOpened={() => setOpenStudioCrew(null)}
                   tabs={sessionTabs.store}
                   onOpenSession={(taskId) => void openTaskById(taskId)}
                   onOpenSettings={(target) => {

@@ -137,7 +137,7 @@ const DEFAULT_SETTINGS: BuiltinToolsSettings = {
       enabled: true,
       priority: "normal",
       description:
-        "Computer use tools (native mouse, keyboard, screenshot control — macOS and Windows)",
+        "Computer use tools (native mouse, keyboard, screenshot control — macOS, Windows and Linux)",
     },
   },
   toolOverrides: {

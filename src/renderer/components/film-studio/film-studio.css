@@ -1413,7 +1413,8 @@ html:root .film-studio .fs-film-body {
 }
 
 html:root .film-studio .fs-film-body[data-channel="side"] {
-  grid-template-columns: minmax(0, 1fr) 340px;
+  /* The person's width (studio-channel-width.ts), with at least 560px left for the tabs. */
+  grid-template-columns: minmax(0, 1fr) min(var(--fs-channel-width, 340px), 100% - 560px);
 }
 
 html:root .film-studio .fs-film-body > .fs-tabpanel {
@@ -1428,6 +1429,7 @@ html:root .film-studio .fs-film-body > .fs-tabpanel.fs-tabpanel-fixed {
 
 /* The place of the channel; the panel inside fills it and scrolls by itself. */
 html:root .film-studio .fs-channel-side {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1438,6 +1440,35 @@ html:root .film-studio .fs-channel-side {
 html:root .film-studio .fs-tabpanel-fixed > .fs-channel-side {
   height: 100%;
   border: 0;
+}
+
+/* Centred on the channel's border, which stays the only line until the pointer is there. */
+html:root .film-studio .fs-channel-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4.5px;
+  margin: 0;
+}
+
+/* The accent line already shows focus; the focus ring would add another. */
+html:root .film-studio .fs-channel-resize:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+html:root.studio-channel-resizing .film-studio .fs-channel-resize::before {
+  background: var(--color-accent);
+}
+
+html.studio-channel-resizing,
+html.studio-channel-resizing * {
+  cursor: col-resize !important;
+  user-select: none;
+}
+
+html.studio-channel-resizing :is(iframe, webview) {
+  pointer-events: none !important;
 }
 
 /* Padding for the content of a tab. */

@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ComputerUseTools } from "../computer-use-tools";
 import { BuiltinToolsSettingsManager } from "../builtin-settings";
 import { beginPrivateSurface } from "../../../browser/credentials/private-capture-guard";
-import { setComputerUseProviderFactoryForTesting } from "../../../computer-use/provider";
+import {
+  getLocalComputerUseProvider,
+  setComputerUseProviderFactoryForTesting,
+} from "../../../computer-use/provider";
+import { LinuxDesktopProvider } from "../../../computer-use/linux/provider";
 import { ComputerUseSessionManager } from "../../../computer-use/session-manager";
 
 const originalPlatform = process.platform;
@@ -96,9 +100,30 @@ describe("ComputerUseTools platform exposure", () => {
     expect(ComputerUseTools.getToolDefinitions({ headless: true })).toEqual([]);
   });
 
-  it("hides computer-use tools on unsupported desktop platforms", () => {
+  it("exposes computer-use tools on Linux, in Linux terms", () => {
     setPlatform("linux");
+    const tools = ComputerUseTools.getToolDefinitions({ headless: false });
+    expect(tools.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(["screenshot", "click", "type_text"]),
+    );
+    expect(JSON.stringify(tools)).not.toMatch(/native_app|macOS|"cmd"/);
+    expect(ComputerUseTools.getToolDefinitions({ headless: true })).toEqual([]);
+  });
+
+  it("hides computer-use tools on unsupported desktop platforms", async () => {
+    setPlatform("freebsd");
     expect(ComputerUseTools.getToolDefinitions({ headless: false })).toEqual([]);
+    setComputerUseProviderFactoryForTesting(() => makeProvider());
+    await expect(makeTools().screenshot()).rejects.toThrow(/only supported/);
+  });
+
+  it("drives the person's own desktop on Linux and the helper elsewhere", () => {
+    setPlatform("linux");
+    expect(getLocalComputerUseProvider()).toBeInstanceOf(LinuxDesktopProvider);
+    for (const platform of ["darwin", "win32"] as const) {
+      setPlatform(platform);
+      expect(getLocalComputerUseProvider()).not.toBeInstanceOf(LinuxDesktopProvider);
+    }
   });
 
   it("resolves the helper through the provider interface", async () => {
@@ -193,7 +218,11 @@ describe("ComputerUseTools platform exposure", () => {
         // The yes lasts for the window until the task ends, so the card must say so.
         taskConsentLabel: "Allow for this task",
       }),
-      { allowAutoApprove: false, appAccess: expect.objectContaining({ level: "visible" }) },
+      {
+        allowAutoApprove: false,
+        askInFullAccess: true,
+        appAccess: expect.objectContaining({ level: "visible" }),
+      },
     );
     expect(provider.mouseClick).not.toHaveBeenCalled();
     expect(provider.activateApp).not.toHaveBeenCalled();

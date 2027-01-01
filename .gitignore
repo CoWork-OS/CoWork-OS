@@ -100,6 +100,7 @@ vm-bundle/
 # Electron
 *.asar
 /build/numbat/
+/build/linux-desktop-driver/
 
 # Temporary files
 /.tmp/

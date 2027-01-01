@@ -6,6 +6,13 @@ import type { Workspace } from "../../../../shared/types";
 import { checkAgent } from "../check";
 import { AgentConnection, closeAgentConnections, closeTaskConnection } from "../connection";
 import { codexAskProblem } from "../codex-rpc";
+import { FIRST_TURN_KEY } from "../../../../shared/turn-changes";
+import { RevisionSnapshotStore } from "../../../annotations/revision-snapshots";
+import {
+  setActiveTurnChangeJournal,
+  TurnChangeJournal,
+} from "../../../turn-changes/turn-change-journal";
+import { agentPlanLimits } from "../plan-limits";
 import { ConnectedAgentRunner, type ConnectedAgentRunnerInput } from "../runner";
 import type { SavedAgent } from "../settings";
 
@@ -74,6 +81,7 @@ describe.skipIf(process.platform === "win32")("running the person's own Codex", 
   let access: "full" | "ask";
   let saved: string | undefined;
   let choices: Record<string, string>;
+  let onReady: ReturnType<typeof vi.fn<() => void>>;
 
   const plan = (more: object) => {
     env.FAKE_CODEX = JSON.stringify(more);
@@ -117,6 +125,7 @@ describe.skipIf(process.platform === "win32")("running the person's own Codex", 
         saved = id;
       },
       earlierConversation: () => "",
+      onReady,
       env,
       locate: { homedir: base },
     });
@@ -157,8 +166,10 @@ describe.skipIf(process.platform === "win32")("running the person's own Codex", 
     access = "full";
     saved = undefined;
     choices = {};
+    onReady = vi.fn();
   });
   afterEach(async () => {
+    agentPlanLimits.clear(agent.id);
     await closeTaskConnection("codex-task");
     await closeAgentConnections(agent.id);
     fs.rmSync(base, { recursive: true, force: true });
@@ -319,6 +330,104 @@ describe.skipIf(process.platform === "win32")("running the person's own Codex", 
       expect(result.lastRequestRefused).toBeUndefined();
     });
 
+    it("keeps the files of a patch as they were, for Undo", async () => {
+      const journal = new TurnChangeJournal({
+        root: path.join(base, "journal"),
+        snapshots: new RevisionSnapshotStore(path.join(base, "blobs")),
+        trash: async (target) => fs.rmSync(target),
+      });
+      setActiveTurnChangeJournal(journal);
+      try {
+        const file = (name: string) => path.join(root, name);
+        fs.writeFileSync(file("a.txt"), "one\n");
+        fs.writeFileSync(file("old.txt"), "bye\n");
+        const item = {
+          type: "fileChange",
+          id: "p1",
+          status: "inProgress",
+          changes: [
+            { path: file("a.txt"), kind: { type: "update" }, diff: "@@ -1 +1 @@\n-one\n+two\n" },
+            { path: file("old.txt"), kind: { type: "delete" }, diff: "bye\n" },
+          ],
+        };
+        plan({
+          turns: [
+            [
+              { started: item },
+              { ask: "item/fileChange/requestApproval", params: { itemId: "p1" } },
+              { write: { path: file("a.txt"), text: "two\n" } },
+              { remove: file("old.txt") },
+              { completed: { ...item, status: "completed" } },
+            ],
+          ],
+        });
+        await run();
+        expect(said("file_modified")).toEqual([{ path: "a.txt" }]);
+        expect(said("file_deleted")).toEqual([{ path: "old.txt" }]);
+        expect(await journal.undo("codex-task", FIRST_TURN_KEY, [], root)).toMatchObject({
+          ok: true,
+        });
+        expect(fs.readFileSync(file("a.txt"), "utf8")).toBe("one\n");
+        expect(fs.readFileSync(file("old.txt"), "utf8")).toBe("bye\n");
+      } finally {
+        setActiveTurnChangeJournal(null);
+      }
+    });
+
+    it.each([true, false])(
+      "keeps what the person saved while a part of a patch waited (yes: %s)",
+      async (yes) => {
+        const journal = new TurnChangeJournal({
+          root: path.join(base, "journal"),
+          snapshots: new RevisionSnapshotStore(path.join(base, "blobs")),
+          trash: async (target) => fs.rmSync(target),
+        });
+        setActiveTurnChangeJournal(journal);
+        try {
+          const file = (name: string) => path.join(root, name);
+          fs.writeFileSync(file("a.txt"), "one\n");
+          fs.writeFileSync(file("old.txt"), "bye\n");
+          const item = {
+            type: "fileChange",
+            id: "p1",
+            status: "inProgress",
+            changes: [
+              { path: file("a.txt"), kind: { type: "update" }, diff: "@@ -1 +1 @@\n-one\n+two\n" },
+              { path: file("old.txt"), kind: { type: "delete" }, diff: "bye\n" },
+            ],
+          };
+          ask.mockImplementation(async ({ type }) => {
+            if (type !== "delete_file") return true;
+            fs.writeFileSync(file("a.txt"), "one\nmine\n");
+            return yes;
+          });
+          plan({
+            turns: [
+              [
+                { started: item },
+                { ask: "item/fileChange/requestApproval", params: { itemId: "p1" } },
+                ...(yes
+                  ? [
+                      { write: { path: file("a.txt"), text: "two\nmine\n" } },
+                      { remove: file("old.txt") },
+                    ]
+                  : []),
+                { completed: { ...item, status: yes ? "completed" : "declined" } },
+              ],
+            ],
+          });
+          await run();
+          const undone = await journal.undo("codex-task", FIRST_TURN_KEY, [], root);
+          expect(undone.ok).toBe(yes);
+          expect(fs.readFileSync(file("a.txt"), "utf8")).toBe("one\nmine\n");
+          expect(fs.readFileSync(file("old.txt"), "utf8")).toBe("bye\n");
+          if (!yes) expect(await journal.list("codex-task", [], root)).toEqual([]);
+        } finally {
+          setActiveTurnChangeJournal(null);
+        }
+      },
+    );
+
     it("asks about each kind of a patch, and takes one no for all of it", async () => {
       const item = {
         type: "fileChange",
@@ -436,6 +545,204 @@ describe.skipIf(process.platform === "win32")("running the person's own Codex", 
     });
   });
 
+  describe("a message sent while it works", () => {
+    const picture = { type: "image" as const, mimeType: "image/png" as const, data: "AAAA" };
+
+    it("joins the turn, and stands where Codex read it", async () => {
+      plan({ turns: [[says("I look first"), { read: true }, says("Both done", "m2")]] });
+      const turn = run();
+      await soon(() => expect(onReady).toHaveBeenCalledTimes(1));
+      const onRead = vi.fn((read: boolean) => events.push({ type: "read", payload: { read } }));
+      expect(turn.runner.addMessage("And the title", [picture], onRead)).toBe(true);
+      expect(await turn).toMatchObject({ assistantText: "Both done" });
+
+      const [sent] = params("turn/steer");
+      expect(sent).toMatchObject({
+        threadId: "thread-1",
+        expectedTurnId: "turn-1",
+        input: [
+          { type: "text", text: "And the title" },
+          { type: "image", url: "data:image/png;base64,AAAA" },
+        ],
+      });
+      expect(params("turn/start")).toHaveLength(1);
+      expect(
+        events
+          .filter(({ type }) => type === "assistant_message" || type === "read")
+          .map(({ payload }) => payload.message ?? payload.read),
+      ).toEqual(["I look first", true, "Both done"]);
+      expect(turn.runner.addMessage("Too late", [], vi.fn())).toBe(false);
+    });
+
+    it("goes back to the queue when the turn ends before it was read", async () => {
+      plan({ turns: [[{ hang: true }]] });
+      const turn = run();
+      await soon(() => expect(onReady).toHaveBeenCalled());
+      const onRead = vi.fn();
+      expect(turn.runner.addMessage("Never read", [], onRead)).toBe(true);
+      await soon(() => expect(params("turn/steer")).toHaveLength(1));
+      expect(onRead).not.toHaveBeenCalled();
+      await turn.runner.cancel();
+      expect(turn.runner.addMessage("Stopped", [], vi.fn())).toBe(false);
+      await turn;
+      expect(onRead.mock.calls).toEqual([[false]]);
+    });
+
+    it("goes back to the queue when Codex refuses it", async () => {
+      plan({ refuseSteer: true, turns: [[{ hang: true }]] });
+      const turn = run();
+      await soon(() => expect(onReady).toHaveBeenCalled());
+      const onRead = vi.fn();
+      turn.runner.addMessage("Refused", [], onRead);
+      await soon(() => expect(onRead.mock.calls).toEqual([[false]]));
+      await turn.runner.cancel();
+      await turn;
+      expect(onRead).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits for the next turn when the access or model changed, or the agent takes none", async () => {
+      plan({ turns: [[{ hang: true }]] });
+      const turn = run();
+      await soon(() => expect(onReady).toHaveBeenCalled());
+      access = "ask";
+      expect(turn.runner.addMessage("For the next one", [], vi.fn())).toBe(false);
+      access = "full";
+      choices = { model: "astra-mini" };
+      expect(turn.runner.addMessage("For the other model", [], vi.fn())).toBe(false);
+      choices = {};
+      agent.enabled = false;
+      expect(turn.runner.addMessage("Turned off", [], vi.fn())).toBe(false);
+      agent.enabled = true;
+      expect(params("turn/steer")).toEqual([]);
+      expect(turn.runner.takesMessages).toBe(true);
+      await turn.runner.cancel();
+      await turn;
+      agent = { ...agent, program: "opencode" };
+      expect(turn.runner.takesMessages).toBe(false);
+    });
+  });
+
+  describe("what it reports about itself", () => {
+    const size = (totalTokens: number, more = {}) => ({
+      tell: "thread/tokenUsage/updated",
+      params: {
+        tokenUsage: { total: { totalTokens: 9e6 }, last: { totalTokens }, modelContextWindow: 100 },
+      },
+      ...more,
+    });
+    const limit = (usedPercent: number, windowDurationMins: number, resetsAt = 4_000_000_000) => ({
+      usedPercent,
+      windowDurationMins,
+      resetsAt,
+    });
+    const shown = () =>
+      agentPlanLimits.get("codex-1")?.windows.map(({ scope, percent }) => [scope, percent]);
+
+    it("keeps the last size of its own conversation, once for a turn", async () => {
+      plan({ turns: [[size(20), size(42), size(90, { thread: "helper" }), says("Done")]] });
+      await run();
+      expect(said("log").flatMap(({ agentId, context }) => (context ? [agentId, context] : [])))
+        // A helper has a conversation of its own.
+        .toEqual(["codex-1", { promptTokens: 42, windowTokens: 100 }]);
+    });
+
+    it("reads the plan limits and follows what changes", async () => {
+      const update = (rateLimits: object) => ({
+        tell: "account/rateLimits/updated",
+        params: { rateLimits },
+      });
+      plan({
+        limits: {
+          rateLimits: { limitId: "codex", primary: limit(10, 300), secondary: limit(50, 10_080) },
+          rateLimitsByLimitId: {
+            codex: { limitId: "codex", primary: limit(10, 300), secondary: limit(50, 10_080) },
+            mini: { limitId: "mini", limitName: "Mini", primary: limit(5, 1_440), secondary: null },
+          },
+        },
+        turns: [
+          [says("Hello")],
+          [
+            update({ limitId: "codex", primary: limit(100, 300), secondary: null }),
+            update({ limitId: "codex", primary: null, secondary: null }),
+            says("Bye"),
+          ],
+        ],
+      });
+      await run();
+      await soon(() =>
+        expect(shown()).toEqual([
+          ["5-hour limit", 10],
+          ["Weekly limit", 50],
+          ["1-day limit (Mini)", 5],
+        ]),
+      );
+      expect(params("account/rateLimits/read")).toEqual([{ threadId: "thread-1" }]);
+      expect(agentPlanLimits.resetsAt("codex-1")).toBeUndefined();
+      await run();
+      expect(shown()?.slice(0, 2)).toEqual([
+        ["5-hour limit", 100],
+        ["Weekly limit", 50],
+      ]);
+      expect(agentPlanLimits.resetsAt("codex-1")).toBe(4_000_000_000_000);
+    });
+
+    it("shows none for an API key, also after a plan was used before", async () => {
+      agentPlanLimits.reporter("codex-1").merge({ primary: limit(5, 300) });
+      expect(shown()).toHaveLength(1);
+      plan({ accountType: "apiKey", turns: [[says("Hello")]] });
+      await run();
+      expect(agentPlanLimits.get("codex-1")).toBeUndefined();
+      expect(params("account/rateLimits/read")).toEqual([]);
+    });
+
+    it("keeps what another session of the agent reported", () => {
+      const main = { limitId: "codex", primary: limit(10, 300) };
+      const mini = (used: number) => ({ limitId: "mini", primary: limit(used, 1_440) });
+      const first = agentPlanLimits.reporter("codex-1");
+      first.replace({ rateLimits: main, rateLimitsByLimitId: { mini: mini(10) } });
+      agentPlanLimits.reporter("codex-1").merge(mini(95));
+      first.merge({ ...main, primary: limit(12, 300) });
+      expect(shown()).toEqual([
+        ["5-hour limit", 12],
+        ["1-day limit (mini)", 95],
+      ]);
+    });
+
+    it("ignores a program that still runs with the account from before", () => {
+      const before = agentPlanLimits.reporter("codex-1");
+      before.merge({ primary: limit(100, 300) });
+      agentPlanLimits.clear("codex-1");
+      before.merge({ primary: limit(100, 300) });
+      expect(shown()).toBeUndefined();
+      agentPlanLimits.reporter("codex-1").merge({ primary: limit(3, 300) });
+      before.replace(undefined);
+      expect(shown()).toEqual([["5-hour limit", 3]]);
+    });
+
+    it("names a reset only when it is clear which limit stopped the work", () => {
+      const resets = (...allowances: object[]) => {
+        agentPlanLimits.clear("codex-1");
+        const reporter = agentPlanLimits.reporter("codex-1");
+        for (const allowance of allowances) reporter.merge(allowance);
+        return agentPlanLimits.resetsAt("codex-1");
+      };
+      const main = { primary: limit(100, 300, 4e9), secondary: limit(100, 10_080, 5e9) };
+      expect(resets(main)).toBe(5e12);
+      expect(resets(main, { limitId: "mini", primary: limit(100, 1_440, 6e9) })).toBeUndefined();
+      expect(resets({ ...main, secondary: { usedPercent: 100 } })).toBeUndefined();
+    });
+
+    it("works without them, and a check waits for them", async () => {
+      plan({ turns: [[says("Hello")]] });
+      expect(await run()).toMatchObject({ assistantText: "Hello" });
+      expect(agentPlanLimits.get("codex-1")).toBeUndefined();
+      await closeTaskConnection("codex-task");
+      plan({ limits: { rateLimits: { primary: limit(7, 300) } } });
+      await checkAgent(agent, { env, locate: { homedir: base } });
+      expect(shown()).toEqual([["5-hour limit", 7]]);
+    });
+  });
+
   it("stops the turn and the program, whose commands would go on", async () => {
     plan({
       turns: [
@@ -452,6 +759,14 @@ describe.skipIf(process.platform === "win32")("running the person's own Codex", 
     plan({ turns: [[says("Back")]] });
     expect((await run()).assistantText).toBe("Back");
     expect(params("thread/resume")[0]).toMatchObject({ threadId: "thread-1", excludeTurns: true });
+  });
+
+  it("refuses what Codex still asks for after its turn", async () => {
+    plan({ turns: [[says("Done")]], asksLater: askCommand("rm -r build") });
+    await run();
+    expect(answers()).toEqual([]);
+    await soon(() => expect(answers()).toEqual([{ decision: "decline" }]));
+    expect(ask).not.toHaveBeenCalled();
   });
 
   it("says why a turn failed", async () => {

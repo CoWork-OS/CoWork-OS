@@ -28,7 +28,10 @@ export interface TurnOutputSummary {
   key: string;
   /** The turn's key in the main process's change record (see `shared/turn-changes`). */
   changeKey: string;
+  /** Empty for a turn that only deleted files. */
   files: TurnOutputFile[];
+  /** How many commands the turn ran. Undo doesn't cover what they changed. */
+  commandCount: number;
   /** Event-stream index range [startIndex, endIndex] the turn covers. */
   startIndex: number;
   endIndex: number;
@@ -75,10 +78,16 @@ function summarizeTurn(
   const updated: string[] = [];
   const reviews = new Map<string, ArtifactReview>();
   const latestWrites = new Map<string, TaskEvent>();
+  const commands = new Set<string>();
+  let deletes = false;
   for (let index = startIndex; index <= endIndex; index += 1) {
     const event = events[index];
     const written = getWrittenPaths(event);
     const type = getEffectiveTaskEventType(event);
+    if (type === "command_output" && event.payload?.type === "start")
+      commands.add(String(event.payload.commandId ?? event.id));
+    if (type === "file_deleted" && !isScratchOutputPath(normalizeOutputPath(event.payload?.path)))
+      deletes = true;
     // A report may be delivered after a newer write, move or deletion. A
     // matching basename or turn alone cannot identify the reviewed revision.
     const removed =
@@ -152,7 +161,7 @@ function summarizeTurn(
           : isSameOutputPath(file.path, path),
       ),
   );
-  if (files.length === 0) return null;
+  if (files.length === 0 && !deletes) return null;
   if (reviews.size) {
     for (const file of files) {
       const key = normalizeWorkspacePathKey(workspacePath, file.path);
@@ -164,6 +173,7 @@ function summarizeTurn(
     key: opener?.id || `index:${startIndex}`,
     changeKey,
     files,
+    commandCount: commands.size,
     startIndex,
     endIndex,
   };

@@ -2,6 +2,7 @@
  * Runs one task's turns in an agent the person added, over the Agent Client Protocol. It has the
  * same shape as ClaudeCodeRunner, so the executor treats both alike (docs/connected-agents.md).
  */
+import { isDeepStrictEqual } from "node:util";
 import {
   optionsForModel,
   type ConnectedAgentAccess,
@@ -9,6 +10,7 @@ import {
 } from "../../../shared/connected-agents";
 import type { Workspace } from "../../../shared/types";
 import type { StudioMcpAccess } from "../../studio/crew/bridge";
+import { AgentFileChanges } from "../../turn-changes/agent-file-changes";
 import { createLogger } from "../../utils/logger";
 import {
   recreateMissingTempWorkspaceDirectorySync,
@@ -18,7 +20,9 @@ import {
 import type { AcpxPromptResult } from "../AcpxRuntimeRunner";
 import type { LocateOptions } from "../claude-code/locate";
 import { stopCommand } from "../claude-code/process";
+import type { OnMessageRead } from "../claude-code/runner";
 import type { LLMImageContent } from "../llm/types";
+import { TAKES_MESSAGES } from "./codex-rpc";
 import {
   AgentConnection,
   closeTaskConnection,
@@ -36,6 +40,7 @@ import {
   type AgentQuestion,
   type AgentVerdict,
 } from "./permission";
+import { programOf } from "./programs";
 import { isRecord, RpcClosedError, text, type RpcParams } from "./rpc";
 import type { SharedToolsForAgent } from "./shared-tools";
 import type { SavedAgent } from "./settings";
@@ -83,6 +88,8 @@ export interface ConnectedAgentRunnerInput {
   getShared?: (turn: {
     oneAtATime: <T>(action: () => Promise<T>) => Promise<T>;
   }) => Promise<SharedToolsForAgent | null>;
+  /** A message can be added to the turn from now on. */
+  onReady?: () => void;
   env?: NodeJS.ProcessEnv;
   locate?: LocateOptions;
   timeouts?: { idleMs?: number; keepMs?: number; cancelMs?: number };
@@ -92,8 +99,12 @@ interface ActiveTurn {
   abort: AbortController;
   /** How the program was started. A later change of the access can end what it may do, not widen it. */
   access: ConnectedAgentAccess;
+  /** The model and options the turn runs with. */
+  choices?: ConnectedAgentChoices;
   connection?: AgentConnection;
   turn?: AgentTurn;
+  /** What the agent changes in its files, for Undo. */
+  changes?: AgentFileChanges;
   /** From here on the tools CoWork offers take no more calls of this turn. */
   endStudio?: () => void;
   /** CoWork shows one card at a time in a task. */
@@ -167,6 +178,46 @@ export class ConnectedAgentRunner {
     return stopCommand(pid, command, force, undefined, commands.othersThan(id));
   }
 
+  /** Whether messages can be added to a running turn of this agent at all. */
+  get takesMessages(): boolean {
+    const agent = this.input.getAgent();
+    return agent !== undefined && programOf(agent).protocol === "codex";
+  }
+
+  /**
+   * Adds a message to the running turn. The agent reads it as soon as it can. False when the
+   * turn takes none now; otherwise `onRead` tells whether it was read before the turn ended.
+   */
+  addMessage(prompt: string, images: readonly LLMImageContent[], onRead: OnMessageRead): boolean {
+    const { active } = this;
+    const { connection, turn } = active ?? {};
+    if (!active || !connection || !turn || active.abort.signal.aborted) return false;
+    if (images.length > 0 && !connection.takesImages) return false;
+    if (!this.input.getAgent()?.enabled || !this.isSetAs(active)) return false;
+    const content = [
+      { type: "text", text: active.access === "ask" ? asPlainMessage(prompt) : prompt },
+      ...images.map(({ data, mimeType }) => ({ type: "image", data, mimeType })),
+    ];
+    return connection.addMessage(content, (read) => {
+      if (read) turn.messageRead();
+      onRead(read);
+    });
+  }
+
+  /**
+   * A turn keeps the access, model and options it began with. A message sent after a change of
+   * one is for the next turn.
+   */
+  private isSetAs({ access, choices }: ActiveTurn): boolean {
+    try {
+      return (
+        this.input.getAccess() === access && isDeepStrictEqual(this.input.getChoices(), choices)
+      );
+    } catch {
+      return false;
+    }
+  }
+
   async prompt(prompt: string, images: readonly LLMImageContent[] = []): Promise<AcpxPromptResult> {
     const { admitted } = this;
     this.admitted = "no";
@@ -191,6 +242,16 @@ export class ConnectedAgentRunner {
     } finally {
       active.endStudio?.();
       active.turn?.stop();
+      const context = active.turn?.takeSize();
+      // Only for the meter: it counts no model call, so it is not a usage event.
+      if (context) {
+        this.input.emitEvent("log", {
+          message: "The agent reported the size of its conversation.",
+          agentId: agent.id,
+          context,
+        });
+      }
+      await active.changes?.settle();
       if (this.active === active) this.active = null;
     }
   }
@@ -281,6 +342,7 @@ export class ConnectedAgentRunner {
     const earlier = await this.openConversation(agent, connection, saved);
     const isNew = !continued && connection.sessionId !== saved;
     const choices = this.input.getChoices();
+    active.choices = choices;
     // A resumed program can offer different models from those saved in Settings. A Studio
     // assignment names a specific model, so never send its prompt using a substitute.
     const studioModel = studio
@@ -386,7 +448,13 @@ export class ConnectedAgentRunner {
   ): Promise<{ stopReason: string }> {
     const { signal } = active.abort;
     const { sessionId } = connection;
-    const turn = new AgentTurn(connection.cwd, this.input.emitEvent, connection.sharedServer);
+    active.changes ??= new AgentFileChanges(this.input.taskId);
+    const turn = new AgentTurn(
+      connection.cwd,
+      this.input.emitEvent,
+      connection.sharedServer,
+      active.changes,
+    );
     active.turn = turn;
     // Cards of this turn are withdrawn when it ends for any reason.
     const cards = new AbortController();
@@ -423,6 +491,11 @@ export class ConnectedAgentRunner {
           connection,
           active.access,
         );
+        const parts = Array.isArray(params.parts) ? params.parts : [params.toolCall];
+        if (!verdict.allow) for (const part of parts) turn.refused(part);
+        // The agent waits, so its files are still as they were. One patch can be several questions:
+        // only after the last yes nothing holds it back, and the person may edit until then.
+        else if (params.more !== true) await Promise.all(parts.map((part) => turn.allowed(part)));
         if (cards.signal.aborted) return { outcome: "cancelled" };
         const outcome = permissionOutcome(params, verdict);
         active.refused = !verdict.allow;
@@ -445,6 +518,7 @@ export class ConnectedAgentRunner {
     connection.turn = {
       onActivity: touch,
       onUpdate: (update) => {
+        if (update.sessionUpdate === TAKES_MESSAGES) return this.input.onReady?.();
         // A write to stdin can still be rejected. Save the id at the first sign of work so a
         // restart mid-turn can resume it, but a rejected handoff gets its history again.
         if (

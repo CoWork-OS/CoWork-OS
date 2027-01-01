@@ -3971,7 +3971,11 @@ export class TaskExecutor {
     } catch (error) {
       this.daemon.reportUsageLimit?.(
         this.task.id,
-        ownAgentLimit(error, this.getExternalRuntimeLabel()),
+        ownAgentLimit(
+          error,
+          this.getExternalRuntimeLabel(),
+          getConnectedAgentRuntime(this.task.agentConfig)?.agentId,
+        ),
       );
       throw error;
     }
@@ -3989,6 +3993,7 @@ export class TaskExecutor {
       getTask: () => this.task,
       getWorkspace: () => this.workspace,
       emitEvent: (type, payload) => this.emitEvent(type, payload),
+      onReady: () => this.sendSteeringMessages(),
     });
     return this.acpxRuntimeRunner as ConnectedAgentRunner;
   }
@@ -48943,7 +48948,7 @@ Return ONLY a JSON object:
 
   /**
    * Where a waiting message stands: "can_send" and "sending" are about adding it to the running
-   * Claude Code turn, "steering" means CoWork's own agent reads it at its next step.
+   * turn of Claude Code or Codex, "steering" means CoWork's own agent reads it at its next step.
    */
   queuedMessageState(
     messageId: string,
@@ -48981,7 +48986,7 @@ Return ONLY a JSON object:
       this.isRunning &&
       runner &&
       "addMessage" in runner &&
-      isClaudeCodeRuntime(this.task.agentConfig) &&
+      runner.takesMessages &&
       canAddToClaudeCodeTurn(this.task.id, pending) &&
       !runtime.changesInteractionMode(pending)
       ? "can_send"
@@ -48989,10 +48994,11 @@ Return ONLY a JSON object:
   }
 
   /**
-   * Gives a message sent to steer to the running Claude Code turn, in the order they were sent.
+   * Gives a message sent to steer to the running turn of an outside program that takes messages
+   * during a turn, in the order they were sent.
    * One that comes before the turn takes messages is added as soon as it does.
    */
-  steerClaudeCodeTurn(messageId: string): void {
+  steerOutsideTurn(messageId: string): void {
     if (this.queuedMessageState(messageId) !== "can_send") return;
     this.steeringNext.add(messageId);
     this.sendSteeringMessages();
@@ -49017,8 +49023,8 @@ Return ONLY a JSON object:
   }
 
   /**
-   * Adds a waiting message to the running Claude Code turn. It leaves the queue only once Claude
-   * Code has read it. If the turn ends before that, it starts as the next turn as usual.
+   * Adds a waiting message to the running turn of Claude Code or Codex. It leaves the queue only
+   * once the program has read it. If the turn ends before that, it starts as the next turn as usual.
    */
   async sendQueuedMessageNow(messageId: string, reviewedMessage?: string): Promise<void> {
     const state = this.queuedMessageState(messageId);
@@ -49028,12 +49034,14 @@ Return ONLY a JSON object:
     const find = () =>
       runtime.state.queues.pendingFollowUps.find((followUp) => followUp.messageId === messageId);
     const unavailable = () =>
-      new Error("Claude Code can't take this message right now. It stays in the queue.");
+      new Error(
+        `${this.getExternalRuntimeLabel()} can't take this message right now. It stays in the queue.`,
+      );
     if (state !== "can_send" || !runner || !("addMessage" in runner)) throw unavailable();
     this.sendingNow.add(messageId);
     let added = false;
     try {
-      const images = await loadClaudeImages(find()?.images);
+      const images = await loadClaudeImages(find()?.images, this.getExternalRuntimeLabel());
       // Read after the wait: the turn may have ended and taken the message meanwhile.
       const pending = find();
       if (!pending || !this.isRunning || runner !== this.acpxRuntimeRunner) throw unavailable();

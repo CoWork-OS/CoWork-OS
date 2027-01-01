@@ -37,6 +37,7 @@ import { createLogger } from "../utils/logger";
 import type { RentedMachinesCost } from "../utils/quit-confirmation";
 import type {
   PersonPermit,
+  SessionUpdate,
   StoredSeat,
   StudioBase,
   StudioPart,
@@ -61,6 +62,7 @@ import type { ProviderKeyStore } from "./rentals/provider-keys";
 import type { FetchLike } from "./rentals/providers/http";
 import { RentalService } from "./rentals/rental-service";
 import type { RentalMachineSettings } from "./rentals/rented-machines";
+import { updatesOfTurns } from "./crew/session-updates";
 import { ServerAgentService } from "./servers/server-agent-service";
 import { StudioSessions, type SessionDaemon } from "./session-port";
 
@@ -69,6 +71,8 @@ const logger = createLogger("Studio");
 const DAY_MS = 24 * 60 * 60_000;
 /** Older renders are in the list of their film; the page of machines shows what is recent. */
 const FILM_JOBS_SHOWN = 200;
+/** What the agents did, on the crew page. */
+const UPDATES_SHOWN = 80;
 /** A part that could not start is tried again after this, then less and less often. */
 const START_AGAIN_MS = 30_000;
 const START_AGAIN_MAX_MS = 10 * 60_000;
@@ -441,7 +445,9 @@ export class StudioService implements StudioPart {
     input: StudioMethods[K]["input"],
     request: StudioWindowRequest,
   ): Promise<StudioMethods[K]["output"]> {
-    await this.start();
+    // Asked for every session that is opened, and only reads the store: that must not start the
+    // Studio's work in an app that runs without it.
+    if (method !== "seats.ofSession") await this.start();
     if (
       "filmId" in input &&
       typeof input.filmId === "string" &&
@@ -524,6 +530,36 @@ export class StudioService implements StudioPart {
         crew.deliver(filmId, seatIds, request.permit),
       "seats.turns": async ({ filmId, seatId }) =>
         servers.turns((await this.seat(filmId, seatId)).id),
+      "seats.updates": async ({ filmId }) => {
+        const seats = await this.store.listSeats(filmId, false);
+        const updates = await Promise.all(
+          seats.map(async (seat) =>
+            (await this.updatesOf(seat)).map(({ pictures, ...update }) => ({
+              ...update,
+              seatId: seat.id,
+              pictures: pictures.map(({ file: _file, ...picture }) => picture),
+            })),
+          ),
+        );
+        return updates
+          .flat()
+          .sort((a, b) => b.at - a.at)
+          .slice(0, UPDATES_SHOWN);
+      },
+      "seats.picture": async ({ filmId, seatId, pictureId, width }) => {
+        const updates = await this.updatesOf(await this.seat(filmId, seatId));
+        const picture = updates
+          .flatMap(({ pictures }) => pictures)
+          .find(({ id }) => id === pictureId);
+        if (!picture) return { problem: "The agent has a newer version of this picture." };
+        return films.workspacePicture(filmId, picture.file, width);
+      },
+      "seats.ofSession": async ({ taskId }) => {
+        const found = await crew.seatForTask(taskId);
+        if (!found) return null;
+        const { film, seat } = found;
+        return { filmId: film.id, filmName: film.name, handle: seat.handle, paused: film.paused };
+      },
       "seats.pushFiles": async ({ filmId, seatId, paths }) =>
         servers.pushFiles(await this.seat(filmId, seatId), await films.project(filmId), paths),
       "seats.remoteFiles": async ({ filmId, seatId }) =>
@@ -765,6 +801,11 @@ export class StudioService implements StudioPart {
       throw new Error("This agent is no longer in the crew.");
     }
     return seat;
+  }
+
+  private async updatesOf(seat: StoredSeat): Promise<SessionUpdate[]> {
+    if (seat.runtime.kind === "server") return updatesOfTurns(await this.servers.turns(seat.id));
+    return seat.taskId ? this.sessions.updates(seat.taskId) : [];
   }
 
   private async machinesSnapshot(): Promise<StudioMachinesSnapshot> {

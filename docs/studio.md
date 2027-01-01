@@ -244,7 +244,7 @@ was reached. The steps count from the beginning when you write to an agent, in t
 its own session. **Pause crew** stops automatic starts and asks the agents that are in a turn to end it after their present step. Claude Code and Codex hear it at once, and their cards say **Pausing** until they stopped. Another agent hears it with its next Studio tool, and otherwise finishes its turn. To end a turn without waiting, choose **Stop** in the menu on the card. When you end the pause, the agents it stopped go on where they were; an agent that you stopped yourself does not. While the crew is paused, each card has a pause icon and each agent's session says **Paused by the director** above the message box, with a button that ends the pause. A waiting agent’s card shows when
 a limit, pause or failed start is holding its messages and when **Hand over** is available.
 
-### Create media with fal.ai and ElevenLabs
+### Create media with fal.ai, ElevenLabs and Muse
 
 In the desktop channel, select one agent running a CoWork OS provider model. Write your brief,
 attach a shot if needed and choose **Media**. The same button appears in a conversation with
@@ -263,6 +263,23 @@ one agent. Added programs, Claude Code and server agents have separate tool conn
   `ELEVENLABS_MCP_BASE_PATH` to an absolute path for a dedicated project media folder.
   Enable and connect the server. Keep input audio in that folder. Choose Narration,
   Sound effects, Transcribe or Isolate voice.
+
+**Muse via musectl (experimental)** uses an [unofficial local MCP server](https://github.com/ffroliva/musectl).
+Install uv, make sure `uvx` is on your PATH, then choose **Media → Muse via musectl → Set up**.
+Enable and connect it in MCP Servers. The first launch downloads musectl 0.5.1 from PyPI.
+Studio offers **Sign-in status** and **Credits** when available. They draft read-only requests.
+A connected server does not mean you are signed in. Review musectl's terms and storage practices
+before using its separate interactive sign-in. On macOS and Linux it stores account session data
+in a local file without encryption. Never paste that data into a message.
+
+Generation is disabled by default. To opt in to quota use, remove `--no-spend` from the server
+arguments, set `MUSECTL_MCP_SPEND=true` in its environment and reconnect. Keep
+`--no-content-reads` to exclude chats, library, feed and file browsing. Other tools such as local
+run history may still be offered by the server. **Video**, **Image** and **Speech** become available
+when the server advertises them. The default limit is one generation attempt per server process.
+Restarting resets that limit. The default output directory is `musectl-output` under the connector's
+`mcp-data/musectl` directory. Restore `--no-spend`, set the variable to `false` and reconnect to
+disable generation again.
 
 Only connected, enabled tools are selectable. Choosing an ability adds instructions to your
 draft and keeps the brief. Review it before sending. The agent uses normal connector permissions

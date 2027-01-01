@@ -2,6 +2,7 @@
 export const STUDIO_MEDIA = [
   {
     id: "fal",
+    connection: "oauth",
     name: "fal.ai",
     setup: "Sign in with fal to access its generation models.",
     abilities: [
@@ -12,6 +13,7 @@ export const STUDIO_MEDIA = [
   },
   {
     id: "elevenlabs-hosted",
+    connection: "oauth",
     name: "ElevenLabs Cloud",
     setup: "Recommended. Sign in through your browser. No API key or local installation required.",
     abilities: [
@@ -24,6 +26,7 @@ export const STUDIO_MEDIA = [
   },
   {
     id: "elevenlabs",
+    connection: "local",
     name: "ElevenLabs (legacy local)",
     setup:
       "Requires uvx and the legacy audio server. Enter your API key in MCP Servers, set a media folder and enable the server.",
@@ -32,6 +35,24 @@ export const STUDIO_MEDIA = [
       { label: "Sound effects", request: "Create sound effects", tools: ["text_to_sound_effects"] },
       { label: "Transcribe", request: "Transcribe speech", tools: ["speech_to_text"] },
       { label: "Isolate voice", request: "Isolate speech", tools: ["isolate_audio"] },
+    ],
+  },
+  {
+    id: "musectl",
+    connection: "local",
+    name: "Muse via musectl (experimental)",
+    setup:
+      "Unofficial local server. Requires uvx. Enable it in MCP Servers. Generation is off by default. Signing in lets musectl use your Muse account.",
+    abilities: [
+      {
+        label: "Sign-in status",
+        request: "Check Muse sign-in status",
+        tools: ["musectl_auth_status"],
+      },
+      { label: "Credits", request: "Check remaining Muse credits", tools: ["musectl_get_credits"] },
+      { label: "Video", request: "Generate a video", tools: ["musectl_generate_video"] },
+      { label: "Image", request: "Generate an image", tools: ["musectl_generate_image"] },
+      { label: "Speech", request: "Generate speech", tools: ["musectl_voice_tts"] },
     ],
   },
 ] as const;

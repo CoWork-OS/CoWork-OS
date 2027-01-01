@@ -441,6 +441,23 @@ describe("channel", () => {
     expect(html).not.toContain("fs-message-body");
   });
 
+  it("keeps musectl quota checks separate from opt-in video requests", () => {
+    const muse = STUDIO_MEDIA.find((provider) => provider.id === "musectl")!;
+    expect(muse.connection).toBe("local");
+    expect(muse.name).toContain("experimental");
+    for (const ability of muse.abilities) {
+      const tool = ability.tools[0];
+      const draft = mediaRequest(muse, ability.request, tool, "My brief");
+      expect(draft).toContain(tool);
+      expect(draft.endsWith("My brief")).toBe(true);
+      if (tool === "musectl_auth_status" || tool === "musectl_get_credits") {
+        expect(draft).toContain("Do not generate media");
+      } else {
+        expect(draft).toContain("Ask me before uploading or spending quota");
+      }
+    }
+  });
+
   it("drafts provider-specific media requests without replacing the brief", () => {
     const [fal, cloud, eleven] = STUDIO_MEDIA;
     const brief = "A harbor at night";

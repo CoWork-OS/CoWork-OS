@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Agents in **Full access** can use the in-app browser and computer use, and open links and apps. Every such call was refused with "This operation requires explicit consent", without anyone being asked, for every model. Apps that hold passwords, run commands or change system settings, and your real mouse and keyboard, now show a card there instead of being refused unseen. Your site rules, uploads, saved logins and your own signed-in Chrome keep their protection. See [Access profiles](access-profiles.md).
 - Saving or reloading a skill no longer hides the skills of feature packs from every task until CoWork OS is started again.
 - **Report an issue** for a failed session now says enough to act on. You can write what you were doing and choose to include the masked error text, and the issue also names the agent, how far it came and error codes such as `ENOENT`. Before, a report sent without pasting said only that something failed.
 - Claude Code sessions follow the project's own instructions. CoWork now gives Claude Code the `AGENTS.md` and `CLAUDE.md` at the top of the session's folder, and lists them among the steps of the first turn. The repository's own Claude Code settings are still not loaded. See [Project instructions](claude-code-runtime.md#project-instructions).

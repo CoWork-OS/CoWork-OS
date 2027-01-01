@@ -212,7 +212,7 @@ export class StudioSqlStore implements StudioStoreMethods {
           item.revision - 1,
         )
       )
-        throw new Error("This work item changed. Refresh it before editing.");
+        throw new Error("This to-do changed. Refresh it before editing.");
       // Changing assignee or completing work retires the obsolete reservation atomically.
       // An unrelated edit to unassigned work must leave a live reservation alone.
       if (unassigning || item.status === "done" || item.ownerSeatId !== null) {
@@ -236,7 +236,7 @@ export class StudioSqlStore implements StudioStoreMethods {
         id,
         revision,
       );
-      if (!row) throw new Error("This work item changed. Refresh it before removing.");
+      if (!row) throw new Error("This to-do changed. Refresh it before removing.");
       this.run(
         "DELETE FROM studio_claims WHERE film_id=? AND target=?",
         projectId,
@@ -263,10 +263,10 @@ export class StudioSqlStore implements StudioStoreMethods {
             output.projectId,
             output.itemId,
           );
-          if (!item) throw new Error("Choose a work item in this project.");
+          if (!item) throw new Error("Choose a to-do in this project.");
           if (output.fromSeatId !== null) {
             if (item.revision !== itemRevision)
-              throw new Error("This work item changed. Open it again.");
+              throw new Error("This to-do changed. Open it again.");
             targets.push("item:" + item.code);
             if (
               item.status === "done" ||

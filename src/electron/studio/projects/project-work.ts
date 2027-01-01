@@ -22,7 +22,7 @@ type AgentUpdate = {
   notes?: string;
   status?: Exclude<StudioItemStatus, "done">;
 };
-const stale = () => new Error("This work item changed. Open it again.");
+const stale = () => new Error("This to-do changed. Open it again.");
 const full = () =>
   new Error("This project has reached its limit. Start a new project for the next phase.");
 
@@ -124,7 +124,7 @@ export class ProjectWork {
     current?: StudioItem,
   ) {
     if (!isStudioItemCode(input.code) || !input.title.trim())
-      throw new Error("Give each new work item a short code and a title.");
+      throw new Error("Give each new to-do a short code and a title.");
     if (!current && items.length >= STUDIO_LIMITS.itemsPerProject) throw full();
     if (items.some((item) => item.code === input.code && item.id !== current?.id))
       throw new Error("This code is already in use.");

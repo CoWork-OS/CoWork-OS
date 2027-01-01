@@ -424,7 +424,7 @@ export function FilmPage({
     ...(movie ? [{ value: "shots" as const, label: "Shots", count: snapshot.shots.length }] : []),
     {
       value: "work",
-      label: "Work",
+      label: "To-dos",
       count: snapshot.items?.filter((item) => item.status !== "done").length ?? 0,
     },
     { value: "machines", label: "Machines", count: snapshot.jobs.filter(isJobOpen).length },

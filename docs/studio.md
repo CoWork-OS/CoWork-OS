@@ -51,16 +51,20 @@ assign the work yourself.
 
 1. In **Crew**, add agents. Choose the program or model for each one and give it a role.
    An empty first task adds the agent without starting a turn.
-2. In **Work**, choose **Add work item**. Give it a stable code such as `ch1`, instructions and
+2. In **To-dos**, choose **Add to-do**. Give it a stable code such as `ch1`, instructions and
    an optional assignee. Saving an assignment does not send anything.
 3. Choose **Message @author**, check the account and send. The agent can reserve `item:ch1`,
    update its work, ask a colleague to help and submit a file. You decide when to mark it done.
    Reassignment or completion clears obsolete item reservations. File reservations have their
    own lifetimes. Reassigning work does not interrupt an agent or a job already in progress.
-4. In **Files**, select a submission to review. A file can be linked to a work item or the project.
+4. In **Files**, select a submission to review. A file can be linked to a to-do or the project.
    Save feedback or approve it, then use **Message** to share that version with one agent.
    A review by another agent leaves the assignment in place. When the assignee submits a new
    file against open work, **To do** or **In progress** becomes **In review**. Only you can mark it done.
+
+**To-dos** lists what has to be done, who does it and how far it is. You and the agents can add to
+it. In a film it is for work that isn't a shot, such as the story or the music. Agents call a to-do
+a work item.
 
 To update an existing work item or submit a file against it, the agent needs the current
 revision from `studio_status` with the item code. This includes changes to status alone.
@@ -81,7 +85,7 @@ formatted text of a `.md` or `.markdown` file.
 Studio checks the file again when you send an approval to an agent. If the file changed or is
 missing, the message stays unsent. Restore the reviewed contents or submit the new version.
 Feedback requesting changes can still refer to the earlier draft. If you close a review with
-unsaved changes, **Keep writing** returns to the draft. If someone removes a work item while
+unsaved changes, **Keep writing** returns to the draft. If someone removes a to-do while
 you are adding a file, choose another item or **Entire project** before submitting.
 
 Supported project files include text, source code,
@@ -237,7 +241,7 @@ a limit, pause or failed start is holding its messages and when **Hand over** is
 
 ### Working on the same files
 
-Ask agents to reserve shared paths and work items before changing them. Studio checks reservations
+Ask agents to reserve shared paths and to-dos before changing them. Studio checks reservations
 on its work and submission tools. They expire and are advisory for direct file edits. A program
 that writes to the folder can still replace a file. Use separate filenames for parallel drafts.
 

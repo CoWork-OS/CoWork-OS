@@ -11,7 +11,11 @@ export function mediaRequest(provider: Provider, request: string, tool: string, 
   const advice =
     provider.id === "fal"
       ? "Check the model schema and price first. Track a pending job by its request ID without resubmitting."
-      : "Use the configured media folder. Ask for any missing voice or file details.";
+      : provider.id === "elevenlabs-hosted"
+        ? tool === "creative_transcribe_audio"
+          ? "Provide the goal as context. Use the audio node or open the upload picker once. Wait for the upload without polling or resubmitting."
+          : "Provide the goal as context. For speech, use a supplied voice ID or look one up with creative_list_voices. Estimate credits first with estimate_only where supported. Track the existing run with creative_get_flow_run_status without resubmitting. Share the canvas link."
+        : "Use the configured media folder. Ask for any missing voice or file details.";
   return [
     `${request} with ${provider.name} MCP (${tool}). ${advice}`,
     "Confirm costs and uploads with me before proceeding. Save the result in this project for review. If the tool is unavailable, tell me.",
@@ -61,7 +65,7 @@ export function MediaAbilities({
     setError("");
     try {
       const { id } = server ?? (await api.installMCPServer(provider.id));
-      if (provider.id === "fal" && server?.enabled !== false) {
+      if (provider.id !== "elevenlabs" && server?.enabled !== false) {
         const result = await api.authorizeMCPServer(id);
         if (result.status === "cancelled") setError("Sign-in cancelled.");
       } else {
@@ -116,17 +120,13 @@ export function MediaAbilities({
                     }
                     onClick={() => void connect(provider, server)}
                   >
-                    {provider.id === "fal" && server?.enabled !== false ? "Sign in" : "Set up"}
+                    {provider.id !== "elevenlabs" && server?.enabled !== false
+                      ? "Sign in"
+                      : "Set up"}
                   </Button>
                 )}
               </div>
-              {!ready && !blocked && (
-                <p className="fs-quiet">
-                  {provider.id === "fal"
-                    ? "Sign in with fal to access its generation models."
-                    : "Requires uvx and the legacy ElevenLabs audio server. Enter your API key in MCP Servers, set a media folder and enable the server."}
-                </p>
-              )}
+              {!ready && !blocked && <p className="fs-quiet">{provider.setup}</p>}
               {ready && !tools.length && <p>No supported tools are enabled on this server.</p>}
               <div className="fs-row">
                 {provider.abilities.map((ability) => {

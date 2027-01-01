@@ -401,14 +401,21 @@ describe("channel", () => {
   });
 
   it("drafts provider-specific media requests without replacing the brief", () => {
-    const [fal, eleven] = STUDIO_MEDIA;
+    const [fal, cloud, eleven] = STUDIO_MEDIA;
     const brief = "A harbor at night";
     const video = mediaRequest(fal, "Generate a video", "submit_job", brief);
     expect(video).toContain("fal.ai MCP (submit_job)");
     expect(video).toContain("without resubmitting");
     expect(video.endsWith(brief)).toBe(true);
+    const speech = mediaRequest(cloud, "Record narration", "creative_generate_speech", brief);
+    expect(speech).toContain("ElevenLabs Cloud MCP (creative_generate_speech)");
+    expect(speech).toContain("estimate_only");
+    expect(speech).toContain("creative_get_flow_run_status");
+    expect(speech).not.toContain("configured media folder");
+    const transcript = mediaRequest(cloud, "Transcribe", "creative_transcribe_audio", brief);
+    expect(transcript).toContain("without polling");
     const voice = mediaRequest(eleven, "Record narration", "text_to_speech", brief);
-    expect(voice).toContain("ElevenLabs MCP (text_to_speech)");
+    expect(voice).toContain("ElevenLabs (legacy local) MCP (text_to_speech)");
     expect(voice.endsWith(brief)).toBe(true);
   });
 

@@ -1,8 +1,8 @@
 /**
  * Vendor-hosted MCP servers reached over streamable HTTP. Nothing is installed
  * locally: the app connects to the vendor's URL, and servers marked
- * remoteAuth "oauth" sign in with MCP OAuth, registering their own client on
- * the first sign-in (RFC 7591), so no client ID or API key is needed.
+ * remoteAuth "oauth" sign in with MCP OAuth, using dynamic registration
+ * (RFC 7591) or a hosted client metadata document, so no client ID or API key is needed.
  *
  * Endpoints follow each vendor's MCP documentation (homepage). Tool lists stay
  * empty: these servers report their tools once connected.
@@ -10,6 +10,24 @@
 import type { MCPRegistryEntry } from "../types";
 
 export const HOSTED_MCP_SERVERS: MCPRegistryEntry[] = [
+  {
+    id: "elevenlabs-hosted",
+    name: "ElevenLabs Cloud",
+    description:
+      "Recommended ElevenLabs connection for speech, transcription, images and video. Sign in with OAuth.",
+    version: "1.0.0",
+    author: "ElevenLabs",
+    homepage: "https://elevenlabs.io/mcp",
+    installMethod: "manual",
+    transport: "streamable-http",
+    defaultUrl: "https://api.elevenlabs.io/v1/mcp",
+    remoteAuth: "oauth",
+    defaultRequestTimeout: 180_000,
+    tools: [],
+    tags: ["elevenlabs", "studio", "audio", "speech", "image", "video", "oauth", "streamable-http"],
+    category: "productivity",
+    verified: true,
+  },
   {
     id: "fal",
     name: "fal.ai",

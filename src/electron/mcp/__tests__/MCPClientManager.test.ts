@@ -174,6 +174,21 @@ describe("MCPClientManager startup optimizations", () => {
     }
   });
 
+  it("keeps hosted and legacy ElevenLabs tools separate in Studio", async () => {
+    mockServers[0].registryId = "elevenlabs-hosted";
+    mockServers[1].registryId = "elevenlabs";
+    for (const id of ["server-1", "server-2"]) {
+      await manager.connectServer(id);
+      (manager as Any).connections
+        .get(id)
+        .setTools([{ name: "creative_generate_video" }, { name: "text_to_speech" }]);
+    }
+    manager.refreshToolCatalog();
+    const [cloud, local] = manager.getConnectorChoices();
+    expect(cloud.studioMedia?.tools).toEqual(["creative_generate_video"]);
+    expect(local.studioMedia?.tools).toEqual(["text_to_speech"]);
+  });
+
   it("shows Studio only enabled production tools from the matching registry server", async () => {
     mockServers[0].registryId = "elevenlabs";
     mockServers[0].disabledTools = ["text_to_speech"];

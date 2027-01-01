@@ -247,7 +247,12 @@ one agent. Added programs, Claude Code and server agents have separate tool conn
 
 - **fal.ai** uses the [generation relay](https://fal.ai/docs/documentation/setting-up/mcp).
   Choose **Sign in** to authorize it in your browser. Choose Image, Video or Audio.
-- **ElevenLabs** uses the [legacy audio MCP server](https://github.com/elevenlabs/elevenlabs-mcp).
+- **ElevenLabs Cloud** is the recommended [hosted connection](https://elevenlabs.io/mcp).
+  Choose **Sign in**, select your workspace and review the creative permissions. No API key
+  or local server is needed. Depending on the tools available, choose Narration, Transcribe,
+  Image, Edit image or Video. CoWork OS uses the global endpoint and a
+  [public OAuth client document](elevenlabs-oauth-client.json) served from the main branch.
+- **ElevenLabs (legacy local)** uses the [legacy audio MCP server](https://github.com/elevenlabs/elevenlabs-mcp).
   ElevenLabs has deprecated this local server. It requires `uvx` on your PATH. Choose **Set up**,
   edit the server’s environment in MCP Servers, enter `ELEVENLABS_API_KEY` there and set
   `ELEVENLABS_MCP_BASE_PATH` to an absolute path for a dedicated project media folder.

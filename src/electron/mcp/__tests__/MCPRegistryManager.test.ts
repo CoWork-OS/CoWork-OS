@@ -225,12 +225,38 @@ describe("MCPRegistryManager install defaults", () => {
     });
   });
 
+  it("uses the published ElevenLabs client identity with creative scopes and PKCE", async () => {
+    const { readFileSync } = await vi.importActual<typeof import("node:fs")>("node:fs");
+    const client = JSON.parse(readFileSync("docs/elevenlabs-oauth-client.json", "utf8"));
+    const server = await MCPRegistryManager.installServer("elevenlabs-hosted");
+    expect(server).toMatchObject({
+      transport: "streamable-http",
+      enabled: true,
+      url: "https://api.elevenlabs.io/v1/mcp",
+      defaultToolsApprovalMode: "writes",
+      auth: {
+        clientId: client.client_id,
+        tokenUrl: "https://api.us.elevenlabs.io/v1/oauth/token",
+        oauth: {
+          grant: "authorization_code",
+          authorizationUrl: "https://elevenlabs.io/app/oauth/authorize",
+          redirectUri: client.redirect_uris[0],
+          tokenAuthMethod: "none",
+          resource: server.url,
+          scopes: ["text_to_speech", "flows", "image_video_generation", "voice_generation"],
+        },
+      },
+    });
+    expect(server.auth?.clientSecret).toBeUndefined();
+    expect(server.auth?.oauth?.dynamicClientRegistration).toBeUndefined();
+  });
+
   it("lists the hosted MCP servers as bundled https entries", async () => {
     const registry = await MCPRegistryManager.fetchRegistry();
     const hosted = registry.servers.filter((server) => server.remoteAuth);
 
-    expect(hosted).toHaveLength(49);
-    expect(new Set(hosted.map((server) => server.id)).size).toBe(49);
+    expect(hosted).toHaveLength(50);
+    expect(new Set(hosted.map((server) => server.id)).size).toBe(50);
     for (const server of hosted) {
       expect(server.transport).toBe("streamable-http");
       expect(server[REGISTRY_ENTRY_PROVENANCE as keyof typeof server]).toBe("bundled");
@@ -239,7 +265,7 @@ describe("MCPRegistryManager install defaults", () => {
       if (server.id === "unreal-engine") expect(url.hostname).toBe("127.0.0.1");
       else expect(url.protocol).toBe("https:");
     }
-    expect(hosted.filter((server) => server.remoteAuth === "oauth")).toHaveLength(39);
+    expect(hosted.filter((server) => server.remoteAuth === "oauth")).toHaveLength(40);
   });
 
   it("curates overlapping official MCP servers out of the built-in registry", async () => {

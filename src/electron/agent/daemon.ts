@@ -274,7 +274,7 @@ import { assertConnectedAgentMode } from "./connected-agents/admission";
 import { closeTaskConnection } from "./connected-agents/connection";
 import { ENTERED_AGENT_FIELD } from "./connected-agents/history";
 import type { NewSessionFromChat } from "../outside-chats/OutsideChats";
-import { connectedAgentRuntime } from "./connected-agents/settings";
+import { ConnectedAgentsStore, connectedAgentRuntime } from "./connected-agents/settings";
 import {
   getConnectedAgentRuntime,
   isPersonalRuntime,
@@ -18358,7 +18358,7 @@ export class AgentDaemon extends EventEmitter {
       if ((stored && stored.kind !== "agent") || task.source === "side_chat") {
         throw new Error(`This session can't move to ${name}. Start a new one for it.`);
       }
-      assertConnectedAgentMode(task, name);
+      assertConnectedAgentMode(task, name, ConnectedAgentsStore.get(agentId)?.program);
       this.dropIdleExecutor(taskId);
     }
     // The agent has its own model; the one the session leaves must not linger.

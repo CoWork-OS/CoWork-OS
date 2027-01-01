@@ -130,7 +130,7 @@ In **Machines**, send just `chapter.md` to a Linux machine over SSH and run `wc 
 </p>
 
 - **CoWork's own agent, with the model you choose.** Sign in with ChatGPT, OpenRouter or Grok, add an API key for Claude, OpenAI, Gemini, DeepSeek and others, or run a local model. You can switch the model of a session and keep its history. [Models & Access](docs/providers.md)
-- **Your own Claude Code.** Run a session in the Claude Code installed on your computer, with its own sign-in. With **Ask for approval** you see each change, command and web request first, and you can follow how much of your plan's limits is used. [Set it up](docs/claude-code-runtime.md#set-it-up)
+- **Your own Claude Code.** Run a session in the Claude Code installed on your computer, with its own sign-in. With **Ask for approval** you see each change, command and web request first, and you can follow how much of your plan's limits is used. In **Plan** it shows you a plan and changes nothing until you start the work. [Set it up](docs/claude-code-runtime.md#set-it-up)
 - **Other agents.** The command-line programs of GitHub Copilot, Cursor, OpenCode, Hermes Agent, Factory Droid, Codex, Grok Build, Kiro and Antigravity run sessions too, and so does Pi through a separate adapter. Muse Code is experimental. Search the public registry in **Settings > AI & Models > Agents** for more. Each agent uses its own sign-in and models. [Set them up](docs/connected-agents.md#set-it-up)
 - **Continue a chat.** A chat you began in Claude Code, or in an agent you added, goes on in CoWork in the same folder. [How it works](docs/outside-chats.md)
 - **Second opinion.** Another model reads a reply and lists its points, and you send back the ones you agree with. [How to ask](docs/second-opinion.md)

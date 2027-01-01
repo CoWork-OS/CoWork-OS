@@ -1,4 +1,6 @@
 /** Plain-language reasons why an added agent could not run a turn. */
+import { agentCannotPlanMessage } from "../../../shared/connected-agents";
+
 export type ConnectedAgentFailure =
   | "unknown_agent"
   | "disabled"
@@ -47,12 +49,15 @@ export const connectedAgentErrors = {
       "mode",
       `${name} can't run ${what}, because CoWork OS can't enforce that limit on it. Start a regular task instead.`,
     ),
+  cannotPlan: (name: string) => new ConnectedAgentError("mode", agentCannotPlanMessage(name)),
   cannotAskFirst: (name: string, why: string) =>
     new ConnectedAgentError("mode", `${name} can't work with Ask for approval here: ${why}`),
-  askedTooLate: (name: string, what: string) =>
+  cannotPlanHere: (name: string, why: string) =>
+    new ConnectedAgentError("mode", `${name} can't plan first here: ${why}`),
+  askedTooLate: (name: string, what: string, planning = false) =>
     new ConnectedAgentError(
       "agent",
-      `${name} ${what}, so CoWork OS ended it. In Ask for approval it has to ask first. Check what it did before you go on.`,
+      `${name} ${what}, so CoWork OS ended it. ${planning ? "A turn that only plans changes nothing." : "In Ask for approval it has to ask first."} Check what it did before you go on.`,
     ),
   notInstalled: (name: string) =>
     new ConnectedAgentError(

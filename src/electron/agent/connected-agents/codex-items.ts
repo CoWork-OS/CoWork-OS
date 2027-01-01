@@ -219,7 +219,7 @@ export function earlierUpdates(turns: unknown): Fields[] {
     .flatMap((turn) => records(turn.items))
     .flatMap((item): Fields[] => {
       const messageId = text(item.id);
-      if (item.type === "agentMessage") {
+      if (item.type === "agentMessage" || item.type === "plan") {
         const content = { type: "text", text: text(item.text) };
         return [{ sessionUpdate: "agent_message_chunk", messageId, content }];
       }

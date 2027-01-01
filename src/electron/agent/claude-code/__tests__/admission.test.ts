@@ -119,8 +119,7 @@ describe("Claude Code admission", () => {
   it.each<[string, AgentConfig]>([
     ["a chat-only session", { interactionMode: { mode: "chat" } }],
     ["a chat-only session", { executionMode: "chat" }],
-    ["a planning", { executionMode: "plan" }],
-    ["a planning", { executionMode: "analyze", executionModeSource: "user" }],
+    ["an analysis session", { executionMode: "analyze", executionModeSource: "user" }],
     ["a read-only task", { readOnlyExecution: true }],
     ["an autonomous task", { autonomousMode: true }],
     ["a bot", { botConversation: true } as AgentConfig],
@@ -130,6 +129,12 @@ describe("Claude Code admission", () => {
   ])("refuses %s even when the person started it", (what, config) => {
     permits.permitTask("t1");
     expect(() => admitClaudeCodeTurn(task(config), initial, deps)).toThrow(what);
+  });
+
+  it("lets it plan, because then it starts with reading tools only", () => {
+    permits.permitTask("t1");
+    const planned = task({ executionMode: "plan", executionModeSource: "user" });
+    expect(() => admitClaudeCodeTurn(planned, initial, deps)).not.toThrow();
   });
 
   it("lets a second opinion be read-only, but only one the person asked for", () => {

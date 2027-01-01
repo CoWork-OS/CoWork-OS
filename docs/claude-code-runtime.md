@@ -154,11 +154,11 @@ Claude Code follows the instruction files at the top of the session's folder: `A
 | --- | --- |
 | `-p`, `--input-format stream-json`, `--output-format stream-json`, `--verbose` | One turn with structured messages, and no prompt text in the process list |
 | `--replay-user-messages` | Tells CoWork when a message was read, so **Send now** neither loses nor repeats one, and a turn after a restart is not taken as done too early |
-| `--permission-mode manual`, or `auto` with **Approve for me** | Nothing is accepted without CoWork, or its own auto mode decides |
+| `--permission-mode manual`, `auto` with **Approve for me**, or `plan` for a [plan](#plan-first) | Nothing is accepted without CoWork, or its own auto mode decides |
 | `--setting-sources user` | Your settings are needed for sign-in helpers. The project's own settings are not loaded, so a repository can't change what Claude Code may do. CoWork passes the [project's instructions](#project-instructions) itself |
 | `--strict-mcp-config`, `--mcp-config <file>` | The approval connection also carries project tools for an agent in [Studio](studio.md), and the four tools for [your connectors and skills](#your-connectors-and-skills) when you turned them on. No other MCP servers are offered. The file is readable by you alone and removed after the turn |
 | `--permission-prompt-tool mcp__cowork__approve` | Sends each request to CoWork |
-| `--tools <list>` | Only the ten tools CoWork has a decision for; for a second opinion only the three that read |
+| `--tools <list>` | Only the ten tools CoWork has a decision for; for a second opinion only the three that read; for a [plan](#plan-first) only those that look and ask |
 | `--allowedTools <list>` | Only the named Studio tools available to an agent in its project, or the four tools for your connectors and skills. CoWork asks about a connector call itself, so there is one card and not two |
 | `--append-system-prompt <note>`, or `--append-system-prompt-file <file>` when the project has instructions | Gives the [project's instructions](#project-instructions) from a file that is readable by you alone and removed after the turn. Also says that you read the conversation in a window that shows files and plays videos, so it doesn't hand you terminal commands to open them |
 | `--disable-slash-commands`, `--no-chrome` | None of its own skills or browser control that would act another way |
@@ -167,9 +167,15 @@ Claude Code follows the instruction files at the top of the session's folder: `A
 
 Settings that your organization manages for Claude Code still apply.
 
+## Plan first
+
+Choose **Plan** instead of **Do** to get a plan before anything changes. CoWork starts the turn in Claude Code's own plan mode (`--permission-mode plan`) with the tools `Read`, `Glob`, `Grep`, `WebFetch`, `WebSearch` and `AskUserQuestion` only. It can't run commands or write files, whatever access the session has, and CoWork refuses any other tool without a card. What it may look at follows the access you chose: with **Full access** it reads and opens web pages without asking, and otherwise it asks first, as always. With **Approve for me** you are asked too, because its auto mode is off while it plans. Your connectors, skills and the project tools of CoWork are not offered.
+
+Claude Code writes the plan as its answer. Then press **Start the work**, or write what to change in the plan. The work goes on in the same conversation, with the access you chose.
+
 ## Who can start it
 
-Only you, in the desktop window. CoWork refuses it for scheduled tasks, bots, message channels, the browser app, remote and headless callers, autonomous, team and temporary sessions, and chat-only, planning and read-only sessions, except a second opinion. A message from another agent can't use it either.
+Only you, in the desktop window. CoWork refuses it for scheduled tasks, bots, message channels, the browser app, remote and headless callers, autonomous, team and temporary sessions, and chat-only and read-only sessions, except a second opinion. A message from another agent can't use it either.
 
 If the app closes during a turn, the session waits as interrupted. **Resume** continues the same conversation and doesn't repeat your message. Nothing starts again until you press it. If the session's temporary folder has gone, it is made again, empty, and both you and Claude Code are told.
 
@@ -224,6 +230,7 @@ With an API key or a cloud provider there are no plan limits, and Settings says 
 | What it is doing, shown while it works | `src/electron/agent/claude-code/__tests__/progress.test.ts`, `src/renderer/utils/__tests__/task-event-append.test.ts` |
 | No route through acpx | `src/electron/agent/__tests__/AcpxRuntimeRunner.test.ts` |
 | Settings and message box | `src/renderer/components/__tests__/claude-code-ui.test.ts` |
+| Planning in the app, with the real program | `scripts/qa/plan-first.mjs` |
 | All of it with the real program | `scripts/qa/local-agent-cli-smoke.mjs`, with Claude Code 2.1.358, a dummy key and a local stand-in for the model |
 
 A real subscription was checked by hand on macOS on 2026-12-25: sign-in state, one approved command, a follow-up, and the plan limits.

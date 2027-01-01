@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Undo works for your own agents.** When Claude Code, Codex or OpenCode changed files in a turn, its last line now offers **Review** and **Undo**, as with CoWork's own agent. A turn that only deleted files has it too. What commands changed stays as it is, and CoWork says so before you confirm. See [Undo what an agent changed](connected-agents.md#undo-what-an-agent-changed).
 - **The channel in [Studio](studio.md#the-channel) can be resized.** Drag its left edge, or focus the edge and use the arrow keys. Double-click goes back to the normal width. CoWork OS remembers the width you choose.
 - **Write to Codex while it works.** Your message joins the running turn, and Codex reads it as soon as it can, also while a command still runs. **⌘Enter** keeps it for after the run. See [Write to Codex while it works](connected-agents.md#write-to-codex-while-it-works).
+- **Plan first in Claude Code and Codex.** Choose **Plan** instead of **Do**, also on the start page. The program looks around, asks you questions and shows a plan, and changes nothing, also with Full access. Write what should be different, or choose **Start the work**. CoWork OS's own sessions in **Plan** have the same button. See [Ask, Do and Plan](interaction-modes.md#plan).
 - **Codex's plan limits** show beside the message box, in the model menu and in Settings, with when each one resets. The message box also shows how full the conversation is, for Codex, OpenCode and other agents that report it.
 
 ### Changed

@@ -77,6 +77,7 @@ export function useComposerDraft(options: UseComposerDraftOptions) {
   );
 
   return {
+    owner: input,
     draft,
     draftKey,
     update,

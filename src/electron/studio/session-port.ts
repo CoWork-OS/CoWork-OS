@@ -100,6 +100,7 @@ export type SessionDaemon = Pick<
   | "sendMessage"
   | "cancelTask"
   | "cancelTaskRecord"
+  | "tellRunningTurn"
   | "takeOnUntrustedSources"
 > & {
   on(event: string, listener: (event: unknown) => void): unknown;
@@ -472,9 +473,7 @@ export class StudioSessions implements SessionPort {
     });
   }
 
-  async state(
-    taskId: string,
-  ): Promise<{ state: StudioSeatState; detail?: string; lastActiveAt?: number } | null> {
+  async state(taskId: string): ReturnType<SessionPort["state"]> {
     const task = this.deps.daemon.getTask(taskId);
     if (!task) return null;
     const read = (state: StudioSeatState, detail?: string) => ({
@@ -495,7 +494,10 @@ export class StudioSessions implements SessionPort {
       case "cancelled":
         return read("stopped");
       case "interrupted":
-        return read("stopped", "It was interrupted. Open the session to resume it.");
+        return {
+          ...read("stopped", "It was interrupted. Open the session to resume it."),
+          interrupted: true,
+        };
       case "paused":
       case "blocked":
         // A session that waits for an event, such as a render, goes on without the person.
@@ -505,6 +507,10 @@ export class StudioSessions implements SessionPort {
       default:
         return isIdleFork(task) ? read("idle") : read("working", this.step(task));
     }
+  }
+
+  tellTurn(taskId: string, text: string): Promise<boolean> | null {
+    return this.deps.daemon.tellRunningTurn(taskId, text);
   }
 
   async stop(taskId: string): Promise<void> {

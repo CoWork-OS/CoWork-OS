@@ -2,6 +2,7 @@ import {
   COMPOSER_DRAFT_MAX_ATTACHMENT_SIZE,
   COMPOSER_DRAFT_MAX_ATTACHMENT_TOTAL_BYTES,
   COMPOSER_DRAFT_MAX_ATTACHMENTS,
+  isComposerDraftSurface,
   type ComposerDraftAttachmentPutRequest,
   type ComposerDraftAttachmentReleaseRequest,
   type ComposerDraftAttachmentResolveRequest,
@@ -522,7 +523,18 @@ export function createBrowserFileBridge(options: BrowserFileBridgeOptions): Brow
       let file: File;
       let path: string;
       let isNewFile = false;
-      if (request.sourcePath !== undefined) {
+      if (request.copyFrom !== undefined) {
+        if (request.sourcePath !== undefined || request.dataBase64 !== undefined) {
+          throw new Error("Choose either a saved attachment or file data, not both.");
+        }
+        const source = staged.get(request.copyFrom.refId);
+        if (source?.ownerKey !== keyForDraftOwner(parseDraftOwner(request.copyFrom))) return null;
+        const original = picked.get(source.path);
+        if (!original?.file) return null;
+        // Both drafts share the picked file until the last one lets go of it.
+        file = original.file;
+        path = source.path;
+      } else if (request.sourcePath !== undefined) {
         if (request.dataBase64 !== undefined) {
           throw new Error("Choose either a selected file or file data, not both.");
         }
@@ -834,7 +846,7 @@ function parseDraftOwner(value: unknown): DraftOwner {
     typeof workspaceId !== "string" ||
     !workspaceId.trim() ||
     workspaceId.length > 128 ||
-    (surface !== "main" && surface !== "side-chat" && surface !== "build") ||
+    !isComposerDraftSurface(surface) ||
     (surface === "build" && (scope !== "local" || Boolean(taskId))) ||
     (taskId !== undefined &&
       taskId !== null &&

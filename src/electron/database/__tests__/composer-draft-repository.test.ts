@@ -22,7 +22,7 @@ afterEach(() => {
 });
 
 describe("ComposerDraftStore", () => {
-  it("keeps Build and Home independent on the existing two-surface SQLite schema", () => {
+  it("keeps Build, Home and a kept message independent on the existing two-surface SQLite schema", () => {
     db = new Database(":memory:");
     db.exec(`
       CREATE TABLE composer_drafts (
@@ -45,8 +45,13 @@ describe("ComposerDraftStore", () => {
       model: { modelKey: "test-b", providerType: "openai" as const },
     };
     const home = { ...createEmptyComposerDraft(owner), text: "Write a memo" };
+    const kept = {
+      ...createEmptyComposerDraft({ ...owner, surface: "kept" }),
+      text: "Ask about the budget",
+    };
     expect(repository.upsertIfNewer(home)).toBe(true);
     expect(repository.upsertIfNewer(build)).toBe(true);
+    expect(repository.upsertIfNewer(kept)).toBe(true);
     const reopened = new ComposerDraftStore(db);
     expect(reopened.get(build.draftKey)).toMatchObject(build);
     expect(reopened.get(home.draftKey)).toMatchObject(home);
@@ -55,6 +60,7 @@ describe("ComposerDraftStore", () => {
     ).toBeNull();
     expect(reopened.clear(build.draftKey, build.revision)).toBe(true);
     expect(reopened.get(home.draftKey)).toMatchObject(home);
+    expect(reopened.get(kept.draftKey)).toMatchObject(kept);
   });
 
   it("keeps the newest revision and rejects stale writes", () => {

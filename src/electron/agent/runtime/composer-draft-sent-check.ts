@@ -48,7 +48,9 @@ export function composerDraftSentNeedle(
     draft.model ||
     draft.program ||
     draft.checkout ||
-    draft.surface === "build"
+    draft.surface === "build" ||
+    // Set aside on purpose: having sent the same words before does not use it up.
+    draft.surface === "kept"
   )
     return null;
   const text = draft.text.trim();

@@ -306,7 +306,12 @@ describe("film page", () => {
   it("does not add a try of a part of a shot to the length", () => {
     const snapshot = filmSnapshot();
     const [first] = snapshot.shots;
-    const test = { ...first, id: "try", code: `${first.code}-test`, frameEnd: first.frameStart + 9 };
+    const test = {
+      ...first,
+      id: "try",
+      code: `${first.code}-test`,
+      frameEnd: first.frameStart + 9,
+    };
     const page = pageOf({ ...snapshot, shots: [...snapshot.shots, test] });
     const text = words(renderToStaticMarkup(<FilmHeader page={page} onBack={noop} />));
     expect(text).toContain("1920 × 1080 · 0:30.00");

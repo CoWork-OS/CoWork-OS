@@ -289,7 +289,13 @@ describe("offering a skill draft", () => {
 
   it.each<[string, () => Partial<SkillDraftOpportunity> | void]>([
     ["the model finds nothing", () => void askModel.mockResolvedValueOnce('{"save": false}')],
-    ["the answer is not JSON", () => void askModel.mockResolvedValueOnce("Sure!")],
+    [
+      "the task moved on after an incomplete answer",
+      () => {
+        askModel.mockResolvedValueOnce('{"save": true}');
+        return { stillCurrent: vi.fn().mockReturnValueOnce(true).mockReturnValue(false) };
+      },
+    ],
     [
       "the task moved on while it was written",
       () => ({ stillCurrent: vi.fn().mockReturnValueOnce(true).mockReturnValue(false) }),
@@ -299,6 +305,27 @@ describe("offering a skill draft", () => {
     expect(await service().offer(opportunity(change))).toMatchObject({ offered: false });
     expect(askModel).toHaveBeenCalledTimes(1);
     expect(await service().list(TASK_ID)).toEqual([]);
+    expect(logEvent).not.toHaveBeenCalled();
+  });
+
+  const STOPPED_EARLY = '{"save": true, "reason": "Two lasting rules."}';
+
+  it.each([STOPPED_EARLY, "Sure!"])("asks once more after the answer %s", async (incomplete) => {
+    askModel.mockResolvedValueOnce(incomplete);
+    expect(await service().offer(opportunity())).toMatchObject({ offered: true });
+    const [first, second, ...more] = askModel.mock.calls.map(([request]) => request.prompt);
+    expect(second.startsWith(`${first}\n\nYou answered this before`)).toBe(true);
+    expect(more).toEqual([]);
+  });
+
+  it("gives up after a second incomplete answer", async () => {
+    askModel.mockResolvedValueOnce(STOPPED_EARLY).mockResolvedValueOnce(STOPPED_EARLY);
+    const outcome = await service().offer(opportunity());
+    expect(outcome).toMatchObject({
+      offered: false,
+      reason: expect.stringMatching(/invalid name/),
+    });
+    expect(askModel).toHaveBeenCalledTimes(2);
     expect(logEvent).not.toHaveBeenCalled();
   });
 

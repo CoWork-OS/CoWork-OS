@@ -69,8 +69,6 @@ describe("parseSkillDraftAnswer", () => {
   it.each([
     ["the model says no", { save: false }, /nothing worth saving/],
     ["a skill already covers it", { covered_by: "Weekly report: writes it" }, /covers it/],
-    ["steps are missing", { steps: undefined }, /invalid steps/],
-    ["there are no steps", { steps: [] }, /invalid steps/],
     ["there are too many steps", { steps: Array(13).fill("Do it") }, /invalid steps/],
     ["the name is too long", { name: "n".repeat(61) }, /invalid name/],
     ["the use is too long", { when_to_use: "n".repeat(201) }, /invalid when_to_use/],
@@ -83,12 +81,18 @@ describe("parseSkillDraftAnswer", () => {
     expect(parse(change)).toEqual({ rejected: expect.stringMatching(rejected) });
   });
 
-  it.each(["", "Sorry, I can't.", "[1, 2]", '{"save": true, "steps": ['])(
-    "gives no draft for the answer %j",
-    (text) => {
-      expect(parseSkillDraftAnswer(text, SHOWN)).toHaveProperty("rejected");
-    },
-  );
+  it.each([
+    "",
+    "Sorry, I can't.",
+    "[1, 2]",
+    '{"save": true, "steps": [',
+    '{"save": true, "reason": "Both are lasting rules."}',
+    JSON.stringify({ ...ANSWER, steps: undefined }),
+    JSON.stringify({ ...ANSWER, steps: [] }),
+  ])("calls the answer %j incomplete", (text) => {
+    const answer = parseSkillDraftAnswer(text, SHOWN);
+    expect(answer).toEqual({ rejected: expect.any(String), incomplete: true });
+  });
 
   it("accepts a single rule with nothing else", () => {
     const steps = ["Write dates as day.month.year"];
@@ -262,6 +266,10 @@ describe("the record of the work", () => {
     const prompt = buildSkillDraftPrompt({ kind, record: "x", existingSkills: [] });
     const example = prompt.split("\n").find((line) => line.startsWith('{"save":true'));
     expect(parseSkillDraftAnswer(example ?? "", [])).toHaveProperty("draft");
+    // The fields of the list and of the example are the same, and a reason belongs to a no only.
+    const listed = [...prompt.matchAll(/^- ([a-z_]+): /gm)].map(([, field]) => field);
+    expect(Object.keys(JSON.parse(example ?? "{}"))).toEqual(listed);
+    expect(prompt.match(/reason/g)).toHaveLength(1);
   });
 
   it("asks for the words a later request will use", () => {

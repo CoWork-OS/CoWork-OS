@@ -125,9 +125,11 @@ export function formatMessages(
   seatId: string,
   messages: readonly UnreadMessage[],
   names: MessageNames,
+  // A turn begins with the person's words. What a tool returns could come from anyone.
+  inTool = false,
 ): string {
   const only = messages.length === 1 ? messages[0] : undefined;
-  if (only?.kind === "message" && only.fromSeatId === null && !only.replyToId) {
+  if (!inTool && only?.kind === "message" && only.fromSeatId === null && !only.replyToId) {
     // The person wrote to this agent alone or first: their words need no envelope.
     const shot = only.shotId ? names.shotCode(only.shotId) : undefined;
     const body = bodyWithPictures(only, names);

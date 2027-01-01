@@ -1190,9 +1190,23 @@ describe("studio_wait", () => {
       { filmId: "film", body: "Stop and look", toSeatIds: [b.id], toEveryone: false },
       permitFor,
     );
-    expect((await waiting).text).toBe("Stop and look");
+    expect((await waiting).text).toContain("Stop and look");
     expect(f.sent).toHaveLength(0);
   });
+
+  it.each(["studio_wait", "studio_inbox"] as const)(
+    "%s says that a message is the director's",
+    async (tool) => {
+      const b = await f.seat("opus", CLAUDE_CODE, "working");
+      await f.crew.sendMessage(
+        { filmId: "film", body: "Stop the draft", toSeatIds: [b.id], toEveryone: false },
+        permitFor,
+      );
+      const input = tool === "studio_wait" ? { seconds: 60 } : {};
+      const { text } = await f.crew.call({ seatId: b.id, tool, input });
+      expect(text).toMatch(/\[(\w{8})\] From the director to you, .*\nStop the draft\n\[\1 end\]/);
+    },
+  );
 
   it("ends when CoWork closes", async () => {
     const b = await f.seat("opus", CLAUDE_CODE, "working");

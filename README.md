@@ -263,14 +263,14 @@ Guides: [Hermes](docs/migrating-from-hermes.md) · [OpenClaw](docs/migrating-fro
 | Signal | Current | All time |
 |---|---:|---:|
 | GitHub stars | 596 | n/a |
-| GitHub forks | 143 | n/a |
-| Installer/server downloads | 12,976 | 12,976 |
-| Download delta | +66 | n/a |
-| npm downloads | 687 (last week) | 14,203 |
-| GitHub views, last 14-ish days | 2,099 total / 1,086 unique | n/a |
-| GitHub clones, last 14-ish days | 27,662 total / 2,836 unique | n/a |
+| GitHub forks | 148 | n/a |
+| Installer/server downloads | 13,067 | 13,067 |
+| Download delta | +91 | n/a |
+| npm downloads | 921 (last week) | 14,517 |
+| GitHub views, last 14-ish days | 2,160 total / 1,108 unique | n/a |
+| GitHub clones, last 14-ish days | 31,243 total / 3,129 unique | n/a |
 
-Generated 2026-12-31T10:47:53.559Z. These are public GitHub/npm adoption signals, not active-user or in-app telemetry numbers. All-time values are shown only where the source API provides lifetime coverage. [Full report](docs/public-adoption-stats.md).
+Generated 2027-01-01T10:59:04.349Z. These are public GitHub/npm adoption signals, not active-user or in-app telemetry numbers. All-time values are shown only where the source API provides lifetime coverage. [Full report](docs/public-adoption-stats.md).
 <!-- COWORK_PUBLIC_ADOPTION_STATS_END -->
 
 ## License

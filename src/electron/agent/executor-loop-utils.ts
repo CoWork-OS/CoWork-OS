@@ -851,6 +851,23 @@ export class ToolLoopProgressTracker {
         target = [args.query, args.searchType, args.provider];
         output = data.results;
         break;
+      case "analyze_image":
+      case "read_pdf_visual":
+        // Without the question: another one about the same picture always gets new words back.
+        target = [args.path, args.pages];
+        output = data.text ?? data.pages;
+        break;
+      case "studio_send":
+      case "studio_submit":
+      case "studio_claim":
+      case "studio_item_update":
+      case "studio_shot_update":
+      case "studio_job_start":
+      case "studio_inbox":
+      case "studio_job_status":
+        // What an agent of a crew does for the others, and what it learns from them.
+        output = result;
+        break;
       case "grep":
       case "glob":
       case "search_files":
@@ -1049,6 +1066,29 @@ export function shouldAllowBotMessagingDuringFollowUpToolLock(opts: {
       .toLowerCase() === "send_agent_message"
   );
 }
+
+/** Enough for a result and a few messages about it, too few to go on with the work. */
+const MAX_CREW_HANDOVERS_DURING_LOCK = 3;
+
+/**
+ * Colleagues and the director of a Studio crew read the channel, not the final text of a turn. An
+ * agent whose tools were locked could not tell anyone what it found, so these two stay open for a
+ * few calls. Each still passes the usual policy and duplicate checks.
+ */
+export function shouldAllowCrewHandoverDuringFollowUpToolLock(opts: {
+  toolName: string | undefined;
+  hasStudioSeat: boolean;
+  handoversUsed: number;
+}): boolean {
+  return (
+    opts.hasStudioSeat &&
+    opts.handoversUsed < MAX_CREW_HANDOVERS_DURING_LOCK &&
+    ["studio_send", "studio_submit"].includes(canonicalizeToolName(String(opts.toolName || "")))
+  );
+}
+
+export const CREW_HANDOVER_DURING_LOCK_NOTE =
+  "Only studio_send and studio_submit still work, for a few calls: if your result is not in the channel yet, hand it over with them first.";
 
 export function updateSkippedToolOnlyTurnStreak(opts: {
   skippedToolCalls: number;

@@ -14,6 +14,7 @@ import {
   recordPackagingFailureFingerprint,
   shouldRetryEmptyFollowUpEndTurn,
   shouldAllowBotMessagingDuringFollowUpToolLock,
+  shouldAllowCrewHandoverDuringFollowUpToolLock,
   shouldForceStopAfterSkippedToolOnlyTurns,
   shouldLockFollowUpToolCalls,
   ToolLoopProgressTracker,
@@ -274,6 +275,16 @@ describe("executor-loop-utils guardrails", () => {
         botMessagingAuthorized: false,
       }),
     ).toBe(false);
+  });
+
+  it("keeps the handover of a crew agent open for a few calls during a lock", () => {
+    const allowed = (toolName: string, hasStudioSeat = true, handoversUsed = 0) =>
+      shouldAllowCrewHandoverDuringFollowUpToolLock({ toolName, hasStudioSeat, handoversUsed });
+    expect(allowed("studio_send")).toBe(true);
+    expect(allowed("studio_submit", true, 2)).toBe(true);
+    expect(allowed("studio_send", true, 3)).toBe(false);
+    expect(allowed("studio_send", false)).toBe(false);
+    expect(allowed("studio_job_start")).toBe(false);
   });
 
   it("does not lock follow-up tool calls before nudge/streak threshold", () => {
@@ -659,6 +670,23 @@ describe("ToolLoopProgressTracker", () => {
       }),
     ).toBe(true);
   });
+
+  it("counts pictures looked at and messages of a crew, but not the same ones again", () => {
+    const tracker = new ToolLoopProgressTracker();
+    const look = (path: string, prompt: string, text: string) =>
+      tracker.recordOutcome("analyze_image", { path, prompt }, true, { success: true, text });
+    expect(look("s1/0125.png", "Any banding?", "No banding.")).toBe(true);
+    expect(look("s1/0165.png", "Any banding?", "Some banding at the top.")).toBe(true);
+    expect(look("s1/0165.png", "Is it banded?", "Yes, near the top.")).toBe(false);
+    const send = (body: string) =>
+      tracker.recordOutcome("studio_send", { to: ["ship"], body }, true, "Sent to @ship.");
+    expect(send("s1 passes")).toBe(true);
+    expect(send("s1 passes, as I said")).toBe(false);
+    expect(tracker.recordOutcome("stop_process", { process_id: "p1" }, true, { ok: 1 })).toBe(
+      false,
+    );
+  });
+
   it("credits new pages and ranges, while excluding mirrors, failures, empty bodies and fragment changes", () => {
     const tracker = new ToolLoopProgressTracker();
     const fetch = (url: string, content: string, startChar = 0, succeeded = true) =>

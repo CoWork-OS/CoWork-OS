@@ -836,6 +836,8 @@ import {
   shouldRetryEmptyFollowUpEndTurn as shouldRetryEmptyFollowUpEndTurnUtil,
   shouldNudgeForFullerFollowUpAnswer,
   shouldAllowBotMessagingDuringFollowUpToolLock as shouldAllowBotMessagingDuringFollowUpToolLockUtil,
+  shouldAllowCrewHandoverDuringFollowUpToolLock as shouldAllowCrewHandoverDuringFollowUpToolLockUtil,
+  CREW_HANDOVER_DURING_LOCK_NOTE,
   shouldForceStopAfterSkippedToolOnlyTurns as shouldForceStopAfterSkippedToolOnlyTurnsUtil,
   shouldLockFollowUpToolCalls as shouldLockFollowUpToolCallsUtil,
   ToolLoopProgressTracker,
@@ -46383,6 +46385,9 @@ Return ONLY a JSON object:
       | "repeated_identical_packaging_failure"
       | null = null;
     let followUpBotMessagingExceptionsUsed = 0;
+    let crewHandoversDuringLock = 0;
+    const crewHandoverNote =
+      this.toolRegistry?.hasStudioSeat?.() === true ? ` ${CREW_HANDOVER_DURING_LOCK_NOTE}` : "";
     let consecutiveSkippedToolOnlyTurns = 0;
     let lastInjectedPreFinalizationReminder: string | null = null;
     // Varied failure detection: non-resetting per-tool failure counter (not reset on success)
@@ -46878,7 +46883,8 @@ Return ONLY a JSON object:
                         ? "Turn budget is nearly exhausted. "
                         : "Repeated tool-only turns are not converging. ") +
                       "Use current evidence and provide the best direct answer now. " +
-                      "If data is missing, list blockers clearly instead of making more tool calls.",
+                      "If data is missing, list blockers clearly instead of making more tool calls." +
+                      crewHandoverNote,
                   ),
                 },
               ],
@@ -47010,7 +47016,15 @@ Return ONLY a JSON object:
                         botMessagingAuthorized:
                           this.getToolPolicyContext().botMessagingAuthorized === true,
                       });
-                    if (botMessagingExceptionAvailable) {
+                    if (
+                      shouldAllowCrewHandoverDuringFollowUpToolLockUtil({
+                        toolName: content.name,
+                        hasStudioSeat: this.toolRegistry?.hasStudioSeat?.() === true,
+                        handoversUsed: crewHandoversDuringLock,
+                      })
+                    ) {
+                      crewHandoversDuringLock += 1;
+                    } else if (botMessagingExceptionAvailable) {
                       followUpBotMessagingExceptionsUsed += 1;
                       this.emitEvent("log", {
                         metric: "bot_message_allowed_during_follow_up_tool_lock",
@@ -48110,7 +48124,7 @@ Return ONLY a JSON object:
               toolResults,
               forceFinalizeWithoutTools
                 ? followUpToolCallsLocked
-                  ? "Tool calls are locked for this follow-up. Provide the best final answer from current evidence and explicitly list blockers for anything missing."
+                  ? `Tool calls are locked for this follow-up. Provide the best final answer from current evidence and explicitly list blockers for anything missing.${crewHandoverNote}`
                   : "Turn budget exhausted for further tool calls. Provide a concise final response from current evidence."
                 : undefined,
             );
@@ -48229,7 +48243,8 @@ Return ONLY a JSON object:
                       type: "text",
                       text: this.sanitizeFallbackInstruction(
                         "Do not call tools again in this follow-up. " +
-                          "Respond now with your best direct answer from current evidence.",
+                          "Respond now with your best direct answer from current evidence." +
+                          crewHandoverNote,
                       ),
                     },
                   ],

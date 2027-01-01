@@ -2,7 +2,7 @@ import { classifyRunOutcome } from "../../shared/run-outcome";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
-import remarkGfm from "remark-gfm";
+import { remarkGfm } from "../utils/remark-gfm";
 import {
   ArrowRight,
   CheckCircle2,

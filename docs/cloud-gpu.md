@@ -93,6 +93,22 @@ Download what you need before ending the machine. Its disk is usually erased. Us
 for a machine you rented there. For a Studio rental, use **Machines** and check the
 [automatic ending plan](studio.md#rent-a-machine). Only films can use a frame-based ending.
 
+## Runpod and Shadeform connectors
+
+Runpod and Shadeform each have an MCP server of their own. With it the agent can work in your
+account there: compare prices, read billing, and create, change or delete machines, volumes and
+templates. It is separate from the machines above: CoWork OS sets **no budget and no end time** for
+what such a connector starts. To rent a machine for a job, use Studio.
+
+Add one under **Settings > Tools & Integrations > MCP Servers > Browse Registry**:
+
+- **Runpod**: install it, then choose **Sign in**.
+- **Shadeform**: install it, choose **Configure**, paste your API key, save, and turn the server on.
+
+Reading runs without a question. Every call that can change your account asks, each time: a saved
+**Always allow** does not cover the next one. Under **Full access**, which never asks, such a call is
+refused. Lambda has no MCP server of its own.
+
 ## Safety
 
 - The agent sees machine names, never addresses, user names or key paths.
@@ -109,3 +125,5 @@ More in the [security model](security/security-model.md#gpu-machines).
 `src/electron/agent/tools/__tests__/gpu-preview.test.ts`,
 `src/electron/ipc/__tests__/gpu-machine-handlers.test.ts` and
 `src/renderer/components/__tests__/gpu-machines-ui.test.ts` cover the behavior described here.
+For the connectors: `src/electron/mcp/__tests__/server-cost-policy.test.ts` and
+`src/electron/agent/tools/__tests__/registry-gpu-cloud-approval.test.ts`. No test calls a real account.

@@ -1,7 +1,7 @@
 import { NoticeMessage, TaskNotice } from "./TaskNotice/TaskNotice";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { remarkGfm } from "../utils/remark-gfm";
 import { useArtifactRefresh } from "./useArtifactRefresh";
 import { requestArtifactClose } from "./utils/artifact-close";
 import {

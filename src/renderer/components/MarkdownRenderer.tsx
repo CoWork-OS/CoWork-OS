@@ -3,7 +3,8 @@ import { markdownTableComponents } from "./MarkdownTable";
 import { parseSessionHref } from "../utils/session-links";
 import { remarkOrdinalSentences } from "../utils/remark-ordinal-sentences";
 import remarkBreaks from "remark-breaks";
-import remarkGfm from "remark-gfm";
+import { remarkGfm } from "../utils/remark-gfm";
+import { remarkPathTargets } from "../utils/remark-path-targets";
 
 type MarkdownRendererProps = {
   children: string;
@@ -11,8 +12,8 @@ type MarkdownRendererProps = {
   withBreaks?: boolean;
 };
 
-const gfmPlugins = [remarkGfm, remarkOrdinalSentences];
-const gfmBreaksPlugins = [remarkGfm, remarkBreaks, remarkOrdinalSentences];
+const gfmPlugins = [remarkGfm, remarkPathTargets, remarkOrdinalSentences];
+const gfmBreaksPlugins = [remarkGfm, remarkPathTargets, remarkBreaks, remarkOrdinalSentences];
 
 /** A name with an extension, then only numbers. A web address with a port isn't one. */
 const TOP_LEVEL_FILE_LINE =
@@ -22,7 +23,15 @@ function transformMarkdownUrl(url: string, key: string): string {
   // Models sometimes prefix workspace downloads with sandbox:. Convert only
   // absolute local anchor paths so the existing file preview handler sees them.
   // Keep the default protocol filter for images and all other URLs.
-  const localUrl = key === "href" && /^sandbox:\/(?![/\\]|%2f|%5c)/i.test(url) ? url.slice(8) : url;
+  const sandboxUrl =
+    key === "href" && /^sandbox:\/(?![/\\]|%2f|%5c)/i.test(url) ? url.slice(8) : url;
+  // file:///Users/… is the same file as /Users/…; one on another computer (file://server) is not.
+  const localUrl = /^file:\/\/\/(?![/\\]|%2f|%5c)/i.test(sandboxUrl)
+    ? sandboxUrl.slice(7)
+    : sandboxUrl;
+  // "C:\Users" and "C:/Users" are files, but read as the scheme "c:" and would be emptied.
+  const windowsPath = /^\/?([a-z]:(?:[\\/]|%5c).*)$/i.exec(localUrl)?.[1];
+  if (windowsPath) return windowsPath.replace(/%5c/gi, "\\");
   // A link to a session in this app (an @-mention) is kept: the link component opens it here
   // and never navigates. Nothing else with this scheme passes.
   if (key === "href" && parseSessionHref(localUrl)) return localUrl;

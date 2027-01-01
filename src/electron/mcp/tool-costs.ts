@@ -31,6 +31,10 @@ export interface ToolCostPolicy {
    * later server version) has an unknown cost and always asks.
    */
   freeTools?: ReadonlySet<string>;
+  /** Every costed call needs its own yes: no saved or recurring answer covers the next one. */
+  askEveryTime?: boolean;
+  /** Shown for a tool without a declared price, in place of the general sentence. */
+  unlistedNote?: string;
 }
 
 export interface PendingCharge {
@@ -106,6 +110,7 @@ function quantity(amount: number, unit: string): string {
 export function costSentence(charge: PendingCharge): string {
   const { cost, policy } = charge;
   if (charge.unknown) {
+    if (policy.unlistedNote) return policy.unlistedNote;
     return `${policy.vendor} does not list a price for ${charge.tool}; it may spend ${policy.unit}.`;
   }
   const range =

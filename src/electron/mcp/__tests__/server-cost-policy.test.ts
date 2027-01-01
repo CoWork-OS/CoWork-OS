@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import { MESHY_COST_POLICY } from "../../meshy/meshy-server";
+import {
+  costPolicyForServer,
+  RUNPOD_COST_POLICY,
+  SHADEFORM_COST_POLICY,
+} from "../server-cost-policy";
+import { chargeExceedsLimit, chargeLines, pendingCharge } from "../tool-costs";
+
+const asks = (policy: typeof RUNPOD_COST_POLICY, tool: string) => {
+  const charge = pendingCharge(policy, "task", "server", tool);
+  return charge !== null && chargeExceedsLimit(charge);
+};
+
+describe("costPolicyForServer", () => {
+  it("knows the servers from the registry, and the same ones added by hand", () => {
+    expect(costPolicyForServer({ registryId: "meshy" })).toBe(MESHY_COST_POLICY);
+    for (const server of [
+      { registryId: "runpod" },
+      { url: "https://mcp.runpod.io/" },
+      { url: "https://mcp.getrunpod.io/" },
+      { args: ["-y", "@runpod/mcp-server@latest"] },
+      { args: ["-y", "mcp-remote", "https://mcp.runpod.io/"] },
+    ])
+      expect(costPolicyForServer(server), JSON.stringify(server)).toBe(RUNPOD_COST_POLICY);
+    expect(costPolicyForServer({ registryId: "shadeform" })).toBe(SHADEFORM_COST_POLICY);
+    expect(costPolicyForServer({ url: "https://mcp.shadeform.ai" })).toBe(SHADEFORM_COST_POLICY);
+  });
+
+  it("has none for other servers", () => {
+    expect(costPolicyForServer(undefined)).toBeNull();
+    expect(costPolicyForServer({ url: "https://docs.runpod.io/mcp" })).toBeNull();
+    expect(costPolicyForServer({ registryId: "sentry", url: "not a url" })).toBeNull();
+  });
+});
+
+describe("GPU cloud tools", () => {
+  it("always asks for a call that rents, changes or deletes", () => {
+    for (const tool of [
+      "create-pod",
+      "pod-action",
+      "update-pod",
+      "delete-pod",
+      "create-cluster",
+      "create-endpoint",
+      "create-network-volume",
+      "deploy-hub-repo",
+      "run-endpoint",
+      "exec-pod",
+    ])
+      expect(asks(RUNPOD_COST_POLICY, tool), tool).toBe(true);
+    for (const tool of [
+      "instances_create",
+      "instances_update",
+      "instances_restart",
+      "instances_delete",
+      "volumes_create",
+      "volumes_delete",
+      "templates_delete",
+      "ssh_keys_delete",
+    ])
+      expect(asks(SHADEFORM_COST_POLICY, tool), tool).toBe(true);
+  });
+
+  it("asks for a tool it has never heard of, and not for a read", () => {
+    expect(asks(RUNPOD_COST_POLICY, "a-tool-added-later")).toBe(true);
+    expect(asks(RUNPOD_COST_POLICY, "list-pods")).toBe(false);
+    expect(asks(SHADEFORM_COST_POLICY, "instances_list_types")).toBe(false);
+  });
+
+  it("says what the card's question is about, without naming a price", () => {
+    const charge = pendingCharge(RUNPOD_COST_POLICY, "task", "server", "create-pod")!;
+    expect(chargeLines(charge)).toEqual([RUNPOD_COST_POLICY.unlistedNote]);
+  });
+});

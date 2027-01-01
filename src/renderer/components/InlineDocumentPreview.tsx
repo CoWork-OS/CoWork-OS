@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { remarkGfm } from "../utils/remark-gfm";
 import { usePreviewFileReader } from "../utils/preview-files";
 import { markdownTableComponents } from "./MarkdownTable";
 import { TruncatedText } from "./TruncatedText";

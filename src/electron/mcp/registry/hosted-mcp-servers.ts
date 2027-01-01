@@ -2,7 +2,9 @@
  * Vendor-hosted MCP servers reached over streamable HTTP. Nothing is installed
  * locally: the app connects to the vendor's URL, and servers marked
  * remoteAuth "oauth" sign in with MCP OAuth, registering their own client on
- * the first sign-in (RFC 7591), so no client ID or API key is needed.
+ * the first sign-in (RFC 7591), so no client ID or API key is needed. Servers marked
+ * "api-key" stay off until the person enters a key (MCP settings > Configure); it is
+ * sent in the header the vendor documents.
  *
  * Endpoints follow each vendor's MCP documentation (homepage). Tool lists stay
  * empty: these servers report their tools once connected.
@@ -613,6 +615,24 @@ export const HOSTED_MCP_SERVERS: MCPRegistryEntry[] = [
     verified: true,
   },
   {
+    id: "runpod",
+    name: "Runpod",
+    description:
+      "Runpod: GPU Pods, Serverless endpoints, templates, volumes, and billing. Every call that changes your account asks first. Sign in with OAuth.",
+    version: "1.0.0",
+    author: "Runpod",
+    homepage: "https://docs.runpod.io/get-started/mcp-servers",
+    repository: "https://github.com/runpod/runpod-mcp",
+    installMethod: "manual",
+    transport: "streamable-http",
+    defaultUrl: "https://mcp.runpod.io/",
+    remoteAuth: "oauth",
+    tools: [],
+    tags: ["runpod", "gpu-cloud", "oauth", "streamable-http"],
+    category: "devtools",
+    verified: true,
+  },
+  {
     id: "semgrep",
     name: "Semgrep",
     description: "Scan code for security vulnerabilities with Semgrep. Sign in with OAuth.",
@@ -641,6 +661,26 @@ export const HOSTED_MCP_SERVERS: MCPRegistryEntry[] = [
     remoteAuth: "oauth",
     tools: [],
     tags: ["sentry", "stack-trace", "crash-report", "oauth", "streamable-http"],
+    category: "devtools",
+    verified: true,
+  },
+  {
+    id: "shadeform",
+    name: "Shadeform",
+    description:
+      "Shadeform: find, launch, and manage GPU instances, volumes, and templates across clouds. Every call that changes your account asks first. Needs a Shadeform API key.",
+    version: "1.0.0",
+    author: "Shadeform",
+    homepage: "https://docs.shadeform.ai/interfaces/mcp",
+    installMethod: "manual",
+    transport: "streamable-http",
+    defaultUrl: "https://mcp.shadeform.ai",
+    remoteAuth: "api-key",
+    apiKeyHeader: "MCP-SHADEFORM-API-API-KEY-AUTH",
+    // Reads run without prompts; any tool that can change data asks first.
+    defaultToolsApprovalMode: "writes",
+    tools: [],
+    tags: ["shadeform", "gpu-cloud", "api-key", "streamable-http"],
     category: "devtools",
     verified: true,
   },

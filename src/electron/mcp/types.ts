@@ -581,8 +581,13 @@ export interface MCPRegistryEntry {
     resultLabel?: string;
   }>;
   iconUrl?: string;
-  /** Remote servers only: "oauth" installs it to sign in with MCP OAuth (dynamic client registration). */
-  remoteAuth?: "oauth" | "none";
+  /**
+   * Remote servers only: "oauth" installs it to sign in with MCP OAuth (dynamic client
+   * registration); "api-key" installs it off, waiting for a key sent in `apiKeyHeader`.
+   */
+  remoteAuth?: "oauth" | "api-key" | "none";
+  /** The header an "api-key" server reads its key from. */
+  apiKeyHeader?: string;
 }
 
 // Full registry response

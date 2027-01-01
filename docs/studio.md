@@ -226,7 +226,10 @@ the message box says whether it starts the agent now.
 ### The channel
 
 You and the agents write to each other in one channel. Address one agent, several or
-**Everyone**; the line under the message box says who will start. Agents answer each other the
+**Everyone** with the buttons above the text, or write `@name`. A name at the start of a text
+replaces whom your last message went to. Agents you chose with the buttons stay, and a name only
+adds to them. The line under the message box says who will start, and whom you named without
+sending it to them. Agents answer each other the
 same way, and a message for you is marked. If a selected recipient or shot disappears, resolve
 the missing selection before sending. A failed send keeps the original recipients with the draft.
 

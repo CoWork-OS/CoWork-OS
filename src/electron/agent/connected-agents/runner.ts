@@ -18,6 +18,7 @@ import {
   TEMP_FOLDER_LOST_NOTE,
 } from "../../utils/temp-workspace";
 import type { AcpxPromptResult } from "../AcpxRuntimeRunner";
+import type { AskQuestions } from "../agent-questions";
 import type { LocateOptions } from "../claude-code/locate";
 import { stopCommand } from "../claude-code/process";
 import type { OnMessageRead } from "../claude-code/runner";
@@ -71,6 +72,8 @@ export interface ConnectedAgentRunnerInput {
   /** What the task's access lets this agent do now. Throws when it may not run at all. */
   getAccess: () => ConnectedAgentAccess;
   getChoices: () => ConnectedAgentChoices;
+  /** Whether the turn that starts now only plans. */
+  isPlanning?: () => boolean;
   emitEvent: (type: string, payload: Record<string, unknown>) => void;
   /** With "ask" the person answers every question, whatever their rules allow. */
   ask: (
@@ -78,6 +81,8 @@ export interface ConnectedAgentRunnerInput {
     signal: AbortSignal,
     access: ConnectedAgentAccess,
   ) => Promise<boolean>;
+  /** Questions of the agent's own, on CoWork's card. Without it nobody answers them. */
+  askQuestions?: AskQuestions;
   loadSessionId: (agentId: string) => string | undefined;
   saveSessionId: (agentId: string, sessionId: string) => void;
   /** What was said in this session before the message being sent. "" for nothing. */
@@ -99,6 +104,8 @@ interface ActiveTurn {
   abort: AbortController;
   /** How the program was started. A later change of the access can end what it may do, not widen it. */
   access: ConnectedAgentAccess;
+  /** Nothing it asks for is allowed, and CoWork offers it no tools. */
+  planning: boolean;
   /** The model and options the turn runs with. */
   choices?: ConnectedAgentChoices;
   connection?: AgentConnection;
@@ -208,14 +215,20 @@ export class ConnectedAgentRunner {
    * A turn keeps the access, model and options it began with. A message sent after a change of
    * one is for the next turn.
    */
-  private isSetAs({ access, choices }: ActiveTurn): boolean {
+  private isSetAs({ access, choices, planning }: ActiveTurn): boolean {
     try {
       return (
-        this.input.getAccess() === access && isDeepStrictEqual(this.input.getChoices(), choices)
+        this.accessFor(planning) === access && isDeepStrictEqual(this.input.getChoices(), choices)
       );
     } catch {
       return false;
     }
+  }
+
+  /** A plan is made with Ask for approval also in Full access: only what is asked can be refused. */
+  private accessFor(planning: boolean): ConnectedAgentAccess {
+    const access = this.input.getAccess();
+    return planning ? "ask" : access;
   }
 
   async prompt(prompt: string, images: readonly LLMImageContent[] = []): Promise<AcpxPromptResult> {
@@ -225,9 +238,11 @@ export class ConnectedAgentRunner {
     if (admitted === "stopped") return { assistantText: "", stopReason: "cancelled" };
     if (admitted === "no") throw connectedAgentErrors.notPersonStarted(agent.name);
     if (this.active) throw connectedAgentErrors.startup(agent.name, "another turn still runs.");
+    const planning = this.input.isPlanning?.() === true;
     const active: ActiveTurn = {
       abort: new AbortController(),
-      access: this.input.getAccess(),
+      access: this.accessFor(planning),
+      planning,
       oneAtATime: cardQueue(),
     };
     this.active = active;
@@ -295,7 +310,7 @@ export class ConnectedAgentRunner {
   ): Promise<AcpxPromptResult> {
     const { taskId } = this.input;
     const { signal } = active.abort;
-    const { access } = active;
+    const { access, planning } = active;
     const { isTemp, path: cwd } = this.input.getWorkspace();
     if (isTemp && recreateMissingTempWorkspaceDirectorySync(cwd)) {
       // A program that is still in the lost folder can't work.
@@ -304,17 +319,18 @@ export class ConnectedAgentRunner {
       prompt = `${TEMP_FOLDER_LOST_NOTE}\n\n${prompt}`;
     }
 
-    const asked = await this.studioForTurn(agent);
+    const asked = planning ? undefined : await this.studioForTurn(agent);
     const studio = asked === "no answer" ? undefined : asked;
     // A crew works with the project's own tools only, also when the Studio could not say whether
     // this session is in one.
-    const shared = asked
-      ? null
-      : await this.input.getShared?.({ oneAtATime: active.oneAtATime }).catch((error) => {
-          log.warn("Could not offer connectors and skills:", error);
-          this.say(`${agent.name} works without your connectors and skills this time.`);
-          return null;
-        });
+    const shared =
+      asked || planning
+        ? null
+        : await this.input.getShared?.({ oneAtATime: active.oneAtATime }).catch((error) => {
+            log.warn("Could not offer connectors and skills:", error);
+            this.say(`${agent.name} works without your connectors and skills this time.`);
+            return null;
+          });
     if (signal.aborted) throw new RpcClosedError();
     // The program calls them by itself, so the access is checked here and not only on its cards.
     const offered = studio ?? shared ?? undefined;
@@ -337,6 +353,7 @@ export class ConnectedAgentRunner {
       });
     }
     active.connection = connection;
+    connection.setPlanning(planning);
     const continued = Boolean(connection.sessionId);
     const saved = continued ? undefined : this.input.loadSessionId(agent.id);
     const earlier = await this.openConversation(agent, connection, saved);
@@ -474,10 +491,18 @@ export class ConnectedAgentRunner {
     };
     active.touch = touch;
     const { oneAtATime } = active;
-    const onPermission = async (params: RpcParams) => {
+    const whileWaiting = async <T>(action: () => Promise<T>): Promise<T> => {
       onAccepted();
       openRequests += 1;
       try {
+        return await action();
+      } finally {
+        openRequests -= 1;
+        touch();
+      }
+    };
+    const onPermission = (params: RpcParams) =>
+      whileWaiting(async () => {
         const call = turn.describe(params.toolCall);
         const verdict = await this.decide(
           agent,
@@ -489,7 +514,7 @@ export class ConnectedAgentRunner {
                 !cards.signal.aborted && this.input.ask(question, cards.signal, active.access),
             ),
           connection,
-          active.access,
+          active,
         );
         const parts = Array.isArray(params.parts) ? params.parts : [params.toolCall];
         if (!verdict.allow) for (const part of parts) turn.refused(part);
@@ -498,7 +523,7 @@ export class ConnectedAgentRunner {
         else if (params.more !== true) await Promise.all(parts.map((part) => turn.allowed(part)));
         if (cards.signal.aborted) return { outcome: "cancelled" };
         const outcome = permissionOutcome(params, verdict);
-        active.refused = !verdict.allow;
+        active.refused = !verdict.allow && !active.planning;
         watch?.answered(call.id, verdict.allow && outcome.outcome === "selected");
         if (!verdict.allow) {
           this.say(
@@ -510,11 +535,7 @@ export class ConnectedAgentRunner {
           );
         }
         return outcome;
-      } finally {
-        openRequests -= 1;
-        touch();
-      }
-    };
+      });
     connection.turn = {
       onActivity: touch,
       onUpdate: (update) => {
@@ -542,6 +563,14 @@ export class ConnectedAgentRunner {
         }
       },
       onPermission,
+      onQuestions: (questions) =>
+        whileWaiting(() =>
+          oneAtATime(async () =>
+            cards.signal.aborted
+              ? null
+              : ((await this.input.askQuestions?.({ questions }, cards.signal)) ?? null),
+          ),
+        ),
     };
     let cancelTimer: NodeJS.Timeout | undefined;
     const onAbort = () => {
@@ -584,8 +613,9 @@ export class ConnectedAgentRunner {
     signal: AbortSignal,
     ask: (question: AgentQuestion) => Promise<boolean>,
     connection: AgentConnection,
-    access: ConnectedAgentAccess,
+    { access, planning }: ActiveTurn,
   ): Promise<AgentVerdict> {
+    if (planning) return { allow: false, reason: "this turn only plans" };
     try {
       this.assertAccess(access);
       const workspace = this.input.getWorkspace();

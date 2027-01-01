@@ -308,6 +308,16 @@ const ASK_FIRST_PROGRAMS: readonly ConnectedAgentKind[] = ["codex", "opencode"];
 export const canAskFirst = (program: ConnectedAgentKind | undefined): boolean =>
   program !== undefined && ASK_FIRST_PROGRAMS.includes(program);
 
+/**
+ * Whether an added agent can plan without changing anything. It has to ask before every change, so
+ * that CoWork can say no each time, and to know that it only plans. Tried with Codex.
+ */
+export const canPlanFirst = (program: ConnectedAgentKind | undefined): boolean =>
+  program === "codex";
+
+export const agentCannotPlanMessage = (name: string): string =>
+  `${name} can't plan first in CoWork OS. For a plan, or an answer without changes, pick Claude Code, Codex or a connected model.`;
+
 /** What one of them does with Ask for approval, to be read after its name or "it". */
 export const askFirstWords = (program: ConnectedAgentKind | undefined): string =>
   program === "codex"

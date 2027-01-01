@@ -355,6 +355,41 @@ try {
     assert(seen.includes("CoWork OS does not allow access"), "CoWork OS's check did not run");
   });
 
+  await check("a turn that plans changes nothing, and the next one does the work", async () => {
+    for (const chosen of ["full", "auto"]) {
+      access = chosen;
+      savedSession = undefined;
+      let planning = true;
+      onCard = async () => false;
+      const file = path.join(root, `planned-${chosen}.txt`);
+      const runner = createRunner({ isPlanning: () => planning });
+      const write = ["Write", { file_path: file, content: "done" }];
+      const { cards: asked, seen } = await turn(
+        "Plan the HERON page",
+        [
+          ["Read", { file_path: path.join(root, "notes.txt") }],
+          ["Read", { file_path: outside }],
+          write,
+          ["Bash", { command: `touch "${file}"`, description: "make a file" }],
+        ],
+        runner,
+      );
+      // Its auto mode is off while it plans, so the person is asked what it may look at.
+      assert.deepEqual(
+        asked.map((card) => card.type),
+        chosen === "auto" ? ["external_file_access"] : [],
+      );
+      assert(seen.includes("INSIDE-MARK"));
+      assert.equal(seen.includes("OUTSIDE-MARK"), chosen === "full");
+      assert.equal(fs.existsSync(file), false);
+      planning = false;
+      const { cards: later, seen: heard } = await turn("Go ahead", [write], runner);
+      assert.deepEqual(later, []);
+      assert(heard.includes("HERON"), "the go-ahead did not continue the conversation");
+      assert.equal(fs.readFileSync(file, "utf8"), "done");
+    }
+  });
+
   const inBackground = (command) => [
     "Bash",
     { command, run_in_background: true, description: "background" },

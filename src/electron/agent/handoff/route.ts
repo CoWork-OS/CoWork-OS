@@ -109,7 +109,7 @@ export function resolveHandoffRoute(
   const agent = ConnectedAgentsStore.get(target.agentId);
   if (!agent?.enabled || agent.status.state !== "ready")
     throw new Error("The agent isn't ready. Check it in Settings or choose a connected model.");
-  assertConnectedAgentMode(task, agent.name);
+  assertConnectedAgentMode(task, agent.name, agent.program);
   const access = resolveConnectedAgentAccess(agent, workspace.permissions, loadPolicies().runtime);
   config.externalRuntime = connectedAgentRuntime(target.agentId, target.choices);
   return {

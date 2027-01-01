@@ -8,7 +8,8 @@ import {
   type ClaudeCodeState,
 } from "../../shared/claude-code-runtime";
 import { hasAccessProfileScope, type AccessProfileDefinition } from "../../shared/access-profiles";
-import type { InteractionModeSelection } from "../../shared/interaction-mode";
+import { agentCannotPlanMessage } from "../../shared/connected-agents";
+import { isPlanMode, type InteractionModeSelection } from "../../shared/interaction-mode";
 
 /** Why Claude Code can't be picked now. Null when it can, undefined when it isn't offered. */
 export function describeClaudeCodeOffer(state: ClaudeCodeState | null): string | null | undefined {
@@ -46,7 +47,7 @@ export function describeClaudeCodeDraftProblem(
   draft: { access: AccessProfileDefinition } & AgentDraft,
 ): string | null {
   if (!claudeCodeAccessOf(draft.access)) return CLAUDE_CODE_ACCESS_MESSAGE;
-  return describeUnsupportedDraft("Claude Code", draft);
+  return describeUnsupportedDraft("Claude Code", draft, true);
 }
 
 interface AgentDraft {
@@ -61,19 +62,22 @@ interface AgentDraft {
 }
 
 /** What Claude Code and other agents the person installed can't run, whatever the access. */
-export function describeUnsupportedDraft(name: string, draft: AgentDraft): string | null {
+export function describeUnsupportedDraft(
+  name: string,
+  draft: AgentDraft,
+  canPlan: boolean,
+): string | null {
+  if (!canPlan && isPlanMode(draft.mode)) return agentCannotPlanMessage(name);
   const cannot =
     draft.mode?.mode === "chat"
       ? "a chat-only session"
-      : draft.mode?.mode === "smart" && draft.mode.executionOverride === "plan"
-        ? "a planning session"
-        : draft.collaborative
-          ? "a team session"
-          : draft.autonomous
-            ? "an autonomous session"
-            : draft.temporary
-              ? "a temporary session, because it keeps its own transcript"
-              : null;
+      : draft.collaborative
+        ? "a team session"
+        : draft.autonomous
+          ? "an autonomous session"
+          : draft.temporary
+            ? "a temporary session, because it keeps its own transcript"
+            : null;
   if (cannot) return `${name} can't run ${cannot}. Change that, or pick another model.`;
   if (draft.command)
     return `${name} can't run CoWork OS commands. Pick another model for this one.`;

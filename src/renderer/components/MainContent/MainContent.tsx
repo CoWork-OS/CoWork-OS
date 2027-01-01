@@ -57,6 +57,7 @@ import {
   Square,
   X,
   MessageSquare,
+  ListTodo,
 } from "lucide-react";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import {
@@ -129,6 +130,7 @@ import {
   getInteractionModeSelection,
   isChatActionShortcut,
   type InteractionModeSelection,
+  PLAN_MODE,
 } from "../../../shared/interaction-mode";
 import { parseLeadingMessageAppShortcut } from "../../../shared/message-shortcuts";
 import { useSecondOpinionActions } from "../../second-opinion/context";
@@ -401,6 +403,7 @@ import {
 } from "../calm/BuildTaskBar";
 import { CalmHomeToday } from "../calm/CalmHomeToday";
 import { CalmModeToggle } from "../calm/CalmModeToggle";
+import { PlanReadyCard, START_PLANNED_WORK, waitsForGoAhead } from "../PlanReady/PlanReadyCard";
 import { CalmAccessMenu, type CalmAccessMenuProps } from "../calm/CalmTopBar";
 import { useDismissable } from "../calm/useDismissable";
 import { useMenuKeyboard } from "../calm/useMenuKeyboard";
@@ -433,6 +436,7 @@ import {
   type DraftProgram,
 } from "../../../shared/draft-model";
 import {
+  canPlanFirst,
   connectedAgentAccessFor,
   connectedAgentAccessMessage,
   isPersonalRuntime,
@@ -4511,6 +4515,25 @@ function MainContentComponent({
       taskAccessProfileId,
     ],
   );
+  // The go-ahead after a plan. It is the person's message, so it counts like one they typed.
+  const startPlannedWork = async (): Promise<boolean> => {
+    if (!task?.id || !permissionSettingsLoaded) return false;
+    // A Plan chosen for the next message would otherwise come back after this one.
+    if (draftSnapshot?.interactionMode || modeDrafts[modeDraftKey]) {
+      setInteractionMode({ mode: "smart" });
+    }
+    const messageId =
+      globalThis.crypto?.randomUUID?.() ||
+      `ui-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const result = await onSendMessage(START_PLANNED_WORK, undefined, undefined, {
+      interactionMode: { mode: "smart" },
+      returnOnAccepted: true,
+      deliveryMode: "follow_up",
+      messageId,
+      ...(taskAccessProfileId ? { accessProfileId: taskAccessProfileId } : {}),
+    });
+    return result !== false;
+  };
   const handleSurfaceActionOpen = useCallback(
     (url: string) => window.electronAPI.openExternal(url),
     [],
@@ -5162,16 +5185,20 @@ function MainContentComponent({
       </NoticeMessage>
     </TaskNotice>
   );
+  // "/plan …" in the person's own program is a message to it in Plan, not a task of CoWork's own.
+  const plansInProgram = (command: ReturnType<typeof parseLeadingMessageAppShortcut>): boolean =>
+    command.shortcut?.action === "plan" && Boolean(claudeCodeChosen || runsClaudeCode || agentName);
+  const draftCommand = parseLeadingMessageAppShortcut(inputValue.trim());
   // Said before sending, so the draft stays put. The main process refuses the same cases.
   const agentDraft = {
-    mode: selectedInteractionMode,
+    mode: plansInProgram(draftCommand) ? PLAN_MODE : selectedInteractionMode,
     collaborative: !task && collaborativeModeEnabled,
     autonomous: !task && autonomousModeEnabled,
     temporary: !task && temporarySession,
     mentions: integrationMentionSpans.length > 0,
     command:
       parseLeadingGoalSlashCommand(inputValue.trim()).matched ||
-      parseLeadingMessageAppShortcut(inputValue.trim()).matched,
+      (draftCommand.matched && !plansInProgram(draftCommand)),
   };
   const repositoryProblem =
     repository &&
@@ -5210,7 +5237,7 @@ function MainContentComponent({
         describeClaudeCodeDraftProblem({ access: selectedAccessProfile, ...agentDraft })
       : agentName
         ? connectedAgentAccessFor(selectedAccessProfile, agentProgram)
-          ? describeUnsupportedDraft(agentName, agentDraft)
+          ? describeUnsupportedDraft(agentName, agentDraft, canPlanFirst(agentProgram))
           : connectedAgentAccessMessage(agentName, agentProgram)
         : null;
   const launchProblem =
@@ -5875,9 +5902,16 @@ function MainContentComponent({
         return;
       }
 
+      const planned = plansInProgram(appSlashCommand);
+      if (planned && !appSlashCommand.args?.trim() && !hasAttachments) {
+        setAttachmentError("Add the task after /plan.");
+        sendFailed = true;
+        return;
+      }
       if (
         appSlashCommand.matched &&
         appSlashCommand.shortcut &&
+        !planned &&
         appSlashCommand.shortcut.action !== "insert" &&
         appSlashCommand.shortcut.action !== "clear"
       ) {
@@ -5975,16 +6009,16 @@ function MainContentComponent({
       if (shouldCreateFreshTask && onCreateTask) {
         // Fresh task - create new task with optional autonomy enabled.
         const titleSource =
-          trimmedInput ||
+          (planned ? appSlashCommand.args : trimmedInput) ||
           (pendingAttachments[0]?.name ? `Review ${pendingAttachments[0].name}` : "New task");
         const title = buildTaskTitle(titleSource);
         const modeOptions: CreateTaskOptions = {
-          executionMode,
+          executionMode: planned ? "plan" : executionMode,
           taskDomain,
           chronicleMode: chronicleEnabledForTask && !temporarySession ? "inherit" : "disabled",
           videoGenerationMode: taskDomain === "media" ? true : undefined,
           agentConfig: {
-            interactionMode: selectedInteractionMode,
+            interactionMode: planned ? PLAN_MODE : selectedInteractionMode,
             ...(clarifyingCheckinsEnabled
               ? { humanInputPolicy: "legacy_interactive" as const }
               : {}),
@@ -6081,7 +6115,7 @@ function MainContentComponent({
           imagePayload,
           quotedAssistantMessage ?? undefined,
           {
-            interactionMode: selectedInteractionMode,
+            interactionMode: planned ? PLAN_MODE : selectedInteractionMode,
             integrationMentions: selectedIntegrationMentions,
             returnOnAccepted: true,
             deliveryMode: "follow_up",
@@ -9685,6 +9719,21 @@ function MainContentComponent({
             detail={describeOutcomeFollowUp(task, runOutcome)}
           />
         ),
+      };
+    }
+    if (
+      waitsForGoAhead(task) &&
+      !isTaskWorking &&
+      !isBotConversation &&
+      !isReplayMode &&
+      !remoteSession &&
+      !followUpHold &&
+      !hasActiveStructuredInputRequest
+    ) {
+      return {
+        tone: "neutral",
+        icon: <ListTodo />,
+        message: <PlanReadyCard key={task.id} onStart={startPlannedWork} />,
       };
     }
     return undefined;

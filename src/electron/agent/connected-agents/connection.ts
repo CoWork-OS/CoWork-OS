@@ -11,6 +11,7 @@ import * as path from "node:path";
 import type { ConnectedAgentAccess, ConnectedAgentSignIn } from "../../../shared/connected-agents";
 import type { StudioMcpAccess } from "../../studio/crew/bridge";
 import { createLogger } from "../../utils/logger";
+import type { AgentAnswers, AgentQuestions } from "../agent-questions";
 import type { LocateOptions } from "../claude-code/locate";
 import type { OnMessageRead } from "../claude-code/runner";
 import { redactForHistory, redactForLog, spawnClaude, stopClaude } from "../claude-code/process";
@@ -22,7 +23,7 @@ import {
   type AskFirstStart,
 } from "./ask-first";
 import { askBeforeFiles } from "./ask-before-files";
-import { CodexRpc } from "./codex-rpc";
+import { ASK_PERSON, CodexRpc } from "./codex-rpc";
 import { ConnectedAgentError, connectedAgentErrors } from "./errors";
 import { readSessionOptions, type SessionOption } from "./options";
 import { agentPlanLimits } from "./plan-limits";
@@ -70,6 +71,8 @@ export interface AgentTurnHandlers {
   onUpdate: (update: Record<string, unknown>) => void;
   /** The `outcome` of an agent's permission request. */
   onPermission: (params: RpcParams) => Promise<Record<string, unknown>>;
+  /** What the person answers; null when they don't. */
+  onQuestions?: (questions: AgentQuestions) => Promise<AgentAnswers | null>;
   onActivity: () => void;
 }
 
@@ -530,6 +533,11 @@ export class AgentConnection {
     return this.rpc instanceof CodexRpc ? this.rpc.askProblem() : undefined;
   }
 
+  /** Whether the next message is for a plan only. Codex has to know it before it is asked. */
+  setPlanning(planning: boolean): void {
+    if (this.rpc instanceof CodexRpc) this.rpc.planning = planning;
+  }
+
   /** Adds a message to the running turn. False when the agent can't take one now, or never can. */
   addMessage(content: Array<Record<string, unknown>>, onRead: OnMessageRead): boolean {
     return this.rpc instanceof CodexRpc && this.rpc.addMessage(content, onRead);
@@ -551,6 +559,10 @@ export class AgentConnection {
   }
 
   private async answer(method: string, params: RpcParams): Promise<unknown> {
+    // Only CodexRpc asks this way, after it has read the questions: no agent can send it itself.
+    if (method === ASK_PERSON && this.rpc instanceof CodexRpc) {
+      return (await this.turn?.onQuestions?.(params.questions as AgentQuestions)) ?? null;
+    }
     if (method !== "session/request_permission") {
       throw new RpcError(METHOD_NOT_FOUND, "CoWork OS does not offer this.");
     }

@@ -1,15 +1,11 @@
 /** Connects ClaudeCodeRunner to one CoWork task: its permissions, cards, events and history. */
-import type {
-  ImageAttachment,
-  InputRequestResponse,
-  RequestUserInputArgs,
-  Task,
-  Workspace,
-} from "../../../shared/types";
+import type { ImageAttachment, Task, Workspace } from "../../../shared/types";
+import { isPlanning } from "../../../shared/interaction-mode";
 import { isClaudeCodeReview } from "../../../shared/second-opinion";
 import { loadPolicies } from "../../admin/policies";
 import type { LLMImageContent, LLMImageMimeType } from "../llm/types";
 import { loadImageFromFile } from "../llm/image-utils";
+import { createQuestionAsker, type QuestionDaemon } from "../agent-questions";
 import { UNATTENDED_ANSWER_MS } from "../approval-timeouts";
 import type { AgentDaemon } from "../daemon";
 import { resolveClaudeCodeTaskAccess } from "./access";
@@ -30,14 +26,10 @@ import {
   SESSION_FIELD,
 } from "./history";
 
-type TaskDaemon = Pick<AgentDaemon, "requestApproval" | "requestUserInput"> &
+type TaskDaemon = Pick<AgentDaemon, "requestApproval"> &
+  QuestionDaemon &
   Partial<SharedToolsDaemon> &
-  Partial<
-    Pick<
-      AgentDaemon,
-      "getTask" | "getTaskEvents" | "getPendingInputRequests" | "respondToInputRequest"
-    >
-  >;
+  Partial<Pick<AgentDaemon, "getTask" | "getTaskEvents">>;
 
 export function createClaudeCodeTaskRunner(input: {
   daemon: TaskDaemon;
@@ -49,26 +41,6 @@ export function createClaudeCodeTaskRunner(input: {
 }): ClaudeCodeRunner {
   const { daemon } = input;
   const taskId = input.getTask().id;
-
-  const askQuestions = async (args: RequestUserInputArgs, signal: AbortSignal) => {
-    const withdraw = async () => {
-      // The turn ended with its question still open: take the card away.
-      const [pending] = (await daemon.getPendingInputRequests?.(taskId)) ?? [];
-      if (pending) {
-        await daemon.respondToInputRequest?.({ requestId: pending.id, status: "dismissed" });
-      }
-    };
-    const onAbort = () => void withdraw().catch(() => {});
-    signal.addEventListener("abort", onAbort, { once: true });
-    try {
-      const response: InputRequestResponse = await daemon.requestUserInput(taskId, args);
-      return response.status === "submitted" ? (response.answers ?? null) : null;
-    } catch {
-      return null;
-    } finally {
-      signal.removeEventListener("abort", onAbort);
-    }
-  };
 
   const review = isClaudeCodeReview(input.getTask());
   /** A second opinion begins with its request; the task's own prompt only says what it is. */
@@ -88,6 +60,7 @@ export function createClaudeCodeTaskRunner(input: {
     },
     delegated: Boolean(input.getTask().parentTaskId),
     review,
+    isPlanning: () => isPlanning(input.getTask().agentConfig),
     emitEvent: input.emitEvent,
     getAccess: () =>
       resolveClaudeCodeTaskAccess(
@@ -126,7 +99,7 @@ export function createClaudeCodeTaskRunner(input: {
       if (unanswered) throw new NobodyAnswered();
       return approved;
     },
-    askQuestions,
+    askQuestions: createQuestionAsker(daemon, taskId),
     loadSessionId: () =>
       // A conversation from before the session left Claude Code lacks everything said since.
       findSavedSession(

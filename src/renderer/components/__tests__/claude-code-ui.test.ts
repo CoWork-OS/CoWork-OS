@@ -289,9 +289,14 @@ describe("Claude Code in the composer", () => {
     expect(describeClaudeCodeDraftProblem({ access: readOnly, mode: smart })).toBe(
       CLAUDE_CODE_ACCESS_MESSAGE,
     );
+    expect(
+      describeClaudeCodeDraftProblem({
+        access: profile("full_access"),
+        mode: { mode: "smart", executionOverride: "plan" },
+      }),
+    ).toBeNull();
     for (const [draft, text] of [
       [{ mode: { mode: "chat" } }, "chat-only"],
-      [{ mode: { mode: "smart", executionOverride: "plan" } }, "planning"],
       [{ collaborative: true }, "team"],
       [{ autonomous: true }, "autonomous"],
       [{ temporary: true }, "temporary"],

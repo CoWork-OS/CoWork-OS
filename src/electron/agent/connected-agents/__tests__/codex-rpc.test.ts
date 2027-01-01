@@ -13,6 +13,7 @@ import {
   TurnChangeJournal,
 } from "../../../turn-changes/turn-change-journal";
 import { agentPlanLimits } from "../plan-limits";
+import type { AskQuestions } from "../../agent-questions";
 import { ConnectedAgentRunner, type ConnectedAgentRunnerInput } from "../runner";
 import type { SavedAgent } from "../settings";
 
@@ -82,6 +83,8 @@ describe.skipIf(process.platform === "win32")("running the person's own Codex", 
   let saved: string | undefined;
   let choices: Record<string, string>;
   let onReady: ReturnType<typeof vi.fn<() => void>>;
+  let planning: boolean;
+  let askQuestions: ReturnType<typeof vi.fn<AskQuestions>>;
 
   const plan = (more: object) => {
     env.FAKE_CODEX = JSON.stringify(more);
@@ -118,6 +121,8 @@ describe.skipIf(process.platform === "win32")("running the person's own Codex", 
       getAgent: () => agent,
       getAccess: () => access,
       getChoices: () => choices,
+      isPlanning: () => planning,
+      askQuestions,
       emitEvent: (type, payload) => events.push({ type, payload }),
       ask,
       loadSessionId: () => saved,
@@ -167,6 +172,8 @@ describe.skipIf(process.platform === "win32")("running the person's own Codex", 
     saved = undefined;
     choices = {};
     onReady = vi.fn();
+    planning = false;
+    askQuestions = vi.fn(async () => null);
   });
   afterEach(async () => {
     agentPlanLimits.clear(agent.id);
@@ -542,6 +549,142 @@ describe.skipIf(process.platform === "win32")("running the person's own Codex", 
         turns: [[{ started: tool() }, askTool(), { completed }, { completed }, { hang: true }]],
       });
       await expect(run()).rejects.toThrow("used write of notes without asking");
+    });
+  });
+
+  describe("a turn that only plans", () => {
+    const sentMode = (turn: number) => params("turn/start")[turn].collaborationMode;
+    beforeEach(() => {
+      planning = true;
+    });
+
+    it("gets no for every change, also in Full access, and the plan is its answer", async () => {
+      const item = {
+        type: "fileChange",
+        id: "p1",
+        status: "inProgress",
+        changes: [{ path: "/w/a.txt", kind: { type: "add" }, diff: "x" }],
+      };
+      plan({
+        turns: [
+          [
+            askCommand("touch a"),
+            { started: item },
+            { ask: "item/fileChange/requestApproval", params: { itemId: "p1" } },
+            { completed: { ...item, status: "declined" } },
+            says("I looked around."),
+            { tell: "item/plan/delta", params: { itemId: "plan-1", delta: "1. Make " } },
+            { tell: "item/plan/delta", params: { itemId: "plan-1", delta: "a.txt" } },
+            { completed: { type: "plan", id: "plan-1", text: "1. Make a.txt" } },
+          ],
+        ],
+      });
+      const result = await run();
+      expect(ask).not.toHaveBeenCalled();
+      expect(answers()).toEqual([{ decision: "decline" }, { decision: "decline" }]);
+      expect(result).toMatchObject({ assistantText: "1. Make a.txt", stopReason: "end_turn" });
+      expect(result.lastRequestRefused).toBeUndefined();
+      expect(said("assistant_message").map(({ message }) => message)).toEqual([
+        "I looked around.",
+        "1. Make a.txt",
+      ]);
+      expect(params("initialize")[0].capabilities).toEqual({ experimentalApi: true });
+      expect(params("turn/start")[0]).toMatchObject({
+        approvalPolicy: "on-request",
+        sandboxPolicy: { type: "readOnly", networkAccess: false },
+        collaborationMode: {
+          mode: "plan",
+          settings: { model: "astra", reasoning_effort: null, developer_instructions: null },
+        },
+      });
+    });
+
+    it("leaves Plan mode with the go-ahead, and is not told again after that", async () => {
+      access = "ask";
+      choices = { model: "astra", reasoning_effort: "xhigh" };
+      plan({ turns: [[says("Plan")], [says("Done")], [says("More")]] });
+      await run();
+      planning = false;
+      await run();
+      await run();
+      expect(starts()).toHaveLength(1);
+      expect(sentMode(0)).toMatchObject({ mode: "plan", settings: { reasoning_effort: "xhigh" } });
+      expect(sentMode(1)).toMatchObject({
+        mode: "default",
+        settings: { model: "astra", reasoning_effort: "xhigh" },
+      });
+      expect(sentMode(2)).toBeUndefined();
+    });
+
+    it("leaves it also in a program that only opened the conversation again", async () => {
+      saved = "thread-1";
+      planning = false;
+      plan({ opened: { collaborationMode: { mode: "plan" } }, turns: [[says("Done")]] });
+      await run();
+      expect(sentMode(0)).toMatchObject({ mode: "default" });
+    });
+
+    it("says what stands in the way, in words that fit a plan", async () => {
+      rules('prefix_rule(pattern=["git", "push"], decision="allow")');
+      plan({ turns: [[says("Plan")]] });
+      await expect(run()).rejects.toThrow(
+        /can't plan first here: rules saved in .* or choose Do\.$/,
+      );
+      expect(params("turn/start")).toEqual([]);
+    });
+
+    it("ends when something was changed without a question", async () => {
+      const changes = [{ path: "/w/a.txt", kind: { type: "add" }, diff: "x" }];
+      const changed = { type: "fileChange", id: "p1", status: "completed", changes };
+      plan({ turns: [[{ completed: changed }, { hang: true }]] });
+      await expect(run()).rejects.toThrow("A turn that only plans changes nothing.");
+    });
+
+    it("puts its questions on CoWork's card, and says so when it can't", async () => {
+      const options = ["Red", "Blue"].map((label) => ({ label, description: `${label}!` }));
+      const question = { id: "color", header: "Color", question: "Which color?", options };
+      const asks = (...questions: object[]) => ({
+        ask: "item/tool/requestUserInput",
+        params: { questions },
+      });
+      askQuestions.mockResolvedValueOnce({
+        codex_question_1: { optionLabel: "Blue" },
+        codex_question_2: { otherText: "Like the sea" },
+      });
+      plan({
+        turns: [
+          [
+            asks(question, { ...question, id: "tone" }),
+            asks(question),
+            asks({ ...question, isSecret: true }),
+            asks({ ...question, options: [] }),
+            says("Plan"),
+          ],
+        ],
+      });
+      await run();
+      expect(askQuestions).toHaveBeenCalledTimes(2);
+      expect(askQuestions.mock.calls[0][0].questions[0]).toEqual({
+        ...question,
+        id: "codex_question_1",
+      });
+      const [both, dismissed, secret, open] = answers();
+      expect(both).toEqual({
+        answers: { color: { answers: ["Blue"] }, tone: { answers: ["Like the sea"] } },
+      });
+      expect(dismissed.answers.color.answers[0]).toContain("didn't answer");
+      expect(secret.answers.color.answers[0]).toContain("Ask it in your reply");
+      expect(open).toEqual(secret);
+    });
+
+    it("takes a message while it plans, also in Full access", async () => {
+      plan({ turns: [[{ read: true }, says("Plan")]] });
+      const turn = run();
+      await soon(() => expect(onReady).toHaveBeenCalled());
+      const onRead = vi.fn();
+      expect(turn.runner.addMessage("Keep it small", [], onRead)).toBe(true);
+      await turn;
+      expect(onRead).toHaveBeenCalledWith(true);
     });
   });
 

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AgentConfig } from "../../../shared/types";
 import { TaskExecutor } from "../executor";
 import { AgentDaemon } from "../daemon";
 import { AcpxChangedPathTracker } from "../AcpxRuntimeRunner";
@@ -157,6 +158,19 @@ describe("TaskExecutor.applyAcpPromptResult", () => {
       expect(metadata).toBeUndefined();
     },
   );
+
+  it("does not call a plan unfinished because its files are not there yet", () => {
+    const { executor } = acpExecutor();
+    const result = { assistantText: "1. Write report.md", stopReason: "end_turn" };
+    const turn = { prompt: "Write the result to report.md", startedAt: Date.now() };
+    const ended = (agentConfig: AgentConfig) => {
+      executor.task.agentConfig = agentConfig;
+      executor.applyAcpPromptResult(result, "initial", turn);
+      return executor.finalizeTaskBestEffort.mock.lastCall[2];
+    };
+    expect(ended({})).toMatchObject({ terminalStatus: "partial_success" });
+    expect(ended({ executionMode: "plan", executionModeSource: "user" })).toBeUndefined();
+  });
 
   // macOS keeps folderless sessions under /var, which programs report as /private/var.
   it.skipIf(process.platform === "win32")("finds a file that is reported by its real path", () => {

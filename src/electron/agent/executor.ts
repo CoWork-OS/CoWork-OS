@@ -579,6 +579,7 @@ import { CHATGPT_PLAN } from "../../shared/usage-limit-wait";
 import { canAddToClaudeCodeTurn, claudeCodeTurnPermits } from "./claude-code/provenance";
 import { CONTINUE_AFTER_RESTART_PROMPT, continueAfterRestart } from "./claude-code/resume";
 import type { ClaudeCodeRunner } from "./claude-code/runner";
+import { isPlanning } from "../../shared/interaction-mode";
 import { createClaudeCodeTaskRunner, loadClaudeImages } from "./claude-code/task-runner";
 import { createNoProvider } from "./claude-code/no-provider";
 import { resolveInWorkspace } from "./claude-code/turn-files";
@@ -4264,7 +4265,8 @@ export class TaskExecutor {
       stopReason: result.stopReason,
       assistantText,
       verifiedArtifactPaths,
-      missingOutputs: outputs.missing(),
+      // A plan names files that only the work after it makes.
+      missingOutputs: isPlanning(this.task.agentConfig) ? [] : outputs.missing(),
       lastRequestRefused: result.lastRequestRefused,
     });
     if (result.stopReason === "refusal") {

@@ -147,6 +147,16 @@ A message you send while Codex works joins the running turn. Codex reads it as s
 
 Other agents can't take a message during a turn. There it waits until the turn is done.
 
+## Plan first in Codex
+
+Choose **Plan** instead of **Do** to get a plan before anything changes. CoWork starts the turn in Codex's own Plan mode. Codex reads, asks you questions on CoWork's question card and writes the plan as its answer. Then press **Start the work**, or write what to change in the plan. The work goes on in the same conversation, with the access you chose.
+
+- **Nothing is changed while it plans, also with Full access.** Codex gets its read-only sandbox, and CoWork refuses every request to change a file, run a command outside that sandbox or use a server, without showing you a card. The turn ends if Codex reports a change all the same.
+- It plans in the setup of **Ask for approval**, so web search, hooks, plugins, its helpers and your own servers are off. If [rules you saved in Codex](#ask-for-approval-with-codex) allow something without a question, CoWork names them and doesn't start.
+- Your connectors, skills and the project tools of CoWork are not offered while it plans.
+
+The other agents have no plan mode that CoWork can hold them to, so they refuse a message in **Plan**.
+
 ## Plan limits and the size of a conversation
 
 - **Plan limits.** With a ChatGPT plan, Codex tells CoWork how much of each limit is used and when it resets. You see it as a ring beside the message box, in the model menu and in Codex's card in Settings. Codex updates the figures with every message, CoWork never asks for them in between, and they say how old they are. They cover all your use, also outside CoWork. CoWork keeps them only until it closes and never picks an account, model or agent by them. With an API key there are none. When a limit is used up, **Remind me when it resets** knows the exact time.
@@ -154,7 +164,7 @@ Other agents can't take a message during a turn. There it waits until the turn i
 
 ## Who can start it
 
-Only you, in the desktop window. Each message you send allows one turn. CoWork refuses an agent for scheduled tasks, bots, message channels, the browser app, remote and headless callers, sub-agents, autonomous, team and temporary sessions, and chat-only, planning and read-only sessions.
+Only you, in the desktop window. Each message you send allows one turn. CoWork refuses an agent for scheduled tasks, bots, message channels, the browser app, remote and headless callers, sub-agents, autonomous, team and temporary sessions, chat-only and read-only sessions, and, for every agent but Codex, planning.
 
 If the app closes during a turn, the session waits as interrupted until you press **Resume**.
 
@@ -179,7 +189,7 @@ Undo was tried with the real Codex 0.180.0 and OpenCode 1.18.20 on macOS in Full
 
 Hermes Agent connected and continued a conversation, but no tool call was tried. Factory Droid was asked only whether it is signed in. Windows and Linux were not tried.
 
-Codex 0.180.0 was run for real on macOS with a scripted local model in place of an account, against settings that allow everything and a trusted hook that says yes to every question: `scripts/qa/ask-first-codex.mjs`. A message during a turn and the size of the conversation were tried the same way, and the plan limits with made-up figures: `scripts/qa/codex-session.mjs`. A real ChatGPT account, and so real plan limits, plugins and Windows were not tried.
+Codex 0.180.0 was run for real on macOS with a scripted local model in place of an account, against settings that allow everything and a trusted hook that says yes to every question: `scripts/qa/ask-first-codex.mjs`. A message during a turn and the size of the conversation were tried the same way, and the plan limits with made-up figures: `scripts/qa/codex-session.mjs`. Planning with Full access, a question, a refused change and the work after it were tried with `scripts/qa/plan-first.mjs`. A real ChatGPT account, and so real plan limits, plugins and Windows were not tried.
 
 The automated tests are in `src/electron/agent/connected-agents/__tests__/`, `src/electron/agent/__tests__/executor-connected-agent.test.ts`, `src/electron/ipc/__tests__/connected-agent-handlers.test.ts` and `src/renderer/components/__tests__/connected-agents-ui.test.ts`.
 

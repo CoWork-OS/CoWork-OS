@@ -13,6 +13,7 @@ import { GuardrailManager } from "../../guardrails/guardrail-manager";
 import { evaluateWorkspaceFilesystemAccess } from "../../security/access-profile-paths";
 import { HOME_CREDENTIAL_STORE_PATHS } from "../../security/credential-store-paths";
 import { isPathInside } from "../../utils/path-containment";
+import { readQuestions, repliesTo } from "../agent-questions";
 import { markLines } from "../approval-file-changes";
 
 /** The only tools the program is started with. Everything else is left out of the run. */
@@ -27,6 +28,16 @@ export const CLAUDE_CODE_TOOLS = [
   "WebFetch",
   "WebSearch",
   "Write",
+] as const;
+
+/** What a turn that only plans is started with. A command can't be held to reading, so none runs. */
+export const CLAUDE_CODE_PLAN_TOOLS = [
+  "AskUserQuestion",
+  "Glob",
+  "Grep",
+  "Read",
+  "WebFetch",
+  "WebSearch",
 ] as const;
 
 /** All that a second opinion is started with. */
@@ -303,53 +314,21 @@ async function decideWeb(
   return approved ? { behavior: "allow", updatedInput: input } : deny(NOT_APPROVED);
 }
 
-/** One to three single-choice questions with two or three options; anything else is refused. */
 async function decideQuestion(
   input: Record<string, unknown>,
   deps: PermissionDeps,
 ): Promise<PermissionDecision> {
-  const raw = Array.isArray(input.questions) ? input.questions : [];
-  if (deps.delegated || raw.length < 1 || raw.length > 3) return deny(ASK_IN_REPLY);
-  const questions: RequestUserInputArgs["questions"] = [];
-  for (const [index, item] of raw.entries()) {
-    const question = (item ?? {}) as Record<string, unknown>;
-    const options = Array.isArray(question.options) ? question.options : [];
-    const parsed = options.map((option) => ({
-      label: text((option as Record<string, unknown>)?.label).trim(),
-      description: text((option as Record<string, unknown>)?.description).trim(),
-    }));
-    const labels = new Set(parsed.map((option) => option.label.toLowerCase()));
-    if (
-      question.multiSelect === true ||
-      !text(question.question).trim() ||
-      parsed.length < 2 ||
-      parsed.length > 3 ||
-      parsed.some((option) => !option.label) ||
-      labels.size !== parsed.length
-    ) {
-      return deny(ASK_IN_REPLY);
-    }
-    questions.push({
-      header: text(question.header).trim().slice(0, 12) || "Question",
-      id: `claude_question_${index + 1}`,
-      question: text(question.question).trim(),
-      options: parsed.map((option) => ({
-        label: option.label,
-        description: option.description || option.label,
-      })),
-    });
-  }
+  const questions = deps.delegated ? undefined : readQuestions(input.questions, "claude_question_");
+  if (!questions) return deny(ASK_IN_REPLY);
   const answers = await deps.askQuestions({ questions });
   if (!answers)
     return deny("The user dismissed the question. Continue with a safe default or stop.");
-  const byQuestion: Record<string, string> = {};
-  for (const question of questions) {
-    const answer = answers[question.id];
-    const reply = answer?.otherText?.trim() || answer?.optionLabel?.trim();
-    if (!reply)
-      return deny("The user did not answer every question. Continue with a safe default.");
-    byQuestion[question.question] = reply;
-  }
+  const replies = repliesTo(questions, answers);
+  if (replies.includes(""))
+    return deny("The user did not answer every question. Continue with a safe default.");
+  const byQuestion = Object.fromEntries(
+    questions.map(({ question }, index) => [question, replies[index]]),
+  );
   return { behavior: "allow", updatedInput: { ...input, answers: byQuestion } };
 }
 

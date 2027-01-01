@@ -197,6 +197,12 @@ export default async function run(context) {
   await tab("Crew").click();
   await button("Add agent").first().waitFor();
   await shot("05-crew-empty");
+  // By keyboard, and with the ring around the name of the tab.
+  await page.keyboard.press("ArrowRight");
+  await page.locator('[role="tab"][aria-selected="true"]', { hasText: "Shots" }).waitFor();
+  await page.keyboard.press("ArrowLeft");
+  await button("Add agent").first().waitFor();
+  await shot("05a-tab-by-keyboard");
   acts.scenes = [
     call("studio_status", {}),
     call("studio_claim", { target: "shot:s3", note: "Rendering the gap 117-119", minutes: 30 }),
@@ -491,6 +497,33 @@ export default async function run(context) {
     },
     90,
   );
+
+  // The project's switch: now the next message starts it without a click.
+  const soundId = state.seats.find((seat) => seat.handle === "sound").id;
+  const soundHasDone = async (count) => {
+    const turns = await ask("seats.turns", { filmId, seatId: soundId });
+    return turns.length === count && turns.every((turn) => turn.state === "done");
+  };
+  await until("the turn of the handover", () => soundHasDone(2), 90);
+  const planStarts = page.getByRole("switch", { name: "Messages start agents on your plans" });
+  assert.equal(await planStarts.getAttribute("aria-checked"), "false", "the switch is on at first");
+  await planStarts.click();
+  await page.getByText(/Messages start @sound without your click/).waitFor();
+  await shot("16a-plan-starts");
+  acts.scenes = [
+    call("studio_send", { to: ["sound"], body: "s6 is final now. Close the fade on 287." }),
+    "Sent.",
+  ];
+  await ask("messages.send", {
+    filmId,
+    body: "Tell @sound that s6 is final.",
+    toSeatIds: [state.seats.find((seat) => seat.handle === "scenes").id],
+    toEveryone: false,
+  });
+  await until("the turn that the message started by itself", () => soundHasDone(3), 90);
+  await shot("16b-started-by-message");
+  await planStarts.click();
+  await page.getByText("Messages to @sound wait until you hand them over.").waitFor();
 
   // ---- Review.
   const cut = makeCut(folder);

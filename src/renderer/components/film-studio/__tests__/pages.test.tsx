@@ -350,6 +350,18 @@ describe("the parts around the tabs", () => {
     );
   };
 
+  it("has the crew first among its tabs", () => {
+    const names = [...whole("shots", 1200).matchAll(/role="tab"[^>]*>([A-Za-z]+)/g)];
+    expect(names.map(([, name]) => name)).toEqual([
+      "Crew",
+      "Shots",
+      "Work",
+      "Machines",
+      "Files",
+      "Review",
+    ]);
+  });
+
   it("has the channel beside the tabs in a wide window", () => {
     const html = whole("shots", 1200);
     expect(html).toContain('<aside class="fs-channel-side" aria-label="Channel">');

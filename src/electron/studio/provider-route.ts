@@ -53,6 +53,7 @@ export function studioModel(
   return { kind: "provider", providerType: config.providerType, modelKey: config.modelKey };
 }
 
+/** `automatic`: nobody's yes stands behind this turn, neither a click nor the project's switch. */
 export function assertStudioDelivery(
   config: AgentConfig | undefined,
   routes: StudioRoutes,

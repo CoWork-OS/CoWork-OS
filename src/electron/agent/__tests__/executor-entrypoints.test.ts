@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
+import { claudeCodeTurnPermits } from "../claude-code/provenance";
 import { LLMProviderFactory } from "../llm/provider-factory";
 import { testToolAttemptStore } from "./helpers/tool-attempt-store";
 import { describeArrivedEvent } from "../event-wait";
@@ -531,6 +532,30 @@ describe("TaskExecutor entrypoint guards", () => {
           executor.daemon.waitForTimelineCapacity = undefined;
           await expect(request()).rejects.toThrow("Reconnect its provider");
           expect(createMessage).toHaveBeenCalledTimes(2);
+        } finally {
+          settings.mockRestore();
+        }
+      });
+
+      it("uses a plan for a message of the crew only where the person allowed that", async () => {
+        const settings = vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue(plan);
+        try {
+          const { executor, createMessage, request } = prepare();
+          const wake = (messageId: string) =>
+            sendFollowUp(executor, "From @scenes", {
+              messageSource: "agent",
+              notificationKind: "studio",
+              messageId,
+            });
+          await expect(wake("w-1")).rejects.toThrow("Only you can start");
+          claudeCodeTurnPermits.permitProjectMessage("studio", "w-1");
+          await wake("w-1");
+          await request();
+          expect(createMessage).toHaveBeenCalledOnce();
+          // A turn that recovers takes up the same message again; the next message needs its own.
+          await wake("w-1");
+          await expect(wake("w-2")).rejects.toThrow("Only you can start");
+          expect(claudeCodeTurnPermits.takeProjectMessage("studio", "w-1")).toBe(false);
         } finally {
           settings.mockRestore();
         }

@@ -16,6 +16,11 @@ export interface StudioProjectCore {
   folder: string;
   /** Pausing prevents automatic turns. Manually started work remains explicit. */
   paused: boolean;
+  /**
+   * The person's standing yes, off by default and missing then: messages of the crew may start
+   * agents that run on their own sign-ins and plans, within the limits for automatic turns.
+   */
+  planStarts?: boolean;
   /** Only the machines on which this project's agents may start or stop jobs. */
   crewMachineIds: string[];
   createdAt: number;

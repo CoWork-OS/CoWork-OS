@@ -10,6 +10,13 @@ html:root .film-studio .fs-crew {
   gap: var(--fs-3);
 }
 
+html:root .film-studio .fs-plan-starts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fs-1) var(--fs-3);
+}
+
 html:root .film-studio .fs-agent-card {
   display: flex;
   flex-direction: column;

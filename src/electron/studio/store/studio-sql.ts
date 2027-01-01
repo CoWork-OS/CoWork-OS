@@ -68,8 +68,10 @@ const WAKES_KEPT_MS = 24 * 60 * 60 * 1000;
 
 const OPEN_JOB = "state IN ('starting', 'running', 'unreachable')";
 const CLOSED_RENTAL = "state IN ('ended', 'failed')";
-const SELECT_PROJECTS = `SELECT p.*, k.kind AS project_kind FROM studio_films p
-  LEFT JOIN studio_project_profiles k ON k.project_id = p.id`;
+const SELECT_PROJECTS = `SELECT p.*, k.kind AS project_kind,
+  s.project_id IS NOT NULL AS plan_starts FROM studio_films p
+  LEFT JOIN studio_project_profiles k ON k.project_id = p.id
+  LEFT JOIN studio_plan_starts s ON s.project_id = p.id`;
 // A newer, different submission at the same path retires a review. Returning to the original
 // bytes must not resurrect its earlier approval. Use insertion order even if the clock moved.
 const SELECT_OUTPUTS = `SELECT *, rowid AS submitted,
@@ -127,6 +129,9 @@ export class StudioSqlStore implements StudioStoreMethods {
       if (!current && !isFilmProject(film)) {
         this.insert("studio_project_profiles", { project_id: film.id, kind: film.kind });
       }
+      if (film.planStarts)
+        this.run("INSERT OR IGNORE INTO studio_plan_starts (project_id) VALUES (?)", film.id);
+      else this.run("DELETE FROM studio_plan_starts WHERE project_id = ?", film.id);
     });
   }
 

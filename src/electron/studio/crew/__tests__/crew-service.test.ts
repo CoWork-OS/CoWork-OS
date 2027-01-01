@@ -1548,6 +1548,147 @@ describe("limits", () => {
   });
 });
 
+describe("a project where messages may start agents on the person's plans", () => {
+  const allow = (on: boolean) => {
+    f.setFilm({ planStarts: on });
+    f.crew.filmChanged("film");
+  };
+  const light = async () => (await f.crew.seats("film")).find((seat) => seat.handle === "light")!;
+
+  it("starts Claude Code for a message, each time with the person's yes for the project", async () => {
+    allow(true);
+    const [a, b] = [await f.seat("scenes", CLAUDE_CODE), await f.seat("light", CLAUDE_CODE)];
+    expect(b.wakesItself).toBe(true);
+    expect((await f.say(a, ["light"], "Hello")).text).toContain("starts with it in a moment");
+    await pass(3_000);
+    expect(f.woken).toEqual([
+      expect.objectContaining({
+        taskId: b.taskId,
+        seatId: b.id,
+        permit: expect.objectContaining({ from: "project", seatId: b.id }),
+      }),
+    ]);
+    expect(f.sent).toEqual([]);
+  });
+
+  it("moves what waits when it is switched on, and nothing more once it is off", async () => {
+    f.deps.sessions.planProviders = () => ["openai"];
+    const [a] = [await f.seat("scenes"), await f.seat("light")];
+    await f.say(a, ["light"], "One");
+    await pass(10_000);
+    expect(f.woken).toEqual([]);
+    allow(true);
+    await pass(3_000);
+    expect(f.woken).toHaveLength(1);
+    expect(await light()).toMatchObject({ waiting: 0, wakesItself: true });
+    allow(false);
+    await f.say(a, ["light"], "Two");
+    await pass(10_000);
+    expect(f.woken).toHaveLength(1);
+    expect(await light()).toMatchObject({ waiting: 1, wakesItself: false });
+  });
+
+  it("starts nothing when it is switched off while a start is being prepared", async () => {
+    allow(true);
+    const [a] = [await f.seat("scenes"), await f.seat("light", CLAUDE_CODE)];
+    f.deps.store.recordWake = async (...input) => {
+      allow(false);
+      f.sql.recordWake(...input);
+    };
+    await f.say(a, ["light"], "Hello");
+    await pass(10_000);
+    expect(f.woken).toEqual([]);
+    expect(await light()).toMatchObject({ waiting: 1 });
+  });
+
+  it("keeps the pause and the limit for messages that start one another", async () => {
+    allow(true);
+    const [a, b] = [await f.seat("scenes", CLAUDE_CODE), await f.seat("light", CLAUDE_CODE)];
+    f.setFilm({ paused: true });
+    f.crew.filmChanged("film");
+    await f.say(a, ["light"], "Hello");
+    await pass(10_000);
+    expect(f.woken).toEqual([]);
+    expect(await light()).toMatchObject({ wakeHold: "paused" });
+
+    const { wake } = f.deps.sessions;
+    f.deps.sessions.wake = async (input) => {
+      await wake(input);
+      const [me, other] = input.taskId === a.taskId ? [a, "light"] : [b, "scenes"];
+      setTimeout(() => void f.say(me, [other], "Your turn again"), 1_000);
+    };
+    f.setFilm({ paused: false });
+    f.crew.filmChanged("film");
+    await pass(30 * 60_000);
+    expect(f.woken).toHaveLength(STUDIO_LIMITS.wakeHops);
+    expect(f.systemLines().filter((line) => /without you/.test(line))).toHaveLength(1);
+  });
+
+  it("gives a new agent its first session, but never brings back a deleted one", async () => {
+    allow(true);
+    const a = await f.seat("scenes");
+    await f.crew.addSeat(
+      { filmId: "film", handle: "light", role: "", runtime: CLAUDE_CODE, firstMessage: "" },
+      permitFor,
+    );
+    await f.say(a, ["light"], "Look at s4");
+    await pass(3_000);
+    expect(f.created).toEqual([
+      expect.objectContaining({
+        title: "@light · Foundry",
+        permit: expect.objectContaining({ from: "project" }),
+      }),
+    ]);
+
+    const { taskId } = await light();
+    f.states.delete(taskId!);
+    detachStudioSeatsFromTask(f.db, taskId!);
+    f.crew.taskDeleted(taskId!);
+    expect(await light()).toMatchObject({ taskId: null, wakesItself: false });
+    await f.say(a, ["light"], "Still there?");
+    await pass(10_000);
+    expect(f.created).toHaveLength(1);
+  });
+
+  it("starts an agent on a server, one turn at a time", async () => {
+    const [a, b] = [await f.seat("scenes"), await f.seat("light", SERVER)];
+    await f.say(a, ["light"], "Look at s4");
+    await pass(10_000);
+    expect(f.turns).toEqual([]);
+
+    allow(true);
+    await pass(3_000);
+    expect(f.turns).toHaveLength(1);
+    expect(f.turns[0].prompt).toContain("You are @light");
+    expect(f.turns[0].prompt).toContain("Look at s4");
+    f.serverStates.set(b.id, "working");
+    await f.say(a, ["light"], "And at s5");
+    await pass(10_000);
+    expect(f.turns).toHaveLength(1);
+
+    const [turn] = f.sql.listTurns(b.id, 1);
+    f.sql.putTurn({ ...turn, state: "done", endedAt: Date.now() });
+    f.serverStates.set(b.id, "idle");
+    f.crew.seatChanged(b.id);
+    await pass(3_000);
+    expect(f.turns).toHaveLength(2);
+    expect(f.turns[1].prompt).toContain("And at s5");
+    expect(f.turns[1].prompt).not.toContain("Look at s4");
+  });
+
+  it("lets messages wait again when the server refuses an automatic start", async () => {
+    allow(true);
+    const [a] = [await f.seat("scenes"), await f.seat("light", SERVER)];
+    f.deps.servers.startTurn = async () => {
+      throw new Error("The sign-in has ended.");
+    };
+    await f.say(a, ["light"], "Look at s4");
+    await pass(3_000);
+    expect(await light()).toMatchObject({ waiting: 1, wakeHold: "retry" });
+    expect(f.systemLines().join()).toContain("The sign-in has ended.");
+  });
+});
+
 it("wakes the agent that started a job when CoWork reports its end", async () => {
   const seat = await f.seat("light");
   await f.crew.system({ filmId: "film", body: "render s3 ended.", toSeatIds: [seat.id] });

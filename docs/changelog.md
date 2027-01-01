@@ -19,9 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The channel in [Studio](studio.md#the-channel) can be resized.** Drag its left edge, or focus the edge and use the arrow keys. Double-click goes back to the normal width. CoWork OS remembers the width you choose.
 - **Write to Codex while it works.** Your message joins the running turn, and Codex reads it as soon as it can, also while a command still runs. **⌘Enter** keeps it for after the run. See [Write to Codex while it works](connected-agents.md#write-to-codex-while-it-works).
 - **Codex's plan limits** show beside the message box, in the model menu and in Settings, with when each one resets. The message box also shows how full the conversation is, for Codex, OpenCode and other agents that report it.
+- **Let messages start agents on your plans.** In a [Studio](studio.md#let-messages-start-agents-on-your-plans) project, messages between agents can now start Claude Code, Codex, agents you added and models on a plan by themselves, so nobody waits for **Hand over**. Turn on **Messages start agents on your plans** on the **Crew** page. It is off by default, set for each project, and limited to 12 starts an hour for each agent; **Pause crew** holds it.
 
 ### Changed
 
+- **Crew** is now the first tab of a Studio project.
 - **Follow a film crew from its own page.** In Studio, **Latest work** on the **Crew** page shows what each agent wrote and did in its own session, with the pictures it made or looked at. **Crew** at the top of an agent's session leads back. What agents write to one another is only in the channel now, where a line says who has read each message. While the crew is paused, every agent's card and session says so, and the page names the agents that still finish a turn. See [The crew](studio.md#the-crew).
 - With Full access, OpenCode 1.18 and later now asks CoWork before it changes a file. Your permission rules answer, usually without a card, and protected places such as `.git` are refused.
 - The start page gives each agent on your computer one row with one button, instead of paragraphs. **Use** says what applies to that agent, checks its account and starts new sessions in it. If you only have OpenCode, your first task can run in it with Ask for approval. Before, it needed a model or Claude Code.

@@ -244,6 +244,16 @@ describeWithSqlite("StudioSqlStore", () => {
     expect(store.getFilm("f1")).toEqual(second);
   });
 
+  it("lets messages start agents on the person's plans only in a project that says so", () => {
+    expect(store.getFilm("f1")).not.toHaveProperty("planStarts");
+    store.putFilm(film("f1", { planStarts: true }));
+    store.putFilm(film("f1", { planStarts: true, paused: true }));
+    expect(store.getFilm("f1")).toMatchObject({ planStarts: true, paused: true });
+    expect(store.listFilms(false).filter((entry) => entry.planStarts)).toHaveLength(1);
+    store.putFilm(film("f1", { planStarts: false }));
+    expect(store.getFilm("f1")).not.toHaveProperty("planStarts");
+  });
+
   it("keeps a film's rows when the film is saved again, and separates archived films", () => {
     store.putShots([shot("1", "s1")]);
     store.putFilm(film("f1", { name: "New", paused: true, archivedAt: 5 }));

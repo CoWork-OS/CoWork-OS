@@ -6,7 +6,8 @@
  * An in-memory reservation keeps a concurrent inbox out of that handover.
  *
  * Turns begin in two places only. `startPersonTurn` needs the permit of the person's click.
- * `considerWake` starts turns by itself, for agents on an API key, within the rules of `wake.ts`.
+ * `considerWake` starts turns by itself within the rules of `wake.ts`: for agents on an API key, and
+ * for agents on the person's own sign-in or plan where they allowed that for the project.
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -44,6 +45,7 @@ import type {
   StudioToolResult,
   UnreadMessage,
 } from "../contracts";
+import { ProjectPermit } from "../contracts";
 import type { SendNotes } from "../films/film-cuts";
 import { conversationToGoOn, startOverKey, wasHeard } from "../servers/conversation";
 import { ProjectWork } from "../projects/project-work";
@@ -224,14 +226,17 @@ export class CrewService implements CrewPort, StudioPart {
   // ---- What the window reads -----------------------------------------------------------------
 
   async seats(filmId: string): Promise<StudioSeat[]> {
-    const [stored, waiting] = await Promise.all([
+    const [film, stored, waiting] = await Promise.all([
+      this.deps.store.getFilm(filmId),
       this.deps.store.listSeats(filmId, false),
       this.deps.store.waitingCounts(filmId),
     ]);
     const accounts = stored.some((seat) => seat.runtime.kind === "server")
       ? await this.deps.servers.accounts().catch(() => [])
       : [];
-    return Promise.all(stored.map((seat) => this.view(seat, waiting[seat.id] ?? 0, accounts)));
+    return Promise.all(
+      stored.map((seat) => this.view(seat, film, waiting[seat.id] ?? 0, accounts)),
+    );
   }
 
   /** For the list of films: how many agents there are and what they do, without their names. */
@@ -261,10 +266,11 @@ export class CrewService implements CrewPort, StudioPart {
 
   private async view(
     seat: StoredSeat,
+    film: StudioProject | null,
     waiting: number,
     accounts: StudioServerAccount[],
   ): Promise<StudioSeat> {
-    const { runtime, wakesItself, unavailable } = this.route(seat);
+    const { runtime, wakesItself, unavailable } = this.route(seat, film);
     const [reading, look] = await Promise.all([this.reading(seat), this.look(runtime, accounts)]);
     const wakeHold =
       waiting && wakesItself && (reading.state === "idle" || reading.state === "new")
@@ -291,7 +297,7 @@ export class CrewService implements CrewPort, StudioPart {
     };
   }
 
-  private route(seat: StoredSeat) {
+  private route(seat: StoredSeat, film: Pick<StudioProject, "planStarts"> | null) {
     // The person can change the session's program. Show that choice and allow automated
     // messages only when both the original seat and its current route allow them.
     const current =
@@ -305,8 +311,8 @@ export class CrewService implements CrewPort, StudioPart {
       wakesItself:
         !seat.sessionDeleted &&
         current !== null &&
-        runtimeWakesItself(seat.runtime, plans) &&
-        runtimeWakesItself(current, plans),
+        runtimeWakesItself(seat.runtime, plans, film?.planStarts) &&
+        runtimeWakesItself(current, plans, film?.planStarts),
     };
   }
 
@@ -404,7 +410,7 @@ export class CrewService implements CrewPort, StudioPart {
     const current = (await this.deps.store.getSeat(seat.id)) ?? seat;
     const waiting = await this.deps.store.waitingCounts(film.id);
     const accounts = runtime.kind === "server" ? await this.deps.servers.accounts() : [];
-    return this.view(current, waiting[seat.id] ?? 0, accounts);
+    return this.view(current, film, waiting[seat.id] ?? 0, accounts);
   }
 
   async updateSeat(input: {
@@ -686,7 +692,10 @@ export class CrewService implements CrewPort, StudioPart {
     this.publish(filmId);
   }
 
-  /** The film was paused, let go on, archived or opened again. */
+  /**
+   * The film was paused, let go on, archived or opened again, or its messages may now start agents
+   * on the person's plans, or no longer.
+   */
   filmChanged(filmId: string): void {
     // Invalidate a pending automatic decision before the next asynchronous read.
     this.projectChanges.set(filmId, (this.projectChanges.get(filmId) ?? 0) + 1);
@@ -950,7 +959,7 @@ export class CrewService implements CrewPort, StudioPart {
     const lines = await Promise.all(
       receivers.map(async (seat) => {
         const { state } = await this.reading(seat);
-        const { wakesItself } = this.route(seat);
+        const { wakesItself } = this.route(seat, film);
         const wakesLastHour =
           wakesItself && !input.toEveryone && !film.paused && hop <= STUDIO_LIMITS.wakeHops
             ? await this.deps.store
@@ -1144,7 +1153,11 @@ export class CrewService implements CrewPort, StudioPart {
         this.closed || stopped() || this.projectChanges.get(seat.filmId) !== version;
       const film = await this.deps.store.getFilm(seat.filmId);
       if (!film || film.archivedAt !== undefined) return;
-      if (!this.route(seat).wakesItself) return;
+      if (!this.route(seat, film).wakesItself) return;
+      // What a turn on a server was given and never read waits again before this is decided.
+      if (seat.runtime.kind === "server" && (await this.settle(seat)) === "running") {
+        return this.considerSoon(seatId, STILL_WORKING_MS);
+      }
       const now = this.deps.now();
       const failedUntil = this.failedUntil.get(seatId) ?? 0;
       if (failedUntil > now) return this.considerSoon(seatId, failedUntil - now);
@@ -1196,8 +1209,11 @@ export class CrewService implements CrewPort, StudioPart {
     try {
       const text = await this.write(seat, messages);
       const fromAgents = messages.some(includesOutsideText);
-      const opening = seat.taskId ? undefined : await this.prepareOpening(seat, film);
-      if (cancelled() || !this.route(seat).wakesItself) return;
+      const onServer = seat.runtime.kind === "server";
+      const opening = seat.taskId || onServer ? undefined : await this.prepareOpening(seat, film);
+      if (cancelled() || !this.route(seat, film).wakesItself) return;
+      // `cancelled` covers the switch too: once it was turned off, nothing below starts a turn.
+      const permit = film.planStarts ? new ProjectPermit(seat.id) : null;
       // Failed starts count too. Keep this inside the reservation's cleanup boundary.
       await this.deps.store.recordWake(seat.id, this.deps.now());
       before = await this.takenHop(seat.id);
@@ -1206,11 +1222,15 @@ export class CrewService implements CrewPort, StudioPart {
         await this.setHop(seat.id, before);
         return;
       }
-      if (seat.taskId) {
+      if (onServer && permit) {
+        await this.startServerTurn(seat, film, messages, text, permit, cancelled);
+      } else if (seat.taskId) {
         await this.deps.sessions.wake({
           taskId: seat.taskId,
           text,
           messageId: handoverId(seat.id, messages, text),
+          seatId: seat.id,
+          permit,
           ...(fromAgents ? { fromAgents } : {}),
         });
         await this.confirmTurn(seat.id, messages);
@@ -1220,7 +1240,7 @@ export class CrewService implements CrewPort, StudioPart {
           text,
           messages,
           fromAgents,
-          permit: null,
+          permit,
           stopped: cancelled,
           opening,
         });
@@ -1229,6 +1249,8 @@ export class CrewService implements CrewPort, StudioPart {
       if (stopped()) return await this.stopLate(film, seat);
       if (more > 0 && messages.some(asksForTurn)) this.considerSoon(seat.id);
     } catch (error) {
+      // As in `startPersonTurn`: the record of the turn says whether the messages wait again.
+      if (seat.runtime.kind === "server") await this.settle(seat);
       if (before !== undefined) await this.setHop(seat.id, before);
       if (cancelled()) return;
       this.wakeHolds.set(seat.id, "retry");
@@ -1356,32 +1378,7 @@ export class CrewService implements CrewPort, StudioPart {
     const text = await this.write(seat, messages);
     const fromAgents = messages.some(includesOutsideText);
     if (seat.runtime.kind === "server") {
-      const { accountId } = seat.runtime;
-      const [accounts, [last]] = await Promise.all([
-        this.deps.servers.accounts(),
-        this.deps.store.listTurns(seat.id, 1),
-      ]);
-      const machineId = accounts.find((account) => account.id === accountId)?.machineId;
-      const knowsTheFilm =
-        (await conversationToGoOn(this.deps.store, seat.id, machineId)) !== undefined &&
-        (await this.deps.store.getValue(briefKey(seat.id))) === null;
-      const given: GivenMessages = {
-        messageIds: messages.map((message) => message.id),
-        after: last?.id ?? null,
-        briefing: !knowsTheFilm,
-      };
-      await this.deps.store.setValue(givenKey(seat.id), JSON.stringify(given));
-      // On restart settle() can now restore the messages even if launch never returned.
-      await this.confirmTurn(seat.id, messages);
-      const prompt = knowsTheFilm ? text : await this.firstPrompt(seat, film, text);
-      if (stopped()) throw new Error(STOPPED_BEFORE);
-      await this.deps.servers.startTurn({
-        seat,
-        film,
-        prompt,
-        permit,
-      });
-      return;
+      return this.startServerTurn(seat, film, messages, text, permit, stopped);
     }
     if (seat.taskId && (await this.deps.sessions.state(seat.taskId))) {
       const key = briefKey(seat.id);
@@ -1422,6 +1419,37 @@ export class CrewService implements CrewPort, StudioPart {
     await this.openSession(seat, film, { text, messages, fromAgents, permit, stopped });
   }
 
+  private async startServerTurn(
+    seat: StoredSeat,
+    film: StudioProject,
+    messages: readonly UnreadMessage[],
+    text: string,
+    permit: PersonPermit | ProjectPermit,
+    stopped: () => boolean,
+  ): Promise<void> {
+    if (seat.runtime.kind !== "server") throw new Error("This agent does not work on a server.");
+    const { accountId } = seat.runtime;
+    const [accounts, [last]] = await Promise.all([
+      this.deps.servers.accounts(),
+      this.deps.store.listTurns(seat.id, 1),
+    ]);
+    const machineId = accounts.find((account) => account.id === accountId)?.machineId;
+    const knowsTheFilm =
+      (await conversationToGoOn(this.deps.store, seat.id, machineId)) !== undefined &&
+      (await this.deps.store.getValue(briefKey(seat.id))) === null;
+    const given: GivenMessages = {
+      messageIds: messages.map((message) => message.id),
+      after: last?.id ?? null,
+      briefing: !knowsTheFilm,
+    };
+    await this.deps.store.setValue(givenKey(seat.id), JSON.stringify(given));
+    // On restart settle() can now restore the messages even if launch never returned.
+    await this.confirmTurn(seat.id, messages);
+    const prompt = knowsTheFilm ? text : await this.firstPrompt(seat, film, text);
+    if (stopped()) throw new Error(STOPPED_BEFORE);
+    await this.deps.servers.startTurn({ seat, film, prompt, permit });
+  }
+
   private async prepareOpening(seat: StoredSeat, film: StudioProject) {
     // The briefing shows the shots as the other agents named and described them.
     const others = (await this.deps.store.listSeats(film.id, true)).length > 1;
@@ -1435,7 +1463,7 @@ export class CrewService implements CrewPort, StudioPart {
       text: string;
       messages: readonly UnreadMessage[];
       fromAgents: boolean;
-      permit: PersonPermit | null;
+      permit: PersonPermit | ProjectPermit | null;
       stopped: () => boolean;
       opening?: { others: boolean; briefing: string };
     },

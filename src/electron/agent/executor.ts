@@ -1420,6 +1420,11 @@ export class TaskExecutor {
   private provider!: LLMProvider;
   /** A Studio wake grants no permission to use a plan. Replaced on each new turn. */
   private studioTurn?: AgentConfig["studioInitialTurn"];
+  /**
+   * The crew's message that may use the person's plan, because they allowed that for its project.
+   * Kept after its permit is used up: a turn that recovers comes here again with the same message.
+   */
+  private allowedStudioMessage?: string;
   /** The route and saved connection settings `provider` was built from. */
   private providerConnection?: {
     type: LLMProviderType;
@@ -3946,7 +3951,7 @@ export class TaskExecutor {
     return isPersonalRuntime(this.task.agentConfig) ? name : `${name} via ACP`;
   }
 
-  /** A person's own program runs only turns they started here; acpx agents need no permit. */
+  /** A person's own program runs only turns they allowed here; acpx agents need no permit. */
   private admitExternalRuntimeTurn(turn: ClaudeCodeTurn): void {
     if (!isPersonalRuntime(this.task.agentConfig)) return;
     if (isClaudeCodeRuntime(this.task.agentConfig)) admitClaudeCodeTurn(this.task, turn);
@@ -45715,8 +45720,17 @@ Return ONLY a JSON object:
     const studioWake =
       opts?.messageContext?.messageSource === "agent" &&
       opts.messageContext.notificationKind === "studio";
+    if (
+      studioWake &&
+      followUpMessageId &&
+      claudeCodeTurnPermits.takeProjectMessage(this.task.id, followUpMessageId)
+    ) {
+      this.allowedStudioMessage = followUpMessageId;
+    }
     this.studioTurn = studioWake
-      ? "automatic"
+      ? followUpMessageId && this.allowedStudioMessage === followUpMessageId
+        ? "person"
+        : "automatic"
       : this.task.agentConfig?.studioInitialTurn && this.task.agentConfig.modelPinned
         ? "person"
         : undefined;

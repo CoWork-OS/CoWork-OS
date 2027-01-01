@@ -4,6 +4,10 @@
  * (schedules, channels, bots, heartbeat, remote and web clients, the headless daemon, automatic
  * retries, resuming after a restart) has no permit, so its turn is refused.
  *
+ * One exception, which the person switches on in that window for one Studio project and which is off
+ * by default: messages of the crew may start its agents. The Studio then issues a permit for exactly
+ * the turn that its limits let through (`permitProjectTask`, `permitProjectMessage`).
+ *
  * Kept in memory on purpose: a permit must not outlive the app that the person was sitting at.
  */
 import { createHash } from "node:crypto";
@@ -25,6 +29,9 @@ const messageKey = (taskId: string, text: string) =>
   JSON.stringify(["message", taskId, digest(text)]);
 const messageIdKey = (taskId: string, messageId: string) =>
   JSON.stringify(["message-id", taskId, messageId]);
+const projectTaskKey = (taskId: string) => JSON.stringify(["project-start", taskId]);
+const projectMessageKey = (taskId: string, messageId: string) =>
+  JSON.stringify(["project-message", taskId, messageId]);
 const briefKey = (parentTaskId: string, brief: string) =>
   JSON.stringify(["brief", parentTaskId, digest(brief)]);
 
@@ -108,6 +115,27 @@ export class ClaudeCodeTurnPermits {
     return task.parentTaskId
       ? this.take(briefKey(task.parentTaskId, task.prompt))
       : this.take(startKey(task.id));
+  }
+
+  /**
+   * A message of the crew starts this task, in a project where the person allowed that. Such a task
+   * does not count as started by the person, so an agent in it can't hand on a brief.
+   */
+  permitProjectTask(taskId: string): void {
+    this.issue(projectTaskKey(taskId));
+  }
+
+  takeProjectTask(taskId: string): boolean {
+    return this.take(projectTaskKey(taskId));
+  }
+
+  /** As `permitProjectTask`, for messages handed to a task that exists. Known only by the id. */
+  permitProjectMessage(taskId: string, messageId: string): void {
+    this.issue(projectMessageKey(taskId, messageId));
+  }
+
+  takeProjectMessage(taskId: string, messageId: string): boolean {
+    return this.take(projectMessageKey(taskId, messageId));
   }
 
   /** Deleting a queued message must leave other permits for identical text intact. */

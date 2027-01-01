@@ -2,31 +2,22 @@
 import { getConnectedAgentRuntime } from "../../../shared/connected-agents";
 import type { Task } from "../../../shared/types";
 import { isHeadlessMode } from "../../utils/runtime-mode";
-import { findUnsupportedMode, type ClaudeCodeTurn } from "../claude-code/admission";
-import { claudeCodeTurnPermits, type ClaudeCodeTurnPermits } from "../claude-code/provenance";
+import {
+  findUnsupportedMode,
+  takeTurnPermit,
+  type AdmissionDeps,
+  type ClaudeCodeTurn,
+} from "../claude-code/admission";
 import { connectedAgentErrors } from "./errors";
 
 export function admitConnectedAgentTurn(
   task: Task,
   turn: ClaudeCodeTurn,
-  deps: {
-    headless?: () => boolean;
-    permits?: Pick<ClaudeCodeTurnPermits, "takeTask" | "takeMessage" | "takeResume">;
-  } = {},
+  deps: Pick<AdmissionDeps, "headless" | "permits"> = {},
 ): void {
   const name = getConnectedAgentRuntime(task.agentConfig)?.name || "The agent";
   // The permit is used up first, so a refused turn can't be replayed later without the person.
-  const permits = deps.permits ?? claudeCodeTurnPermits;
-  const permitted =
-    turn.kind === "initial"
-      ? permits.takeTask({
-          id: task.id,
-          parentTaskId: task.parentTaskId,
-          prompt: task.rawPrompt || task.userPrompt || task.prompt,
-        })
-      : turn.kind === "resume"
-        ? permits.takeResume(task.id)
-        : turn.fromPerson && permits.takeMessage(task.id, turn.message, turn.messageId);
+  const permitted = takeTurnPermit(task, turn, deps.permits);
   if ((deps.headless ?? isHeadlessMode)() || !permitted) {
     throw connectedAgentErrors.notPersonStarted(name);
   }

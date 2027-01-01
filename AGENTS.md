@@ -137,7 +137,9 @@ These are not checked mechanically. Follow them in new and changed code.
   that may reach Anthropic calls `assertNotAnthropicSubscriptionToken` from
   `src/shared/anthropic-subscription-token.ts`.
 - Claude Code runs only through `src/electron/agent/claude-code/`. Never read its credentials, add a
-  sign-in for it, or start it without `admitClaudeCodeTurn`.
+  sign-in for it, or start it without `admitClaudeCodeTurn`. Its permits come from a click in the main
+  window, or from a Studio project where the person turned on `planStarts` (`ProjectPermit`, off by
+  default, one for each turn). Never issue one anywhere else. The same holds for added agents.
 - Agents the person added run only through `src/electron/agent/connected-agents/`. Never take a
   command for one from the renderer, answer it with an "always allow", or start it without
   `admitConnectedAgentTurn` and `resolveConnectedAgentAccess`. Only a program in
@@ -145,9 +147,9 @@ These are not checked mechanically. Follow them in new and changed code.
   only when the real program was seen to ask before every change, also against settings that allow
   everything (`scripts/qa/ask-first-agent.mjs`, `scripts/qa/ask-first-codex.mjs`), because nothing
   holds it to that. An agent from the public registry starts only from a launch that passed `launchSchema` in `registry.ts` there, and only when it is installed.
-- Claude Code and Codex on the person's servers run only through `src/electron/studio/servers/`. A turn
-  spends one `PersonPermit` from a click in the main window. Never read or copy a sign-in there, pass
-  an API key, or switch accounts automatically.
+- Claude Code and Codex on the person's servers run only through `src/electron/studio/servers/`. A
+  turn spends one `PersonPermit` from a click in the main window or one `ProjectPermit`. Never read
+  or copy a sign-in there, pass an API key, or switch accounts automatically.
 - Only `src/electron/studio/rentals/` may order or end a paid machine, and only for a request from the
   main window, or the ending the person agreed to when renting. Never give an agent a tool for it.
 

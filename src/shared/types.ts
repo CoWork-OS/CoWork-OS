@@ -2770,7 +2770,10 @@ export interface AgentConfig {
   startedFrom?: import("./child-sessions").StartedFrom;
   /** Set only by the daemon: facts for the model's first turn that the conversation doesn't show. */
   startNote?: string;
-  /** Main-process origin for the first provider turn, including while it waits in the queue. */
+  /**
+   * Main-process origin for the first provider turn, including while it waits in the queue.
+   * "person": they asked for it, or let messages start agents on their plans in this project.
+   */
   studioInitialTurn?: "automatic" | "person";
   /** Issued in the main process. Reopening the same transfer returns the existing task. */
   agentHandoff?: import("./agent-handoff").AgentHandoffReceipt;

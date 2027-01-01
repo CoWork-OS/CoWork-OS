@@ -509,6 +509,19 @@ describe("the crew through the bridge", () => {
       await service.request("seats.deliver", { filmId: film.id, seatIds: [opus.id] }, request);
       expect(sendMessage.mock.calls[1][0]).toBe(opus.taskId);
       expect(sendMessage.mock.calls[1][4]).toMatchObject({ messageSource: "user" });
+
+      // Once the person allows it for the project, the next message goes by itself.
+      const allow = (on: boolean) =>
+        service.request("films.planStarts", { filmId: film.id, on }, request);
+      await allow(true);
+      await send(light.id, "opus");
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(sendMessage.mock.calls[2][0]).toBe(opus.taskId);
+      expect(sendMessage.mock.calls[2][4]).toMatchObject({ notificationKind: "studio" });
+      await allow(false);
+      await send(light.id, "opus");
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(sendMessage).toHaveBeenCalledTimes(3);
     } finally {
       vi.useRealTimers();
     }

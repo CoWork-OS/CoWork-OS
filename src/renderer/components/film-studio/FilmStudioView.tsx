@@ -415,17 +415,17 @@ export function FilmPage({
   const needsYou = filmNeedsYou(snapshot, useSettledMessages(filmId));
   const newCuts = snapshot.cuts.filter((cut) => waitsForDecision(cut, snapshot.cuts)).length;
   const tabs: Array<Choice<StudioTab>> = [
-    ...(movie ? [{ value: "shots" as const, label: "Shots", count: snapshot.shots.length }] : []),
-    {
-      value: "work",
-      label: "Work",
-      count: snapshot.items?.filter((item) => item.status !== "done").length ?? 0,
-    },
     {
       value: "crew",
       label: "Crew",
       count: needsYou || seats.length,
       attention: needsYou > 0,
+    },
+    ...(movie ? [{ value: "shots" as const, label: "Shots", count: snapshot.shots.length }] : []),
+    {
+      value: "work",
+      label: "Work",
+      count: snapshot.items?.filter((item) => item.status !== "done").length ?? 0,
     },
     { value: "machines", label: "Machines", count: snapshot.jobs.filter(isJobOpen).length },
     {

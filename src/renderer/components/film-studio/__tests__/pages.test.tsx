@@ -323,7 +323,7 @@ describe("film page", () => {
     expect(text).not.toMatch(/working|render|Needs you|\$|Pause/);
   });
 
-  it("gives every shot its length in the strip and one tab stop", () => {
+  it("shows the shots in order as equally wide cards with one tab stop", () => {
     const { shots, progress, film } = filmSnapshot();
     const html = renderToStaticMarkup(
       <FilmStrip
@@ -337,7 +337,10 @@ describe("film page", () => {
     expect([...html.matchAll(/fs-strip-code[^>]*>(\w+)</g)].map((match) => match[1])).toEqual(
       shots.map((shot) => shot.code),
     );
-    expect(html).toContain("flex:96 1 44px");
+    // The stylesheet gives every card the same width; a long shot must not ask for more.
+    const cards = html.match(/<button[^>]*fs-strip-shot[^>]*>/g) ?? [];
+    expect(cards).toHaveLength(shots.length);
+    expect(cards.filter((card) => card.includes("style="))).toEqual([]);
     expect(html.match(/tabindex="0"/g)).toHaveLength(1);
     expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
     expect(html).toContain('aria-label="s3, Smoke over the square, Working, 87 / 108 frames"');

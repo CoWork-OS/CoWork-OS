@@ -1,6 +1,7 @@
 /**
- * All shots of the film in order, each as wide as it is long (`stripWidths`). The bar shows which
- * frames are finished; the ring marks the selected shot. One tab stop; arrow keys move along the film.
+ * All shots of the film in order, every one equally wide, so a film with few shots leaves the rest of
+ * the row empty. The bar shows which frames are finished; the ring marks the selected shot. One tab
+ * stop; arrow keys move along the film.
  */
 import { memo, useEffect, useRef, type KeyboardEvent } from "react";
 import {
@@ -10,7 +11,7 @@ import {
   type StudioShotProgress,
 } from "../../../shared/studio";
 import { scrollBehavior } from "../../utils/motion";
-import { countedProgress, pictureVersion, shotsInOrder, stripWidths } from "./film-model";
+import { countedProgress, pictureVersion, shotsInOrder } from "./film-model";
 import { formatOf, SHOT_STATUS } from "./format";
 import { FramePicture } from "./FramePicture";
 import { ProgressBar } from "./primitives";
@@ -30,7 +31,6 @@ export const FilmStrip = memo(function FilmStrip({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const ordered = shotsInOrder({ shots });
-  const widths = stripWidths(shots);
   const tabStop = ordered.some((shot) => shot.id === selectedShotId)
     ? selectedShotId
     : ordered[0]?.id;
@@ -62,7 +62,6 @@ export const FilmStrip = memo(function FilmStrip({
           key={shot.id}
           filmId={filmId}
           shot={shot}
-          width={widths.get(shot.id) ?? 1}
           progress={progress.find((entry) => entry.shotId === shot.id)}
           selected={shot.id === selectedShotId}
           tabStop={shot.id === tabStop}
@@ -76,7 +75,6 @@ export const FilmStrip = memo(function FilmStrip({
 const StripShot = memo(function StripShot({
   filmId,
   shot,
-  width,
   progress,
   selected,
   tabStop,
@@ -84,8 +82,6 @@ const StripShot = memo(function StripShot({
 }: {
   filmId: string;
   shot: StudioShot;
-  /** Its share of the strip. */
-  width: number;
   progress: StudioShotProgress | undefined;
   selected: boolean;
   tabStop: boolean;
@@ -98,7 +94,6 @@ const StripShot = memo(function StripShot({
     <button
       type="button"
       className="fs-strip-shot"
-      style={{ flex: `${width} 1 44px` }}
       data-empty={!counted?.newest || undefined}
       aria-pressed={selected}
       aria-label={`${shot.code}${shot.title ? `, ${shot.title}` : ""}, ${SHOT_STATUS[shot.status].label}, ${frames}`}

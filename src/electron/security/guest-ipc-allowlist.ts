@@ -154,6 +154,10 @@ export const GUEST_IPC_ALLOWLIST: ReadonlyMap<string, GuestIpcRule> = new Map<st
     ],
     [IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT, member("Needs contribute access to the task.")],
     [
+      IPC_CHANNELS.TASK_HOLD_QUEUED_INPUT,
+      member("Needs contribute access and checks Claude Code ownership; ends on its own."),
+    ],
+    [
       IPC_CHANNELS.TASK_DELETE_QUEUED_INPUT,
       member("Needs contribute access and checks Claude Code ownership."),
     ],

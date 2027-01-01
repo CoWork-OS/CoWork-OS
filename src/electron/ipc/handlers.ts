@@ -6217,6 +6217,7 @@ export async function setupIpcHandlers(
     },
     edit: (input) => agentDaemon.editQueuedTaskInput(input),
     delete: (input) => agentDaemon.deleteQueuedTaskInput(input),
+    hold: (input) => agentDaemon.holdQueuedTaskInput(input),
   });
 
   // Send follow-up message to a task

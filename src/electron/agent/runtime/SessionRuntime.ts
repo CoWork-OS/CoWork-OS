@@ -1,3 +1,4 @@
+import { nextUnheldFollowUp } from "../queued-edit-holds";
 import { isDeletedQueuedFollowUp } from "../../../shared/queued-task-input";
 import type { WebEvidenceEntry } from "../task-web-evidence-policy";
 import { GuardrailManager } from "../../guardrails/guardrail-manager";
@@ -1802,7 +1803,20 @@ export class SessionRuntime {
    * sent to steer must still reach the running one.
    */
   private nextSteeringFollowUp(): TaskFollowUpInput | undefined {
-    return this.state.queues.pendingFollowUps.find((followUp) => !followUp.waitForTurn);
+    return nextUnheldFollowUp(
+      () => this.deps.getTask().id,
+      this.state.queues.pendingFollowUps.filter((followUp) => !followUp.waitForTurn),
+    );
+  }
+
+  /** The next message for a new turn, unless the person is editing it. */
+  private nextTurnFollowUp(): TaskFollowUpInput | undefined {
+    return nextUnheldFollowUp(() => this.deps.getTask().id, this.state.queues.pendingFollowUps);
+  }
+
+  /** Whether a turn-boundary drain would find a message now. */
+  get hasDeliverableFollowUp(): boolean {
+    return this.nextTurnFollowUp() !== undefined;
   }
 
   /** Whether this message was written for another mode, which only a new turn can start. */
@@ -1850,20 +1864,24 @@ export class SessionRuntime {
   }
 
   takeNextFollowUpAtTurnBoundary(): TaskFollowUpInput | undefined {
-    const followUp = this.state.queues.pendingFollowUps[0];
+    const followUp = this.nextTurnFollowUp();
+    if (!followUp) return undefined;
     // Stable queue receipts may include payload data (for example images)
     // that the compact event intentionally does not store. Keep the complete
     // queue item in the runtime snapshot until the executor incorporates it
     // and commits the matching receipt status.
     if (
-      followUp?.messageId &&
+      followUp.messageId &&
       (followUp.deliveryMode === "message" || followUp.deliveryMode === "follow_up")
     ) {
       return followUp;
     }
-    const drained = this.state.queues.pendingFollowUps.shift();
-    if (drained) this.saveSnapshot();
-    return drained;
+    this.state.queues.pendingFollowUps.splice(
+      this.state.queues.pendingFollowUps.indexOf(followUp),
+      1,
+    );
+    this.saveSnapshot();
+    return followUp;
   }
 
   removeFollowUpAtTurnBoundary(messageId: string): boolean {

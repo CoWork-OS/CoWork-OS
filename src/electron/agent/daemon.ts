@@ -67,6 +67,7 @@ import { formatSpawnedAgentLabel } from "../../shared/subagent-presentation";
 import type { BackgroundProcessSummary } from "./tools/background-processes";
 import {
   deleteQueuedFollowUp,
+  acceptsQueueChanges,
   editQueuedFollowUp,
   listQueuedTaskInputs,
   queuedFollowUpForSend,
@@ -77,6 +78,7 @@ import {
   isDeletedQueuedFollowUp,
   type DeleteQueuedTaskInput,
   type EditQueuedTaskInput,
+  type HoldQueuedTaskInput,
   type QueuedTaskInput,
   type SendQueuedNowInput,
 } from "../../shared/queued-task-input";
@@ -271,6 +273,7 @@ import { TaskMutationLedger } from "./task-mutation-ledger";
 import { detectsCorrection } from "./correction-detection";
 import { USER_TYPED_FOLLOW_UP } from "./follow-up-provenance";
 import { claudeCodeTurnPermits } from "./claude-code/provenance";
+import { queuedEditHolds } from "./queued-edit-holds";
 import { assertConnectedAgentMode } from "./connected-agents/admission";
 import { closeTaskConnection } from "./connected-agents/connection";
 import { ENTERED_AGENT_FIELD } from "./connected-agents/history";
@@ -4154,7 +4157,7 @@ export class AgentDaemon extends EventEmitter {
 
     // Find executors to clean up
     this.activeTasks.forEach((cached, taskId) => {
-      if (cached.status === "completed") {
+      if (cached.status === "completed" && !queuedEditHolds.hasHolds(taskId)) {
         completedCount++;
         // Remove if older than TTL
         if (now - cached.lastAccessed > EXECUTOR_CACHE_TTL_MS) {
@@ -4166,7 +4169,7 @@ export class AgentDaemon extends EventEmitter {
     // Also remove oldest completed executors if we have too many
     if (completedCount > MAX_CACHED_EXECUTORS) {
       const completedTasks = Array.from(this.activeTasks.entries())
-        .filter(([, cached]) => cached.status === "completed")
+        .filter(([id, cached]) => cached.status === "completed" && !queuedEditHolds.hasHolds(id))
         .sort((a, b) => a[1].lastAccessed - b[1].lastAccessed);
 
       const excessCount = completedCount - MAX_CACHED_EXECUTORS;
@@ -24791,12 +24794,14 @@ export class AgentDaemon extends EventEmitter {
         followUp = executor.takeNextFollowUpAtTurnBoundary();
       }
       queueExhausted = followUp === undefined;
+      if (queueExhausted && queuedEditHolds.hasHolds(taskId))
+        (this.executorsWithHeldInput ??= new Map()).set(taskId, executor);
     };
     void drain().finally(() => {
       this.drainingFollowUps.delete(taskId);
       // A follow-up queued after the final take saw this drain still registered
       // and left the item to it. Drain again so the item is not stranded.
-      if (queueExhausted && executor.hasPendingFollowUps) {
+      if (queueExhausted && executor.hasDeliverableFollowUp) {
         this.processOrphanedFollowUps(taskId, executor);
       }
     });
@@ -24837,12 +24842,13 @@ export class AgentDaemon extends EventEmitter {
   getQueuedTaskInputs(taskId: string): QueuedTaskInput[] {
     const task = this.taskRepo.findById(taskId);
     if (!task) throw new Error("Task not found.");
-    const executor = this.getExecutorForTask(taskId);
+    const executor = this.executorForQueuedInput(taskId);
     return listQueuedTaskInputs(
       task,
       this.queueManager.isQueued(taskId),
       readDurableTaskEvents(this, taskId, "user_message"),
       executor?.runtime,
+      queuedEditHolds.hasHolds(taskId),
     ).map((item) => {
       if (item.kind !== "follow_up") return item;
       const state = executor?.queuedMessageState?.(item.id);
@@ -24853,10 +24859,46 @@ export class AgentDaemon extends EventEmitter {
     });
   }
 
+  /** After a failed run the task has no live executor, but this one still has the queue. */
+  private executorsWithHeldInput?: Map<string, TaskExecutor>;
+
+  private executorForQueuedInput(taskId: string): TaskExecutor | undefined {
+    return this.getExecutorForTask(taskId) ?? this.executorsWithHeldInput?.get(taskId) ?? undefined;
+  }
+
+  /** While someone edits a waiting message it is not sent. Closing the editor lets it go. */
+  holdQueuedTaskInput({ taskId, id, kind, editId, hold }: HoldQueuedTaskInput): void {
+    const resume = () => this.resumeQueuedInput(taskId, id, kind);
+    if (!hold) {
+      if (queuedEditHolds.release(taskId, id, editId)) resume();
+      return;
+    }
+    const waiting = this.getQueuedTaskInputs(taskId).some(
+      (item) => item.id === id && item.kind === kind && !item.sending,
+    );
+    if (!waiting) throw new Error("This message has already started or was removed.");
+    queuedEditHolds.hold(taskId, id, editId, resume);
+  }
+
+  private resumeQueuedInput(taskId: string, id: string, kind: QueuedTaskInput["kind"]): void {
+    if (this.shutdownRequested) return;
+    if (kind === "initial") return this.queueManager.startWaitingTasks();
+    const executor = this.executorForQueuedInput(taskId);
+    if (!queuedEditHolds.hasHolds(taskId)) this.executorsWithHeldInput?.delete(taskId);
+    const task = this.taskRepo.findById(taskId);
+    if (!executor || !task || task.status === "cancelled") return;
+    // What the person sent after it to steer has waited too.
+    if (isPersonalRuntime(task.agentConfig))
+      for (const followUp of executor.runtime.state.queues.pendingFollowUps)
+        if (followUp.messageId && !followUp.waitForTurn)
+          executor.steerOutsideTurn(followUp.messageId);
+    this.processOrphanedFollowUps(taskId, executor);
+  }
+
   private queuedFollowUpContext(task: Task, id: string) {
-    if (["cancelled", "failed"].includes(task.status))
+    if (!acceptsQueueChanges(task, queuedEditHolds.hasHolds(task.id)))
       throw new Error("This task is no longer accepting queue changes.");
-    const executor = this.getExecutorForTask(task.id);
+    const executor = this.executorForQueuedInput(task.id);
     if (executor?.queuedMessageState?.(id) === "sending")
       throw new Error("This message was already sent to Claude Code.");
     const events = readDurableTaskEvents(this, task.id, "user_message");
@@ -24905,6 +24947,8 @@ export class AgentDaemon extends EventEmitter {
       result = editQueuedFollowUp(input, events, runtime, persist);
     }
     await this.timelineRowsCommitted(task.id);
+    // At once, so that the window reads the saved message as one it can send or steer.
+    if (input.editId) this.holdQueuedTaskInput({ ...input, editId: input.editId, hold: false });
     return result;
   }
 

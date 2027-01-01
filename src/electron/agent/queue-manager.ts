@@ -20,6 +20,7 @@ import {
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { sameRunState } from "../database/run-state-sql";
 import { APPROVAL_WAIT_MAX_PAUSE_MS } from "./approval-timeouts";
+import { queuedEditHolds } from "./queued-edit-holds";
 import { getUserDataDir } from "../utils/user-data-dir";
 
 const LEGACY_SETTINGS_FILE = "queue-settings.json";
@@ -501,10 +502,15 @@ export class TaskQueueManager {
     console.log("[TaskQueueManager] Settings saved to encrypted database");
 
     // Process queue in case we increased concurrency
+    this.startWaitingTasks();
+    this.emitQueueUpdate();
+  }
+
+  /** Start waiting tasks if there are free slots, such as after an edit has closed. */
+  startWaitingTasks(): void {
     void this.processQueue().catch((error: unknown) =>
       console.error("[TaskQueueManager] Failed to process the queue:", error),
     );
-    this.emitQueueUpdate();
   }
 
   // ===== Private Methods =====
@@ -513,8 +519,11 @@ export class TaskQueueManager {
    * Process the queue - start tasks if slots are available
    */
   private async processQueue(): Promise<void> {
-    while (this.canStartImmediately() && this.queued.length > 0) {
-      const entry = this.queued.shift()!;
+    while (this.canStartImmediately()) {
+      // A first message that is being edited keeps its place; the tasks behind it go ahead.
+      const next = this.queued.findIndex(({ id }) => !queuedEditHolds.isHeld(id, id));
+      if (next < 0) break;
+      const [entry] = this.queued.splice(next, 1);
       const nextTaskId = entry.id;
       const task = this.callbacks.getTaskById(nextTaskId);
 

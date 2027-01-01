@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task } from "../../../shared/types";
 import { TaskQueueManager } from "../queue-manager";
+import { queuedEditHolds } from "../queued-edit-holds";
 
 vi.mock("../../database/SecureSettingsRepository", () => ({
   SecureSettingsRepository: {
@@ -47,6 +48,23 @@ describe("queue admission and restart ownership", () => {
   afterEach(() => {
     queue.destroy();
     vi.useRealTimers();
+  });
+
+  it("passes over a first message that is being edited until its editor closes", async () => {
+    const edited = task("edited");
+    const other = task("other", { createdAt: 2 });
+    for (const item of [edited, other]) rows.set(item.id, item);
+    queuedEditHolds.hold(edited.id, edited.id, "editor", () => {});
+    await queue.initialize([edited, other], []);
+    expect(start.mock.calls.map(([item]) => item.id)).toEqual(["other"]);
+    await queue.onTaskFinished("other");
+    expect(start).toHaveBeenCalledOnce();
+    expect(queue.isQueued(edited.id)).toBe(true);
+
+    queuedEditHolds.release(edited.id, edited.id, "editor");
+    queue.startWaitingTasks();
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    expect(start.mock.calls[1][0].id).toBe("edited");
   });
 
   it.each(["live", "recovered"])(

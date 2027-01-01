@@ -588,6 +588,7 @@ import { admitClaudeCodeTurn, type ClaudeCodeTurn } from "./claude-code/admissio
 import { ownAgentLimit } from "./own-agent-limit";
 import { CHATGPT_PLAN } from "../../shared/usage-limit-wait";
 import { canAddToClaudeCodeTurn, claudeCodeTurnPermits } from "./claude-code/provenance";
+import { queuedEditHolds, waitsBehindEdit } from "./queued-edit-holds";
 import { CONTINUE_AFTER_RESTART_PROMPT, continueAfterRestart } from "./claude-code/resume";
 import type { ClaudeCodeRunner } from "./claude-code/runner";
 import { getInteractionModeSelection, isPlanMode, isPlanning } from "../../shared/interaction-mode";
@@ -44872,6 +44873,11 @@ Return ONLY a JSON object:
     return this.getSessionRuntime().hasPendingFollowUps;
   }
 
+  /** Whether a waiting message can start a turn now. One that is being edited cannot. */
+  get hasDeliverableFollowUp(): boolean {
+    return this.getSessionRuntime().hasDeliverableFollowUp;
+  }
+
   hasPendingFollowUpMessage(messageId: string): boolean {
     return this.getSessionRuntime().hasPendingFollowUpMessage(messageId);
   }
@@ -49032,6 +49038,7 @@ Return ONLY a JSON object:
     messageId: string,
   ): "can_send" | "can_steer" | "sending" | "steering" | "waiting" {
     if (this.sendingNow.has(messageId)) return "sending";
+    if (queuedEditHolds.isHeld(this.task.id, messageId)) return "waiting";
     if (this.steeringNext.has(messageId) && this.isRunning) return "sending";
     const runner = this.acpxRuntimeRunner;
     const runtime = this.getSessionRuntime();
@@ -49094,6 +49101,11 @@ Return ONLY a JSON object:
     this.sendSteeringMessages();
   }
 
+  private isBehindEdit(messageId: string): boolean {
+    const { pendingFollowUps } = this.getSessionRuntime().state.queues;
+    return waitsBehindEdit(this.task.id, messageId, pendingFollowUps);
+  }
+
   private sendSteeringMessages(): void {
     this.steeringChain = this.steeringChain.then(async () => {
       // One that is refused goes back into the set, so this round works from a copy.
@@ -49101,7 +49113,9 @@ Return ONLY a JSON object:
       for (const messageId of waiting) {
         this.steeringNext.delete(messageId);
         // It may have started a turn of its own, or been changed so that it has to.
-        if (this.queuedMessageState(messageId) !== "can_send") continue;
+        // Closing an editor steers the messages that waited behind it again.
+        if (this.queuedMessageState(messageId) !== "can_send" || this.isBehindEdit(messageId))
+          continue;
         try {
           await this.sendQueuedMessageNow(messageId);
         } catch {
@@ -49134,7 +49148,13 @@ Return ONLY a JSON object:
       const images = await loadClaudeImages(find()?.images, this.getExternalRuntimeLabel());
       // Read after the wait: the turn may have ended and taken the message meanwhile.
       const pending = find();
-      if (!pending || !this.isRunning || runner !== this.acpxRuntimeRunner) throw unavailable();
+      if (
+        !pending ||
+        !this.isRunning ||
+        runner !== this.acpxRuntimeRunner ||
+        queuedEditHolds.isHeld(this.task.id, messageId)
+      )
+        throw unavailable();
       if (reviewedMessage !== undefined && pending.message !== reviewedMessage)
         throw new Error("This queued message changed. Check the updated message and try again.");
       if (!canAddToClaudeCodeTurn(this.task.id, pending) || this.needsOutsideTurnOfItsOwn(pending))

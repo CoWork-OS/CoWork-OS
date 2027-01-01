@@ -26,11 +26,11 @@ export class RentedMachines {
   ) {}
 
   /** Fails before money is spent when the machine could not be added to the list later. */
-  checkRoom(name: string, entries: readonly RentalEntry[]): void {
+  checkRoom(name: string, entries: readonly RentalEntry[], identityFile?: string): void {
     const problem = describeGpuMachineError({
       name,
       host: "127.0.0.1",
-      identityFile: this.identityFile,
+      identityFile: identityFile ?? this.identityFile,
     });
     if (problem) throw new Error(problem);
     const machines = this.settings.list();
@@ -52,7 +52,8 @@ export class RentedMachines {
     address: InstanceAddress,
     baseFolder: string | undefined,
   ): GpuMachine | undefined {
-    const { settings, identityFile } = this;
+    const { settings } = this;
+    const identityFile = notes.identityFile ?? this.identityFile;
     let machine = rental.machineId ? settings.get(rental.machineId) : undefined;
     const restoreId =
       !machine && notes.restoreMachineId === rental.machineId ? rental.machineId : undefined;

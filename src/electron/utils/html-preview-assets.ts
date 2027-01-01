@@ -25,6 +25,14 @@ export class HtmlPreviewAccessError extends Error {
 
 const STYLE_LINK_RE = /<link\b[^>]*>/gi;
 const SCRIPT_SRC_RE = /<script\b[^>]*\bsrc\s*=\s*(["'])([^"']+)\1[^>]*>\s*<\/script>/gi;
+const STYLE_BLOCK_RE = /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi;
+const CSS_URL_RE = /url\(\s*(["']?)([^"')]+)\1\s*\)/gi;
+const FONT_TYPES: Record<string, string> = {
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+};
 const ATTR_RE = /\s([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(["'])(.*?)\2/g;
 
 function getAttributes(tag: string): Record<string, string> {
@@ -85,6 +93,7 @@ async function readInlineableAsset(
     realpathFile: (filePath: string) => Promise<string>;
     authorizeReadPath?: (filePath: string) => Promise<string>;
   },
+  read: (filePath: string) => Promise<string> = state.readTextFile,
 ): Promise<string | null> {
   let readablePath = assetPath;
   if (state.workspaceRoot) {
@@ -108,9 +117,58 @@ async function readInlineableAsset(
   const stat = await state.statFile(readablePath);
   if (stat.size > MAX_INLINE_ASSET_BYTES) return null;
   if (state.totalBytes + stat.size > MAX_TOTAL_INLINE_ASSET_BYTES) return null;
-  const content = await state.readTextFile(readablePath);
+  const content = await read(readablePath);
   state.totalBytes += stat.size;
   return content;
+}
+
+function decodeAddress(address: string): string {
+  try {
+    return decodeURIComponent(address);
+  } catch {
+    return address;
+  }
+}
+
+/** A stylesheet's own addresses start from its folder; moved into the page, from the page's. */
+function rebaseStyleAddresses(css: string, stylesheetPath: string, baseDir: string): string {
+  return css.replace(CSS_URL_RE, (whole, _quote: string, rawUrl: string) => {
+    const address = stripUrlDecorators(rawUrl);
+    if (!address || /^([a-z][a-z0-9+.-]*:|[/\\])/i.test(address)) return whole;
+    const target = path.resolve(path.dirname(stylesheetPath), decodeAddress(address));
+    const relative = path.relative(baseDir, target).split(path.sep).map(encodeURIComponent);
+    // A fragment picks one picture out of an SVG, so what follows the path stays.
+    const suffix = rawUrl.trim().slice(address.length);
+    return `url("${relative.join("/")}${suffix}")`;
+  });
+}
+
+/** Puts the page's font files into its styles: a sandboxed page is not allowed to fetch them. */
+async function inlineFonts(
+  html: string,
+  readFont: (address: string) => Promise<string | null>,
+): Promise<string> {
+  const fonts = new Map<string, string>();
+  for (const [, , css] of html.matchAll(STYLE_BLOCK_RE)) {
+    for (const [, , rawUrl] of css.matchAll(CSS_URL_RE)) {
+      const address = stripUrlDecorators(rawUrl);
+      const type = FONT_TYPES[path.extname(address).toLowerCase()];
+      if (!type || fonts.has(address) || /^([a-z][a-z0-9+.-]*:|\/\/|\\)/i.test(address)) continue;
+      const data = await readFont(address).catch(() => null);
+      if (data !== null) fonts.set(address, `url("data:${type};base64,${data}")`);
+    }
+  }
+  if (fonts.size === 0) return html;
+  return html.replace(
+    STYLE_BLOCK_RE,
+    (_block, opening: string, css: string, closing: string) =>
+      opening +
+      css.replace(
+        CSS_URL_RE,
+        (whole, _quote: string, rawUrl: string) => fonts.get(stripUrlDecorators(rawUrl)) ?? whole,
+      ) +
+      closing,
+  );
 }
 
 export async function inlineLocalHtmlPreviewAssets({
@@ -157,7 +215,7 @@ export async function inlineLocalHtmlPreviewAssets({
         tag,
         replacement:
           `<style data-cowork-inline-asset="${escapeAttributeContent(attrs.href)}">\n` +
-          `${escapeStyleContent(css)}\n</style>`,
+          `${escapeStyleContent(rebaseStyleAddresses(css, assetPath, baseDir))}\n</style>`,
       });
     } catch (error) {
       if (error instanceof HtmlPreviewAccessError) throw error;
@@ -166,8 +224,17 @@ export async function inlineLocalHtmlPreviewAssets({
   }
 
   for (const { tag, replacement } of styleReplacements) {
-    output = output.replace(tag, replacement);
+    output = output.replace(tag, () => replacement);
   }
+
+  const fontState = { ...state, totalBytes: 0 };
+  output = await inlineFonts(output, async (address) => {
+    const fontPath = path.resolve(baseDir, decodeAddress(address).replace(/^\/+/, ""));
+    if (relativePathEscapes(path.relative(path.resolve(workspaceRoot ?? baseDir), fontPath))) {
+      return null;
+    }
+    return readInlineableAsset(fontPath, fontState, (filePath) => fs.readFile(filePath, "base64"));
+  });
 
   const scriptReplacements: Array<{ tag: string; replacement: string }> = [];
   // Deferred classic scripts ran after parsing when external; inlined they would run at once,
@@ -211,7 +278,7 @@ export async function inlineLocalHtmlPreviewAssets({
   }
 
   for (const { tag, replacement } of scriptReplacements) {
-    output = output.replace(tag, replacement);
+    output = output.replace(tag, () => replacement);
   }
   if (deferredScripts.length > 0) {
     const closingBody = output.toLowerCase().lastIndexOf("</body>");

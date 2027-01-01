@@ -1,0 +1,66 @@
+/* The question before a GPU machine is rented. The frame is the app card's. */
+.rental-card-sums,
+.rental-card-facts {
+  margin: 0;
+}
+
+.rental-card-sums {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.rental-card-sums > div {
+  flex: 1 1 180px;
+  padding: 10px 12px;
+}
+
+.rental-card-sums > div + div {
+  border-left: 1px solid var(--color-border-subtle);
+}
+
+.rental-card-sums dt,
+.rental-card-sums dd,
+.rental-card-facts dd {
+  margin: 0;
+}
+
+.rental-card-sums dt,
+.rental-card-sums dd {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--color-text-secondary);
+}
+
+.rental-card-sums dt + dd {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.rental-card-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--color-border-subtle);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.rental-card-facts > div {
+  display: flex;
+  gap: 12px;
+}
+
+.rental-card-facts dt {
+  flex: 0 0 68px;
+  color: var(--color-text-secondary);
+}
+
+.rental-card-facts dd {
+  min-width: 0;
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}

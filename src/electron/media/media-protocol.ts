@@ -66,7 +66,7 @@ function isSupportedMediaFile(resolvedPath: string, mimeType: string): boolean {
   return ALLOWED_EXTENSIONS.has(ext) && ALLOWED_MIME_TYPES.has(mimeType.toLowerCase());
 }
 
-function createErrorResponse(statusCode: number, message: string): Response {
+export function mediaErrorResponse(statusCode: number, message: string): Response {
   return new Response(message, {
     status: statusCode,
     headers: {
@@ -113,6 +113,48 @@ function parseRangeHeader(
     start,
     end: Math.min(end, size - 1),
   };
+}
+
+/** A file's bytes, or the part a player asked for. The caller has checked that it may be read. */
+export function mediaFileResponse(
+  resolvedPath: string,
+  size: number,
+  mimeType: string,
+  rangeHeader: string | null,
+  extraHeaders: Record<string, string> = {},
+): Response {
+  const baseHeaders = {
+    ...extraHeaders,
+    "Content-Type": mimeType,
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "private, no-store",
+  };
+
+  if (!rangeHeader) {
+    const stream = fs.createReadStream(resolvedPath);
+    return new Response(Readable.toWeb(stream) as RequestInit["body"], {
+      status: 200,
+      headers: { ...baseHeaders, "Content-Length": String(size) },
+    });
+  }
+
+  const range = parseRangeHeader(rangeHeader, size);
+  if (!range) {
+    return new Response(null, {
+      status: 416,
+      headers: { ...baseHeaders, "Content-Range": `bytes */${size}` },
+    });
+  }
+
+  const stream = fs.createReadStream(resolvedPath, { start: range.start, end: range.end });
+  return new Response(Readable.toWeb(stream) as RequestInit["body"], {
+    status: 206,
+    headers: {
+      ...baseHeaders,
+      "Content-Length": String(range.end - range.start + 1),
+      "Content-Range": `bytes ${range.start}-${range.end}/${size}`,
+    },
+  });
 }
 
 export function registerMediaScheme(): void {
@@ -192,21 +234,21 @@ export function registerMediaProtocol(): void {
       const url = new URL(request.url);
       token = decodeURIComponent(url.pathname).replace(/^\/+/, "");
     } catch {
-      return createErrorResponse(400, "Invalid media URL");
+      return mediaErrorResponse(400, "Invalid media URL");
     }
 
     if (!token) {
-      return createErrorResponse(400, "Missing media token");
+      return mediaErrorResponse(400, "Missing media token");
     }
 
     const record = mediaTokenStore.get(token);
     if (!record) {
-      return createErrorResponse(404, "Media token not found");
+      return mediaErrorResponse(404, "Media token not found");
     }
 
     if (record.expiresAt <= Date.now()) {
       mediaTokenStore.delete(token);
-      return createErrorResponse(403, "Media token expired");
+      return mediaErrorResponse(403, "Media token expired");
     }
 
     const resolvedPath = path.resolve(record.resolvedPath);
@@ -216,57 +258,24 @@ export function registerMediaProtocol(): void {
       !isSupportedMediaFile(resolvedPath, record.mimeType)
     ) {
       mediaTokenStore.delete(token);
-      return createErrorResponse(403, "Forbidden");
+      return mediaErrorResponse(403, "Forbidden");
     }
 
     if (!fs.existsSync(resolvedPath)) {
       mediaTokenStore.delete(token);
-      return createErrorResponse(404, "Media file not found");
+      return mediaErrorResponse(404, "Media file not found");
     }
 
     const stats = await fs.promises.stat(resolvedPath);
     if (!stats.isFile()) {
-      return createErrorResponse(404, "Media file not found");
+      return mediaErrorResponse(404, "Media file not found");
     }
 
-    const baseHeaders = {
-      "Content-Type": record.mimeType,
-      "Accept-Ranges": "bytes",
-      "Cache-Control": "private, no-store",
-    };
-
-    const rangeHeader = request.headers.get("range");
-    if (!rangeHeader) {
-      const stream = fs.createReadStream(resolvedPath);
-      return new Response(Readable.toWeb(stream) as RequestInit["body"], {
-        status: 200,
-        headers: {
-          ...baseHeaders,
-          "Content-Length": String(stats.size),
-        },
-      });
-    }
-
-    const range = parseRangeHeader(rangeHeader, stats.size);
-    if (!range) {
-      return new Response(null, {
-        status: 416,
-        headers: {
-          ...baseHeaders,
-          "Content-Range": `bytes */${stats.size}`,
-        },
-      });
-    }
-
-    const contentLength = range.end - range.start + 1;
-    const stream = fs.createReadStream(resolvedPath, { start: range.start, end: range.end });
-    return new Response(Readable.toWeb(stream) as RequestInit["body"], {
-      status: 206,
-      headers: {
-        ...baseHeaders,
-        "Content-Length": String(contentLength),
-        "Content-Range": `bytes ${range.start}-${range.end}/${stats.size}`,
-      },
-    });
+    return mediaFileResponse(
+      resolvedPath,
+      stats.size,
+      record.mimeType,
+      request.headers.get("range"),
+    );
   });
 }

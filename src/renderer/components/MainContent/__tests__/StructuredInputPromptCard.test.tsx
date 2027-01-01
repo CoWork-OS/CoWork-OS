@@ -516,3 +516,52 @@ describe("StructuredInputPromptCard app card", () => {
     expect(render(own)).not.toContain("CoWork OS wants to open");
   });
 });
+
+describe("StructuredInputPromptCard rental card", () => {
+  const rent = request(ASSISTANT_APPROVAL_QUESTION_ID, ["Deny", "Allow once"]);
+  rent.questions[0].rentalCard = {
+    kind: "rent",
+    name: "render-box",
+    machine: "4 × RTX A6000",
+    cloud: "Lambda",
+    region: "Dallas, Texas",
+    hourlyUsd: 4.36,
+    previousHourlyUsd: 4.1,
+    estimateMinutes: 60,
+    estimateUsd: 4.36,
+    budgetUsd: 8.72,
+    runsMs: 7_080_000,
+    disk: "films",
+    sshKey: "laptop",
+    endsItself: false,
+    reason: "A test frame took 40 s.",
+  };
+  const render = (value: InputRequest) =>
+    renderToStaticMarkup(
+      createElement(StructuredInputPromptCard, {
+        request: value,
+        onSubmit: vi.fn(),
+        onDismiss: vi.fn(),
+      }),
+    );
+
+  it("keeps estimate and budget apart, quotes the agent and names the amount on the button", () => {
+    const html = render(rent);
+    expect(html).toContain("Rent 4 × RTX A6000 at Lambda?");
+    expect(html).toContain("“A test frame took 40 s.”");
+    expect(html).toMatch(/<dt>Estimate<\/dt><dd>about \$4\.36<\/dd>/);
+    expect(html).toMatch(/<dt>Budget<\/dt><dd>at most \$8\.72<\/dd>/);
+    expect(html).toContain("$4.36 an hour, up from $4.10");
+    expect(html).toContain("films, stays afterwards");
+    expect(html).toContain("keep CoWork OS open");
+    expect(html).toMatch(/Rent for up to \$8\.72<kbd/);
+    expect(html).toMatch(/Deny<kbd[^>]*>Esc<\/kbd>/);
+    expect(html).not.toContain("Always allow");
+  });
+
+  it("is only for approvals: an agent's own question never draws one", () => {
+    const own = request("choose_machine", ["Yes", "No"]);
+    own.questions[0].rentalCard = rent.questions[0].rentalCard;
+    expect(render(own)).not.toContain("at most $8.72");
+  });
+});

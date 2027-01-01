@@ -24,6 +24,7 @@ import {
   type StudioCloudId,
   type StudioCloudMachine,
   type StudioCloudMachines,
+  type StudioSshKeyCandidate,
   type StudioEndConfirmation,
   type StudioEndReview,
   type StudioMachine,
@@ -51,7 +52,12 @@ import { MachineKey, type RunKeygen } from "./machine-key";
 import { observe, observeMissing } from "./observe";
 import {
   agreedEnd,
+  billedMinutes,
+  budgetHours,
+  budgetIsUsedUp,
+  budgetStopAt,
   budgetVersion,
+  budgetWarnAt,
   MONTH_LIMIT_KEY,
   cents,
   closeBilling,
@@ -72,8 +78,11 @@ import {
   runningRate,
   SEARCH_MS,
   SETTLE_MS,
+  STOP_AHEAD_MS,
+  taskEstimate,
   type EndOrder,
   type RentalEntry,
+  type RentalTask,
 } from "./policy";
 import { isPlausibleKey, type ProviderKeyStore } from "./provider-keys";
 import { plainText, type FetchLike, type ProviderDeps } from "./providers/http";
@@ -82,12 +91,15 @@ import { RunpodProvider } from "./providers/runpod";
 import { ShadeformProvider } from "./providers/shadeform";
 import {
   ProviderError,
+  type CloudDisk,
   type CloudProvider,
   type InstanceAddress,
   type LaunchRequest,
   type ProviderInstance,
 } from "./providers/types";
 import { RentedMachines, sameAddress, type RentalMachineSettings } from "./rented-machines";
+import { SshKeyChoice } from "./ssh-key-choice";
+import { leftThereText, type TaskLeft } from "./task-files";
 
 const log = createLogger("StudioRentals");
 
@@ -96,6 +108,10 @@ const BUSY_TICK_MS = 15_000;
 const TICK_MS = 30_000;
 const DOUBT_TICK_MS = 30 * MINUTE_MS;
 const LIST_EVERY_MS = 3 * MINUTE_MS;
+/** What a new machine has to show before it is called ready, and how long that may take. */
+const STEADY_ANSWERS = 3;
+const STEADY_GAP_MS = 4_000;
+const STEADY_WITHIN_MS = 5 * MINUTE_MS;
 /** A timer this late means that the computer slept. */
 const SLEPT_MS = 90_000;
 const DOUBT_MS = 24 * 60 * MINUTE_MS;
@@ -109,6 +125,8 @@ const BUSY_CARD_MS = 90_000;
 const IDLE_READING_MS = 2 * MINUTE_MS;
 /** A machine that was to end by itself and rests this long without it is worth a warning. */
 const HELD_MS = 10 * MINUTE_MS;
+/** Nobody works with a machine whose session is over, so the person is told sooner. */
+const HELD_AFTER_TASK_MS = 2 * MINUTE_MS;
 /** Looking through all files of a machine is not done in every round. */
 const LOOK_AGAIN_MS = 5 * MINUTE_MS;
 /** A slow disk check must not trap a person on a machine that keeps costing money. */
@@ -116,6 +134,8 @@ const REVIEW_WAIT_MS = 15_000;
 /** Closed rentals stay in the list this long. */
 const SHOWN_MS = 90 * 24 * 60 * MINUTE_MS;
 const MAX_USD = 100_000;
+/** Well within STOP_AHEAD_MS, so that an end that fails once can be ordered again in time. */
+const BUDGET_TICK_MS = 15_000;
 const MAX_HOURS = 24 * 31;
 const PROVIDER_NAME_LIMIT = 50;
 const TAG_PATTERN = /cowork-[0-9a-f]{8}-[0-9a-f]{3}(?![0-9a-z])/;
@@ -139,6 +159,47 @@ const updateSchema = z.object({
   capUsd: usd.optional(),
   endWhenDone: z.boolean().optional(),
 });
+
+/** What a session asks for. The person has agreed to every part of it before `rentForTask`. */
+const taskRentSchema = z.object({
+  offerId: z.string().min(1).max(600),
+  name: z.string().trim().min(1).max(STUDIO_LIMITS.name),
+  taskId: z.string().min(1).max(200),
+  workMinutes: z
+    .number()
+    .finite()
+    .positive()
+    .max(MAX_HOURS * 60),
+  budgetUsd: usd,
+  disk: z.string().min(1).max(200).optional(),
+});
+
+export type TaskRentInput = z.infer<typeof taskRentSchema>;
+
+/** Facts for the person's decision, all read here and from the provider. */
+export interface TaskRentQuote {
+  offer: StudioOffer;
+  estimate: { minutes: number; usd: number };
+  budgetUsd: number;
+  /** How long the budget lasts if the machine is rented now. */
+  runsMs: number;
+  disk?: CloudDisk;
+  sshKey: string;
+  /** False: CoWork has to be open for the budget to end it. */
+  endsItself: boolean;
+}
+
+export interface ExtensionQuote {
+  rental: StudioRental;
+  /** When the higher budget would end the machine. */
+  stopsAt: number;
+  endsItself: boolean;
+}
+
+export interface TaskRentalView {
+  rental: StudioRental;
+  billedMinutes: number;
+}
 
 export interface RentalServiceDeps extends StudioBase {
   activity: MachineActivity;
@@ -168,8 +229,18 @@ export interface RentalServiceDeps extends StudioBase {
    * up, and the person has to confirm its host key.
    */
   checkMachine: (machineId: string) => Promise<StudioMachine["reachable"] | undefined>;
+  /** Over a new connection: whether the machine's own start is over. Fails without an answer. */
+  hasBooted: (machineId: string) => Promise<boolean>;
   keyStore: ProviderKeyStore;
   runKeygen: RunKeygen;
+  /** Whether a session is over: finished, failed, cancelled or deleted. */
+  taskOver?: (taskId: string) => Promise<boolean>;
+  /** What a session has running on a machine, and which of its files are only there. */
+  taskLeft?: (rentalId: string, machineId: string, taskId: string) => Promise<TaskLeft>;
+  /** A machine a session rented is gone for good. */
+  rentalEnded?: (rentalId: string) => Promise<void>;
+  /** Tells the person about a machine a session rented, wherever they are in the app. */
+  tellPerson?: (taskId: string, alert: StudioAlert) => void;
   /** Called when the computer woke up. */
   onResume?: (listener: () => void) => () => void;
   /** Waits between requests to one provider. */
@@ -192,9 +263,14 @@ type Offers = Awaited<ReturnType<RentalPort["offers"]>>;
 export class RentalService implements RentalPort, StudioPart {
   private readonly ledger: RentalLedger;
   private readonly machineKey: MachineKey;
+  private readonly sshKeys: SshKeyChoice;
+  /** Alerts about sessions' machines that the person was told of outside the Studio. */
+  private readonly told = new Set<string>();
   private readonly machines: RentedMachines;
   private readonly providers: Record<StudioCloudId, CloudProvider>;
   private readonly cloudStates = new Map<StudioCloudId, CloudState>();
+  /** When a machine that is not ready yet first answered. */
+  private readonly answeredSince = new Map<string, number>();
   /** Kept in memory only: after a restart or a sleep the person gets the full time again. */
   private readonly countdowns = new Map<string, { startedAt: number; endsAt: number }>();
   /** Machines that could end but don't, and when their files were last looked through. */
@@ -211,13 +287,17 @@ export class RentalService implements RentalPort, StudioPart {
   private round: Promise<void> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private dueAt: number | null = null;
+  private budgetTimer: NodeJS.Timeout | null = null;
+  private budgetStop: Promise<void> | null = null;
   private offersCache: { at: number; answer: Promise<Offers> } | null = null;
+  private keyKnown: boolean | null = null;
   private stopResume: (() => void) | null = null;
   private started = false;
 
   constructor(private readonly deps: RentalServiceDeps) {
     this.ledger = new RentalLedger(deps.store, () => deps.publish({ scope: "machines" }));
     this.machineKey = new MachineKey(deps.dataDir, deps.runKeygen);
+    this.sshKeys = new SshKeyChoice(deps.store, this.machineKey, deps.runKeygen);
     this.machines = new RentedMachines(deps.settings, this.machineKey.identityFile);
     this.providers = {
       lambda: this.connect("lambda", () => this.requireKey("lambda")),
@@ -226,12 +306,16 @@ export class RentalService implements RentalPort, StudioPart {
     };
   }
 
+  private pause(ms: number): Promise<void> {
+    return this.deps.pause?.(ms) ?? new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
   private connect(cloud: StudioCloudId, key: () => string): CloudProvider {
     const shared: ProviderDeps = {
       fetch: this.deps.fetch,
       key,
       now: this.deps.now,
-      pause: this.deps.pause ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+      pause: (ms) => this.pause(ms),
     };
     if (cloud === "lambda") return new LambdaProvider(shared);
     if (cloud === "shadeform") return new ShadeformProvider(shared);
@@ -247,6 +331,10 @@ export class RentalService implements RentalPort, StudioPart {
     if (this.started || this.stopping.signal.aborted) return;
     this.started = true;
     this.stopResume = this.deps.onResume?.(() => this.wake()) ?? null;
+    // Apart from the rounds: one that compares a machine's files can take longer than the time
+    // between a budget stop and the last of the money of another machine.
+    this.budgetTimer = setInterval(() => void this.track(this.stopOverBudget()), BUDGET_TICK_MS);
+    this.budgetTimer.unref?.();
     // The providers are asked in the background: a slow one must not hold up the app.
     void this.tick(true);
   }
@@ -265,6 +353,8 @@ export class RentalService implements RentalPort, StudioPart {
     this.stopResume = null;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    if (this.budgetTimer) clearInterval(this.budgetTimer);
+    this.budgetTimer = null;
     this.stopping.abort();
     await Promise.allSettled([...this.working, this.round]);
   }
@@ -362,8 +452,12 @@ export class RentalService implements RentalPort, StudioPart {
   private async runRound(force: boolean): Promise<void> {
     await this.ledger.load();
     await this.markLostLaunches();
+    // First of all: a provider that does not answer must not hold up the end of a budget.
+    await this.stopOverBudget();
     await Promise.all(STUDIO_CLOUDS.map((cloud) => this.checkCloud(cloud, force)));
     if (this.stopping.signal.aborted) return;
+    // The answers can have brought a higher price.
+    await this.stopOverBudget();
     await Promise.all(
       this.ledger
         .open()
@@ -375,8 +469,57 @@ export class RentalService implements RentalPort, StudioPart {
     );
     await this.closeJobs();
     this.machines.dropEnded(this.ledger.all());
+    this.tellAboutTasks();
     // Time alone changes costs and alerts, so an open page reads them again.
     if (this.ledger.open().length > 0) this.deps.publish({ scope: "machines" });
+  }
+
+  /**
+   * A session may spend what the person agreed to and nothing more, also on a cloud that ends
+   * nothing itself. After a sleep or a restart an overdue machine is ended in the first round.
+   */
+  private stopOverBudget(): Promise<void> {
+    // A round and the timer can come at the same moment; one request is enough.
+    this.budgetStop ??= this.endOverBudget().finally(() => {
+      this.budgetStop = null;
+    });
+    return this.budgetStop;
+  }
+
+  private async endOverBudget(): Promise<void> {
+    if (this.stopping.signal.aborted) return;
+    const now = this.deps.now();
+    const open = this.ledger.open();
+    await Promise.all(
+      open.map(async (entry) => {
+        const { id } = entry.rental;
+        try {
+          if (budgetIsUsedUp(entry, now)) {
+            log.info(`The budget of rental ${id} is used up. Ending it.`);
+            await this.orderEnd(id, "budget");
+          } else if (entry.endOrder?.reason === "budget") {
+            // The provider may have refused; that must not wait for the round either.
+            await this.retryEnd(entry);
+          }
+        } catch (error) {
+          log.error(`Rental ${id} could not be ended at its budget:`, error);
+        }
+      }),
+    );
+  }
+
+  /** The Studio's page shows every alert. A session's machine also matters to who never opens it. */
+  private tellAboutTasks(): void {
+    const { tellPerson } = this.deps;
+    if (!tellPerson) return;
+    for (const alert of this.alerts()) {
+      const taskId = alert.rentalId && this.ledger.get(alert.rentalId)?.notes.task?.taskId;
+      if (!taskId || this.told.has(alert.id)) continue;
+      if (alert.level !== "urgent" && !["safe_to_end", "rental_ending"].includes(alert.kind))
+        continue;
+      this.told.add(alert.id);
+      tellPerson(taskId, alert);
+    }
   }
 
   /** Jobs of a machine that is gone are over; otherwise they would run, and cost, for days. */
@@ -555,6 +698,12 @@ export class RentalService implements RentalPort, StudioPart {
     if (isClosed(entry.rental.state)) {
       this.countdowns.delete(id);
       this.held.delete(id);
+      this.answeredSince.delete(id);
+      if (entry.notes.task && missingSince(entry) === undefined) {
+        await this.deps
+          .rentalEnded?.(id)
+          .catch((error) => log.warn("The list of saved files could not be cleared:", error));
+      }
       return;
     }
     if (entry.endOrder) {
@@ -658,11 +807,34 @@ export class RentalService implements RentalPort, StudioPart {
     const answers = await this.deps.checkMachine(machineId).catch(() => undefined);
     // A found machine may belong to another computer whose key this one doesn't have.
     if (answers !== "yes" && answers !== "needs_trust" && !entry.rental.recovered) return;
+    if (answers === "yes" && !entry.rental.recovered && !(await this.isSteady(id, machineId)))
+      return;
+    this.answeredSince.delete(id);
     await this.ledger.change(id, (fresh) =>
       fresh.rental.state === "starting"
-        ? { rental: { state: "ready", readyAt: fresh.rental.readyAt ?? this.deps.now() } }
+        ? {
+            notes: { startup: undefined },
+            rental: { state: "ready", readyAt: fresh.rental.readyAt ?? this.deps.now() },
+          }
         : null,
     );
+  }
+
+  /**
+   * The first login can come while the machine still sets itself up and restarts its SSH server,
+   * and the next ones then fail. So it has to have finished that and answer several times in a row.
+   */
+  private async isSteady(id: string, machineId: string): Promise<boolean> {
+    const since = this.answeredSince.get(id) ?? this.deps.now();
+    this.answeredSince.set(id, since);
+    // It costs money meanwhile: one that never gets there is still of more use than none.
+    if (this.deps.now() - since >= STEADY_WITHIN_MS) return true;
+    for (let answers = 0; answers < STEADY_ANSWERS; answers += 1) {
+      if (answers > 0) await this.pause(STEADY_GAP_MS);
+      if (this.stopping.signal.aborted) return false;
+      if (!(await this.deps.hasBooted(machineId).catch(() => false))) return false;
+    }
+    return true;
   }
 
   /**
@@ -859,6 +1031,14 @@ export class RentalService implements RentalPort, StudioPart {
       });
     }
     const current = this.require(rentalId);
+    const { task } = current.notes;
+    if (machineId && task) {
+      const files = await this.deps.taskLeft?.(rentalId, machineId, task.taskId).then(
+        (left) => (left.files.length > 0 ? leftThereText(left.files) : undefined),
+        () => "Files of the session that rented it; CoWork OS can't look at them now",
+      );
+      if (files) lost.unsaved.push({ id: "task-files", name: files, missing: 0 });
+    }
     if (machineId !== current.rental.machineId || rental.instanceId !== current.rental.instanceId) {
       throw new Error("The machine changed. Check its files again.");
     }
@@ -907,18 +1087,21 @@ export class RentalService implements RentalPort, StudioPart {
     const ordered = await this.ledger.orderEnd(
       id,
       { at: this.deps.now(), reason },
-      // The person may have decided to keep it a moment ago, here or in another window.
+      // The person may have decided to keep it, or to pay for more, a moment ago, here or in
+      // another window.
       (fresh) => {
         if (
           reviewed &&
           (fresh.machineId !== reviewed.machineId || fresh.instanceId !== reviewed.instanceId)
         )
           throw new Error("The machine changed. Check its files again.");
-        return (
-          !isClosed(fresh.state) &&
-          (reason === "person" ||
-            (!fresh.recovered && fresh.endWhenDone && fresh.state === "ready"))
-        );
+        if (isClosed(fresh.state)) return false;
+        if (reason === "person") return true;
+        if (fresh.recovered) return false;
+        if (reason === "task") return true;
+        if (reason === "budget")
+          return fresh.capUsd <= rental.capUsd && fresh.endsAt <= rental.endsAt;
+        return fresh.endWhenDone && fresh.state === "ready";
       },
     );
     if (!ordered) return;
@@ -965,7 +1148,11 @@ export class RentalService implements RentalPort, StudioPart {
     const entry = this.ledger.get(id);
     if (!entry) return;
     const { rental } = entry;
-    const wanted = rental.endWhenDone && !rental.recovered && rental.state === "ready";
+    const wanted =
+      rental.endWhenDone &&
+      !rental.recovered &&
+      rental.state === "ready" &&
+      (await this.taskIsOver(entry));
     let verdict: Verdict = "working";
     if (wanted) {
       // Not knowing stops a countdown that runs.
@@ -997,6 +1184,8 @@ export class RentalService implements RentalPort, StudioPart {
       let final = await this.judge(rental);
       if (final === "done") final = await this.lookThrough(rental);
       if (final === "done") final = await this.judge(rental);
+      // Comparing the files takes a while, in which the person may have continued the session.
+      if (final === "done" && !(await this.taskIsOver(entry))) final = "working";
       if (this.stopping.signal.aborted || this.countdowns.get(id) !== countdown) return;
       if (final !== "done") {
         this.hold(rental, final);
@@ -1011,12 +1200,31 @@ export class RentalService implements RentalPort, StudioPart {
     }
   }
 
+  /** True for a person's own rental. A session that can't be read counts as still at work. */
+  private async taskIsOver({ notes }: RentalEntry): Promise<boolean> {
+    if (!notes.task) return true;
+    return (await this.deps.taskOver?.(notes.task.taskId).catch(() => false)) ?? false;
+  }
+
+  /** The session is over, so only what still works there or is not saved can keep its machine. */
+  private async judgeAfterTask(machineId: string): Promise<Verdict> {
+    const { running, unsaved } = await this.deps.unfinishedOn(machineId);
+    if (running.length > 0) return "working";
+    if ((await this.deps.activeOn(machineId)).length > 0) return "working";
+    if (unsaved.length > 0) return { why: `Not all frames of ${unsaved[0].name} are here.` };
+    if (!(await this.isAtRest(machineId))) {
+      return { why: "CoWork OS can't tell whether something still works there." };
+    }
+    return "done";
+  }
+
   /**
    * Whether the work a machine was rented for is over and saved, from what is known here. A single
    * finished test frame is no end of the work, and a machine nobody can read is not at rest.
    */
-  private async judge({ machineId, requestedAt }: StoredRental): Promise<Verdict> {
+  private async judge({ id, machineId, requestedAt }: StoredRental): Promise<Verdict> {
     if (!machineId) return "working";
+    if (this.ledger.get(id)?.notes.task) return this.judgeAfterTask(machineId);
     const busyAt = this.deps.lastBusyAt(machineId);
     if (busyAt !== undefined && this.deps.now() - busyAt < BUSY_CARD_MS) return "working";
     const { running, unsaved } = await this.deps.unfinishedOn(machineId);
@@ -1100,8 +1308,12 @@ export class RentalService implements RentalPort, StudioPart {
         return { why: "CoWork OS cannot check all project folders on this machine." };
       const [left] = describeLeft(files);
       const { unsaved } = await this.deps.unfinishedOn(machineId);
+      const taskId = this.ledger.get(id)?.notes.task?.taskId;
+      const ofTask = taskId ? await this.deps.taskLeft?.(id, machineId, taskId) : undefined;
+      if (ofTask && (ofTask.running.length > 0 || ofTask.others?.length)) return "working";
       if (unsaved.length > 0) why = `Not all frames of ${unsaved[0].name} are here any more.`;
       else if (left) why = `${left.name}.`;
+      else if (ofTask && ofTask.files.length > 0) why = leftThereText(ofTask.files);
     } catch (error) {
       log.warn("A machine that could end could not be looked through:", error);
       why = "CoWork OS can't compare its files with the ones here.";
@@ -1118,7 +1330,8 @@ export class RentalService implements RentalPort, StudioPart {
   private hold({ id, machineId, readyAt }: StoredRental, verdict: Verdict): void {
     const now = this.deps.now();
     const since = (machineId && this.deps.lastBusyAt(machineId)) || (readyAt ?? now);
-    if (typeof verdict === "string" || now - since < HELD_MS) this.held.delete(id);
+    const wait = this.ledger.get(id)?.notes.task ? HELD_AFTER_TASK_MS : HELD_MS;
+    if (typeof verdict === "string" || now - since < wait) this.held.delete(id);
     else this.held.set(id, { since, why: verdict.why });
   }
 
@@ -1151,8 +1364,119 @@ export class RentalService implements RentalPort, StudioPart {
     return this.budgetTurn(() => this.rentNow(rentSchema.parse(input)));
   }
 
+  /**
+   * What a session's machine would cost, for the question to the person. Everything that would
+   * refuse it later refuses it here, so nobody is asked in vain. Nothing is ordered or uploaded.
+   */
+  async quoteForTask(input: TaskRentInput): Promise<TaskRentQuote> {
+    const wanted = taskRentSchema.parse(input);
+    const provider = this.providerOf(wanted.offerId);
+    this.requireKey(provider.cloud);
+    await this.ledger.load();
+    this.refuseWhileUnclear(wanted.taskId);
+    const identityFile = (await this.sshKeys.chosen(provider.cloud))?.file;
+    this.machines.checkRoom(wanted.name, this.ledger.all(), identityFile);
+    const offer = await this.freshOffer(provider, wanted.offerId);
+    const disk = wanted.disk ? await this.diskFor(provider, offer, wanted.disk) : undefined;
+    const estimate = taskEstimate(wanted.workMinutes, offer.hourlyUsd);
+    if (wanted.budgetUsd < estimate.usd) {
+      throw new Error(
+        `The budget of ${dollars(wanted.budgetUsd)} is below the estimated cost of ${dollars(estimate.usd)}, so the machine would be ended before the work is done. Nothing was asked or rented.`,
+      );
+    }
+    const plan = taskPlan(wanted.budgetUsd, offer.hourlyUsd, this.deps.now());
+    await this.checkMonth(mayCostUsd(plan, provider.endsItself));
+    return {
+      offer,
+      estimate,
+      budgetUsd: wanted.budgetUsd,
+      runsMs: plan.endsAt - plan.requestedAt - STOP_AHEAD_MS,
+      ...(disk ? { disk } : {}),
+      sshKey: await this.sshKeys.preview(provider),
+      endsItself: provider.endsItself,
+    };
+  }
+
+  /** Only after the person's yes to the quote with this price. */
+  rentForTask(
+    input: TaskRentInput & { shownHourlyUsd: number; consent?: string },
+  ): Promise<{ rental: StudioRental } | { priceChanged: { hourlyUsd: number } }> {
+    return this.budgetTurn(async () => {
+      const wanted = taskRentSchema.parse(input);
+      const { shownHourlyUsd } = input;
+      const estimate = taskEstimate(wanted.workMinutes, shownHourlyUsd);
+      return this.rentNow(
+        rentSchema.parse({
+          offerId: wanted.offerId,
+          name: wanted.name,
+          hours: budgetHours(wanted.budgetUsd, shownHourlyUsd),
+          capUsd: wanted.budgetUsd,
+          endWhenDone: true,
+          shownHourlyUsd,
+        }),
+        {
+          disk: wanted.disk,
+          consent: input.consent,
+          task: {
+            taskId: wanted.taskId,
+            estimateMinutes: estimate.minutes,
+            estimateUsd: estimate.usd,
+          },
+        },
+      );
+    });
+  }
+
+  /** While nobody knows whether a machine was started, its session does not get another one. */
+  private refuseWhileUnclear(taskId: string): void {
+    const unclear = this.ledger
+      .open()
+      .find(
+        ({ rental, notes }) =>
+          notes.task?.taskId === taskId &&
+          (["requested", "unknown"].includes(rental.state) || notes.unanswered === true) &&
+          !rental.instanceId,
+      );
+    if (!unclear) return;
+    throw new Error(
+      `It is not clear yet whether ${unclear.rental.name} was rented. CoWork OS is looking for it, so no second machine is rented. Check it with gpu_rental_status.`,
+    );
+  }
+
+  private providerOf(offerId: string): CloudProvider {
+    const cloud = STUDIO_CLOUDS.find((one) => offerId.startsWith(`${one}/`));
+    if (!cloud) throw new Error("That offer is not known.");
+    return this.providers[cloud];
+  }
+
+  private async freshOffer(provider: CloudProvider, offerId: string): Promise<StudioOffer> {
+    const offer = (await provider.offers()).find((one) => one.id === offerId);
+    if (offer?.available) return offer;
+    throw new Error(
+      `${STUDIO_CLOUD_LABELS[provider.cloud]} has no free machine of this kind any more.`,
+    );
+  }
+
+  private async diskFor(
+    provider: CloudProvider,
+    offer: StudioOffer,
+    name: string,
+  ): Promise<CloudDisk> {
+    const label = STUDIO_CLOUD_LABELS[provider.cloud];
+    if (!provider.accountDisks) throw new Error(`CoWork OS can't attach a disk at ${label}.`);
+    const named = (await provider.accountDisks()).filter((disk) => disk.name === name);
+    const disk = named.find(({ region }) => region === offer.region);
+    if (disk) return disk;
+    throw new Error(
+      named.length > 0
+        ? `The disk ${name} is in ${named[0].region} and the machine in ${offer.region}. A disk can only be attached in its own region.`
+        : `There is no disk named ${name} in your ${label} account.`,
+    );
+  }
+
   private async rentNow(
     input: z.infer<typeof rentSchema>,
+    extra: { task?: RentalTask; consent?: string; disk?: string } = {},
   ): Promise<{ rental: StudioRental } | { priceChanged: { hourlyUsd: number } }> {
     if (this.stopping.signal.aborted) throw new Error("CoWork OS is closing.");
     if (input.filmId) {
@@ -1164,23 +1488,21 @@ export class RentalService implements RentalPort, StudioPart {
           "Automatic completion needs verified film frames. Set a time and cost limit instead.",
         );
     }
-    const cloud = STUDIO_CLOUDS.find((one) => input.offerId.startsWith(`${one}/`));
-    if (!cloud) throw new Error("That offer is not known.");
-    const provider = this.providers[cloud];
+    const provider = this.providerOf(input.offerId);
+    const { cloud } = provider;
     this.requireKey(cloud);
     await this.ledger.load();
-    this.machines.checkRoom(input.name, this.ledger.all());
+    if (extra.task) this.refuseWhileUnclear(extra.task.taskId);
 
     // Everything slow and free of charge comes first, so the price is read right before renting.
-    const publicKey = await this.machineKey.publicKey();
-    const sshKey = await provider.prepareKey(publicKey);
+    const { file: identityFile } = (await this.sshKeys.chosen(cloud)) ?? {};
+    this.machines.checkRoom(input.name, this.ledger.all(), identityFile);
+    const sshKey = await this.sshKeys.forRental(provider);
     const hostKey = provider.pinsHostKey ? await this.machineKey.hostKey() : undefined;
 
     this.offersCache = null;
-    const offer = (await provider.offers()).find((one) => one.id === input.offerId);
-    if (!offer?.available) {
-      throw new Error(`${STUDIO_CLOUD_LABELS[cloud]} has no free machine of this kind any more.`);
-    }
+    const offer = await this.freshOffer(provider, input.offerId);
+    const disk = extra.disk ? await this.diskFor(provider, offer, extra.disk) : undefined;
     if (offer.hourlyUsd > input.shownHourlyUsd + 0.00005) {
       return { priceChanged: { hourlyUsd: offer.hourlyUsd } };
     }
@@ -1219,9 +1541,18 @@ export class RentalService implements RentalPort, StudioPart {
         agreedHourlyUsd: offer.hourlyUsd,
         ...(provider.stoppedHourlyUsd ? { stoppedHourlyUsd: provider.stoppedHourlyUsd } : {}),
         ...(hostKey ? { hostKey: hostKey.publicKey } : {}),
+        ...(sshKey.identityFile ? { identityFile: sshKey.identityFile } : {}),
+        ...(extra.task ? { task: extra.task } : {}),
+        ...(extra.consent ? { consent: extra.consent } : {}),
+        ...(disk ? { disk: { name: disk.name, mountPoint: disk.mountPoint } } : {}),
       });
       await this.yieldToOtherWindow(rental);
-      await this.launch(provider, rental, { offerId: offer.id, sshKey, hostKey });
+      await this.launch(provider, rental, {
+        offerId: offer.id,
+        sshKey: sshKey.id,
+        hostKey,
+        disk: disk?.name,
+      });
     } finally {
       this.launching.delete(id);
       this.schedule(true);
@@ -1236,7 +1567,7 @@ export class RentalService implements RentalPort, StudioPart {
   private async launch(
     provider: CloudProvider,
     rental: StoredRental,
-    request: Pick<LaunchRequest, "offerId" | "sshKey" | "hostKey">,
+    request: Pick<LaunchRequest, "offerId" | "sshKey" | "hostKey" | "disk">,
   ): Promise<void> {
     let change: RentalChange;
     try {
@@ -1450,6 +1781,176 @@ export class RentalService implements RentalPort, StudioPart {
     return this.view(this.require(rental.id));
   }
 
+  // ---- What a session may do with the machine it rented -------------------------------------------
+
+  /** The machines a session rented, newest first. Reads the list only, so it starts nothing. */
+  async ofTask(taskId: string): Promise<StudioRental[]> {
+    if (this.ledger.state !== "read") await this.readLedger();
+    return Promise.all(
+      this.ledger
+        .all()
+        .filter((entry) => entry.notes.task?.taskId === taskId && !isHidden(entry))
+        .map((entry) => this.view(entry)),
+    );
+  }
+
+  /** From memory, for the results of a session's other tools. */
+  rentedForTask(machineId: string, taskId: string): RentalEntry | undefined {
+    return this.ledger
+      .open()
+      .find(({ rental, notes }) => rental.machineId === machineId && notes.task?.taskId === taskId);
+  }
+
+  async taskRental(rentalId: string, taskId: string): Promise<TaskRentalView> {
+    const entry = this.requireOfTask(rentalId, taskId);
+    return {
+      rental: await this.view(entry),
+      billedMinutes: billedMinutes(entry.notes.periods, this.deps.now()),
+    };
+  }
+
+  private requireOfTask(rentalId: string, taskId: string): RentalEntry {
+    const entry = this.require(rentalId);
+    if (entry.notes.task?.taskId === taskId) return entry;
+    throw new Error(
+      "This session did not rent that machine, so it can't change or end it. The user does that in Studio > Machines.",
+    );
+  }
+
+  /** What more money would change, for the question to the person. */
+  async quoteExtension(
+    rentalId: string,
+    taskId: string,
+    budgetUsd: number,
+  ): Promise<ExtensionQuote> {
+    await this.ledger.load();
+    const entry = this.requireOfTask(rentalId, taskId);
+    const { rental } = entry;
+    const budget = usd.parse(budgetUsd);
+    if (isClosed(rental.state) || entry.endOrder) {
+      throw new Error("This machine is already ended or being ended.");
+    }
+    if (budget <= rental.capUsd) {
+      throw new Error(
+        `The budget is ${dollars(rental.capUsd)} already. Give the new, higher total.`,
+      );
+    }
+    const plan = this.extendedPlan(rental, budget);
+    await this.checkMonth(mayCostUsd(plan, this.endsItself(rental.cloud)), entry);
+    const stopsAt = budgetStopAt({ rental: plan, notes: entry.notes }, this.deps.now());
+    return {
+      rental: await this.view(entry),
+      stopsAt: stopsAt ?? plan.endsAt,
+      endsItself: this.endsItself(rental.cloud),
+    };
+  }
+
+  /** Only after the person's yes. `shownUsd` is the budget the question said it has now. */
+  async extendForTask(
+    rentalId: string,
+    taskId: string,
+    budgetUsd: number,
+    shownUsd: number,
+  ): Promise<StudioRental> {
+    const { rental } = this.requireOfTask(rentalId, taskId);
+    if (rental.capUsd !== shownUsd) {
+      throw new Error("The budget was changed in the meantime. Look at it again.");
+    }
+    const plan = this.extendedPlan(rental, budgetUsd);
+    return this.update({
+      rentalId,
+      capUsd: budgetUsd,
+      hours: (plan.endsAt - rental.requestedAt) / (60 * MINUTE_MS),
+    });
+  }
+
+  private extendedPlan(rental: StoredRental, capUsd: number): StoredRental {
+    const hours = Math.min(MAX_HOURS, budgetHours(capUsd, rental.hourlyUsd));
+    const endsAt = rental.requestedAt + Math.round(hours * 60 * MINUTE_MS);
+    return { ...rental, capUsd, endsAt: Math.max(rental.endsAt, endsAt) };
+  }
+
+  /**
+   * The yes that came with a rental, for its machine as the provider handed it over. Undefined
+   * once the person changed the address, the key file or the host key the machine was given.
+   */
+  consentOn(machine: GpuMachine, taskId: string): string | undefined {
+    const notes = this.rentedForTask(machine.id, taskId)?.notes;
+    if (!notes?.consent || !notes.address) return undefined;
+    const { host, user, port = 22, identityFile, hostKey } = machine;
+    const same =
+      user !== undefined &&
+      sameAddress(notes.address, { host, user, port }) &&
+      identityFile === (notes.identityFile ?? this.machineKey.identityFile) &&
+      (!notes.hostKey || notes.hostKey === hostKey);
+    return same ? notes.consent : undefined;
+  }
+
+  /**
+   * Work of the person or of a Studio agent that the session knows nothing about. What this
+   * computer knows is always named; `unread` says that the machine itself could not be looked at.
+   */
+  async othersOn(rentalId: string, taskId: string): Promise<{ others: string[]; unread: boolean }> {
+    const { machineId } = this.requireOfTask(rentalId, taskId).rental;
+    if (!machineId) return { others: [], unread: false };
+    // First: looking at the machine can take the word "saved" back from a job.
+    const left = await this.deps.leftOn(machineId).catch((error) => {
+      log.warn("The files on a rented machine could not be compared:", error);
+      return null;
+    });
+    const [{ running, unsaved }, turns] = await Promise.all([
+      this.deps.unfinishedOn(machineId).catch(() => this.unfinishedInLedger(machineId)),
+      this.deps.store.openTurns(),
+    ]);
+    return {
+      others: [
+        ...running.map(({ name }) => `The Studio job ${name} runs there`),
+        ...unsaved.map(({ name }) => `Not all frames of the Studio job ${name} are saved`),
+        ...(turns.some((turn) => turn.machineId === machineId)
+          ? ["A Studio agent works there"]
+          : []),
+        ...describeLeft(left?.files ?? []).map(({ name }) => name),
+        ...(left?.unchecked?.length ? ["Some Studio project folders there can't be checked"] : []),
+      ],
+      unread: left === null,
+    };
+  }
+
+  /**
+   * Orders the end of a machine this session rented. `check` has the last word, while nothing new
+   * can start there; with a no nothing is ordered. True when the end is ordered or past.
+   */
+  async endForTask(
+    rentalId: string,
+    taskId: string,
+    check: () => Promise<boolean>,
+  ): Promise<boolean> {
+    const entry = this.requireOfTask(rentalId, taskId);
+    if (isClosed(entry.rental.state) || entry.endOrder) return true;
+    let ordered = false;
+    const checked = await this.deps.activity.finalCheck(entry.rental.machineId, async () => {
+      if (!(await check())) return;
+      await this.orderEnd(rentalId, "task", entry.rental);
+      ordered = true;
+    });
+    if (!checked) {
+      throw new Error("A transfer or a check is in progress on this machine. Try again shortly.");
+    }
+    return ordered;
+  }
+
+  /**
+   * A cloud that ends nothing itself needs this app, and a computer that is awake, for the budget
+   * of a session's machine.
+   */
+  needsAwake(): boolean {
+    return this.ledger.open().some((entry) => this.stopsOnlyHere(entry));
+  }
+
+  private stopsOnlyHere({ rental, notes }: RentalEntry): boolean {
+    return notes.task !== undefined && !this.endsItself(rental.cloud);
+  }
+
   // ---- The list ------------------------------------------------------------------------------------
 
   async rentals(): Promise<StudioRental[]> {
@@ -1496,6 +1997,7 @@ export class RentalService implements RentalPort, StudioPart {
       hourlyUsd,
       ...(open.some(({ rental }) => rentalPriceUnknown(rental)) ? { priceUnknown: true } : {}),
       ...(open.some((entry) => missingSince(entry) !== undefined) ? { unknown: true } : {}),
+      ...(open.some((entry) => this.stopsOnlyHere(entry)) ? { budgetNeedsApp: true } : {}),
     };
   }
 
@@ -1614,9 +2116,27 @@ export class RentalService implements RentalPort, StudioPart {
       lastBusyAt: _busy,
       ...rental
     } = entry.rental;
+    const { task, disk, startup } = entry.notes;
+    const now = this.deps.now();
+    const stopsAt = budgetStopAt(entry, now);
+    const countdown = this.countdowns.get(rental.id);
+    const held = this.held.get(rental.id);
     return {
       ...rental,
-      costUsd: costOf(entry, this.deps.now()),
+      ...(task && stopsAt !== undefined
+        ? {
+            task: {
+              ...task,
+              stopsAt,
+              warnsAt: budgetWarnAt(rental, stopsAt),
+              ...(countdown ? { endingAt: countdown.endsAt } : {}),
+              ...(held ? { kept: held.why } : {}),
+            },
+          }
+        : {}),
+      ...(disk ? { disk } : {}),
+      ...(startup && rental.state === "starting" ? { startup } : {}),
+      costUsd: costOf(entry, now),
       endWhenDone: !rental.recovered && rental.endWhenDone,
       canEndWhenDone: !rental.recovered && (await this.canEndWhenDone(_film)),
     };
@@ -1625,13 +2145,60 @@ export class RentalService implements RentalPort, StudioPart {
   // ---- Keys and offers -------------------------------------------------------------------------------
 
   async clouds(): Promise<StudioCloudAccount[]> {
-    return STUDIO_CLOUDS.map((cloud) => this.account(cloud));
+    return Promise.all(STUDIO_CLOUDS.map((cloud) => this.account(cloud)));
   }
 
-  private account(cloud: StudioCloudId): StudioCloudAccount {
+  /** Disks that could be attached, for the offers of a session. Without a key there are none. */
+  async disks(): Promise<Array<CloudDisk & { cloud: StudioCloudId }>> {
+    const found = await Promise.all(
+      STUDIO_CLOUDS.map(async (cloud) => {
+        const provider = this.providers[cloud];
+        if (!provider.accountDisks || this.deps.keyStore.get(cloud) === undefined) return [];
+        return (await provider.accountDisks(this.stopping.signal)).map((disk) => ({
+          ...disk,
+          cloud,
+        }));
+      }),
+    );
+    return found.flat();
+  }
+
+  /** The key new machines of a cloud get, by name. A problem with it is told in the same words. */
+  async sshKeyLabel(cloud: StudioCloudId): Promise<string> {
+    return this.sshKeys.preview(this.providers[cloud]).catch(messageOf);
+  }
+
+  /** Key files the person's own GPU machines use. */
+  sshKeyCandidates(): StudioSshKeyCandidate[] {
+    const seen = new Set([this.machineKey.identityFile]);
+    return this.deps.settings.list().flatMap(({ id, name, identityFile }) => {
+      if (!identityFile || seen.has(identityFile)) return [];
+      seen.add(identityFile);
+      return [{ machineId: id, machineName: name, file: identityFile }];
+    });
+  }
+
+  /** Null chooses CoWork's own key. Machines that are open keep the key they were rented with. */
+  async setSshKey(cloud: StudioCloudId, file: string | null): Promise<StudioCloudAccount> {
+    if (file === null) await this.sshKeys.useOwn(cloud);
+    else {
+      this.requireKey(cloud);
+      await this.sshKeys.useFile(this.providers[cloud], file);
+    }
+    this.deps.publish({ scope: "machines" });
+    return this.account(cloud);
+  }
+
+  private async account(cloud: StudioCloudId): Promise<StudioCloudAccount> {
     const state = this.cloudStates.get(cloud);
     let hasKey = false;
     let { error } = state ?? {};
+    let sshKey: StudioCloudAccount["sshKey"];
+    try {
+      sshKey = await this.sshKeys.chosen(cloud);
+    } catch (problem) {
+      error = messageOf(problem);
+    }
     try {
       hasKey = this.deps.keyStore.get(cloud) !== undefined;
     } catch {
@@ -1643,6 +2210,7 @@ export class RentalService implements RentalPort, StudioPart {
       endsItself: this.providers[cloud].endsItself,
       ...(error ? { error } : {}),
       ...(state?.checkedAt === undefined ? {} : { checkedAt: state.checkedAt }),
+      ...(sshKey ? { sshKey } : {}),
     };
   }
 
@@ -1690,6 +2258,7 @@ export class RentalService implements RentalPort, StudioPart {
       );
     }
     this.deps.keyStore.set(cloud, value);
+    this.keyKnown = null;
     this.offersCache = null;
     this.cloudStates.set(cloud, unchecked ? { error: unchecked } : { checkedAt: this.deps.now() });
     this.deps.publish({ scope: "machines" });
@@ -1731,9 +2300,25 @@ export class RentalService implements RentalPort, StudioPart {
       );
     }
     this.deps.keyStore.remove(cloud);
+    this.keyKnown = null;
+    // The next account may not know the key that was chosen for this one.
+    await this.sshKeys.useOwn(cloud);
     this.cloudStates.delete(cloud);
     this.offersCache = null;
     this.deps.publish({ scope: "machines" });
+  }
+
+  /** Whether any cloud is connected. Asked before each turn of a session, so it is remembered. */
+  hasKey(): boolean {
+    if (this.keyKnown === null) {
+      try {
+        this.keyKnown = STUDIO_CLOUDS.some((cloud) => this.deps.keyStore.get(cloud) !== undefined);
+      } catch {
+        // A locked keychain can open later.
+        return false;
+      }
+    }
+    return this.keyKnown;
   }
 
   private requireKey(cloud: StudioCloudId): string {
@@ -1885,6 +2470,16 @@ const placeOf = ({ host, port }: Pick<GpuMachine, "host" | "port"> | InstanceAdd
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
+}
+
+/** From the order until the money is used up at this price. */
+function taskPlan(budgetUsd: number, hourlyUsd: number, now: number) {
+  const hours = budgetHours(budgetUsd, hourlyUsd);
+  if (!(hours > 0) || hours > MAX_HOURS) {
+    throw new Error("A machine can be rented for up to 31 days. Choose a smaller budget.");
+  }
+  const endsAt = now + Math.round(hours * 60 * MINUTE_MS);
+  return { capUsd: budgetUsd, hourlyUsd, requestedAt: now, endsAt };
 }
 
 /** Such as "3 files are only on the machine, among them sim/smoke.vdb". */

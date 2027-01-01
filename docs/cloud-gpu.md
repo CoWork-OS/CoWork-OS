@@ -7,8 +7,9 @@ for it without using the model, and copies the result back into your folder.
 It works with any provider that gives you a Linux machine and an SSH login, such as
 Lambda, and with your own workstation. For a machine you add yourself CoWork needs no
 provider account or API key, and never starts it or shuts it down.
-[Studio](studio.md#rent-a-machine) can also rent one for you from Lambda, Runpod or
-Shadeform, after you see the price and agree to it.
+CoWork OS can also rent one from Lambda, Runpod or Shadeform with your own account, after
+you see the price and agree to it: [in a session](#let-a-session-rent-a-machine) or
+[in Studio](studio.md#rent-a-machine).
 
 ## Add a machine
 
@@ -50,10 +51,15 @@ refused at once and tells you so: scheduled and **Autonomous** tasks, tasks from
 and `cowork run`. Start such work as a normal session. CoWork asks once more after you
 restart it, or after you change what the task may do, such as its access profile. Choosing
 **Always allow** for something else, such as looking at pictures, does not make it ask again.
+A machine that a session rented itself needs no second question, also after a restart, until
+you change what the session may do or the machine's address.
 
 The agent normally writes the code in your folder, uploads it, tries one small frame,
 starts the long work as jobs and downloads the result. For a film with several shots it
 can give each sub-agent one shot and its own GPUs.
+
+If a machine does not answer, CoWork OS tries to connect up to four times, about 40 seconds in
+all. Only an attempt that never reached the machine is repeated, so no command runs twice.
 
 ### Jobs
 
@@ -86,11 +92,59 @@ delete them. One copy can hold up to 20,000 files or 8 GB. An upload leaves out 
 A download leaves out links and tells the agent which. Studio sends only what changed and
 keeps a file that was changed on the machine beside the new one.
 
+## Let a session rent a machine
+
+Add the API key of your provider once, under **Studio > Machines > Clouds**. Then ask:
+
+> Rent a Lambda GPU for this render, bring me the video and shut the machine down.
+
+1. The agent estimates the time, for example from a test frame on your computer, and compares the
+   prices of your accounts.
+2. A card asks you. It shows the machine, region, price per hour, the **estimate** with start and
+   set-up, and apart from it the **budget**, which is the most the machine may cost, with the time
+   at which the machine ends at the latest. It also names the SSH key and the disk. The agent's
+   reason is in quotes. You are asked each time, also in **Full access** and **Autonomous**, and
+   there is no **Always allow**. If the price rises before the order, nothing is rented and you are
+   asked again.
+3. After your yes, CoWork OS rents the machine, connects to it and works there without the question
+   for a GPU machine. Starting takes several minutes: **Rented GPU** in the task panel shows when the
+   machine waits for its address, boots and is being connected to. It counts as running once the
+   provider reports it as active, its own set-up is over and it has answered three times in a row;
+   after five minutes of trying it is handed over anyway, since it costs money. The same place
+   shows the cost so far and when the budget ends it.
+4. When the result is on your computer, the agent ends the machine, waits until the provider
+   confirms it and tells you the cost. It can't end the machine while a job runs or while files in
+   the task's folder were not downloaded, unless it has listed them and gives them up. While other
+   work runs there, such as a Studio render or another session's job, it can't end the machine at all.
+
+**The budget is a hard stop.** CoWork OS ends the machine about two minutes before the money is used
+up, whatever runs there. The agent is warned 5 to 20 minutes earlier and can ask you for more.
+Lambda ends nothing by itself, so keep CoWork OS open and your computer awake. CoWork OS keeps the
+computer from falling asleep by itself while such a machine is open, but closing a laptop or
+quitting stops the watch, and quitting warns you. A machine that is over its budget is ended as soon
+as CoWork OS runs again. With Runpod and Shadeform the provider also gets the end time.
+
+**If the session ends first** and nothing is left to save, the machine is ended after a countdown of
+10 minutes that you can stop. If a job still runs or files are only there, the machine is kept and
+you get an urgent notice with the reason. The budget still ends it.
+
+**Disks**: on Lambda the agent can attach one persistent disk you already have in the same region.
+CoWork OS never creates or deletes one, and it stays when the machine is ended. A Lambda disk costs
+money on its own.
+
+Costs are without tax and without storage you already pay for. CoWork OS counts them from the price
+and the time; your provider's invoice decides. With Runpod and Shadeform you may have to confirm the
+machine's fingerprint once in Studio, because they give no key to recognize it by. Scheduled tasks,
+tasks from a channel, `cowork run`, sub-agents and agents of Studio projects can't rent. An
+Autonomous session can only ask when you wrote its request yourself. To stop a machine yourself, use
+**Studio > Machines**.
+
 ## What it costs
 
 You pay your provider for as long as the machine exists, whether or not a job runs.
 Download what you need before ending the machine. Its disk is usually erased. Use your provider
-for a machine you rented there. For a Studio rental, use **Machines** and check the
+for a machine you rented there. A machine a session rented ends at its budget. For a Studio
+rental, use **Machines** and check the
 [automatic ending plan](studio.md#rent-a-machine). Only films can use a frame-based ending.
 
 ## Runpod and Shadeform connectors
@@ -98,7 +152,8 @@ for a machine you rented there. For a Studio rental, use **Machines** and check 
 Runpod and Shadeform each have an MCP server of their own. With it the agent can work in your
 account there: compare prices, read billing, and create, change or delete machines, volumes and
 templates. It is separate from the machines above: CoWork OS sets **no budget and no end time** for
-what such a connector starts. To rent a machine for a job, use Studio.
+what such a connector starts. To rent a
+machine for a job, [let a session rent it](#let-a-session-rent-a-machine) or use Studio.
 
 Add one under **Settings > Tools & Integrations > MCP Servers > Browse Registry**:
 
@@ -125,5 +180,9 @@ More in the [security model](security/security-model.md#gpu-machines).
 `src/electron/agent/tools/__tests__/gpu-preview.test.ts`,
 `src/electron/ipc/__tests__/gpu-machine-handlers.test.ts` and
 `src/renderer/components/__tests__/gpu-machines-ui.test.ts` cover the behavior described here.
+For rentals by a session: `src/electron/agent/tools/__tests__/gpu-rental-flow.test.ts`,
+`src/electron/studio/rentals/__tests__/task-rentals.test.ts` and
+`src/electron/studio/rentals/__tests__/task-files.test.ts`. No test rents a real machine.
+
 For the connectors: `src/electron/mcp/__tests__/server-cost-policy.test.ts` and
 `src/electron/agent/tools/__tests__/registry-gpu-cloud-approval.test.ts`. No test calls a real account.

@@ -8,7 +8,7 @@ import {
   assertWorkspaceFilesystemAccess,
   evaluateWorkspaceFilesystemAccess,
 } from "../security/access-profile-paths";
-import { GpuMachineSshError, machineScript, type RemoteRunner } from "./ssh";
+import { GpuMachineSshError, machineScript, retryUnanswered, type RemoteRunner } from "./ssh";
 import { createTarStream, readTar, type TarSource } from "./tar";
 
 export const MAX_TRANSFER_FILES = 20_000;
@@ -88,6 +88,8 @@ async function openChecked(
 }
 
 export interface UploadResult {
+  /** What was sent, by its path in the destination folder. */
+  names: string[];
   files: number;
   bytes: number;
   skipped: string[];
@@ -120,7 +122,7 @@ export async function uploadToMachine(
   if (secret) {
     throw new Error(`${secret} may hold keys or sign-ins, so it was not uploaded.`);
   }
-  const result: UploadResult = { files: 0, bytes: 0, skipped: [], skippedCount: 0 };
+  const result: UploadResult = { names: [], files: 0, bytes: 0, skipped: [], skippedCount: 0 };
   const skip = (name: string) => {
     result.skippedCount += 1;
     if (result.skipped.length < 20) result.skipped.push(name);
@@ -165,6 +167,7 @@ export async function uploadToMachine(
               ? (async function* () {})()
               : handle.createReadStream({ start: 0, end: size - 1, autoClose: false }),
         };
+        result.names.push(file.relative);
         result.files += 1;
         result.bytes += size;
       } finally {
@@ -173,15 +176,21 @@ export async function uploadToMachine(
     }
   }
 
-  const response = await run(
+  const command = machineScript(
     machine,
-    machineScript(
-      machine,
-      `mkdir -p "$base/$1/$2" && cd "$base/$1/$2" && exec tar --no-same-owner -xf -`,
-      [input.workFolder, input.remoteFolder],
-    ),
-    { input: createTarStream(sources()), timeoutMs: GPU_TRANSFER_TIMEOUT_MS, signal: input.signal },
+    `mkdir -p "$base/$1/$2" && cd "$base/$1/$2" && exec tar --no-same-owner -xf -`,
+    [input.workFolder, input.remoteFolder],
   );
+  const response = await retryUnanswered((connectSeconds) => {
+    // An attempt that never connected has read some files already.
+    Object.assign(result, { names: [], files: 0, bytes: 0 });
+    return run(machine, command, {
+      input: createTarStream(sources()),
+      timeoutMs: GPU_TRANSFER_TIMEOUT_MS,
+      connectSeconds,
+      signal: input.signal,
+    });
+  }, input.signal);
   if (response.exitCode !== 0) {
     throw new GpuMachineSshError(
       `The upload failed on ${machine.name}: ${response.stderr.trim().slice(-300) || `exit code ${response.exitCode}`}`,
@@ -207,6 +216,8 @@ else echo "There is no file or folder named $2." >&2; exit 66; fi
 `;
 
 export interface DownloadResult {
+  /** What arrived, as the machine named it inside the folder, or the one file, that was asked for. */
+  remoteNames: string[];
   /** Workspace-relative paths of what was written. */
   files: string[];
   absolutePaths: string[];
@@ -229,7 +240,7 @@ export async function downloadFromMachine(
   },
 ): Promise<DownloadResult> {
   const { workspace } = input;
-  const result: DownloadResult = { files: [], absolutePaths: [], bytes: 0 };
+  const result: DownloadResult = { remoteNames: [], files: [], absolutePaths: [], bytes: 0 };
   const allow = (relative: string) =>
     assertWorkspaceFilesystemAccess(
       workspace,
@@ -283,6 +294,7 @@ export async function downloadFromMachine(
       } finally {
         await fs.promises.rm(partial, { force: true });
       }
+      result.remoteNames.push(sent);
       result.files.push(path.relative(workspace.path, target));
       result.absolutePaths.push(target);
       result.bytes += entry.size;

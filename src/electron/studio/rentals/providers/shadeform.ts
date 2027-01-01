@@ -17,6 +17,7 @@ import { keyMaterial, machineTitle } from "./lambda";
 import {
   ProviderError,
   type CloudProvider,
+  type CloudSshKey,
   type InstancePhase,
   type LaunchRequest,
   type ProviderInstance,
@@ -178,15 +179,23 @@ export class ShadeformProvider implements CloudProvider {
     return offers;
   }
 
-  async prepareKey(publicKey: string): Promise<string> {
+  async findKey(publicKey: string): Promise<CloudSshKey | null> {
     const wanted = keyMaterial(publicKey);
     const { ssh_keys: keys } = this.read(
       z.object({
-        ssh_keys: z.array(z.object({ id: z.string(), public_key: z.string() })).nullable(),
+        ssh_keys: z
+          .array(z.object({ id: z.string(), name: z.string().nullish(), public_key: z.string() }))
+          .nullable(),
       }),
       await this.http.call({ method: "GET", path: "/v1/sshkeys" }),
     );
     const same = keys?.find((key) => keyMaterial(key.public_key) === wanted);
+    if (!same) return null;
+    return { id: same.id, ...(same.name ? { name: plainText(same.name, 80) } : {}) };
+  }
+
+  async prepareKey(publicKey: string): Promise<string> {
+    const same = await this.findKey(publicKey);
     if (same) return same.id;
     const added = this.read(
       z.object({ id: z.string().min(1) }),

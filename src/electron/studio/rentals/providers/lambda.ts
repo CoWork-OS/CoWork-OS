@@ -16,7 +16,9 @@ import {
 } from "./http";
 import {
   ProviderError,
+  type CloudDisk,
   type CloudProvider,
+  type CloudSshKey,
   type InstancePhase,
   type LaunchRequest,
   type ProviderInstance,
@@ -69,6 +71,18 @@ const instance = z.object({
 
 const sshKeys = z.object({
   data: z.array(z.object({ name: z.string(), public_key: z.string() })),
+});
+
+const fileSystems = z.object({
+  data: z.array(
+    z.object({
+      name: z.string().min(1),
+      mount_point: z.string(),
+      region: z.object({ name: z.string() }),
+      is_in_use: z.boolean().nullish(),
+      bytes_used: z.number().nonnegative().nullish(),
+    }),
+  ),
 });
 
 const PHASES: Record<string, InstancePhase> = {
@@ -155,12 +169,37 @@ export class LambdaProvider implements CloudProvider {
     return offers;
   }
 
+  async findKey(publicKey: string): Promise<CloudSshKey | null> {
+    const wanted = keyMaterial(publicKey);
+    const same = (await this.keys()).find((key) => keyMaterial(key.public_key) === wanted);
+    return same ? { id: same.name, name: plainText(same.name, 80) } : null;
+  }
+
+  /** Lambda attaches a disk only while a machine is made, and only in the disk's own region. */
+  async accountDisks(signal?: AbortSignal): Promise<CloudDisk[]> {
+    const { data } = this.read(
+      fileSystems,
+      await this.http.call({ method: "GET", path: `${API}/file-systems`, signal }),
+    );
+    return data.map((disk) => ({
+      name: disk.name,
+      region: disk.region.name,
+      mountPoint: plainText(disk.mount_point, 200),
+      inUse: disk.is_in_use === true,
+      ...(typeof disk.bytes_used === "number"
+        ? { usedGb: Math.round(disk.bytes_used / 1e8) / 10 }
+        : {}),
+    }));
+  }
+
+  private async keys() {
+    const body = await this.http.call({ method: "GET", path: `${API}/ssh-keys` });
+    return this.read(sshKeys, body).data;
+  }
+
   async prepareKey(publicKey: string): Promise<string> {
     const wanted = keyMaterial(publicKey);
-    const { data } = this.read(
-      sshKeys,
-      await this.http.call({ method: "GET", path: `${API}/ssh-keys` }),
-    );
+    const data = await this.keys();
     const same = data.find((key) => keyMaterial(key.public_key) === wanted);
     if (same) return same.name;
     // Another computer of the person may have registered its own key under the usual name.
@@ -190,6 +229,7 @@ export class LambdaProvider implements CloudProvider {
             ssh_key_names: [request.sshKey],
             name: request.name,
             tags: [{ key: TAG_KEY, value: request.tag }],
+            ...(request.disk ? { file_system_names: [request.disk] } : {}),
             ...(request.hostKey ? { user_data: hostKeyUserData(request.hostKey) } : {}),
           },
         }),

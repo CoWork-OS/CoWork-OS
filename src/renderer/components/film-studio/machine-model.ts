@@ -476,6 +476,14 @@ export const isRentalClosed = (rental: Pick<StudioRental, "state">) =>
 export const openPriceUnknown = (rental: StudioRental) =>
   !isRentalClosed(rental) && rentalPriceUnknown(rental);
 
+function startupDetail(cloud: string, startup: StudioRental["startup"]): string {
+  if (startup === "address") return `${cloud} prepares the machine and gives it an address.`;
+  if (startup === "booting") return "The machine has an address and is booting.";
+  if (startup === "connecting")
+    return "The machine is up. CoWork OS waits for a steady connection.";
+  return `${cloud} prepares the machine.`;
+}
+
 /** The state of a rental in words; the sentence says what it means for the money. */
 export function describeRental(rental: StudioRental): {
   label: string;
@@ -493,7 +501,7 @@ export function describeRental(rental: StudioRental): {
     starting: {
       label: "Starting",
       tone: "accent",
-      detail: `${cloud} prepares the machine. It may already cost ${price}.`,
+      detail: `${startupDetail(cloud, rental.startup)} It may already cost ${price}.`,
     },
     ready: { label: "Rented", tone: "success", detail: `It costs ${price} until you end it.` },
     stopped: {

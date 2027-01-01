@@ -344,7 +344,7 @@ export function RentalPlan({ rental }: { rental: StudioRental }) {
   const now = useStudioNow();
   const state = describeRental(rental);
   const byItself = endsItself(rental.cloud);
-  const endsAt = plannedEndAt(rental);
+  const endsAt = rental.task?.stopsAt ?? plannedEndAt(rental);
   const left = (endsAt - now) / 1_000;
   const over = rental.costUsd >= rental.capUsd;
   return (
@@ -354,8 +354,9 @@ export function RentalPlan({ rental }: { rental: StudioRental }) {
       ) : (
         <span className="fs-num" data-tone={over ? "error" : undefined}>
           <strong>{Number.isFinite(rental.costUsd) ? formatUsd(rental.costUsd) : UNKNOWN}</strong>
-          {/* Nobody stops a Lambda machine at its limit, so there it is only a plan. */}
-          {byItself ? " of at most " : ", spending alert "}
+          {/* Nobody stops a Lambda machine at its limit, so there it is only a plan, unless a
+              session rented it: then CoWork OS does. */}
+          {byItself || rental.task ? " of at most " : ", spending alert "}
           {formatUsd(rental.capUsd)}
         </span>
       )}
@@ -367,12 +368,16 @@ export function RentalPlan({ rental }: { rental: StudioRental }) {
         >
           {left <= 0
             ? `Planned end was ${formatDuration(-left)} ago`
-            : `Planned end in ${formatDuration(left)}`}
+            : rental.task
+              ? `The session's budget ends it in ${formatDuration(left)}`
+              : `Planned end in ${formatDuration(left)}`}
         </span>
       )}
-      {rental.endWhenDone && !isRentalClosed(rental) && rental.state !== "ending" && (
-        <span>Ends when all frames are here</span>
-      )}
+      {/* Of a session's machine this only means "after the session", which its alert says. */}
+      {rental.endWhenDone &&
+        !rental.task &&
+        !isRentalClosed(rental) &&
+        rental.state !== "ending" && <span>Ends when all frames are here</span>}
       {rental.state === "ready" ? (
         <span>
           {STUDIO_CLOUD_LABELS[rental.cloud]} · {rental.region}

@@ -139,6 +139,9 @@ const VALID: Record<StudioMethodName, Record<string, unknown>> = {
   "clouds.saveKey": { cloud: "lambda", key: "not-a-real-key" },
   "clouds.removeKey": { cloud: "lambda" },
   "clouds.offers": {},
+  "clouds.sshKeys": {},
+  "clouds.setSshKey": { cloud: "lambda", from: { machineId: "m1" } },
+  "rentals.ofTask": { taskId: "task-1" },
   "rentals.rent": {
     offerId: "lambda:gpu_4x_a6000:us-east-1",
     name: "Fetih render",

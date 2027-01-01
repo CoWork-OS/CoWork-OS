@@ -10,7 +10,7 @@ Every row here is **available** in the build. Whether it is **configured**, **co
 | --- | ---: |
 | Native app integrations | 14 |
 | Gateway channels | 17 |
-| MCP connectors (Settings > Tools & Integrations > Connectors) | 118 |
+| MCP connectors (Settings > Tools & Integrations > Connectors) | 121 |
 | Bundled skills | 157 |
 
 Requirement keys: `macos-only`, `local-service` (a local app or server must be running), `public-webhook` (a reachable HTTPS URL is needed in production), `oauth-consent`, `api-key`, `cli-binary`, `personal-account-session`.
@@ -96,9 +96,12 @@ Requirement keys: `macos-only`, `local-service` (a local app or server must be r
 | `drafts` | Drafts | read, write | macos-only | third-party-package |
 | `dropbox` | Dropbox |  | oauth-consent | first-party-api |
 | `egnyte` | Egnyte | read | api-key | first-party-api |
+| `elevenlabs` | ElevenLabs (legacy local) |  | api-key, local-service | third-party-package |
+| `elevenlabs-hosted` | ElevenLabs Cloud |  | oauth-consent | first-party-api |
 | `everything` | Everything (Demo) | read, write |  | third-party-package |
 | `excalidraw` | Excalidraw | read, write |  | third-party-package |
 | `factset` | FactSet | read | api-key | first-party-api |
+| `fal` | fal.ai |  | oauth-consent | first-party-api |
 | `fantastical` | Fantastical | read, write | macos-only | third-party-package |
 | `figma` | Figma | read | api-key | first-party-api |
 | `fireflies` | Fireflies |  | oauth-consent | first-party-api |

@@ -106,7 +106,7 @@ describe("a cancelled command", () => {
     ).rejects.toThrow("Cancelled.");
     expect(run).toHaveBeenCalledTimes(2);
     const [, cancel, options] = run.mock.calls[1];
-    const id = /'([a-f0-9]{16})'$/.exec(cancel)?.[1];
+    const id = /'(t1-command-[a-f0-9]{6})'$/.exec(cancel)?.[1];
     expect(id).toBeTruthy();
     expect(run.mock.calls[0][1]).toContain(`'${id}' 'cowork/t1'`);
     expect(cancel).toContain("kill -TERM");

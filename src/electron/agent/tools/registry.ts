@@ -160,9 +160,17 @@ import { MentionTools } from "./mention-tools";
 import { XSearchTools } from "./x-search-tools";
 import { PACT_TOOL_NAMES, PactTools } from "./pact-tools";
 import { GpuMachineTools } from "./gpu-machine-tools";
+import { GpuRentalTools } from "./gpu-rental-tools";
 import { StudioTools } from "./studio-tools";
 import { STUDIO_READ_TOOLS, STUDIO_TOOL_NAMES, isStudioToolName } from "../../studio/tools";
-import { GPU_CHANGE_TOOLS, GPU_TOOL_NAMES, isGpuToolName } from "../../../shared/gpu-machines";
+import {
+  GPU_CHANGE_TOOLS,
+  GPU_RENTAL_TOOL_NAMES,
+  GPU_TOOL_NAMES,
+  isGpuRentalToolName,
+  isGpuToolName,
+  spendsOnGpuRental,
+} from "../../../shared/gpu-machines";
 import { NotionTools } from "./notion-tools";
 import { BoxTools } from "./box-tools";
 import { OneDriveTools } from "./onedrive-tools";
@@ -405,7 +413,11 @@ import { isMeshyServerConfig } from "../../meshy/meshy-server";
 import { applyMeshyToolResult } from "../../meshy/meshy-tool-results";
 import { getMeshyService } from "../../meshy/meshy-service";
 import { getNumbatService } from "../../security/numbat";
-import { approvalPromptsDisabled, canAnswerInlineApproval } from "../approval-policy";
+import {
+  approvalPromptsDisabled,
+  canAnswerInlineApproval,
+  canAnswerRentalQuestion,
+} from "../approval-policy";
 import { findUnreachableTools, isUnreachableTool } from "./unreachable-tools";
 import type { PictureConsentCards } from "../picture-consent-cards";
 import {
@@ -836,6 +848,7 @@ export class ToolRegistry {
   private xSearchTools: XSearchTools;
   private pactTools: PactTools;
   private gpuMachineTools: GpuMachineTools;
+  private gpuRentalTools: GpuRentalTools;
   private studioTools: StudioTools;
   /** Whether this session fills a seat in a film's crew; read again at the start of a turn. */
   private studioSeat: import("../../../shared/studio").StudioProjectKind | null = null;
@@ -990,6 +1003,7 @@ export class ToolRegistry {
     this.xSearchTools = new XSearchTools(workspace, daemon, taskId);
     this.pactTools = new PactTools(workspace, daemon, taskId);
     this.gpuMachineTools = new GpuMachineTools(workspace, daemon, taskId);
+    this.gpuRentalTools = new GpuRentalTools(daemon, taskId);
     this.studioTools = new StudioTools(workspace, daemon, taskId);
     this.notionTools = new NotionTools(workspace, daemon, taskId);
     this.boxTools = new BoxTools(workspace, daemon, taskId);
@@ -1120,6 +1134,7 @@ export class ToolRegistry {
     const integrationState = {
       xSearch: XSearchTools.hasCredentials(),
       gpuMachines: GpuMachineTools.isConfigured(),
+      gpuRentals: GpuRentalTools.isAvailable(),
       pact: PactTools.isAvailable() ? (PactTools.autoRouteEnabled() ? "auto" : "explicit") : false,
       notion: NotionTools.isEnabled(),
       box: BoxTools.isEnabled(),
@@ -2192,6 +2207,10 @@ export class ToolRegistry {
 
     // GPU machines over SSH, once the person has added one in Settings.
     if (GpuMachineTools.isConfigured()) allTools.push(...GpuMachineTools.getToolDefinitions());
+    // Renting one: for the person's own session, never for an agent of a project in the Studio.
+    if (!this.studioSeat && this.gpuRentalTools.offeredToTask()) {
+      allTools.push(...GpuRentalTools.getToolDefinitions());
+    }
 
     // PACT business agents: only for the owner's own top-level tasks (never sub-agents or
     // channel conversations, whatever the guardrail phase flags say).
@@ -3165,6 +3184,8 @@ export class ToolRegistry {
     if (isGpuToolName(canonicalToolName)) {
       return GpuMachineTools.isLocalLookup(canonicalToolName, input) ? null : "external_service";
     }
+    // Paying for a machine; GpuRentalTools asks with the price it has just read.
+    if (spendsOnGpuRental(canonicalToolName)) return "external_service";
     if (canonicalToolName === "pact_get_conversation") return null;
     if (
       canonicalToolName.startsWith("android_phone_") ||
@@ -3298,6 +3319,8 @@ export class ToolRegistry {
       toolName === "voice_call" ||
       // The PACT admission service asks for approval per operation (effect class, scopes).
       toolName === "pact_send_message" ||
+      // Every rented machine and every higher budget is its own question, with the real price.
+      spendsOnGpuRental(toolName) ||
       // skill_proposal approve asks once its checks pass, showing the draft it will save.
       (toolName === "skill_proposal" && input?.action === "approve") ||
       isComputerUseToolName(toolName)
@@ -3690,9 +3713,12 @@ export class ToolRegistry {
         );
       }
       let hasMatchedPermissionRule = false;
-      const personCanAnswer = canAnswerInlineApproval(taskForApproval, {
-        headless: isHeadlessMode(),
-      });
+      const isGpuRental = isGpuRentalToolName(context.request.name);
+      if (isGpuRental) this.gpuRentalTools.assertMayUse(taskForApproval, this.hasStudioSeat());
+      const personCanAnswer = (isGpuRental ? canAnswerRentalQuestion : canAnswerInlineApproval)(
+        taskForApproval,
+        { headless: isHeadlessMode() },
+      );
       // A sub-agent has nowhere to ask. The person's answer to its main task names the
       // sub-agents, so with one the call goes on to that consent (requestConsent checks it
       // again); without one it is refused as before.
@@ -4431,6 +4457,20 @@ export class ToolRegistry {
             request.runtime?.signal instanceof AbortSignal ? request.runtime.signal : undefined,
           ),
         gpuTool === "gpu_machines" || gpuTool === "gpu_job_status"
+          ? readParallelSchedulerSpec
+          : serialSchedulerSpec,
+      );
+    }
+    for (const rentalTool of GPU_RENTAL_TOOL_NAMES) {
+      register(
+        rentalTool,
+        async ({ request }) =>
+          this.gpuRentalTools.execute(
+            rentalTool,
+            request.input,
+            request.runtime?.signal instanceof AbortSignal ? request.runtime.signal : undefined,
+          ),
+        rentalTool === "gpu_rental_offers" || rentalTool === "gpu_rental_status"
           ? readParallelSchedulerSpec
           : serialSchedulerSpec,
       );
@@ -6305,6 +6345,16 @@ GPU machines the user rents or owns, over SSH:
 - A sub-agent that works there, also only to check files, needs worker_role "implementer"; the read-only roles cannot run commands there`;
     }
 
+    if (hasAnyVisibleTools("gpu_rent")) {
+      descriptions += `
+
+Renting a GPU machine with the user's cloud account:
+- gpu_rental_offers: Prices, with time and cost for your estimate of the work
+- gpu_rent: Asks the user, rents one and waits until it is ready. gpu_rental_extend: Asks for more money
+- gpu_rental_status: Cost so far, budget left and when the budget ends the machine
+- gpu_end_rental: Ends it once its files are downloaded, and returns the real cost. Always do this when the work is done`;
+    }
+
     if (this.studioSeat && hasAnyVisibleTools("studio_status")) {
       descriptions +=
         this.studioSeat !== "film"
@@ -7197,6 +7247,12 @@ ${skillDescriptions}`;
     if (name === "stop_process") return await this.shellTools.stopBackgroundProcess(input);
     if (isGpuToolName(name))
       return await this.gpuMachineTools.execute(
+        name,
+        input,
+        _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,
+      );
+    if (isGpuRentalToolName(name))
+      return await this.gpuRentalTools.execute(
         name,
         input,
         _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,

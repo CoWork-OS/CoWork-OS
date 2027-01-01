@@ -62,6 +62,25 @@ export interface LaunchRequest {
   hostKey?: { privateKey: string; publicKey: string };
   endsAt: number;
   capUsd: number;
+  /** Name of a disk that `accountDisks` listed for the same region. */
+  disk?: string;
+}
+
+/** A disk of the account that outlives machines. CoWork never makes or deletes one. */
+export interface CloudDisk {
+  name: string;
+  /** As in `StudioOffer.region`: it can only be attached there. */
+  region: string;
+  /** Where a machine finds it. */
+  mountPoint: string;
+  usedGb?: number;
+  inUse: boolean;
+}
+
+/** A public key the account knows: what `launch` needs to name it, and its name for a person. */
+export interface CloudSshKey {
+  id: string;
+  name?: string;
 }
 
 export interface CloudProvider {
@@ -81,6 +100,10 @@ export interface CloudProvider {
   offers(signal?: AbortSignal): Promise<StudioOffer[]>;
   /** Makes our public key usable for new machines and answers what `launch` needs to name it. */
   prepareKey(publicKey: string): Promise<string>;
+  /** The same key if the account has it already. Registers nothing; null when it is not there. */
+  findKey(publicKey: string): Promise<CloudSshKey | null>;
+  /** Disks that can be attached at the start; absent where CoWork doesn't support that. */
+  accountDisks?(signal?: AbortSignal): Promise<CloudDisk[]>;
   /**
    * Sends one request and never repeats it. An error with `outcome: "unknown"` means that a
    * machine may exist and cost money.

@@ -4979,6 +4979,7 @@ relationship_memory:
       // An odd number: a whole second is how a drive without finer times stamps a file.
       const time = new Date(Math.floor((Date.now() - ageMs) / 2) * 2 + 1);
       fs.utimesSync(path.join(workspaceDir, file), time, time);
+      return time;
     };
 
     /** The last step of a plan whose earlier step made the spreadsheet. */
@@ -5212,24 +5213,39 @@ relationship_memory:
       expect(collect()).toBeNull();
     });
 
-    it("tells its own write from an earlier one however close together they are", () => {
-      const { run, step } = prepareStep("Update vendor-totals.xlsx with a grand total");
-      const stepContract = run.resolveStepExecutionContract(step);
-      ageFile("vendor-totals.xlsx", 0);
-      recordEarlierWrite(run, "vendor-totals.xlsx");
-      const collect = () =>
-        run.collectMutationEvidence({
-          toolName: "run_command",
-          input: { command: checkCommand },
-          result: { success: true, exitCode: 0 },
-          stepStartedAt: Date.now(),
-          stepContract,
-        });
-      expect(collect()).toBeNull();
+    // A coarse clock can give both writes the same time. The times here are set, not read from the
+    // clock: a pause between the write and a Date.now() made the new write look too old.
+    it.each([
+      { differs: "only the size", content: "with a grand total", laterMs: 0 },
+      { differs: "only the time", content: "changed", laterMs: 4 },
+    ])(
+      "tells its own write from an earlier one however close together they are: $differs differs",
+      ({ content, laterMs }) => {
+        const { run, step } = prepareStep("Update vendor-totals.xlsx with a grand total");
+        const stepContract = run.resolveStepExecutionContract(step);
+        const file = path.join(workspaceDir, "vendor-totals.xlsx");
+        const earlier = ageFile("vendor-totals.xlsx", 0);
+        const before = fs.statSync(file);
+        recordEarlierWrite(run, "vendor-totals.xlsx");
+        const collect = () =>
+          run.collectMutationEvidence({
+            toolName: "run_command",
+            input: { command: checkCommand },
+            result: { success: true, exitCode: 0 },
+            stepStartedAt: earlier.getTime() + 2,
+            stepContract,
+          });
+        expect(collect()).toBeNull();
 
-      fs.writeFileSync(path.join(workspaceDir, "vendor-totals.xlsx"), "with a grand total");
-      expect(collect()?.reported_path).toBe(path.join(workspaceDir, "vendor-totals.xlsx"));
-    });
+        fs.writeFileSync(file, content);
+        const later = new Date(earlier.getTime() + laterMs);
+        fs.utimesSync(file, later, later);
+        const after = fs.statSync(file);
+        expect(after.mtimeMs === before.mtimeMs).toBe(laterMs === 0);
+        expect(after.size === before.size).toBe(laterMs !== 0);
+        expect(collect()?.reported_path).toBe(file);
+      },
+    );
   });
 
   it("does not treat run_command path mentions without a real file write as mutation evidence", () => {
@@ -6846,8 +6862,10 @@ relationship_memory:
 
   it("accepts artifact presence for compile/summary steps without requiring new writes", async () => {
     executor = createExecutorWithStubs([textResponse("Compiled summary is complete.")], {});
-    const existingArtifact = "/tmp/KARU_Whitepaper.md";
-    fs.writeFileSync(existingArtifact, "# Existing artifact\n");
+    // Its own folder: in a shared one, another run of this file removes the artifact mid-test.
+    const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-artifact-presence-"));
+    (executor as Any).workspace.path = workspacePath;
+    fs.writeFileSync(path.join(workspacePath, "KARU_Whitepaper.md"), "# Existing artifact\n");
     (executor as Any).fileOperationTracker = {
       getKnowledgeSummary: vi.fn().mockReturnValue(""),
       getCreatedFiles: vi.fn().mockReturnValue(["KARU_Whitepaper.md"]),
@@ -6863,11 +6881,7 @@ relationship_memory:
       await (executor as Any).executeStep(step);
       expect(step.status).toBe("completed");
     } finally {
-      try {
-        fs.unlinkSync(existingArtifact);
-      } catch {
-        // Ignore cleanup failures in test env.
-      }
+      fs.rmSync(workspacePath, { recursive: true, force: true });
     }
   });
 

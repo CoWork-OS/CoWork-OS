@@ -10,7 +10,7 @@ import { spawn } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import type { Readable } from "stream";
+import { PassThrough, Readable } from "stream";
 import type { SSHHostKeyIssue, SSHHostKeyScanResult } from "../../shared/types";
 import type { GpuMachine } from "../../shared/gpu-machines";
 import { parseSshHostKey } from "../../shared/ssh-host-key";
@@ -24,6 +24,12 @@ import {
 /** Simultaneous connections to one machine; sshd drops new ones past its own small limit. */
 const MAX_CONNECTIONS_PER_MACHINE = 6;
 const CONNECT_TIMEOUT_SECONDS = 20;
+/**
+ * How long each attempt to connect may take. On some networks a part of the connections to a rented
+ * machine never opens while the next one opens at once, so a new one soon helps more than patience.
+ * The last attempt is for a machine that is only slow.
+ */
+const CONNECT_ATTEMPTS_SECONDS = [5, 5, 8, CONNECT_TIMEOUT_SECONDS];
 const KILL_GRACE_MS = 5_000;
 const STDERR_LIMIT = 64 * 1024;
 const DEFAULT_OUTPUT_LIMIT = 256 * 1024;
@@ -48,6 +54,8 @@ export class GpuMachineSshError extends Error {
   constructor(
     message: string,
     readonly hostKeyIssue?: SSHHostKeyIssue,
+    /** The connection never opened, so the command did not start and can be sent again. */
+    readonly unanswered = false,
   ) {
     super(message);
     this.name = "GpuMachineSshError";
@@ -66,6 +74,11 @@ export interface RemoteOptions {
   /** Sent to the command's standard input, which is then closed. */
   input?: string | Readable;
   timeoutMs: number;
+  /**
+   * One attempt to connect, this long. For a caller whose input can be read only once: it makes
+   * new input for each attempt with `retryUnanswered`.
+   */
+  connectSeconds?: number;
   signal?: AbortSignal;
   /** Receives standard output instead of collecting it. A rejection ends the command. */
   onStdout?: (stdout: Readable) => Promise<void>;
@@ -139,11 +152,12 @@ export function buildSshArguments(
   machine: GpuMachine,
   command: string,
   knownHostsDirectory: string | null,
+  connectSeconds = CONNECT_TIMEOUT_SECONDS,
 ): string[] {
   const options = [
     "BatchMode=yes",
     "StrictHostKeyChecking=yes",
-    `ConnectTimeout=${CONNECT_TIMEOUT_SECONDS}`,
+    `ConnectTimeout=${connectSeconds}`,
     "ServerAliveInterval=15",
     "ServerAliveCountMax=4",
     // The remote machine runs code the agent wrote: give it no way back to this computer,
@@ -176,6 +190,38 @@ export function buildSshArguments(
   if (machine.port) args.push("-p", String(machine.port));
   if (machine.user) args.push("-l", machine.user);
   return [...args, "--", machine.host.replace(/^\[(.*)\]$/, "$1"), command];
+}
+
+/**
+ * Whether ssh itself says that this machine did not answer. A command that did run can print such
+ * a line about another computer, so the line has to name this one.
+ */
+function neverAnswered(machine: GpuMachine, stderr: string): boolean {
+  const host = machine.host.replace(/^\[(.*)\]$/, "$1").toLowerCase();
+  const lines = stderr.split("\n").map((line) => line.trim().toLowerCase());
+  return lines.some(
+    (line, index) =>
+      (line.startsWith(`ssh: connect to host ${host} port `) && line.endsWith(" timed out")) ||
+      (line === "connection timed out during banner exchange" &&
+        (lines[index + 1] ?? "").startsWith(`connection to ${host} port `)),
+  );
+}
+
+/** Tries again while the machine does not answer. Nothing was run by an attempt that failed so. */
+export async function retryUnanswered<T>(
+  attempt: (connectSeconds: number) => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  for (const seconds of CONNECT_ATTEMPTS_SECONDS.slice(0, -1)) {
+    try {
+      return await attempt(seconds);
+    } catch (error) {
+      if (!(error instanceof GpuMachineSshError) || !error.unanswered || signal?.aborted) {
+        throw error;
+      }
+    }
+  }
+  return attempt(CONNECT_TIMEOUT_SECONDS);
 }
 
 /** What to do about an ssh failure, in words for the person and the agent. */
@@ -214,6 +260,14 @@ export function explainSshFailure(machine: GpuMachine, stderr: string): GpuMachi
   if (/unprotected private key|bad permissions/i.test(stderr)) {
     return new GpuMachineSshError(
       `ssh refuses the key file for ${machine.name} because other accounts can read it. Set its permissions to 600.`,
+    );
+  }
+  if (neverAnswered(machine, stderr)) {
+    // Worded without "timed out": that would leave open whether the command ran.
+    return new GpuMachineSshError(
+      `Could not reach ${machine.name}: it did not answer, so nothing was run there. Check that it is running and that its address is still the same.`,
+      undefined,
+      true,
     );
   }
   const unreachable =
@@ -294,7 +348,11 @@ export const runRemote: RemoteRunner = async (machine, command, options) => {
     // installed by spawnSsh after that cancellation would never receive the abort.
     if (options.signal?.aborted) throw new GpuMachineSshError("Cancelled.");
     knownHosts = writeKnownHosts(machine);
-    return await spawnSsh(machine, buildSshArguments(machine, command, knownHosts), options);
+    const attempt = (connectSeconds?: number) =>
+      spawnSsh(machine, buildSshArguments(machine, command, knownHosts, connectSeconds), options);
+    return options.connectSeconds !== undefined || options.input instanceof Readable
+      ? await attempt(options.connectSeconds)
+      : await retryUnanswered(attempt, options.signal);
   } finally {
     if (knownHosts) fs.rmSync(knownHosts, { recursive: true, force: true });
     release();
@@ -337,10 +395,22 @@ function spawnSsh(
     };
 
     child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-    if (options.onStdout) {
-      consumed = options.onStdout(child.stdout).catch((error: unknown) => {
+    // Starts with the first output: what reads it must not see an attempt that never connected.
+    let output: PassThrough | undefined;
+    const readOutput = (onStdout: NonNullable<RemoteOptions["onStdout"]>): PassThrough => {
+      const stream = new PassThrough();
+      consumed = onStdout(stream).catch((error: unknown) => {
         stop(error instanceof Error ? error : new Error(String(error)));
-        child.stdout.resume();
+        stream.resume();
+      });
+      return stream;
+    };
+    const { onStdout } = options;
+    if (onStdout) {
+      child.stdout.once("data", (first: Buffer) => {
+        output = readOutput(onStdout);
+        output.write(first);
+        child.stdout.pipe(output);
       });
     } else {
       child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
@@ -358,10 +428,19 @@ function spawnSsh(
       reject(new GpuMachineSshError(`Could not start ssh: ${error.message}`));
     });
     child.on("close", (code) => {
+      const errorText = stderr.toString();
+      // What was not sent is never read again, so the files behind it can be closed.
+      if (options.input instanceof Readable) options.input.destroy();
+      if (onStdout && !output && !failure) {
+        if (code === 255 && neverAnswered(machine, errorText)) {
+          cleanUp();
+          return reject(explainSshFailure(machine, errorText));
+        }
+        readOutput(onStdout).end();
+      }
       void consumed.then(() => {
         cleanUp();
         if (failure) return reject(failure);
-        const errorText = stderr.toString();
         // 255 is ssh's own failure code. A remote command can return it too, but then ssh
         // prints nothing of its own, and the message below still shows what the command said.
         if (code === 255 || code === null) return reject(explainSshFailure(machine, errorText));

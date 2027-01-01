@@ -49,6 +49,7 @@ import {
   skipBecauseOfEarlierDrafts,
 } from "./skill-draft-triggers";
 import {
+  askForWholeAnswer,
   buildSkillDraftPrompt,
   describeToolCall,
   type DraftToolCall,
@@ -104,7 +105,7 @@ export interface SkillDraftOpportunity {
   usedSkill: boolean;
   /** Another program runs the session with its own model. */
   externalRuntime: boolean;
-  /** Asks the task's own model once. */
+  /** Sends the task's own model one request. */
   askModel: (request: { system: string; prompt: string }) => Promise<string>;
   /** False once the task moved on, was stopped or was deleted. */
   stillCurrent: () => boolean;
@@ -415,8 +416,17 @@ export class SkillDraftService {
     const prompt = buildSkillDraftPrompt({ kind, record, existingSkills });
     // Nothing is awaited between this check and the request, so none is made for a new turn.
     if (!opportunity.stillCurrent()) return skip("the task moved on");
-    const answer = await opportunity.askModel({ system: SKILL_DRAFT_SYSTEM_PROMPT, prompt });
-    const parsed = parseSkillDraftAnswer(answer, existingSkills);
+    const ask = async (text: string) =>
+      parseSkillDraftAnswer(
+        await opportunity.askModel({ system: SKILL_DRAFT_SYSTEM_PROMPT, prompt: text }),
+        existingSkills,
+      );
+    let parsed = await ask(prompt);
+    // A local model sometimes stops in the middle of its answer, so it gets a second try.
+    if ("rejected" in parsed && parsed.incomplete && opportunity.stillCurrent()) {
+      logger.info(`Asking again for the skill draft of task ${task.id}: ${parsed.rejected}`);
+      parsed = await ask(askForWholeAnswer(prompt));
+    }
     if ("rejected" in parsed) return skip(parsed.rejected);
     if (!opportunity.stillCurrent()) return skip("the task moved on");
     // The name may give away a duplicate that the request did not, and time has passed.

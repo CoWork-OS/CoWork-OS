@@ -174,6 +174,39 @@ describe("MCPClientManager startup optimizations", () => {
     }
   });
 
+  it("keeps hosted and legacy ElevenLabs tools separate in Studio", async () => {
+    mockServers[0].registryId = "elevenlabs-hosted";
+    mockServers[1].registryId = "elevenlabs";
+    for (const id of ["server-1", "server-2"]) {
+      await manager.connectServer(id);
+      (manager as Any).connections
+        .get(id)
+        .setTools([{ name: "creative_generate_video" }, { name: "text_to_speech" }]);
+    }
+    manager.refreshToolCatalog();
+    const [cloud, local] = manager.getConnectorChoices();
+    expect(cloud.studioMedia?.tools).toEqual(["creative_generate_video"]);
+    expect(local.studioMedia?.tools).toEqual(["text_to_speech"]);
+  });
+
+  it("shows Studio only enabled production tools from the matching registry server", async () => {
+    mockServers[0].registryId = "elevenlabs";
+    mockServers[0].disabledTools = ["text_to_speech"];
+    mockServers[1].name = "fal.ai";
+    await manager.connectServer("server-1");
+    (manager as Any).connections
+      .get("server-1")
+      .setTools(
+        ["text_to_speech", "speech_to_text", "make_outbound_call"].map((name) => ({ name })),
+      );
+    manager.refreshToolCatalog();
+    const [audio, impostor] = manager.getConnectorChoices();
+    expect(audio.studioMedia).toEqual({ registryId: "elevenlabs", tools: ["speech_to_text"] });
+    expect(impostor.studioMedia).toBeUndefined();
+    await manager.disconnectServer("server-1");
+    expect(manager.getConnectorChoices()[0].studioMedia?.tools).toEqual([]);
+  });
+
   it("lists composer choices without connecting, revealing configuration, or changing settings", async () => {
     mockServers[1].env = { TOKEN: "fixture" };
     mockServers[1].url = "https://example.test/endpoint";

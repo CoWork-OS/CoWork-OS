@@ -1,6 +1,6 @@
 # Several agents on one film
 
-Sub-agents of a task share its folder on the machine, and the user's permission for that machine covers them. Only the main task can ask for it: call `gpu_machines` with `machine` set there before you start the first sub-agent.
+Sub-agents of a task share its folder on the machine, and the user's permission for that machine covers them. Only the main task can ask for it: call `gpu_machines` with `machine` set there before you start the first sub-agent. The user's yes to `gpu_rent` covers the sub-agents too. Only the main task can rent, extend or end a machine; it ends it after the last sub-agent is done.
 
 ## Split by shot, not by layer
 

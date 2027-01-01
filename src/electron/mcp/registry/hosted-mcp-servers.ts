@@ -1,8 +1,9 @@
 /**
  * Vendor-hosted MCP servers reached over streamable HTTP. Nothing is installed
  * locally: the app connects to the vendor's URL, and servers marked
- * remoteAuth "oauth" sign in with MCP OAuth, registering their own client on
- * the first sign-in (RFC 7591), so no client ID or API key is needed. Servers marked
+ * remoteAuth "oauth" sign in with MCP OAuth, using dynamic registration
+ * (RFC 7591) or a hosted client metadata document, so no client ID or API key is needed.
+ * Servers marked
  * "api-key" stay off until the person enters a key (MCP settings > Configure); it is
  * sent in the header the vendor documents.
  *
@@ -12,6 +13,42 @@
 import type { MCPRegistryEntry } from "../types";
 
 export const HOSTED_MCP_SERVERS: MCPRegistryEntry[] = [
+  {
+    id: "elevenlabs-hosted",
+    name: "ElevenLabs Cloud",
+    description:
+      "Recommended ElevenLabs connection for speech, transcription, images and video. Sign in with OAuth.",
+    version: "1.0.0",
+    author: "ElevenLabs",
+    homepage: "https://elevenlabs.io/mcp",
+    installMethod: "manual",
+    transport: "streamable-http",
+    defaultUrl: "https://api.elevenlabs.io/v1/mcp",
+    remoteAuth: "oauth",
+    defaultRequestTimeout: 180_000,
+    tools: [],
+    tags: ["elevenlabs", "studio", "audio", "speech", "image", "video", "oauth", "streamable-http"],
+    category: "productivity",
+    verified: true,
+  },
+  {
+    id: "fal",
+    name: "fal.ai",
+    description:
+      "Find models, check pricing and generate images, video and audio with fal credits.",
+    version: "1.0.0",
+    author: "fal",
+    homepage: "https://fal.ai/docs/documentation/setting-up/mcp",
+    installMethod: "manual",
+    transport: "streamable-http",
+    defaultUrl: "https://mcp.fal.ai/mcp-relay",
+    remoteAuth: "oauth",
+    defaultRequestTimeout: 180_000,
+    tools: [],
+    tags: ["fal", "studio", "image", "video", "audio", "oauth", "streamable-http"],
+    category: "productivity",
+    verified: true,
+  },
   {
     id: "algolia",
     name: "Algolia",

@@ -3,11 +3,13 @@
  * many commands, and asking for each one would teach people to click through. The answer covers
  * the task and the sub-agents it starts, so a team of agents doesn't ask once each, and it ends
  * with the app, a change of the machine, or a change of what the task may do.
+ * The yes to a rental is the exception: it is kept with the rental and lasts as long as that.
  */
 import { createHash } from "crypto";
 import { gpuMachineAddress, type GpuMachine } from "../../shared/gpu-machines";
 import { deriveCanonicalTaskStatus, isTerminalTaskStatus } from "../../shared/task-status";
 import type { AgentDaemon } from "../agent/daemon";
+import { getTaskRentals } from "../studio/rentals/task-rentals";
 
 export type GpuConsentDaemon = Pick<AgentDaemon, "requestApproval"> &
   Partial<Pick<AgentDaemon, "getTaskConsentAuthority" | "getTaskById">>;
@@ -54,6 +56,41 @@ function remember(key: string, taskId: string, authority: string): void {
   const oldest = grants.size >= MAX_GRANTS ? grants.keys().next().value : undefined;
   if (oldest !== undefined) grants.delete(oldest);
   grants.set(key, { askedBy: taskId, authorities: new Map([[taskId, authority]]) });
+}
+
+/** What the session may do now. The yes to a rental counts only while that is unchanged. */
+export async function rentalConsentAuthority(
+  daemon: GpuConsentDaemon,
+  taskId: string,
+): Promise<string | null> {
+  return (
+    (await daemon.getTaskConsentAuthority?.(
+      taskId,
+      { tool: "gpu_machines" },
+      "external_service",
+    )) ?? null
+  );
+}
+
+/**
+ * The person's yes to renting a machine is also the yes to use it, for the session that asked. It
+ * is kept with the rental, because a restart must not lock a session out of a machine that holds
+ * its results and costs money. Here it becomes the consent for the machine when it is first used.
+ */
+async function useRentalConsent(
+  daemon: GpuConsentDaemon,
+  taskId: string,
+  machine: GpuMachine,
+  key: string,
+  readAuthority: ReadAuthority,
+): Promise<void> {
+  // Without a host key the machine can't be reached yet; the person has to trust one first.
+  if (grants.has(key) || !machine.hostKey) return;
+  const rootTaskId = await findRootTaskId(daemon, taskId);
+  const agreed = getTaskRentals()?.consentOn(machine, rootTaskId);
+  if (!agreed || (await rentalConsentAuthority(daemon, rootTaskId)) !== agreed) return;
+  const current = await readAuthority(rootTaskId);
+  if (current) remember(key, rootTaskId, current);
 }
 
 type ReadAuthority = (taskId: string) => Promise<string | null>;
@@ -108,6 +145,7 @@ export async function hasGpuMachineConsent(
   machine: GpuMachine,
 ): Promise<boolean> {
   const { key, readAuthority } = await consentContext(daemon, taskId, machine);
+  await useRentalConsent(daemon, taskId, machine, key, readAuthority);
   return (
     grants.has(key) &&
     (await isCovered(daemon, key, taskId, await readAuthority(taskId), readAuthority))
@@ -135,6 +173,7 @@ export async function requestGpuMachineConsent(
   }
 
   const decide = async (): Promise<boolean> => {
+    await useRentalConsent(daemon, taskId, machine, key, readAuthority);
     const authority = await readAuthority(taskId);
     if (authority && (await isCovered(daemon, key, taskId, authority, readAuthority))) {
       grants.get(key)?.authorities.set(taskId, authority);

@@ -324,6 +324,18 @@ describe.runIf(canRunJobs)("a job from start to end", () => {
   }, 25_000);
 });
 
+it.each([
+  ["status: running\n", false],
+  ["status: not started\n", false],
+  ["status: done\n", true],
+  ["status: error\n", true],
+  // No cloud-init there.
+  ["", true],
+])("reads %j as a start that is over: %s", async (stdout, over) => {
+  run = vi.fn(async () => ({ exitCode: 0, stdout, stderr: "", truncated: false }));
+  expect(await service.hasBooted("m1")).toBe(over);
+});
+
 describe("starting", () => {
   it("refuses agents without the machine, and input that makes no sense", async () => {
     await open();

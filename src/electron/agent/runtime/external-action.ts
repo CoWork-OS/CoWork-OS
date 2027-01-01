@@ -81,6 +81,8 @@ const observations = new Set([
   "gpu_preview",
   "gpu_job_status",
   "gpu_job_wait",
+  "gpu_rental_offers",
+  "gpu_rental_status",
 ]);
 
 export function externalRoute(name: string, input: unknown): ExternalRoute | undefined {

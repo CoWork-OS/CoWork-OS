@@ -6,7 +6,7 @@ import type {
   WorkerRoleKind,
   WorkerRoleSpec,
 } from "../../../shared/types";
-import { GPU_CHANGE_TOOLS } from "../../../shared/gpu-machines";
+import { GPU_CHANGE_TOOLS, GPU_RENTAL_TOOL_NAMES } from "../../../shared/gpu-machines";
 import { MEMORY_WRITE_TOOL_NAMES, TOOL_GROUPS } from "../../../shared/types";
 import { isVisualAnalysisTool } from "../../../shared/visual-consent";
 import { STUDIO_CHANGE_TOOLS } from "../tools/studio-tools";
@@ -56,6 +56,7 @@ const VERIFIER_DENY_LIST = [
   "pact_send_message",
   // Code on, and files to, a machine the user pays for; looking at it stays possible.
   ...GPU_CHANGE_TOOLS,
+  ...GPU_RENTAL_TOOL_NAMES,
   // A helper that only reads does not speak or act for a film's crew.
   ...STUDIO_CHANGE_TOOLS,
   "generate_video",
@@ -147,6 +148,7 @@ const RESEARCHER_DENY_LIST = [
   // Research never sends requests to a business on the user's behalf.
   "pact_send_message",
   ...GPU_CHANGE_TOOLS,
+  ...GPU_RENTAL_TOOL_NAMES,
   ...STUDIO_CHANGE_TOOLS,
   "spawn_agent",
   "orchestrate_agents",

@@ -6,6 +6,7 @@
 import {
   GPU_TRANSFER_TIMEOUT_MS,
   MAX_GPU_RUN_SECONDS,
+  type GpuRentalToolName,
   type GpuToolName,
 } from "../../shared/gpu-machines";
 
@@ -17,12 +18,15 @@ export function hasGpuMachineIntent(text: string): boolean {
   return GPU_INTENT_PATTERN.test(text || "");
 }
 
+/** Waiting for a machine to start, or for the provider to confirm that it is gone. */
+export const GPU_RENTAL_WAIT_MS = 10 * 60_000;
+
 /**
  * How long one call may take: the first one can wait for the person's consent, then the tool
  * ends by its own limit. The surrounding step limit still applies.
  */
 export function gpuToolTimeoutMs(
-  toolName: GpuToolName,
+  toolName: GpuToolName | GpuRentalToolName,
   input: { timeout_seconds?: unknown } | null | undefined,
   consentMs: number,
 ): number {
@@ -34,6 +38,10 @@ export function gpuToolTimeoutMs(
     const seconds =
       Number.isFinite(asked) && asked > 0 ? Math.min(asked, MAX_GPU_RUN_SECONDS) : 120;
     return consentMs + (seconds + 90) * 1000;
+  }
+  if (["gpu_rent", "gpu_rental_status", "gpu_end_rental"].includes(toolName)) {
+    // The machine is looked at, or the price read again, before and after the wait.
+    return consentMs + GPU_RENTAL_WAIT_MS + 4 * 60_000;
   }
   if (toolName === "gpu_job_wait") return consentMs + 12 * 60_000;
   return consentMs + 3 * 60_000;

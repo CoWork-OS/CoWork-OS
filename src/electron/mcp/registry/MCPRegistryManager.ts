@@ -45,6 +45,27 @@ function sanitizeDataDirName(id: string): string {
 // browser, memory, and direct GitHub paths are preferred elsewhere in the app.
 const BASE_BUILTIN_SERVERS: MCPRegistryEntry[] = [
   {
+    id: "elevenlabs",
+    name: "ElevenLabs (legacy local)",
+    description:
+      "Studio narration, sound effects and transcription. Requires uvx and ELEVENLABS_API_KEY. Set ELEVENLABS_MCP_BASE_PATH to a dedicated media folder. This local server is deprecated by ElevenLabs.",
+    version: "0.12.2",
+    author: "ElevenLabs",
+    homepage: "https://github.com/elevenlabs/elevenlabs-mcp",
+    installMethod: "manual",
+    transport: "stdio",
+    defaultCommand: "uvx",
+    defaultArgs: ["elevenlabs-mcp==0.12.2"],
+    defaultEnv: { ELEVENLABS_API_KEY: "", ELEVENLABS_MCP_BASE_PATH: "." },
+    useDataDirAsCwd: true,
+    defaultToolsApprovalMode: "prompt",
+    defaultRequestTimeout: 180_000,
+    tools: [],
+    tags: ["elevenlabs", "studio", "speech", "audio", "voice", "transcription"],
+    category: "productivity",
+    verified: true,
+  },
+  {
     id: "postgres",
     name: "PostgreSQL",
     description: "PostgreSQL database read-only queries. Requires POSTGRES_CONNECTION_STRING.",
@@ -3371,6 +3392,12 @@ export class MCPRegistryManager {
 
     // Create server config from registry entry
     const signsInWithOAuth = entry.transport !== "stdio" && entry.remoteAuth === "oauth";
+    // ElevenLabs supports hosted client metadata, not RFC 7591. Keep this identity
+    // exclusive to the bundled endpoint. Do not request workspace administration scopes.
+    const elevenLabsCloud =
+      bundledEntry &&
+      entry.id === "elevenlabs-hosted" &&
+      entry.defaultUrl === "https://api.elevenlabs.io/v1/mcp";
     // Manual entries stay off until their credentials are entered. A hosted server that signs in
     // has none to enter, and it can't be signed in while it is off.
     const enabledByDefault = entry.installMethod !== "manual" || signsInWithOAuth;
@@ -3391,16 +3418,34 @@ export class MCPRegistryManager {
         : { url: entry.defaultUrl }),
       ...(approvalModeDefault ? { defaultToolsApprovalMode: approvalModeDefault } : {}),
       ...(requestTimeoutDefault ? { requestTimeout: requestTimeoutDefault } : {}),
-      // Hosted servers that sign in with MCP OAuth register their own client on
-      // the first sign-in (see prepareDynamicClient).
+      // Other hosted servers register their own client on first sign-in (prepareDynamicClient).
       ...(signsInWithOAuth
         ? {
             auth: {
               type: "bearer" as const,
+              ...(elevenLabsCloud
+                ? {
+                    clientId:
+                      "https://cdn.jsdelivr.net/gh/CoWork-OS/CoWork-OS@main/docs/elevenlabs-oauth-client.json",
+                    tokenUrl: "https://api.us.elevenlabs.io/v1/oauth/token",
+                  }
+                : {}),
               oauth: {
                 grant: "authorization_code" as const,
                 redirectUri: REGISTRY_OAUTH_REDIRECT_URI,
-                dynamicClientRegistration: true,
+                ...(elevenLabsCloud
+                  ? {
+                      authorizationUrl: "https://elevenlabs.io/app/oauth/authorize",
+                      tokenAuthMethod: "none" as const,
+                      scopes: [
+                        "text_to_speech",
+                        "flows",
+                        "image_video_generation",
+                        "voice_generation",
+                      ],
+                      resource: entry.defaultUrl,
+                    }
+                  : { dynamicClientRegistration: true }),
               },
             },
             // Reads run without prompts; any tool that can change data asks first.

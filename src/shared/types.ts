@@ -12,7 +12,7 @@ import type { BotDesktopNetwork, BotWorksOn } from "./bot-computer";
 import type { BotFileAccess } from "./bot-containment";
 import type { GameBriefStatus } from "./game-brief";
 import type { ClawHubSkillRef } from "./clawhub-skill-ref";
-import { GPU_TOOL_NAMES } from "./gpu-machines";
+import { GPU_RENTAL_TOOL_NAMES, GPU_TOOL_NAMES } from "./gpu-machines";
 import { DEFAULT_OPENAI_SPEECH_VOICE, type OpenAISpeechVoice } from "./openai-voices";
 
 // Core types shared between main and renderer processes
@@ -1782,6 +1782,11 @@ export type ToolType =
   | "gpu_job_status"
   | "gpu_job_wait"
   | "gpu_job_stop"
+  | "gpu_rental_offers"
+  | "gpu_rent"
+  | "gpu_rental_status"
+  | "gpu_rental_extend"
+  | "gpu_end_rental"
   // Notion
   | "notion_action"
   // Box
@@ -2035,6 +2040,12 @@ export const TOOL_GROUPS = {
     "gpu_job_status",
     "gpu_job_wait",
     "gpu_job_stop",
+    // Renting one, after the person's yes to the price and a budget.
+    "gpu_rental_offers",
+    "gpu_rent",
+    "gpu_rental_status",
+    "gpu_rental_extend",
+    "gpu_end_rental",
     "notion_action",
     "box_action",
     "onedrive_action",
@@ -2306,6 +2317,11 @@ export const TOOL_RISK_LEVELS: Record<ToolType, ToolRiskLevel> = {
   gpu_job_status: "network",
   gpu_job_wait: "network",
   gpu_job_stop: "network",
+  gpu_rental_offers: "network",
+  gpu_rent: "network",
+  gpu_rental_status: "network",
+  gpu_rental_extend: "network",
+  gpu_end_rental: "network",
   notion_action: "network",
   box_action: "network",
   onedrive_action: "network",
@@ -2428,6 +2444,7 @@ export const CONTEXT_TOOL_RESTRICTIONS: Record<
       "read_terminal",
       // The owner's rented machines, reached with their SSH key and billed to them.
       ...GPU_TOOL_NAMES,
+      ...GPU_RENTAL_TOOL_NAMES,
       // The owner's film crew can start jobs on those machines and holds private messages.
       ...STUDIO_CREW_TOOLS,
     ],
@@ -2446,6 +2463,7 @@ export const CONTEXT_TOOL_RESTRICTIONS: Record<
       "read_terminal",
       // The owner's rented machines, reached with their SSH key and billed to them.
       ...GPU_TOOL_NAMES,
+      ...GPU_RENTAL_TOOL_NAMES,
       // The owner's film crew can start jobs on those machines and holds private messages.
       ...STUDIO_CREW_TOOLS,
     ],
@@ -5892,6 +5910,12 @@ export interface RequestUserInputQuestion {
    * is still one of `options`.
    */
   appCard?: import("./approval-app-card").ApprovalAppCard;
+  /**
+   * The GPU machine an approval would rent, or give more money to: price, estimate and budget.
+   * Set only by the main process for approvals; presentation only, and the answer is still one
+   * of `options`.
+   */
+  rentalCard?: import("./approval-rental-card").ApprovalRentalCard;
   /**
    * The integration a "connect" card asks the person to sign in to. Set only by the main
    * process (src/shared/connector-connect.ts); the server connecting answers the card.

@@ -816,7 +816,9 @@ export function FileViewer({
           // InlineHtmlPreview, which both omit it.
           <iframe
             className="file-viewer-html"
-            srcDoc={fileData.htmlContent || ""}
+            {...(fileData.webPreviewUrl
+              ? { src: fileData.webPreviewUrl }
+              : { srcDoc: fileData.htmlContent || "" })}
             sandbox="allow-scripts"
             title={fileData.fileName}
           />

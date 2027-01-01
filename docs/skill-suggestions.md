@@ -74,7 +74,7 @@ The model may answer that nothing here is worth saving:
 - the repeated work went right from the request alone;
 - a skill already covers it. After a correction this takes a skill of your own that already has the same rule. Skills that come with CoWork OS don't count, because they can't know your rules.
 
-The draft is also checked in code. One with a secret, a path in your home folder or no steps is dropped. If the request fails, you see nothing and the task stays finished.
+The draft is also checked in code. When an answer stops before the draft is complete, which a local model sometimes does, the model is asked once more. A draft with a secret or a path in your home folder, or one that is still incomplete, is dropped. If the request fails, you see nothing and the task stays finished.
 
 ## Turn it off
 

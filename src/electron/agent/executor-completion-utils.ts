@@ -124,6 +124,8 @@ const COMMAND_OR_API_EVIDENCE_TOOLS = new Set([
   "gpu_run_command",
   "gpu_job_status",
   "gpu_job_wait",
+  "gpu_rental_status",
+  "gpu_end_rental",
   "studio_job_status",
   "execute_code",
   "http_request",

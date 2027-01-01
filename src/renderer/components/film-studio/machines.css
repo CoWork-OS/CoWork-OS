@@ -50,6 +50,16 @@ html:root .film-studio .fs-plain-row-note {
   overflow-wrap: anywhere;
 }
 
+html:root .film-studio .fs-cloud-ssh-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fs-1) var(--fs-2);
+  padding-bottom: var(--fs-2);
+  /* Under the company's name, past its 20px icon. */
+  padding-left: calc(20px + var(--fs-3));
+}
+
 html:root .film-studio .fs-list > li > .fs-error {
   margin-bottom: var(--fs-2);
 }

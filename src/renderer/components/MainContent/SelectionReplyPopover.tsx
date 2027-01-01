@@ -176,6 +176,8 @@ export function SelectionReplyPopover({
       const container = containerRef.current?.getBoundingClientRect();
       // Hide while the quoted text is scrolled out of view (or its row was virtualized away).
       const detached = rect.width === 0 && rect.height === 0;
+      // A reply being written stays where it is when its text leaves the page for good.
+      if (detached && composing) return;
       const scrolledOut =
         container !== undefined && (rect.bottom < container.top || rect.top > container.bottom);
       setPosition(detached || scrolledOut ? null : computePosition(rect, menu));

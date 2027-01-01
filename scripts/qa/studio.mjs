@@ -334,6 +334,12 @@ export default async function run(context) {
   await quoteReply.fill("Lower it by a quarter first.");
   await page.getByText("Starts @light.", { exact: true }).waitFor();
   await shot("07g-quote");
+  // The reply stays when newer work pushes the quoted entry out of the list.
+  const quotedEntry = page.locator(".fs-update", { hasText: quoted }).first();
+  await quotedEntry.evaluate((entry) => (entry.style.display = "none"));
+  await page.waitForTimeout(300);
+  assert(await quoteReply.isVisible(), "a reply being written stays without its entry");
+  await quotedEntry.evaluate((entry) => (entry.style.display = ""));
   await quoteReply.press("Enter");
   await quoteReply.waitFor({ state: "detached" });
   const quoting = await until("the quote in the channel", async () =>

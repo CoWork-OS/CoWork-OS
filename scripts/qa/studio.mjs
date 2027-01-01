@@ -43,7 +43,15 @@ export default async function run(context) {
   const { model, relaunch, seeded, shot } = context;
   let { app, page } = context;
   model.names = ["scripted-model", "opus-5.6", "gemini-3.5-pro", "glm-5.2"];
-  model.reply = reply;
+  // @light copies frames in its first turn, and a step has tools for writing only when its plan
+  // names the files. That plan is asked for between the first answers of @scenes and @light.
+  const copies = ["0144", "0150", "0163"].map((frame) => `first-light/looks/s4-${frame}.png`);
+  model.reply = (request) => {
+    const answer = reply(request);
+    const lightIsNext = seen.scenes.length > 0 && seen.light.length === 0;
+    model.plan = lightIsNext ? `Save ${copies.join(", ")} and compare them` : undefined;
+    return answer;
+  };
 
   const folder = path.join(seeded.workspace.path, "first-light");
   writeFilm(folder);
@@ -82,7 +90,10 @@ export default async function run(context) {
   }, folder);
   await button("New film").first().click();
   await button("Choose folder").click();
-  await page.getByLabel("Name", { exact: true }).fill("First light");
+  // The name of the folder arrives a moment after the choice; typing before that mixes the two.
+  const filmName = page.getByLabel("Name", { exact: true });
+  await until("the suggested name", async () => (await filmName.inputValue()) === "first-light");
+  await filmName.fill("First light");
   await page
     .getByLabel("Brief")
     .fill(
@@ -195,7 +206,6 @@ export default async function run(context) {
       body: "s3 has a gap at 117-119. I claimed it and render it now. Can you look at the haze in s4 meanwhile? Frames 144-163 are in `frames/s4`.",
     }),
   ];
-  const copies = ["0144", "0150", "0163"].map((frame) => `first-light/looks/s4-${frame}.png`);
   acts.light = [
     call("studio_inbox", {}),
     ...copies.map((copy) =>
@@ -287,6 +297,23 @@ export default async function run(context) {
   await backToCrew.click();
   await crewShows();
   console.log("An agent's session leads back to its crew, from Studio and from the sidebar.");
+
+  // A pause shows on every card and in the session of an agent, which can end it.
+  const pauseSigns = page.locator(".fs-agent-card").getByLabel("Crew paused");
+  await page.getByRole("switch", { name: "Pause crew" }).click();
+  await until("a pause sign on both cards", async () => (await pauseSigns.count()) === 2);
+  await shot("07d-paused");
+  await lightCard.getByRole("button", { name: "Open", exact: true }).click();
+  const pausedNotice = page.getByText("Paused by the director", { exact: true });
+  await pausedNotice.waitFor();
+  await page.waitForTimeout(800);
+  await shot("07e-paused-session");
+  await button("End pause", { exact: true }).click();
+  await pausedNotice.waitFor({ state: "detached" });
+  await backToCrew.click();
+  await crewShows();
+  await until("no pause sign", async () => (await pauseSigns.count()) === 0);
+  console.log("A paused crew says so on its cards and in a session, which ends the pause.");
 
   // Two agents that always answer each other are stopped, and the channel says so.
   const chatter = (to) => [

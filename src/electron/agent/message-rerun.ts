@@ -389,7 +389,13 @@ export class MessageRerunService {
     branch: BranchStart | null,
     startNote: string | undefined,
   ): AgentConfig | undefined {
-    const { secondOpinion: _review, startNote: _earlier, ...copied } = task.agentConfig ?? {};
+    const {
+      secondOpinion: _review,
+      startNote: _earlier,
+      // Whoever asked in a chat waits for the original, not for this version.
+      gatewayRequester: _requester,
+      ...copied
+    } = task.agentConfig ?? {};
     const config: AgentConfig = { ...copied, ...(startNote ? { startNote } : {}) };
     if (branch)
       return {

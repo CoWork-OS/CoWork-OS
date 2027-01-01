@@ -299,7 +299,8 @@ describe("AgentDaemon.forkTaskSession", () => {
           rawPrompt: "Original prompt",
           userPrompt: "Original prompt",
           workspaceId: "workspace-1",
-          agentConfig: sourceConfig,
+          // Dana asked for the original in a chat; she doesn't wait for a branch of it.
+          agentConfig: { ...sourceConfig, gatewayRequester: { name: "Dana", channel: "slack" } },
           source: "manual",
         }),
       },

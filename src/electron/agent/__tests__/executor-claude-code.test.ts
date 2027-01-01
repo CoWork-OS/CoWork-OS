@@ -4,6 +4,8 @@ import type { AgentConfig } from "../../../shared/types";
 import { claudeCodeTurnPermits } from "../claude-code/provenance";
 import { ClaudeCodeRunner } from "../claude-code/runner";
 import { ClaudeCodeSettingsManager } from "../claude-code/settings";
+import { PLAN_MODE, type InteractionModeSelection } from "../../../shared/interaction-mode";
+import { resolveInteractionMode } from "../strategy/interaction-mode";
 import { TaskExecutor } from "../executor";
 import { LLMProviderFactory } from "../llm/provider-factory";
 
@@ -210,6 +212,26 @@ describe("a task that runs in the person's Claude Code", () => {
       executor.sendSteeringMessages();
       await executor.steeringChain;
       expect(add.mock.calls.map(([text]) => text)).toEqual(["How long?", "And why?"]);
+    });
+
+    it("keeps it for the next turn when only the wording made this one plan", async () => {
+      const { executor, queue, add, permits } = setUp();
+      const { task } = executor;
+      permits.permitMessage(task.id, "How long?", "m1");
+      const inMode = (selection: InteractionModeSelection, text: string) => {
+        task.agentConfig = resolveInteractionMode(task.agentConfig, selection, text);
+      };
+      inMode({ mode: "smart" }, "Just explain how this works.");
+      expect(executor.queuedMessageState("m1")).toBe("waiting");
+      executor.steerOutsideTurn("m1");
+      await expect(executor.sendQueuedMessageNow("m1")).rejects.toThrow("stays in the queue");
+      expect(add).not.toHaveBeenCalled();
+      expect(queue).toHaveLength(1);
+      // In Plan it changes the plan, and in a turn that works it joins the work.
+      inMode(PLAN_MODE, "Plan it");
+      expect(executor.queuedMessageState("m1")).toBe("can_send");
+      inMode({ mode: "smart" }, "Fix it");
+      expect(executor.queuedMessageState("m1")).toBe("can_send");
     });
 
     it("does not steer with a message from someone else", async () => {

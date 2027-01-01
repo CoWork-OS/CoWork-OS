@@ -579,7 +579,7 @@ import { CHATGPT_PLAN } from "../../shared/usage-limit-wait";
 import { canAddToClaudeCodeTurn, claudeCodeTurnPermits } from "./claude-code/provenance";
 import { CONTINUE_AFTER_RESTART_PROMPT, continueAfterRestart } from "./claude-code/resume";
 import type { ClaudeCodeRunner } from "./claude-code/runner";
-import { isPlanning } from "../../shared/interaction-mode";
+import { getInteractionModeSelection, isPlanMode, isPlanning } from "../../shared/interaction-mode";
 import { createClaudeCodeTaskRunner, loadClaudeImages } from "./claude-code/task-runner";
 import { createNoProvider } from "./claude-code/no-provider";
 import { resolveInWorkspace } from "./claude-code/turn-files";
@@ -48989,9 +48989,21 @@ Return ONLY a JSON object:
       "addMessage" in runner &&
       runner.takesMessages &&
       canAddToClaudeCodeTurn(this.task.id, pending) &&
-      !runtime.changesInteractionMode(pending)
+      !this.needsOutsideTurnOfItsOwn(pending)
       ? "can_send"
       : "waiting";
+  }
+
+  /**
+   * Whether a message can't join the running turn of an outside program. "Just explain …" makes
+   * one turn plan while the session stays in Do: a request for work would be refused in it.
+   */
+  private needsOutsideTurnOfItsOwn(pending: TaskFollowUpInput): boolean {
+    const config = this.task.agentConfig;
+    return (
+      this.getSessionRuntime().changesInteractionMode(pending) ||
+      (isPlanning(config) && !isPlanMode(getInteractionModeSelection(config)))
+    );
   }
 
   /**
@@ -49048,7 +49060,7 @@ Return ONLY a JSON object:
       if (!pending || !this.isRunning || runner !== this.acpxRuntimeRunner) throw unavailable();
       if (reviewedMessage !== undefined && pending.message !== reviewedMessage)
         throw new Error("This queued message changed. Check the updated message and try again.");
-      if (!canAddToClaudeCodeTurn(this.task.id, pending) || runtime.changesInteractionMode(pending))
+      if (!canAddToClaudeCodeTurn(this.task.id, pending) || this.needsOutsideTurnOfItsOwn(pending))
         throw unavailable();
       const text = this.buildQuotedAssistantContextMessage(
         pending.message,

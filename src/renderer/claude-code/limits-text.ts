@@ -5,16 +5,19 @@ import {
   type ClaudeCodeLimitWindow,
 } from "../../shared/claude-code-runtime";
 import { formatLimitTime } from "../../shared/usage-limit-text";
+import { figuresEndLimit } from "../../shared/usage-limit-wait";
 
 export { formatLimitTime };
 
-/** A notice about a window that has reset since says nothing about now. */
+/** A notice about a window that has reset since, also before its time, says nothing about now. */
 export function currentLimitNotice(
   limits: ClaudeCodeLimits,
   now = Date.now(),
 ): ClaudeCodeLimitNotice | undefined {
   const { notice } = limits;
-  return notice && (notice.resetsAt === undefined || notice.resetsAt > now) ? notice : undefined;
+  if (!notice || (notice.resetsAt !== undefined && notice.resetsAt <= now)) return undefined;
+  const refused = notice.status === "rejected" && !notice.usingExtraUsage;
+  return refused && figuresEndLimit(notice.observedAt, limits) ? undefined : notice;
 }
 
 /** Figures older than this are read again while they are on screen. */

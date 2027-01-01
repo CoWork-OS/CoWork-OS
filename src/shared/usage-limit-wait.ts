@@ -130,14 +130,14 @@ export function answerEndsLimit(wait: UsageLimitWait, answer: ModelAnswer): bool
 /** A plan that lets work through again has room on every limit, not a rounded-off last percent. */
 const ROOM_BELOW_PERCENT = 90;
 
-/** Whether all figures of a plan, read at `checkedAt`, show that this limit is over. */
-export function figuresEndLimit(wait: UsageLimitWait, limits: ClaudeCodeLimits): boolean {
+/** Whether all figures of a plan, read after a refusal, show that its limit is over. */
+export function figuresEndLimit(refusedAt: number, limits: ClaudeCodeLimits): boolean {
   return (
     limits.state === "available" &&
     !limits.unreadable &&
     limits.failedAt === undefined &&
     limits.checkedAt !== undefined &&
-    limits.checkedAt > wait.hitAt &&
+    limits.checkedAt > refusedAt &&
     limits.windows.length > 0 &&
     limits.windows.every(({ percent }) => percent < ROOM_BELOW_PERCENT)
   );

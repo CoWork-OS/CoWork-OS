@@ -151,7 +151,7 @@ export class UsageLimitService {
 
   /** All figures of a plan were read. They can show that its limit ended early. */
   figures(provider: string, limits: ClaudeCodeLimits): void {
-    this.lift((wait) => wait.provider === provider && figuresEndLimit(wait, limits));
+    this.lift((wait) => wait.provider === provider && figuresEndLimit(wait.hitAt, limits));
   }
 
   private lift(over: (wait: UsageLimitWait) => boolean): boolean {

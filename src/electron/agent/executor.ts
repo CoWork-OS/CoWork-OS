@@ -526,7 +526,11 @@ import {
   previewRanGameKeyAction,
   resolveTaskGameActivation,
 } from "./executor-game-guidance";
-import { WEB_PAGE_PREVIEW_TOOL, hasWebPagePreviewIntent } from "./web-page-preview-intent";
+import {
+  WEB_PAGE_PREVIEW_TOOL,
+  hasWebPagePreviewIntent,
+  previewShowedPage,
+} from "./web-page-preview-intent";
 import {
   canvasHintIsAboutCanvas,
   descriptionHintsCanvasCheck,
@@ -40836,8 +40840,12 @@ Return ONLY a JSON object:
                           ) {
                             foundBrowserNavigationEvidence = true;
                           }
-                          if (gameFull && previewRanGameKeyAction(content.name, result)) {
-                            // A game's page is checked in the hidden preview, but only a
+                          if (
+                            gameFull
+                              ? previewRanGameKeyAction(content.name, result)
+                              : previewShowedPage(content.name, result, step.description)
+                          ) {
+                            // A page is checked in the hidden preview. For a game, only a
                             // preview that sent key input counts as a played take.
                             foundBrowserNavigationEvidence = true;
                             foundBrowserInspectionEvidence = true;

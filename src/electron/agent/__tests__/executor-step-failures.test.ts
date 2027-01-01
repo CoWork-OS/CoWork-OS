@@ -1350,6 +1350,29 @@ describe("TaskExecutor executeStep failure handling", () => {
     expect(String(step.error || "")).toBe("");
   });
 
+  it.each([
+    ["Open index.html in the browser and verify the buttons work.", true, "completed"],
+    ["Open index.html in the browser and verify the buttons work.", false, "failed"],
+    ["Test the site in-browser at http://localhost:3000 and verify it.", true, "failed"],
+  ])("lets the page preview stand in for the browser: %s (%s)", async (description, ok, status) => {
+    executor = createExecutorWithStubs(
+      [toolUseResponse("preview_web_page", { path: "index.html" }), textResponse("OK")],
+      { preview_web_page: { success: ok, note: "Rendered index.html. Visible text: Add" } },
+    );
+    (executor as Any).getAvailableTools = vi.fn().mockReturnValue([
+      {
+        name: "preview_web_page",
+        description: "",
+        input_schema: { type: "object", properties: {} },
+      },
+    ]);
+    const step: Any = { id: "verify-page", kind: "verification", description, status: "pending" };
+
+    expect((executor as Any).resolveVerificationModeForStep(step)).toBe("browser_session");
+    await (executor as Any).executeStep(step);
+    expect(step.status, String(step.error)).toBe(status);
+  });
+
   it("does not require create_directory for root-file scaffold steps", () => {
     executor = createExecutorWithStubs([], {});
 

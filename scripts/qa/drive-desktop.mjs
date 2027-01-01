@@ -97,11 +97,12 @@ export function answer(body, reply, plan = "Do the task.") {
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const tools = (body.tools ?? []).map((tool) => tool?.function?.name).filter(Boolean);
   if (JSON.stringify(messages).toLowerCase().includes("create an execution plan")) {
-    const steps = [plan].flat().map((description, index) => ({
+    // A step is its description, or { description, kind: "verification" } for a check.
+    const steps = [plan].flat().map((step, index) => ({
       id: String(index + 1),
-      description,
       kind: "primary",
       status: "pending",
+      ...(typeof step === "string" ? { description: step } : step),
     }));
     return {
       role: "assistant",

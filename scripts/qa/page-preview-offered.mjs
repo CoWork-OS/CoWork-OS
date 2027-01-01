@@ -1,5 +1,5 @@
 // An agent that makes a web game or a page in the Build view is offered preview_web_page, and can
-// play what it made with it. A task that has nothing to do with a page is not offered the tool.
+// play what it made with it. A step that asks for a look in the browser accepts it. A task that has nothing to do with a page is not offered the tool.
 //   node scripts/qa/drive-desktop.mjs scripts/qa/page-preview-offered.mjs --sessions=1 --theme=calm --shots=<folder>
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
@@ -33,13 +33,14 @@ export default async function steps({ page, model, seeded, shot }) {
       generateTitle: false,
       agentConfig: { accessProfileId: "full_access", executionMode: "execute" },
     });
+    let status;
     for (let i = 0; i < 150; i += 1) {
       await delay(200);
-      const { status } = await page.evaluate((id) => window.electronAPI.getTask(id), task.id);
+      ({ status } = await page.evaluate((id) => window.electronAPI.getTask(id), task.id));
       if (["completed", "failed", "paused", "blocked"].includes(status)) break;
     }
     assert(turns.length > 0, `${title}: the agent never had tools`);
-    return { task, turns };
+    return { id: task.id, status, turns };
   }
 
   let played = "";
@@ -73,6 +74,20 @@ export default async function steps({ page, model, seeded, shot }) {
   await page.getByText("Hop", { exact: true }).first().click();
   await delay(800);
   await shot("played");
+
+  const look = "Open hop.html in the browser and verify that it works";
+  const step = { description: look, kind: "verification" };
+  const checked = await run("Look", look, step, ({ tools, messages }) =>
+    tools.includes(TOOL) && !messages.some(({ role }) => role === "tool")
+      ? call(TOOL, { path: "hop.html" })
+      : "OK",
+  );
+  const events = await page.evaluate((id) => window.electronAPI.getTaskEvents(id), checked.id);
+  assert(
+    events.some(({ payload }) => payload?.stepId && payload.mode === "browser_session"),
+    "the step was not held to the browser rule, so this proves nothing",
+  );
+  assert.equal(checked.status, "completed", "the preview did not count as the look in the browser");
 
   const build = await run("Tips", `Make a tip calculator.\n\n${buildBrief}`, "Make the calculator");
   assert(build.turns.every(Boolean), `Build view: offered per turn ${build.turns}`);

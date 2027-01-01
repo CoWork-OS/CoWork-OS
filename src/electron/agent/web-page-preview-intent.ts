@@ -21,3 +21,14 @@ export function hasWebPagePreviewIntent(text: string): boolean {
     (MAKE_PATTERN.test(words) && PAGE_PATTERN.test(words))
   );
 }
+
+/**
+ * Whether a preview opened and showed the page a browser check is about, so that the check need
+ * not be repeated in the browser. A step that names a web address is about that address, which
+ * the offline preview cannot open. Games have a stricter rule (previewRanGameKeyAction).
+ */
+export function previewShowedPage(toolName: string, result: unknown, step: string): boolean {
+  if (toolName !== WEB_PAGE_PREVIEW_TOOL) return false;
+  if (!result || (result as { success?: unknown }).success !== true) return false;
+  return String(step || "").search(/\bhttps?:\/\/|\bwww\.|\blocalhost\b|\b127\.0\.0\.1\b/i) < 0;
+}

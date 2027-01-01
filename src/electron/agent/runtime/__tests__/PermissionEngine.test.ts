@@ -1491,6 +1491,85 @@ describe("PermissionEngine", () => {
       expect(evaluate(shellRequest(command, [allowCommand(prefix)])).decision).toBe("deny");
     });
 
+    describe("a saved allow and a command of several lines", () => {
+      const decide = (command: string, saved: string, effect: "allow" | "deny" = "allow") =>
+        evaluate({
+          ...shellRequest(command, [{ ...allowCommand(saved), effect }]),
+          workspace: namedWorkspace({ accessNetworkMode: "on-request" }),
+        }).decision;
+
+      it.each([
+        ["git status\ncurl https://example.com", "git status"],
+        ["git status\r\ncurl https://example.com", "git status"],
+        ["git status\rcurl https://example.com", "git status"],
+        ["git status -s\n\n  killall Finder", "git status"],
+        // The quotes here pair up only for a reader that doesn't know comments or `$'…'`.
+        ["git status # it's\ncurl https://example.com #'", "git status"],
+        ["git status $'\\''\ncurl https://example.com #'", "git status"],
+        // An escaped carriage return doesn't continue the line.
+        ["git status \\\r\ncurl https://example.com", "git status"],
+        ['git commit -m "one\ncurl https://example.com', "git commit"],
+      ])("does not cover %j with %j", (command, saved) => {
+        expect(decide(command, saved)).toBe("ask");
+      });
+
+      it.skipIf(process.platform === "win32").each([
+        ['curl https://example.com -d "one\ntwo"', "curl https://example.com"],
+        ["curl https://example.com \\\n  -s", "curl https://example.com"],
+        ["curl https://example.com -s\n", "curl https://example.com"],
+      ])("still covers one command written over lines: %j", (command, saved) => {
+        expect(decide(command, saved)).toBe("allow");
+      });
+
+      it("still covers a command saved with its lines, and keeps a deny broad", () => {
+        const both = "curl https://example.com\ncurl https://example.org";
+        expect(decide(both, both.replace("\n", " "))).toBe("allow");
+        expect(decide("git status\ncurl https://example.com", "git status", "deny")).toBe("deny");
+      });
+    });
+
+    describe("a saved allow for rm", () => {
+      const decide = (command: string, saved?: string) =>
+        evaluate({
+          ...shellRequest(command, saved ? [allowCommand(saved)] : []),
+          workspace: namedWorkspace({ accessNetworkMode: "enabled" }),
+        });
+
+      it.each([
+        ["rm a.txt", "rm a.txt"],
+        ["rm  a.txt", "rm a.txt"],
+        ["cd out && rm a.txt", "cd out && rm a.txt"],
+        // It names nothing to delete, so it means any file.
+        ["rm a.txt", "rm"],
+        ["rm -f a.txt", "rm -f"],
+        // These only mention it.
+        ['git commit -m "then rm old files"', "git commit"],
+        ["docker run --rm app npm test", "docker run"],
+      ])("covers %j with %j", (command, saved) => {
+        expect(decide(command, saved).decision).toBe("allow");
+      });
+
+      it.each([
+        ["rm a.txt -rf b", "rm a.txt"],
+        ["rm a.txt b.txt", "rm a.txt"],
+        ["rm -rf build src", "rm -rf build"],
+        ["/bin/rm a.txt b.txt", "/bin/rm a.txt"],
+        ["\\rm a.txt b.txt", "\\rm a.txt"],
+        ["cd out && rm a.txt -rf b", "cd out && rm a.txt"],
+        ["xargs rm -rf", "xargs"],
+        ['sh -c "rm -rf src"', "sh -c"],
+        ["git status\nrm -rf src", "git status"],
+        ["rm a.txt\nrm -rf src", "rm"],
+      ])("does not cover %j with %j", (command, saved) => {
+        expect(decide(command, saved).decision).toBe("ask");
+      });
+
+      it("keeps a deny as broad as it was", () => {
+        const deny = { ...allowCommand("rm a.txt"), effect: "deny" as const };
+        expect(evaluate(shellRequest("rm a.txt b.txt", [deny])).decision).toBe("deny");
+      });
+    });
+
     it("does not let generated run_command allows cover an irreversible command", () => {
       const tool = { kind: "tool", toolName: "run_command" } as const;
       const autonomy: PermissionRule = {

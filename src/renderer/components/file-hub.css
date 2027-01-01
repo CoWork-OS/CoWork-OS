@@ -1,5 +1,10 @@
 /* The bar above the Library's lists (FileHub.tsx): what is listed, for which project, and search. */
 
+/* The lists go by the room they have, which a side panel can take. */
+.file-hub-list {
+  container: library / inline-size;
+}
+
 .file-hub-toolbar {
   position: sticky;
   z-index: 2;
@@ -27,7 +32,7 @@
 
 /* Beside the tabs while there is room for both, else on a line of its own. */
 .file-hub-filters {
-  flex: 1 1 260px;
+  flex: 1 1 400px;
   justify-content: flex-end;
   min-width: 0;
 }

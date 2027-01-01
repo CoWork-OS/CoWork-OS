@@ -8,6 +8,7 @@
 import { ipcMain, type IpcMainInvokeEvent } from "electron";
 import { z } from "zod";
 import { IPC_CHANNELS } from "../../shared/types";
+import { LIBRARY_KINDS } from "../../shared/library-kinds";
 import { validateInput } from "../utils/validation";
 import { FileHubService } from "../file-hub/FileHubService";
 import {
@@ -22,6 +23,8 @@ import {
   FileHubSource,
   FileHubSearchResult,
   type LibraryArtifactPage,
+  type LibraryThumbnail,
+  type LibraryThumbnailRequest,
 } from "../file-hub/types";
 
 // Requests come from the renderer (a web context), so check their shape here. Whether a
@@ -47,11 +50,18 @@ const FileHubSearchSchema = z.object({
 
 const LibraryArtifactRequestSchema = z.object({
   query: z.string().trim().max(1000).optional(),
+  kind: z.enum(LIBRARY_KINDS).optional(),
   workspaceId: z.string().min(1).max(256).optional(),
   cursor: z
     .object({ createdAt: z.number().int().nonnegative(), id: z.string().min(1).max(256) })
     .optional(),
   limit: z.number().int().min(1).max(200).optional(),
+});
+
+const LibraryThumbnailRequestSchema = z.object({
+  path: z.string().min(1).max(4096),
+  artifactId: z.string().min(1).max(256).optional(),
+  workspacePath: z.string().min(1).max(4096).optional(),
 });
 
 const WorkspaceFileSearchSchema = z.object({
@@ -78,6 +88,11 @@ export function setupFileHubHandlers(
   access: {
     isLocalOwner(event: IpcMainInvokeEvent): boolean;
     visibleTaskIds(event: IpcMainInvokeEvent, workspaceId?: string): Promise<string[] | undefined>;
+    /** Checks that the caller may open the file before it is read. */
+    thumbnail(
+      event: IpcMainInvokeEvent,
+      request: LibraryThumbnailRequest,
+    ): Promise<LibraryThumbnail | null>;
   },
 ): void {
   ipcMain.handle(
@@ -89,6 +104,14 @@ export function setupFileHubHandlers(
         await access.visibleTaskIds(event, request.workspaceId),
       );
     },
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.FILEHUB_THUMBNAIL,
+    async (event, request: unknown): Promise<LibraryThumbnail | null> =>
+      access.thumbnail(
+        event,
+        validateInput(LibraryThumbnailRequestSchema, request, "library thumbnail"),
+      ),
   );
   ipcMain.handle(
     IPC_CHANNELS.FILEHUB_LIST,

@@ -211,6 +211,13 @@ const SHORTCUTS: readonly ShortcutDefinition[] = [
     where: "Session",
     keywords: ["search", "messages", "transcript", "next match"],
   },
+  {
+    id: "terminal-find",
+    title: "Find text in the terminal",
+    keys: mod("⌘F", "Ctrl+Shift+F"),
+    where: "Terminal",
+    keywords: ["search", "output", "shell", "log", "error"],
+  },
 
   // Composer
   { id: "send", title: "Send message", keys: same("Enter"), where: "Composer" },

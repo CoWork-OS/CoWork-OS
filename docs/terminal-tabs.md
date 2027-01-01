@@ -90,6 +90,13 @@ Current Windows limitation: `cmd.exe` does not have a clean zsh-style prompt hoo
 - **Close tab**: tab close button kills and removes that PTY.
 - **Close terminal**: dock close button hides the terminal dock without changing the rest of the task view.
 - **Stop**: stops the active terminal process when a tab is marked running.
+- **Find**: the magnifier, or **Cmd+F** (macOS) or **Ctrl+Shift+F** (Windows, Linux) with the cursor in the terminal. See below.
+
+### Find text in the terminal
+
+The search covers everything the tab still holds, up to 10,000 lines back, in your own tabs and in the agent's processes. It starts at the newest match. **Enter** or **↑** goes to older ones, **Shift+Enter** or **↓** to newer ones. Upper and lower case count as the same, and signs such as `.` or `*` mean themselves. Text that wraps onto the next row is found too. New output is searched as it arrives, without moving you from the match you are at. **Esc** closes the search and leaves that match selected, so you can copy it.
+
+On Windows and Linux, **Ctrl+F** stays with the shell, which uses it itself. What you type in the search never reaches the shell. The code is in `src/renderer/components/Terminal/`, and `scripts/qa/terminal-search.mjs` checks it in a real shell.
 
 Opening a terminal tab is a user-facing work-surface action, not a permission escalation. Agent
 command tools must still be exposed by the active [access profile](access-profiles.md), and the

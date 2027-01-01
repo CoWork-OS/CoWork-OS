@@ -52,49 +52,123 @@ describe("AmbientMonitoringService", () => {
     loadGoogleSettingsMock.mockReturnValue({ enabled: false });
   });
 
-  it("emits file change signals into activities, triggers, and wakes", async () => {
-    const handlers = new Map<string, (filePath: string) => void>();
-    watchMock.mockReturnValue({
-      on: vi.fn((event: string, handler: (filePath: string) => void) => {
-        handlers.set(event, handler);
-      }),
-      close: vi.fn().mockResolvedValue(undefined),
-    });
-    execFileMock.mockImplementation(
-      (_cmd, _args, _opts, cb: (err: null, result: { stdout: string }) => void) =>
-        cb(null, { stdout: "" }),
-    );
+  describe("file changes", () => {
+    async function watch() {
+      const handlers = new Map<string, (filePath: string) => void>();
+      watchMock.mockReturnValue({
+        on: vi.fn((event: string, handler: (filePath: string) => void) => {
+          handlers.set(event, handler);
+        }),
+        close: vi.fn().mockResolvedValue(undefined),
+      });
+      execFileMock.mockImplementation(
+        (_cmd, _args, _opts, cb: (err: null, result: { stdout: string }) => void) =>
+          cb(null, { stdout: "" }),
+      );
+      const deps = {
+        recordActivity: vi.fn(),
+        emitTriggers: vi.fn(),
+        recheckSources: vi.fn(),
+        wakeHeartbeats: vi.fn(),
+        captureAwarenessEvent: vi.fn(),
+      };
+      const { AmbientMonitoringService } = await import("../AmbientMonitoringService");
+      const workspacePath = createWorkspaceDir("file-change");
+      const service = new AmbientMonitoringService({
+        listWorkspaces: () => [{ workspaceId: "ws-1", workspacePath, name: "Workspace" }],
+        getDefaultWorkspaceId: () => "ws-1",
+        ...deps,
+      });
+      await service.start();
+      const happen = (event: "add" | "change" | "unlink", relPath: string) =>
+        handlers.get(event)?.(path.join(workspacePath, relPath));
+      return { service, deps, happen, workspacePath };
+    }
 
-    const recordActivity = vi.fn();
-    const emitTrigger = vi.fn();
-    const wakeHeartbeats = vi.fn();
-    const { AmbientMonitoringService } = await import("../AmbientMonitoringService");
-    const workspacePath = createWorkspaceDir("file-change");
+    it("lists a single change with its path everywhere", async () => {
+      const { service, deps, happen, workspacePath } = await watch();
+      happen("change", "src/app.ts");
+      await service.stop();
 
-    const service = new AmbientMonitoringService({
-      listWorkspaces: () => [{ workspaceId: "ws-1", workspacePath, name: "Workspace" }],
-      getDefaultWorkspaceId: () => "ws-1",
-      recordActivity,
-      emitTrigger,
-      wakeHeartbeats,
-    });
-
-    await service.start();
-    handlers.get("change")?.(path.join(workspacePath, "src", "app.ts"));
-
-    expect(recordActivity).toHaveBeenCalledWith(
-      expect.objectContaining({
+      expect(deps.recordActivity.mock.calls).toEqual([
+        [
+          {
+            workspaceId: "ws-1",
+            activityType: "file_modified",
+            title: "Workspace file modified",
+            description: "src/app.ts",
+            metadata: { path: "src/app.ts" },
+          },
+        ],
+      ]);
+      expect(deps.emitTriggers.mock.calls).toEqual([
+        [
+          [
+            {
+              source: "file_change",
+              timestamp: expect.any(Number),
+              fields: { workspaceId: "ws-1", path: "src/app.ts", eventType: "file_modified" },
+            },
+          ],
+        ],
+      ]);
+      expect(deps.recheckSources).toHaveBeenCalledWith({
         workspaceId: "ws-1",
-        activityType: "file_modified",
-      }),
-    );
-    expect(emitTrigger).toHaveBeenCalledWith(
-      expect.objectContaining({
-        source: "file_change",
-      }),
-    );
-    expect(wakeHeartbeats).toHaveBeenCalled();
-    await service.stop();
+        workspacePath,
+        paths: ["src/app.ts"],
+      });
+      expect(deps.captureAwarenessEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "File modified", summary: "src/app.ts" }),
+      );
+      expect(deps.wakeHeartbeats).toHaveBeenCalledWith({
+        text: "Workspace file change detected in Workspace: file_modified src/app.ts",
+        mode: "next-heartbeat",
+        workspaceId: "ws-1",
+        category: "file_change",
+      });
+    });
+
+    it("lists a few files one by one, with a single wake", async () => {
+      const { service, deps, happen } = await watch();
+      for (let i = 0; i < 5; i += 1) happen("change", `src/${i}.ts`);
+      await service.stop();
+      expect(deps.recordActivity).toHaveBeenCalledTimes(5);
+      expect(deps.wakeHeartbeats).toHaveBeenCalledTimes(1);
+    });
+
+    it("records a burst once, and still gives rules and memories every path", async () => {
+      const { service, deps, happen } = await watch();
+      for (let i = 0; i < 3_000; i += 1) happen("change", `src/${i}.ts`);
+      await service.stop();
+
+      expect(deps.recordActivity).toHaveBeenCalledTimes(1);
+      expect(deps.recordActivity).toHaveBeenCalledWith(
+        expect.objectContaining({
+          activityType: "file_modified",
+          title: "3,000 workspace files modified",
+          description: "3,000 modified in src",
+          metadata: expect.objectContaining({ count: 3_000, modified: 3_000 }),
+        }),
+      );
+      expect(deps.recordActivity.mock.calls[0][0].metadata.paths).toHaveLength(20);
+      expect(deps.wakeHeartbeats).toHaveBeenCalledTimes(1);
+      expect(deps.captureAwarenessEvent).toHaveBeenCalledTimes(1);
+      expect(deps.emitTriggers).toHaveBeenCalledTimes(1);
+      expect(deps.emitTriggers.mock.calls[0][0]).toHaveLength(3_000);
+      expect(deps.recheckSources).toHaveBeenCalledTimes(1);
+      expect(deps.recheckSources.mock.calls[0][0].paths).toHaveLength(3_000);
+    });
+
+    it("tells only the rules about a file that came and went", async () => {
+      const { service, deps, happen } = await watch();
+      happen("add", "src/app.ts.tmp");
+      happen("unlink", "src/app.ts.tmp");
+      await service.stop();
+      expect(deps.emitTriggers.mock.calls[0][0]).toHaveLength(2);
+      expect(deps.recordActivity).not.toHaveBeenCalled();
+      expect(deps.recheckSources).not.toHaveBeenCalled();
+      expect(deps.wakeHeartbeats).not.toHaveBeenCalled();
+    });
   });
 
   it("emits git drift signals when the repository snapshot changes", async () => {
@@ -117,7 +191,7 @@ describe("AmbientMonitoringService", () => {
       );
 
     const recordActivity = vi.fn();
-    const emitTrigger = vi.fn();
+    const emitTriggers = vi.fn();
     const wakeHeartbeats = vi.fn();
     const { AmbientMonitoringService } = await import("../AmbientMonitoringService");
     const workspacePath = createWorkspaceDir("git-poll");
@@ -125,7 +199,8 @@ describe("AmbientMonitoringService", () => {
       listWorkspaces: () => [{ workspaceId: "ws-1", workspacePath, name: "Workspace" }],
       getDefaultWorkspaceId: () => "ws-1",
       recordActivity,
-      emitTrigger,
+      emitTriggers,
+      recheckSources: vi.fn(),
       wakeHeartbeats,
     });
 
@@ -138,11 +213,11 @@ describe("AmbientMonitoringService", () => {
         title: "Git workspace state changed",
       }),
     );
-    expect(emitTrigger).toHaveBeenCalledWith(
+    expect(emitTriggers).toHaveBeenCalledWith([
       expect.objectContaining({
         source: "connector_event",
       }),
-    );
+    ]);
     expect(wakeHeartbeats).toHaveBeenCalled();
   });
 
@@ -161,7 +236,8 @@ describe("AmbientMonitoringService", () => {
       listWorkspaces: () => [{ workspaceId: "ws-1", workspacePath, name: "Workspace" }],
       getDefaultWorkspaceId: () => "ws-1",
       recordActivity: vi.fn(),
-      emitTrigger: vi.fn(),
+      emitTriggers: vi.fn(),
+      recheckSources: vi.fn(),
       wakeHeartbeats: vi.fn(),
     });
 
@@ -190,7 +266,7 @@ describe("AmbientMonitoringService", () => {
       .mockResolvedValueOnce({ data: { items: [{ id: "2", summary: "Retro" }] } });
 
     const recordActivity = vi.fn();
-    const emitTrigger = vi.fn();
+    const emitTriggers = vi.fn();
     const wakeHeartbeats = vi.fn();
     const { AmbientMonitoringService } = await import("../AmbientMonitoringService");
     const workspacePath = createWorkspaceDir("calendar");
@@ -198,7 +274,8 @@ describe("AmbientMonitoringService", () => {
       listWorkspaces: () => [{ workspaceId: "ws-1", workspacePath, name: "Workspace" }],
       getDefaultWorkspaceId: () => "ws-1",
       recordActivity,
-      emitTrigger,
+      emitTriggers,
+      recheckSources: vi.fn(),
       wakeHeartbeats,
     });
 
@@ -210,11 +287,11 @@ describe("AmbientMonitoringService", () => {
         title: "Calendar events changed",
       }),
     );
-    expect(emitTrigger).toHaveBeenCalledWith(
+    expect(emitTriggers).toHaveBeenCalledWith([
       expect.objectContaining({
         source: "connector_event",
       }),
-    );
+    ]);
     expect(wakeHeartbeats).toHaveBeenCalled();
     await service.stop();
   });
@@ -248,7 +325,8 @@ describe("AmbientMonitoringService", () => {
       ],
       getDefaultWorkspaceId: () => "project",
       recordActivity: vi.fn(),
-      emitTrigger: vi.fn(),
+      emitTriggers: vi.fn(),
+      recheckSources: vi.fn(),
       wakeHeartbeats: vi.fn(),
       log,
     });
@@ -285,7 +363,8 @@ describe("AmbientMonitoringService", () => {
       ],
       getDefaultWorkspaceId: () => undefined,
       recordActivity: vi.fn(),
-      emitTrigger: vi.fn(),
+      emitTriggers: vi.fn(),
+      recheckSources: vi.fn(),
       wakeHeartbeats: vi.fn(),
       log,
     });
@@ -322,7 +401,8 @@ describe("AmbientMonitoringService", () => {
       ],
       getDefaultWorkspaceId: () => "empty",
       recordActivity: vi.fn(),
-      emitTrigger: vi.fn(),
+      emitTriggers: vi.fn(),
+      recheckSources: vi.fn(),
       wakeHeartbeats: vi.fn(),
       log,
     });

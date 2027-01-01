@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
-import { ChevronRight, Download, FolderOpen, Search, X } from "lucide-react";
+import { ChevronRight, Download, FolderOpen, Search, Shapes, X } from "lucide-react";
 import { isTempWorkspaceId, type Task } from "../../shared/types";
 import { sessionSourceLabels } from "../utils/session-source-labels";
 import { libraryPosition, mayRestoreFocus, type PaneNavigation } from "../hooks/usePaneNavigation";
+import { LIBRARY_KINDS, libraryKindOf, type LibraryKind } from "../../shared/library-kinds";
 import type { FileHubSource, LibraryArtifactFile, UnifiedFile } from "../../shared/file-hub";
 import { hasHostMethod } from "../host/browser-capabilities";
 import { triggerBrowserBlobDownload } from "../host/browser-download";
@@ -10,7 +11,9 @@ import { DocumentAwareFileModal } from "./DocumentAwareFileModal";
 import { ModalDialog } from "./ModalDialog";
 import { formatSize, formatDate } from "./file-hub-format";
 import { LaunchMenu } from "./MainContent/LaunchMenu";
-import { LibraryFileTile } from "./library/LibraryFileTile";
+import { neighborOf } from "./library/library-keys";
+import { isResult } from "./library/library-runs";
+import { LibraryThumb, useLibraryThumbnail } from "./library/LibraryThumb";
 import { TruncatedText } from "./TruncatedText";
 import {
   LibraryArtifactList,
@@ -39,6 +42,15 @@ const CONNECTED_TABS = [
 ] as const;
 
 const ALL_PROJECTS = "all";
+const ALL_KINDS = "all";
+
+const KIND_NAMES: Record<LibraryKind, string> = {
+  video: "Videos",
+  picture: "Pictures",
+  audio: "Audio",
+  document: "Documents",
+  other: "Other files",
+};
 
 const SOURCE_NAMES: Record<FileHubSource, string> = {
   local: "Project files",
@@ -100,6 +112,42 @@ export function withoutRepeats(files: UnifiedFile[]): UnifiedFile[] {
   ];
 }
 
+/** A file or folder that no session is known to have made: a project file, or one opened before. */
+function LibraryPlainFile({
+  file,
+  layout,
+  onOpen,
+}: {
+  file: UnifiedFile;
+  layout: "card" | "line";
+  onOpen: (file: UnifiedFile) => void;
+}) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const thumbnail = useLibraryThumbnail(file, ref);
+  return (
+    <button
+      ref={ref}
+      data-library-row={file.id}
+      data-library-control="preview"
+      className={`library-${layout}`}
+      type="button"
+      onClick={() => onOpen(file)}
+      aria-label={`${file.isDirectory ? "Open folder" : "Open file"} ${file.name}`}
+      title={file.path}
+    >
+      <LibraryThumb file={file} thumbnail={thumbnail} small={layout === "line"} />
+      <span className="library-text">
+        <TruncatedText className="library-name" text={file.name} mode="middle" title={null} />
+        <span className="library-detail">
+          {file.source !== "local" && <span>{SOURCE_NAMES[file.source]}</span>}
+          {!file.isDirectory && <span>{formatSize(file.size)}</span>}
+          <span>{formatDate(file.modifiedAt)}</span>
+        </span>
+      </span>
+    </button>
+  );
+}
+
 export interface FileHubProps extends LibraryArtifactActions {
   workspaceId?: string;
   workspaceName?: string;
@@ -130,6 +178,7 @@ function DesktopFileHub({
   const openWorkspaceId = isTempWorkspaceId(selectedWorkspaceId) ? undefined : selectedWorkspaceId;
   const workspaceId = project?.id ?? openWorkspaceId;
   const [searchQuery, setSearchQuery] = useState(saved?.query ?? "");
+  const [kind, setKind] = useState(saved?.kind);
   const [recentFiles, setRecentFiles] = useState<UnifiedFile[]>([]);
   const [showRecent, setShowRecent] = useState(saved?.recent ?? false);
   const listRef = useRef<HTMLDivElement>(null);
@@ -229,6 +278,7 @@ function DesktopFileHub({
       previous.source === activeSource &&
       previous.project?.id === project?.id &&
       previous.query === searchQuery &&
+      previous.kind === kind &&
       previous.recent === showRecent &&
       previous.folders.at(-1)?.id === folderTrail.at(-1)?.id;
     paneNavigation.library = {
@@ -236,6 +286,7 @@ function DesktopFileHub({
       source: activeSource,
       project,
       query: searchQuery,
+      kind,
       recent: showRecent,
       folders: folderTrail,
       output: sameList ? previous.output : undefined,
@@ -246,6 +297,7 @@ function DesktopFileHub({
     activeSource,
     project,
     searchQuery,
+    kind,
     showRecent,
     folderTrail,
   ]);
@@ -263,13 +315,17 @@ function DesktopFileHub({
         observer.disconnect();
         return;
       }
-      const row = Array.from(list?.querySelectorAll<HTMLElement>("[data-library-row]") ?? []).find(
-        (node) => node.dataset.libraryRow === target?.id,
-      );
+      // The heading of a run carries the id of its first file, whose session it names.
+      const rows = Array.from(
+        list?.querySelectorAll<HTMLElement>("[data-library-row]") ?? [],
+      ).filter((node) => node.dataset.libraryRow === target?.id);
+      const row = rows.at(-1);
       if (!row) return;
-      const control = Array.from(
-        row.querySelectorAll<HTMLButtonElement>("[data-library-control]"),
-      ).find((button) => button.dataset.libraryControl === target?.control);
+      const control = rows
+        .flatMap((node) =>
+          Array.from(node.querySelectorAll<HTMLButtonElement>("[data-library-control]")),
+        )
+        .find((button) => button.dataset.libraryControl === target?.control);
       observer.disconnect();
       (control ?? row.querySelector<HTMLButtonElement>("button") ?? row).focus();
     }
@@ -331,17 +387,22 @@ function DesktopFileHub({
 
   const currentListing = listing?.request === request ? listing : null;
   const previewArtifact = viewerTarget?.artifact;
-  const visibleFiles = showRecent
+  const listedFiles = showRecent
     ? recentFiles
     : searchingAll
       ? withoutRepeats(currentListing?.files ?? [])
       : (currentListing?.files ?? []);
+  // Folders stay, as the way to more files.
+  const visibleFiles = kind
+    ? listedFiles.filter((file) => file.isDirectory || libraryKindOf(file.name) === kind)
+    : listedFiles;
   let emptyMessage = browsingFolders && currentFolder ? "This folder is empty" : "No files found";
   if (!showRecent) {
     if (!currentListing) emptyMessage = "Loading files…";
     else if (currentListing.failed) emptyMessage = "Files could not be loaded.";
     else if (query) emptyMessage = `No files match “${query}”`;
   } else emptyMessage = "Files you open in the Library are listed here.";
+  if (kind && listedFiles.length) emptyMessage = `No ${KIND_NAMES[kind].toLowerCase()} here`;
   // Known by its id, or by its folder when the main process chose the default project.
   const listedProject = projects.find((entry) =>
     workspaceId ? entry.id === workspaceId : entry.path === listedRoot,
@@ -368,12 +429,13 @@ function DesktopFileHub({
     setFolderTrail([]);
   };
 
-  const row = (file: UnifiedFile) =>
+  const item = (file: UnifiedFile, layout: "card" | "line") =>
     supportsArtifactIndex && isLibraryArtifactFile(file) ? (
       <LibraryArtifactRow
         key={file.id}
         sourceLabels={sourceLabels}
         file={file}
+        layout={layout}
         // Only the created files stand under a day.
         time={formatDate(file.modifiedAt)}
         destinationName={destinationName}
@@ -382,27 +444,12 @@ function DesktopFileHub({
         onUseArtifact={onUseArtifact}
       />
     ) : (
-      <button
-        key={file.id}
-        data-library-row={file.id}
-        data-library-control="preview"
-        className="library-row"
-        type="button"
-        onClick={() => handleFileClick(file)}
-        aria-label={`${file.isDirectory ? "Open folder" : "Open file"} ${file.name}`}
-        title={file.path}
-      >
-        <LibraryFileTile file={file} />
-        <span className="library-row-text">
-          <TruncatedText className="library-row-name" text={file.name} mode="middle" title={null} />
-          <span className="library-row-detail">
-            {file.source !== "local" && <span>{SOURCE_NAMES[file.source]}</span>}
-            <span>{file.isDirectory ? "Folder" : formatSize(file.size)}</span>
-          </span>
-        </span>
-        <span className="library-row-time">{formatDate(file.modifiedAt)}</span>
-      </button>
+      <LibraryPlainFile key={file.id} file={file} layout={layout} onOpen={handleFileClick} />
     );
+  // What was opened last stays in that order. Elsewhere code and notes are small, below the rest.
+  const cards = visibleFiles.filter((file) => showRecent || isResult(file));
+  const folders = visibleFiles.filter((file) => file.isDirectory);
+  const lines = visibleFiles.filter((file) => !file.isDirectory && !cards.includes(file));
 
   return (
     <div className="file-hub">
@@ -443,6 +490,21 @@ function DesktopFileHub({
           ))}
         </div>
         <div className="file-hub-filters">
+          <LaunchMenu
+            name="Kind of file"
+            label={kind ? KIND_NAMES[kind] : "All files"}
+            icon={Shapes}
+            groups={[
+              {
+                value: kind ?? ALL_KINDS,
+                choices: [
+                  { value: ALL_KINDS, label: "All files" },
+                  ...LIBRARY_KINDS.map((value) => ({ value, label: KIND_NAMES[value] })),
+                ],
+                onSelect: (value) => setKind(LIBRARY_KINDS.find((entry) => entry === value)),
+              },
+            ]}
+          />
           {projects.length > 1 && showingArtifactIndex && (
             <LaunchMenu
               name="Project"
@@ -514,6 +576,7 @@ function DesktopFileHub({
 
       <div
         ref={listRef}
+        className="file-hub-list"
         onFocusCapture={(event) => {
           const button = (event.target as Element).closest<HTMLElement>("[data-library-control]");
           const row = button?.closest<HTMLElement>("[data-library-row]");
@@ -526,9 +589,14 @@ function DesktopFileHub({
           paneNavigation.library.output = {
             id: row.dataset.libraryRow,
             control: button.dataset.libraryControl,
-            index: Array.from(event.currentTarget.querySelectorAll("[data-library-row]")).indexOf(
-              row,
-            ),
+            index: [
+              ...new Set(
+                Array.from(
+                  event.currentTarget.querySelectorAll<HTMLElement>("[data-library-row]"),
+                  (node) => node.dataset.libraryRow,
+                ),
+              ),
+            ].indexOf(row.dataset.libraryRow),
           };
         }}
         onKeyDown={(event) => {
@@ -537,25 +605,34 @@ function DesktopFileHub({
             event.ctrlKey ||
             event.metaKey ||
             event.shiftKey ||
-            !["ArrowDown", "ArrowUp", "Escape"].includes(event.key)
+            !["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Escape"].includes(event.key)
           )
             return;
           const row = (event.target as Element).closest<HTMLElement>("[data-library-row]");
           if (!row) return;
           event.preventDefault();
-          const rows = Array.from(
-            event.currentTarget.querySelectorAll<HTMLElement>("[data-library-row]"),
+          const controls = Array.from(
+            event.currentTarget.querySelectorAll<HTMLElement>('[data-library-control="preview"]'),
           );
-          const index = rows.indexOf(row);
-          if (event.key === "Escape" || (event.key === "ArrowUp" && !index))
+          // From the heading of a run, its first file is the next one.
+          const from = controls.findIndex(
+            (control) =>
+              control.closest<HTMLElement>("[data-library-row]")?.dataset.libraryRow ===
+              row.dataset.libraryRow,
+          );
+          const next =
+            event.key === "Escape"
+              ? -1
+              : neighborOf(
+                  controls.map((control) =>
+                    (control.closest("[data-library-row]") ?? control).getBoundingClientRect(),
+                  ),
+                  from,
+                  event.key,
+                );
+          if (event.key === "Escape" || (event.key === "ArrowUp" && next < 0))
             searchRef.current?.focus();
-          else {
-            const next = rows[index + (event.key === "ArrowUp" ? -1 : 1)];
-            const preview = next?.matches("button")
-              ? next
-              : next?.querySelector<HTMLButtonElement>('[data-library-control="preview"]');
-            preview?.focus();
-          }
+          else controls[next]?.focus();
         }}
       >
         {artifactTab && !supportsArtifactIndex && (
@@ -571,15 +648,31 @@ function DesktopFileHub({
                 ? paneNavigation.library.output
                 : undefined
             }
-            key={JSON.stringify([project?.id, query])}
+            key={JSON.stringify([project?.id, query, kind])}
             workspaceId={project?.id}
             query={query}
+            kind={kind}
             destinationName={destinationName}
             onPreview={handleFileClick}
             onOpenSourceTask={onOpenSourceTask}
             onUseArtifact={onUseArtifact}
             empty={
-              query ? (
+              kind ? (
+                <div className="library-empty" role="status">
+                  <strong>
+                    {`No ${KIND_NAMES[kind].toLowerCase()}`}
+                    {project ? ` from ${project.name}` : ""}
+                    {query ? ` called “${query}”` : ""}
+                  </strong>
+                  <button
+                    type="button"
+                    className="library-quiet-button"
+                    onClick={() => setKind(undefined)}
+                  >
+                    Show all files
+                  </button>
+                </div>
+              ) : query ? (
                 <div className="library-empty" role="status">
                   <strong>No created file is called “{query}”</strong>
                   <p>
@@ -657,11 +750,21 @@ function DesktopFileHub({
               {emptyMessage}
             </div>
           ) : (
-            visibleFiles.map(row)
+            <>
+              {folders.length > 0 && (
+                <div className="library-lines">{folders.map((file) => item(file, "line"))}</div>
+              )}
+              {cards.length > 0 && (
+                <div className="library-grid">{cards.map((file) => item(file, "card"))}</div>
+              )}
+              {lines.length > 0 && (
+                <div className="library-lines">{lines.map((file) => item(file, "line"))}</div>
+              )}
+            </>
           ))}
         {searchingAll &&
           supportsArtifactIndex &&
-          visibleFiles.filter((file) => file.source === "artifacts").length >= 200 && (
+          listedFiles.filter((file) => file.source === "artifacts").length >= 200 && (
             <div className="library-status">
               <button
                 type="button"
@@ -1034,38 +1137,38 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
                   : "This folder is empty."}
         </div>
       ) : (
-        visibleFiles.map((entry) => (
-          <div key={entry.id} className="library-row library-output-row">
-            <LibraryFileTile file={entry} />
-            <div className="library-row-text">
-              <button
-                type="button"
-                className="library-row-open"
-                onClick={() => void openEntry(entry)}
-                title={entry.isDirectory ? `Open folder ${entry.name}` : `Preview ${entry.name}`}
-              >
-                <TruncatedText text={entry.name} mode="middle" title={null} />
-              </button>
-              <span className="library-row-detail">
-                <span>{entry.isDirectory ? "Folder" : formatSize(entry.size)}</span>
-              </span>
+        <div className="library-lines">
+          {visibleFiles.map((entry) => (
+            <div key={entry.id} className="library-line library-output-row">
+              <LibraryThumb file={entry} small />
+              <div className="library-text">
+                <button
+                  type="button"
+                  className="library-open"
+                  onClick={() => void openEntry(entry)}
+                  title={entry.isDirectory ? `Open folder ${entry.name}` : `Preview ${entry.name}`}
+                >
+                  <TruncatedText text={entry.name} mode="middle" title={null} />
+                </button>
+                <span className="library-detail">
+                  <span>{entry.isDirectory ? "Folder" : formatSize(entry.size)}</span>
+                  {entry.modifiedAt ? <span>{formatDate(entry.modifiedAt)}</span> : null}
+                </span>
+              </div>
+              {!entry.isDirectory && (
+                <button
+                  type="button"
+                  className="library-menu"
+                  aria-label={`Download ${entry.name}`}
+                  title="Download"
+                  onClick={() => void downloadEntry(entry)}
+                >
+                  <Download size={15} aria-hidden="true" />
+                </button>
+              )}
             </div>
-            <span className="library-row-time">
-              {entry.modifiedAt ? formatDate(entry.modifiedAt) : ""}
-            </span>
-            {!entry.isDirectory && (
-              <button
-                type="button"
-                className="library-row-menu"
-                aria-label={`Download ${entry.name}`}
-                title="Download"
-                onClick={() => void downloadEntry(entry)}
-              >
-                <Download size={15} aria-hidden="true" />
-              </button>
-            )}
-          </div>
-        ))
+          ))}
+        </div>
       )}
       {!showRecent && !loading && (
         <p className="file-hub-note file-hub-desktop-only">

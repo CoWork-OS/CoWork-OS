@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { ChevronDown, Columns2, ExternalLink, FileDiff, WrapText } from "lucide-react";
 import {
   noPatchReason,
@@ -13,6 +13,14 @@ import {
 } from "../../../shared/pull-request-review";
 import { pullRequestDrafts, type PlacedDraft } from "../../state/pull-request-draft-store";
 import { PatchLines, type LineNotes } from "../BranchReview/CandidatePatch";
+import { ViewedCount, ViewedToggle } from "../BranchReview/ViewedToggle";
+import {
+  patchMark,
+  useViewedFiles,
+  viewedFiles,
+  viewedState,
+  type ViewedState,
+} from "../../state/viewed-files-store";
 import "../BranchReview/branch-review.css";
 import { DraftCard } from "./DraftCard";
 import { lineKey, openAtFirst, placeThreads } from "./place-drafts";
@@ -66,7 +74,9 @@ const FileBlock = memo(function FileBlock({
   drafts,
   filesUrl,
   line,
+  viewed,
   onToggle,
+  onViewed,
 }: {
   file: PullRequestFile;
   open: boolean;
@@ -77,7 +87,9 @@ const FileBlock = memo(function FileBlock({
   filesUrl: string;
   /** The line to mark, after somebody asked to see it. */
   line?: number;
+  viewed: ViewedState;
   onToggle: (path: string, open: boolean) => void;
+  onViewed: (path: string, viewed: boolean) => void;
 }) {
   const { target, words, focusNext } = useReview();
   const block = useRef<HTMLDetailsElement>(null);
@@ -166,6 +178,7 @@ const FileBlock = memo(function FileBlock({
           <span className="add">+{file.additions}</span>{" "}
           <span className="remove">−{file.deletions}</span>
         </span>
+        <ViewedToggle name={name} state={viewed} onToggle={(next) => onViewed(path, next)} />
       </summary>
       {open && (
         <>
@@ -221,7 +234,7 @@ const FileBlock = memo(function FileBlock({
 /** The changed files, each with its lines and what was said about them. */
 export function Changes({
   page,
-  files: { files, total },
+  files: { files, total, headSha },
   drafts,
   placed,
   view,
@@ -241,12 +254,46 @@ export function Changes({
   const region = useRef<HTMLDivElement>(null);
   const { words } = useReview();
   const filesUrl = `${page.status.url}/${page.status.host === "gitlab" ? "diffs" : "files"}`;
-  const openFirst = useMemo(() => openAtFirst(files), [files]);
+  const review = `pull-request:${page.status.url.toLowerCase()}`;
+  const ticks = useViewedFiles(review);
+  const marks = useMemo(
+    () =>
+      new Map(
+        files.map(({ path, status, before = "", patch }) => [
+          path,
+          // Without its lines, any newer commit could have changed the file.
+          patchMark(patch ?? headSha, status, before),
+        ]),
+      ),
+    [files, headSha],
+  );
+  const stateOf = (path: string) => viewedState(ticks, path, marks.get(path)!);
+  // Chosen once per commit: a tick further up must not open or fold what is being read.
+  const openFirst = useMemo(
+    () =>
+      openAtFirst(
+        files.filter(
+          ({ path }) => viewedState(viewedFiles.get(review), path, marks.get(path)!) !== "viewed",
+        ),
+      ),
+    [files, marks, review],
+  );
   const picked = files.some((file) => file.path === view.file) ? view.file : "";
   const latest = useRef(view);
   latest.current = view;
   const { current: onToggle } = useRef((path: string, open: boolean) =>
     onView({ folds: new Map(latest.current.folds).set(path, open) }),
+  );
+  const onViewed = useCallback(
+    (path: string, viewed: boolean) => {
+      viewedFiles.set(review, path, viewed ? marks.get(path) : undefined);
+      const folds = new Map(latest.current.folds);
+      // A tick folds the file by itself, except where the person picked just this one.
+      if (viewed && latest.current.file !== path) folds.delete(path);
+      else folds.set(path, !viewed);
+      onView({ folds });
+    },
+    [marks, onView, review],
   );
   const threads = useMemo(() => threadsOf(page).filter((thread) => !thread.outdated), [page]);
   const threadsIn = useByFile(threads, (thread) => thread.path);
@@ -316,6 +363,11 @@ export function Changes({
           <WrapText size={14} aria-hidden="true" />
           Wrap lines
         </button>
+        <ViewedCount
+          viewed={files.filter(({ path }) => stateOf(path) === "viewed").length}
+          total={files.length}
+          partial={unread > 0}
+        />
       </div>
       {unread > 0 && (
         <p className="prr-quiet">
@@ -337,14 +389,19 @@ export function Changes({
           <FileBlock
             key={file.path}
             file={file}
-            open={view.folds.get(file.path) ?? (picked ? true : openFirst.has(file.path))}
+            open={
+              view.folds.get(file.path) ??
+              (picked ? true : stateOf(file.path) !== "viewed" && openFirst.has(file.path))
+            }
             split={split}
             wrap={wrap}
             threads={threadsIn.get(file.path) ?? NONE}
             drafts={draftsIn.get(file.path) ?? NONE}
             filesUrl={filesUrl}
             line={reveal?.path === file.path ? reveal.line : undefined}
+            viewed={stateOf(file.path)}
             onToggle={onToggle}
+            onViewed={onViewed}
           />
         ))}
     </div>

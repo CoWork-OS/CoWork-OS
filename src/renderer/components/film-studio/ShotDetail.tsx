@@ -1,6 +1,7 @@
 /**
  * One shot: its newest finished frame with a slider through all finished ones, what is missing,
- * notes, who draws it, where the frames are and the render jobs for it.
+ * notes, who draws it, where the frames are and the render jobs for it. A shot handed in as
+ * videos, such as the soundtrack, shows those instead (ShotVersions).
  */
 import { useState, type KeyboardEvent } from "react";
 import {
@@ -37,6 +38,7 @@ import {
   pictureVersion,
   progressOf,
   seatOf,
+  shotVersions,
   type FrameRange,
 } from "./film-model";
 import { showFolder } from "./FilmHeader";
@@ -66,6 +68,7 @@ import {
 } from "./primitives";
 import { moveShot, notesKey, saveShot, shotOrderKey } from "./shot-saves";
 import { MoveShotDialog, ShotDialog } from "./ShotDialog";
+import { ShotVersions } from "./ShotVersions";
 import type { FilmPageContext } from "./studio-page";
 import { unsavedTexts } from "./unsaved-text";
 import { useDialogActive } from "./use-answer";
@@ -90,6 +93,8 @@ export function ShotDetail({ page, shot, shots, onRender, onRemoved }: ShotDetai
   const progress = progressOf(snapshot, shot.id);
   const counted = countedProgress(shot, progress);
   const total = shotFrameCount(shot);
+  const versions = shotVersions(shot, snapshot.cuts);
+  const isVideo = versions.length > 0;
   const jobs = snapshot.jobs
     .filter((job) => job.shotId === shot.id)
     .sort((a, b) => b.startedAt - a.startedAt);
@@ -113,27 +118,32 @@ export function ShotDetail({ page, shot, shots, onRender, onRemoved }: ShotDetai
         </InlineError>
       )}
 
-      <FrameViewer page={page} shot={shot} progress={progress} />
-
-      <div className="fs-row">
-        <span className="fs-num">
-          {counted ? `${formatOf(counted.done, total)} frames` : `– / ${total} frames`}
-        </span>
-        <span className="fs-quiet fs-num">
-          {[
-            counted && formatPercent(counted.done, total),
-            formatRate(counted?.perMinute),
-            formatTimeLeft(counted?.done ?? 0, total, counted?.perMinute),
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </span>
-        <span style={{ marginInlineStart: "auto" }}>
-          <Button size="sm" icon={Server} onClick={onRender}>
-            Render on a machine…
-          </Button>
-        </span>
-      </div>
+      {isVideo ? (
+        <ShotVersions page={page} shot={shot} versions={versions} />
+      ) : (
+        <>
+          <FrameViewer page={page} shot={shot} progress={progress} />
+          <div className="fs-row">
+            <span className="fs-num">
+              {counted ? `${formatOf(counted.done, total)} frames` : `– / ${total} frames`}
+            </span>
+            <span className="fs-quiet fs-num">
+              {[
+                counted && formatPercent(counted.done, total),
+                formatRate(counted?.perMinute),
+                formatTimeLeft(counted?.done ?? 0, total, counted?.perMinute),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+            <span style={{ marginInlineStart: "auto" }}>
+              <Button size="sm" icon={Server} onClick={onRender}>
+                Render on a machine…
+              </Button>
+            </span>
+          </div>
+        </>
+      )}
       {shot.framesDir && progress?.error && (
         <InlineError>
           {!counted && "The folder can't be read. "}
@@ -145,10 +155,14 @@ export function ShotDetail({ page, shot, shots, onRender, onRemoved }: ShotDetai
       )}
 
       <dl className="fs-facts">
-        <dt>Missing</dt>
-        <dd>
-          <MissingFrames shot={shot} progress={progress} />
-        </dd>
+        {!isVideo && (
+          <>
+            <dt>Missing</dt>
+            <dd>
+              <MissingFrames shot={shot} progress={progress} />
+            </dd>
+          </>
+        )}
         <dt>Agent</dt>
         <dd>
           <OwnerMenu page={page} shot={shot} />
@@ -158,22 +172,26 @@ export function ShotDetail({ page, shot, shots, onRender, onRemoved }: ShotDetai
           {formatRange([shot.frameStart, shot.frameEnd])}
           <span className="fs-quiet"> · {formatFrameTime(total, film.fps)}</span>
         </dd>
-        <dt>Folder</dt>
-        <dd>
-          {shot.framesDir ? (
-            <span className="fs-row">
-              <span className="fs-mono">{shot.framesDir}</span>
-              <IconButton
-                size="sm"
-                icon={FolderOpen}
-                label="Show folder"
-                onClick={() => void showFolder(page, folder)}
-              />
-            </span>
-          ) : (
-            <span className="fs-quiet">Not set, so no frames are counted</span>
-          )}
-        </dd>
+        {!isVideo && (
+          <>
+            <dt>Folder</dt>
+            <dd>
+              {shot.framesDir ? (
+                <span className="fs-row">
+                  <span className="fs-mono">{shot.framesDir}</span>
+                  <IconButton
+                    size="sm"
+                    icon={FolderOpen}
+                    label="Show folder"
+                    onClick={() => void showFolder(page, folder)}
+                  />
+                </span>
+              ) : (
+                <span className="fs-quiet">Not set, so no frames are counted</span>
+              )}
+            </dd>
+          </>
+        )}
         <dt>Notes</dt>
         <dd>
           <EditableText

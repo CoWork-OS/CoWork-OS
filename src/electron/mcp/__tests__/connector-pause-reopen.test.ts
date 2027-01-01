@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConnectorPauseStore } from "../connector-pause";
-import { missDeadline } from "./helpers/miss-deadline";
+import { allowSlowDisk, missDeadline } from "./helpers/miss-deadline";
 
 let store: ConnectorPauseStore;
 let dir: string;
@@ -11,6 +11,7 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "connector-pause-reopen-"));
   store = new ConnectorPauseStore(join(dir, "pause.db"));
+  allowSlowDisk(store);
 });
 
 afterEach(() => {

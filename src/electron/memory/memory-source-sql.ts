@@ -5,7 +5,15 @@ import {
   defineUnit,
   type UnitCatalog,
 } from "../database/statements/statement-catalog";
-import { int, nullableStr, oneOf, str, strList, tuple } from "../database/statements/unit-args";
+import {
+  int,
+  list,
+  nullableStr,
+  oneOf,
+  str,
+  strList,
+  tuple,
+} from "../database/statements/unit-args";
 
 /**
  * Where a memory came from (WP15): a workspace file or a connector record, with the file's
@@ -153,6 +161,18 @@ export class MemorySourceStore {
     return (rows as Record<string, unknown>[]).map(mapRow);
   }
 
+  /** Which of these files of a workspace any memory came from. */
+  listTrackedFiles(workspaceId: string, sourceKeys: string[]): string[] {
+    return this.db
+      .prepare(
+        `SELECT DISTINCT source_key FROM memory_sources
+         WHERE source_kind = 'file' AND workspace_id = ?
+           AND source_key IN (SELECT value FROM json_each(?))`,
+      )
+      .pluck()
+      .all(workspaceId, JSON.stringify(sourceKeys)) as string[];
+  }
+
   /** The source changed: these memories need a recheck. */
   markChanged(ids: string[], now: number): number {
     if (ids.length === 0) return 0;
@@ -234,6 +254,13 @@ export const MEMORY_SOURCE_UNITS = {
     ),
     (db: Database.Database, [kind, key, workspaceId]) =>
       new MemorySourceStore(db).listForSource(kind, key, workspaceId),
+  ),
+  memorySources_listTrackedFiles: defineReadUnit(
+    tuple(id, (value: unknown, path: string) =>
+      list(value, path, (entry, entryPath) => str(entry, entryPath, 2_048), 1_000),
+    ),
+    (db: Database.Database, [workspaceId, sourceKeys]) =>
+      new MemorySourceStore(db).listTrackedFiles(workspaceId, sourceKeys),
   ),
   memorySources_markChanged: defineUnit(tuple(ids, time), (db: Database.Database, [rowIds, now]) =>
     new MemorySourceStore(db).markChanged(rowIds, now),

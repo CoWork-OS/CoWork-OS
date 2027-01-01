@@ -136,6 +136,28 @@ describe("Read-only preview before a prompt", () => {
     expect(result.lineCounts).toBeUndefined();
   });
 
+  it("marks each file so that a later change is noticed, and only that", async () => {
+    write("draft.txt", "first edit\n");
+    write("new.md", "new\n");
+    const marks = async () => {
+      const { paths, marks } = await inspect();
+      return Object.fromEntries(paths.map((name, i) => [name, marks?.[i]]));
+    };
+    const first = await marks();
+    expect(first["draft.txt"]).toBeTruthy();
+    expect(first["new.md"]).toBeTruthy();
+    expect(await marks()).toEqual(first);
+    // Staging changes no line that is shown.
+    git("add", "-A");
+    expect(await marks()).toEqual(first);
+    write("draft.txt", "other edit, longer\n");
+    const second = await marks();
+    expect(second["draft.txt"]).not.toBe(first["draft.txt"]);
+    expect(second["new.md"]).toBe(first["new.md"]);
+    fs.rmSync(path.join(workspace.path, "draft.txt"));
+    expect((await marks())["draft.txt"]).not.toBe(second["draft.txt"]);
+  });
+
   it("refuses a stale HEAD or unreadable project", async () => {
     write("draft.txt", "change\n");
     const base = await GitService.localCheckoutBase(workspace.path);

@@ -27,6 +27,11 @@ export interface RepositoryPreflight {
    * is read only once it is picked, or one that is no text. Absent when Git could not count.
    */
   lineCounts?: Array<ChangedLineCount | null>;
+  /**
+   * One per visible path, in the same order: a text that is different once the file is, for telling
+   * whether it changed since the person went through it. Made without reading the file.
+   */
+  marks?: Array<string | null>;
   limited: boolean;
   path?: string;
   diff?: string;

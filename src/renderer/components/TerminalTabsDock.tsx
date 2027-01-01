@@ -4,9 +4,10 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
-import { Plus, SquareTerminal, X } from "lucide-react";
+import { Plus, Search, SquareTerminal, X } from "lucide-react";
 import type { AgentTerminalTab, ShellSessionInfo, Workspace } from "../../shared/types";
 import { terminalTabLabel } from "../../shared/terminal-tab-links";
+import { isTerminalSearchChord, TerminalSearch } from "./Terminal/TerminalSearch";
 import "@xterm/xterm/css/xterm.css";
 import "./terminal-tabs-dock.css";
 
@@ -22,6 +23,12 @@ type TerminalHandle = {
 const DIM = "\u001b[2m";
 const RESET = "\u001b[0m";
 const HIDE_CURSOR = "\u001b[?25l";
+const IS_MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+
+/** Output and tab changes put the cursor back in the terminal, but not while somebody searches. */
+function focusTerminal(terminal: Terminal | undefined): void {
+  if (!document.activeElement?.closest(".terminal-search")) terminal?.focus();
+}
 
 function agentTabsSupported(): boolean {
   return (
@@ -121,6 +128,12 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
   const activeTabIdRef = useRef<string | null>(null);
   const refreshVersion = useRef(0);
   const [submittedCommand, setSubmittedCommand] = useState(0);
+  /** 0 while the search is closed. Each ask for it counts up and puts the cursor in its field. */
+  const [searchRequest, setSearchRequest] = useState(0);
+  const getTerminal = useCallback(
+    (tabId: string) => terminalHandlesRef.current[tabId]?.terminal,
+    [],
+  );
 
   useEffect(() => {
     activeTabIdRef.current = shownTabId;
@@ -239,7 +252,7 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
     requestAnimationFrame(() => {
       const handle = terminalHandlesRef.current[tabId];
       if (!handle?.opened) return;
-      handle.terminal.focus();
+      focusTerminal(handle.terminal);
     });
   }, []);
 
@@ -248,7 +261,8 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
       const existing = terminalHandlesRef.current[tabId];
       if (existing) return existing;
       const terminal = new Terminal({
-        allowProposedApi: false,
+        // Search marks what it found with decorations, which the library still calls proposed.
+        allowProposedApi: true,
         convertEol: false,
         cursorBlink: true,
         cursorStyle: "block",
@@ -311,7 +325,8 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
     const existing = terminalHandlesRef.current[tab.id];
     if (existing) return existing;
     const terminal = new Terminal({
-      allowProposedApi: false,
+      // Search marks what it found with decorations, which the library still calls proposed.
+      allowProposedApi: true,
       // Process output is plain text with bare newlines.
       convertEol: true,
       cursorBlink: false,
@@ -370,7 +385,7 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
       requestAnimationFrame(() => {
         if (tabId !== activeTabIdRef.current) return;
         fitTerminal(tabId);
-        if (!agentTab) handle.terminal.focus();
+        if (!agentTab) focusTerminal(handle.terminal);
       });
     },
     [ensureAgentTerminal, ensureTerminal, fitTerminal],
@@ -630,7 +645,7 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
     const agentTab = agentTabIdsRef.current.has(shownTabId);
     requestAnimationFrame(() => {
       fitTerminal(shownTabId);
-      if (!agentTab) terminalHandlesRef.current[shownTabId]?.terminal.focus();
+      if (!agentTab) focusTerminal(terminalHandlesRef.current[shownTabId]?.terminal);
     });
   }, [fitTerminal, shownTabId]);
 
@@ -657,7 +672,19 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
     };
   }, [disposeTerminal]);
 
+  // The next tab starts without the search of the last one that closed.
+  useEffect(() => {
+    if (!shownTabId) setSearchRequest(0);
+  }, [shownTabId]);
+
+  const closeSearch = useCallback(() => {
+    setSearchRequest(0);
+    const tabId = activeTabIdRef.current;
+    if (tabId) terminalHandlesRef.current[tabId]?.terminal.focus();
+  }, []);
+
   if (!workspace) return null;
+  const searching = searchRequest > 0 && shownTabId !== null;
   const origin = activeTab?.checkout;
   const emptyError = !shownTabId && Boolean(error);
   const retry = () => {
@@ -680,7 +707,16 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
     .join(" · ");
 
   return (
-    <section className="terminal-dock" aria-label="Terminal tabs">
+    <section
+      className="terminal-dock"
+      aria-label="Terminal tabs"
+      onKeyDownCapture={(event) => {
+        if (!shownTabId || !isTerminalSearchChord(event, IS_MAC)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setSearchRequest((count) => count + 1);
+      }}
+    >
       <div className="terminal-dock-tabbar">
         {tabs.length > 0 ? (
           tabs.map((tab) => (
@@ -769,7 +805,15 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
           </button>
         )}
         <div className="terminal-dock-spacer" />
-        {directory && (
+        {searching && (
+          <TerminalSearch
+            tabId={shownTabId}
+            getTerminal={getTerminal}
+            focusRequest={searchRequest}
+            onClose={closeSearch}
+          />
+        )}
+        {directory && !searching && (
           <div className="terminal-dock-location" title={`${location}\n${directory}`}>
             <span>{location}</span>
             <span className="terminal-dock-cwd">
@@ -780,6 +824,17 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
         {activeTabRunning && (
           <button type="button" className="terminal-dock-action" onClick={() => void stopTab()}>
             Stop
+          </button>
+        )}
+        {shownTabId && !searching && (
+          <button
+            type="button"
+            className="terminal-dock-icon-btn"
+            onClick={() => setSearchRequest(1)}
+            title={`Find in terminal (${IS_MAC ? "⌘F" : "Ctrl+Shift+F"})`}
+            aria-label="Find in terminal"
+          >
+            <Search size={14} />
           </button>
         )}
         <button

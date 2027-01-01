@@ -72,6 +72,19 @@ describe("Library task artifacts", () => {
     expect(second.nextCursor).toBeNull();
   });
 
+  it("finds the files of one kind behind any number of others, page by page", async () => {
+    const insert = db.prepare("INSERT INTO artifacts VALUES (?, 't1', ?, '', 'hash', 1, ?)");
+    for (const [index, name] of ["cut.MP4", "music.wav", "film.mov", "NOTES"].entries())
+      insert.run(`k${index}`, `/project/${name}`, 100 + index);
+    const first = await service.listLibraryArtifacts({ kind: "video", limit: 1 });
+    expect(first.files.map((file) => file.name)).toEqual(["film.mov"]);
+    const second = await service.listLibraryArtifacts({ kind: "video", cursor: first.nextCursor! });
+    expect(second.files.map((file) => file.name)).toEqual(["cut.MP4"]);
+    expect(second.nextCursor).toBeNull();
+    const other = await service.listLibraryArtifacts({ kind: "other", query: "note" });
+    expect(other.files.map((file) => file.name)).toEqual(["NOTES"]);
+  });
+
   it("lists a file that was saved several times once, with its newest record", async () => {
     db.exec(`
       INSERT INTO artifacts VALUES ('a3', 't1', '/project/FÖRECAST_%.pdf', 'application/pdf', 'newer', 25, 40);

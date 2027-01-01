@@ -253,8 +253,17 @@ export class EventTriggerService implements EventTriggerRegistry {
    * whose source matches the event source.
    */
   async evaluateEvent(event: TriggerEvent): Promise<void> {
-    if (!this.running) return;
-    const evaluation = this.evaluateIncomingEvent(event);
+    await this.evaluateEvents([event]);
+  }
+
+  /**
+   * Events that arrived together, such as the files of a branch switch. They are accepted one
+   * after another and the queue is drained once, so a rule that matches thousands of them
+   * cannot fill the database queue. One that can't be saved doesn't stop the others.
+   */
+  async evaluateEvents(events: readonly TriggerEvent[]): Promise<void> {
+    if (!this.running || events.length === 0) return;
+    const evaluation = this.evaluateIncomingEvents(events);
     this.evaluations.add(evaluation);
     try {
       await evaluation;
@@ -263,21 +272,25 @@ export class EventTriggerService implements EventTriggerRegistry {
     }
   }
 
-  private async evaluateIncomingEvent(event: TriggerEvent): Promise<void> {
+  private async evaluateIncomingEvents(events: readonly TriggerEvent[]): Promise<void> {
     await this.ready;
-    if (!this.running) return;
-
-    // A thread whose task is still running gets its later events first and directly.
-    await this.deliverToThreadSubscribers(event);
-    if (!this.running) return;
-
-    if (this.sql) {
-      await this.acceptMatchingOccurrences(event);
-      if ((this.deps.getActiveTaskCount?.() ?? 0) < 4) await this.drainQueuedEvents();
-      return;
+    const failures: unknown[] = [];
+    for (const event of events) {
+      if (!this.running) return;
+      try {
+        // A thread whose task is still running gets its later events first and directly.
+        await this.deliverToThreadSubscribers(event);
+        if (!this.running) return;
+        if (this.sql) await this.acceptMatchingOccurrences(event);
+        else await this.evaluateEventNow(event);
+      } catch (error) {
+        failures.push(error);
+      }
     }
-
-    await this.evaluateEventNow(event);
+    if (this.sql && failures.length < events.length) {
+      if ((this.deps.getActiveTaskCount?.() ?? 0) < 4) await this.drainQueuedEvents();
+    }
+    if (failures.length > 0) throw failures[0];
   }
 
   private async evaluateEventNow(event: TriggerEvent): Promise<void> {

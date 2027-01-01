@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Codex's plan limits** show beside the message box, in the model menu and in Settings, with when each one resets. The message box also shows how full the conversation is, for Codex, OpenCode and other agents that report it.
 - **[Run your project's app](run-your-app.md) with one click.** **Run**, beside the session's title, starts the project's `dev` or `start` script in that session's checkout and opens the page beside the conversation. It uses the package manager of the project and offers to install missing packages. If the app doesn't start, you see its output and can hand it to the agent. It replaces **Local preview** in the files panel
 - **Let messages start agents on your plans.** In a [Studio](studio.md#let-messages-start-agents-on-your-plans) project, messages between agents can now start Claude Code, Codex, agents you added and models on a plan by themselves, so nobody waits for **Hand over**. Turn on **Messages start agents on your plans** on the **Crew** page. It is off by default, set for each project, and limited to 12 starts an hour for each agent; **Pause crew** holds it.
+- **Tick off the files you have read.** **Viewed** folds a file in **Diff**, Branch review and pull requests, and a count shows how far you are. When the file changes later, the tick goes and **Changed since** shows that it needs another look. The name of a file now stays in view while you scroll through it. See [Read changes beside the conversation](worktrees.md#read-changes-beside-the-conversation).
+- **Find text in the terminal.** Press **⌘F**, or **Ctrl+Shift+F** on Windows and Linux, with the cursor in the terminal, or click the magnifier. It starts at the newest match and marks the others, also in the output of processes the agent started. See [Find text in the terminal](terminal-tabs.md#find-text-in-the-terminal).
 
 ### Changed
 
@@ -48,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A permission rule for a command with `rm` covers only that exact command. Before, a rule for `rm notes.txt` also let your own agents, such as Codex, run `rm notes.txt -rf src` in Full access without asking. To allow other files too, write the rule for `rm` or `rm -f`.
+- A permission rule for a command no longer covers a second command on the next line. Before, a rule for `git status` also let an agent in Full access run `git status` with `killall Finder` below it, without asking.
 - The progress bar in Studio's **Review** moves while a cut that is only sound plays. It stood still at 0:00, because the player counted pictures.
 - Agents in **Full access** can use the in-app browser and computer use, and open links and apps. Every such call was refused with "This operation requires explicit consent", without anyone being asked, for every model. Apps that hold passwords, run commands or change system settings, and your real mouse and keyboard, now show a card there instead of being refused unseen. Your site rules, uploads, saved logins and your own signed-in Chrome keep their protection. See [Access profiles](access-profiles.md).
 - Saving or reloading a skill no longer hides the skills of feature packs from every task until CoWork OS is started again.

@@ -4800,23 +4800,16 @@ if (isMacSafeStorageMigrationWorker) {
               })
               .catch((error: unknown) => logger.warn("Failed to record activity:", error));
           },
-          emitTrigger: (event) => {
-            void currentTriggerService.evaluateEvent(event);
-            // A workspace file changed: memories saved from it are flagged (WP15).
-            const workspaceId = String(event.fields.workspaceId ?? "");
-            const relPath = String(event.fields.path ?? "");
-            if (event.source === "file_change" && workspaceId && relPath) {
-              const workspacePath = workspaceRepo.findById(workspaceId)?.path;
-              if (workspacePath) {
-                void MemorySourceRecheckService.getDefault()
-                  .onFileChanged({
-                    workspaceId,
-                    relPath,
-                    absolutePath: path.join(workspacePath, relPath),
-                  })
-                  .catch((error) => logger.debug("Memory source recheck failed:", error));
-              }
-            }
+          emitTriggers: (events) => {
+            currentTriggerService
+              .evaluateEvents(events)
+              .catch((error: unknown) => logger.warn("Failed to evaluate event rules:", error));
+          },
+          recheckSources: ({ workspaceId, workspacePath, paths }) => {
+            // Memories saved from a changed file are flagged (WP15).
+            MemorySourceRecheckService.getDefault()
+              .onFilesChanged({ workspaceId, workspacePath, relPaths: paths })
+              .catch((error) => logger.debug("Memory source recheck failed:", error));
           },
           wakeHeartbeats: ({ text, mode, workspaceId, category }) => {
             void submitHeartbeatSignalForAll({

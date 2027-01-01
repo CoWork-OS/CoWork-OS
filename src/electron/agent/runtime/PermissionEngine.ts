@@ -59,7 +59,9 @@ import {
 import {
   isLikelyNetworkShellCommand,
   maskShellDataArguments,
+  runsRemoveCommand,
   runsSensitiveShellCommand,
+  startsCommandOnNewLine,
 } from "../../../shared/shell-network";
 import { isIrreversibleShellCommand } from "../../../shared/irreversible-commands";
 import { domainMatches } from "../../security/network-policy";
@@ -151,6 +153,8 @@ type PermissionFacts = {
   executableCommand: string;
   rawCommand: string;
   isIrreversibleCommand: boolean;
+  /** Runs an `rm` that needs consent. */
+  isRemoveCommand: boolean;
   normalizedServerName: string;
   normalizedDomain: string;
   isReadOnly: boolean;
@@ -1701,6 +1705,7 @@ export class PermissionEngine {
       executableCommand,
       rawCommand: rawCommand.trim(),
       isIrreversibleCommand,
+      isRemoveCommand: isShell && runsRemoveCommand(consentCommand),
       normalizedServerName,
       normalizedDomain,
       isReadOnly,
@@ -1959,12 +1964,34 @@ export class PermissionEngine {
     return isIrreversibleShellCommand(scope.prefix) && !/[;&|`<>\n\r]|\$\(/.test(facts.rawCommand);
   }
 
+  /**
+   * Whether an allow rule was written for this `rm`. What follows an `rm` is more to delete, so an
+   * allow for `rm notes.txt` must not also cover `rm notes.txt -rf src`. Only a rule that names
+   * nothing to delete (`rm`, `rm -f`) covers other files.
+   */
+  private static allowsRemoveCommand(
+    scope: PermissionRule["scope"],
+    facts: PermissionFacts,
+  ): boolean {
+    if (scope.kind !== "command_prefix" || facts.normalizedCommand === scope.prefix) return true;
+    return /^rm(?: -[\w-]+)*$/.test(scope.prefix);
+  }
+
   private static ruleMatches(rule: PermissionRule, facts: PermissionFacts): boolean {
     const scope = normalizePermissionScope(rule.scope);
     // Restrictions keep their breadth. Allows must never gain sensitivity when
     // loaded from legacy storage or reused with a different HTTP operation.
     if (rule.effect === "allow") {
       if (facts.isIrreversibleCommand && !this.allowsIrreversibleCommand(rule, scope, facts))
+        return false;
+      if (facts.isRemoveCommand && !this.allowsRemoveCommand(scope, facts)) return false;
+      // The prefix is compared with text whose newlines became spaces, where a second command on
+      // the next line looks like more arguments.
+      if (
+        scope.kind === "command_prefix" &&
+        facts.normalizedCommand !== scope.prefix &&
+        startsCommandOnNewLine(facts.rawCommand)
+      )
         return false;
       const current = facts.constraints;
       if (scope.effectClass !== undefined && scope.effectClass !== current.effectClass)

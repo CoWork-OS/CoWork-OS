@@ -54,9 +54,8 @@ def ca_candidate_urls(today: datetime.date | None = None) -> list[str]:
 
 # Multi-source registry lane. Only California publishes a clean bulk CSV (with contact email +
 # CCPA-rights URL per broker) AND offers a one-shot deletion portal (DROP). Vermont, Oregon, and
-# Texas maintain registries too, but only as searchable PORTALS (no reliable bulk export) and with
-# no DROP-equivalent -- and they overlap CA heavily (CA is effectively the superset). So they are
-# wired as first-class portal sources (official URL surfaced to the operator) rather than scraped.
+# Texas maintain registries too, but only as searchable portals (no reliable bulk export) and with
+# no DROP-equivalent. VT is wired as a portal source (official URL surfaced to the operator).
 # OR/TX additionally have an opt-in, pinned third-party snapshot (off by default; see refresh_all).
 # Adding any state that later publishes a CSV is a one-line "format: csv" entry (the parser is
 # column-detection based, not CA-specific).

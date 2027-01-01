@@ -395,8 +395,9 @@ def cmd_refresh_brokers(args) -> None:
             out["registry"] = {"total": reg["total"], "sources": reg["sources"],
                                "portals": reg["portals"],
                                "note": "Coverage lane worked via the CA DROP one-shot + CCPA email, "
-                                       "not the people-search scan. VT/OR/TX are search portals (no "
-                                       "bulk export); CA is the superset. See `drop` and `registry`."}
+                                       "not the people-search scan. VT is a search portal; OR/TX records "
+                                       "come from an opt-in snapshot (off by default, "
+                                       "--include-snapshots). See `drop` and `registry`."}
         except Exception as exc:  # noqa: BLE001 - registry pull is best-effort
             out["registry_error"] = str(exc)
     _out(out)

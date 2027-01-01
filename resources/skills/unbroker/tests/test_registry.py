@@ -40,7 +40,7 @@ class RegistryTests(unittest.TestCase):
     def test_refresh_all_includes_ca(self):
         with tempfile.TemporaryDirectory() as td:
             cache = Path(td) / "cache.json"
-            result = registry.refresh_all(cache, fetched={
+            result = registry.refresh_all(cache, include_snapshots=True, fetched={
                 "ca": CA_CSV,
                 "or": snapshot("or", "Oregon Broker", "https://or.example"),
                 "tx": snapshot("tx", "Texas Broker", "https://tx.example"),
@@ -50,6 +50,36 @@ class RegistryTests(unittest.TestCase):
             cached = json.loads(cache.read_text())
             self.assertEqual(len({r["id"] for r in cached}), 5)
             self.assertTrue(any(r["jurisdictions"] == ["US-CA"] for r in cached))
+
+    def test_snapshots_off_by_default(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cache.json"
+            result = registry.refresh_all(cache, fetched={
+                "ca": CA_CSV,
+                "or": snapshot("or", "Oregon Broker", "https://or.example"),
+                "tx": snapshot("tx", "Texas Broker", "https://tx.example"),
+            })
+            self.assertEqual(result["total"], 3)
+            self.assertIn("off by default", result["sources"]["or"]["note"])
+
+    def test_snapshot_pinned_and_sha256_checked(self):
+        self.assertIn(registry.SNAPSHOT_COMMIT, registry.SNAPSHOT_URL)
+        self.assertNotIn("/main/", registry.SNAPSHOT_URL)
+        with self.assertRaises(ValueError):
+            registry.verify_snapshot(b"not the pinned snapshot")
+
+    def test_drop_count_is_california_only(self):
+        recs = registry.parse(CA_CSV) + registry.parse_snapshot(
+            snapshot("or", "Oregon Broker", "https://or.example"), "or")
+        self.assertEqual(len(recs), 4)
+        self.assertEqual(len(registry.ca_records(recs)), 3)
+
+    def test_snapshot_contacts_marked_unverified(self):
+        recs = registry.parse_snapshot(
+            snapshot("tx", "Texas Broker", "https://tx.example"), "tx")
+        self.assertTrue(recs[0]["contact_unverified"])
+        self.assertIn("UNVERIFIED", recs[0]["optout"]["notes"])
+        self.assertIn("broker's own site first", recs[0]["optout"]["notes"])
 
 
 if __name__ == "__main__":

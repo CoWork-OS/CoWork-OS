@@ -19,6 +19,7 @@ the only network call and can be bypassed by passing csv_text directly to refres
 from __future__ import annotations
 
 import csv
+import hashlib
 import datetime
 import io
 import json
@@ -36,7 +37,11 @@ _CA_CSV = "https://cppa.ca.gov/data_broker_registry/registry{year}.csv"
 _CA_FLOOR_YEAR = 2025
 DEFAULT_URL = _CA_CSV.format(year=_CA_FLOOR_YEAR)
 DROP_URL = "https://privacy.ca.gov/drop"
-SNAPSHOT_URL = ("https://raw.githubusercontent.com/gary23w/f-ck_data_brokers/main/"
+# OR/TX snapshot is pinned to one reviewed commit and verified before parsing;
+# bump both together when intentionally adopting a newer snapshot.
+SNAPSHOT_COMMIT = "36db57cc0ef1490dfaa2f7afb7ec2886df8ea6f5"
+SNAPSHOT_SHA256 = "6ef56d354b4711b62b5d3ff3bee7acf9877fe078771b0e98b9e43687dda3a410"
+SNAPSHOT_URL = (f"https://raw.githubusercontent.com/gary23w/f-ck_data_brokers/{SNAPSHOT_COMMIT}/"
                 "src/fuck_data_brokers/data/brokers.json")
 USER_AGENT = "Mozilla/5.0 (compatible; unbroker/1.0; data opt-out)"
 
@@ -52,6 +57,7 @@ def ca_candidate_urls(today: datetime.date | None = None) -> list[str]:
 # Texas maintain registries too, but only as searchable PORTALS (no reliable bulk export) and with
 # no DROP-equivalent -- and they overlap CA heavily (CA is effectively the superset). So they are
 # wired as first-class portal sources (official URL surfaced to the operator) rather than scraped.
+# OR/TX additionally have an opt-in, pinned third-party snapshot (off by default; see refresh_all).
 # Adding any state that later publishes a CSV is a one-line "format: csv" entry (the parser is
 # column-detection based, not CA-specific).
 SOURCES = {
@@ -258,9 +264,10 @@ def parse_snapshot(json_text: str, state: str) -> list[dict]:
         seen.add(dedupe_key)
         notes = (f"Registered {state.upper()} data broker, from a dated third-party snapshot "
                  f"(captured {meta.get('captured') or 'unknown'}; official registry: "
-                 f"{meta.get('page') or ''}). No one-shot delete portal in {state.upper()}; "
-                 "send a state-law deletion request to the contact email. The snapshot is "
-                 "not a live official export, so verify the route before relying on it.")
+                 f"{meta.get('page') or ''}). No one-shot delete portal in {state.upper()}. "
+                 "The imported email and URL are UNVERIFIED: check the contact on the "
+                 "broker's own site first, and only then send a state-law deletion request. "
+                 "The snapshot is not a live official export.")
         out.append({
             "id": _unique_id(slug(name, website), seen_ids),
             "name": name or dom,
@@ -282,7 +289,7 @@ def parse_snapshot(json_text: str, state: str) -> list[dict]:
                     "email": email or None,
                     "url": rights or None,
                     "kinds": ["ccpa", "generic"],
-                    "notes": "State-law deletion email (no one-shot portal).",
+                    "notes": "Unverified snapshot contact: check it on the broker's own site first (no one-shot portal).",
                 },
                 "fcra": False,
                 "est_processing_days": 45,
@@ -290,6 +297,7 @@ def parse_snapshot(json_text: str, state: str) -> list[dict]:
             },
             "source": f"{state.upper()}-registry-snapshot",
             "confidence": "registry-snapshot",
+            "contact_unverified": True,
             "last_verified": None,
             "registry": {"jurisdiction": jurisdiction, "page": meta.get("page"),
                          "captured": meta.get("captured"), "snapshot_url": SNAPSHOT_URL,
@@ -302,9 +310,26 @@ MIN_EXPECTED_CA = 100  # CA registry has ~500+; far fewer => wrong/empty file, w
 
 
 def fetch(url: str = DEFAULT_URL, timeout: int = 60) -> str:
+    return fetch_bytes(url, timeout).decode("utf-8", errors="replace")
+
+
+def fetch_bytes(url: str, timeout: int = 60) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
-        return resp.read().decode("utf-8", errors="replace")
+        return resp.read()
+
+
+def verify_snapshot(data: bytes) -> str:
+    """Check the pinned snapshot's SHA-256 before parsing; return decoded text."""
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != SNAPSHOT_SHA256:
+        raise ValueError(f"snapshot SHA-256 mismatch: got {digest}, expected {SNAPSHOT_SHA256}")
+    return data.decode("utf-8", errors="replace")
+
+
+def ca_records(records: list[dict]) -> list[dict]:
+    """Only California records -- the ones a CA DROP request actually covers."""
+    return [r for r in records if "US-CA" in (r.get("jurisdictions") or [])]
 
 
 def _fetch_ca_latest() -> tuple[str, list[dict]]:
@@ -331,12 +356,15 @@ def refresh(cache_path: Path, url: str = DEFAULT_URL, csv_text: str | None = Non
             "cache_path": str(cache_path), "source_url": url}
 
 
-def refresh_all(cache_path: Path, fetched: dict[str, str] | None = None) -> dict:
+def refresh_all(cache_path: Path, fetched: dict[str, str] | None = None,
+                include_snapshots: bool = False) -> dict:
     """Multi-source refresh: pull every CSV source, dedupe across states by domain, cache.
 
     `fetched` optionally supplies {source_key: csv_text} to bypass the network (tests). CSV
     sources are ingested as broker records; portal sources contribute their URL for the operator
     (no bulk export exists) but no records. CA is processed first so it wins domain collisions.
+    Third-party OR/TX snapshots are OFF by default and only downloaded (pinned + SHA-256
+    verified) when `include_snapshots` is true.
     """
     all_recs: list[dict] = []
     seen_domains: set[str] = set()
@@ -348,6 +376,12 @@ def refresh_all(cache_path: Path, fetched: dict[str, str] | None = None) -> dict
                                "url": src["url"], "records": 0,
                                "note": "searchable portal (no bulk export); operator/agent searches by name"}
             continue
+        if src["format"] == "snapshot" and not include_snapshots:
+            per_source[key] = {"jurisdiction": src["jurisdiction"], "format": "snapshot",
+                               "url": src["url"], "records": 0,
+                               "note": "snapshot off by default; pass --include-snapshots to import "
+                                       "the pinned, unverified OR/TX snapshot"}
+            continue
         used_url = src["url"]
         try:
             if fetched is not None:
@@ -358,7 +392,7 @@ def refresh_all(cache_path: Path, fetched: dict[str, str] | None = None) -> dict
                         else parse(text, jurisdiction=src["jurisdiction"], has_drop=src["has_drop"]))
             elif src["format"] == "snapshot":
                 used_url = src["snapshot_url"]
-                recs = parse_snapshot(fetch(used_url), key)
+                recs = parse_snapshot(verify_snapshot(fetch_bytes(used_url)), key)
             elif key == "ca":
                 used_url, recs = _fetch_ca_latest()   # newest-year-first with fallback
             else:

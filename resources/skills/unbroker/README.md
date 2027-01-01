@@ -66,8 +66,8 @@ The underlying CLI (run via CoWork OS shell/run_command, as `python3 scripts/pdd
 | `pdd.py setup --auto` / `doctor`           | Self-configure (most-autonomous valid config) and readiness check                                |
 | `pdd.py intake`                            | Create a consenting subject (captures aliases, multiple emails/phones, prior addresses)          |
 | `pdd.py next`                              | The loop driver: ordered agent actions right now, the human digest, and the next wake time       |
-| `pdd.py brokers` / `refresh-brokers`       | List people-search brokers, or pull the latest BADBOOL list plus the CA registry                 |
-| `pdd.py registry`                          | State data-broker registry coverage (CA ~545 ingested; VT/OR/TX portals); `--search` to find one |
+| `pdd.py brokers` / `refresh-brokers`       | List people-search brokers, or pull the latest BADBOOL list plus the CA registry (`--include-snapshots` also imports the pinned OR/TX snapshot)                 |
+| `pdd.py registry`                          | State data-broker registry coverage (CA ~545 ingested; VT portal; OR/TX snapshot only with `--include-snapshots`, contacts unverified); `--search` to find one |
 | `pdd.py drop`                              | The CA DROP one-shot: delete from all registered brokers in a single request                     |
 | `pdd.py plan`                              | Per-broker tier, method, search vectors, and the exact fields to disclose                        |
 | `pdd.py fanout`                            | Batch brokers into parallel CoWork OS subagents when available                                      |
@@ -107,7 +107,7 @@ The underlying CLI (run via CoWork OS shell/run_command, as `python3 scripts/pdd
   a live pull from [BADBOOL](https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List)), and
   (2) the **state data-broker registries** as a distinct legal-coverage lane: the **California Data
   Broker Registry** (~545 registered brokers, the authoritative universe the commercial services draw
-  from) is ingested, with Vermont, Oregon, and Texas surfaced as search portals.
+  from) is ingested, Vermont is surfaced as a search portal, and Oregon/Texas records can be imported from a pinned, SHA-256-verified third-party snapshot only when `--include-snapshots` is passed (off by default; their contacts are unverified and must be checked on the broker's own site first). DROP counts cover California records only.
 - **The DROP one-shot.** California's Delete Request and Opt-out Platform is live: for a CA resident,
   a single verified request deletes their data from **every registered broker at once**, and
   `pdd.py next` surfaces it as the highest-leverage action.

@@ -10,7 +10,7 @@
 
 import { useEffect, useState, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { remarkGfm } from "../utils/remark-gfm";
 import remarkBreaks from "remark-breaks";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { classifyRunOutcome } from "../../shared/run-outcome";

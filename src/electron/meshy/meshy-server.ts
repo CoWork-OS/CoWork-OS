@@ -102,9 +102,3 @@ export function getMeshyDataDir(server = findMeshyServerConfig()): string {
 export function getMeshyLibraryDir(): string {
   return path.join(getUserDataDir(), "meshy");
 }
-
-export function costPolicyForServer(
-  server: Pick<MCPServerConfig, "registryId" | "args"> | undefined,
-): ToolCostPolicy | null {
-  return server && isMeshyServerConfig(server) ? MESHY_COST_POLICY : null;
-}

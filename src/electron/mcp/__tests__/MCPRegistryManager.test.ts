@@ -251,12 +251,41 @@ describe("MCPRegistryManager install defaults", () => {
     expect(server.auth?.oauth?.dynamicClientRegistration).toBeUndefined();
   });
 
+  it("installs Runpod to sign in, asking before anything that is not a read", async () => {
+    const config = await MCPRegistryManager.installServer("runpod");
+
+    expect(config).toMatchObject({
+      enabled: true,
+      transport: "streamable-http",
+      url: "https://mcp.runpod.io/",
+      registryId: "runpod",
+      defaultToolsApprovalMode: "writes",
+      auth: { type: "bearer", oauth: { dynamicClientRegistration: true } },
+    });
+  });
+
+  it("installs Shadeform off, with the header its key goes in and no key", async () => {
+    const config = await MCPRegistryManager.installServer("shadeform");
+
+    expect(config).toMatchObject({
+      enabled: false,
+      transport: "streamable-http",
+      url: "https://mcp.shadeform.ai",
+      registryId: "shadeform",
+      defaultToolsApprovalMode: "writes",
+    });
+    expect(config.auth).toEqual({
+      type: "api-key",
+      headerName: "MCP-SHADEFORM-API-API-KEY-AUTH",
+    });
+  });
+
   it("lists the hosted MCP servers as bundled https entries", async () => {
     const registry = await MCPRegistryManager.fetchRegistry();
     const hosted = registry.servers.filter((server) => server.remoteAuth);
 
-    expect(hosted).toHaveLength(50);
-    expect(new Set(hosted.map((server) => server.id)).size).toBe(50);
+    expect(hosted).toHaveLength(52);
+    expect(new Set(hosted.map((server) => server.id)).size).toBe(52);
     for (const server of hosted) {
       expect(server.transport).toBe("streamable-http");
       expect(server[REGISTRY_ENTRY_PROVENANCE as keyof typeof server]).toBe("bundled");
@@ -265,7 +294,9 @@ describe("MCPRegistryManager install defaults", () => {
       if (server.id === "unreal-engine") expect(url.hostname).toBe("127.0.0.1");
       else expect(url.protocol).toBe("https:");
     }
-    expect(hosted.filter((server) => server.remoteAuth === "oauth")).toHaveLength(40);
+    expect(hosted.filter((server) => server.remoteAuth === "oauth")).toHaveLength(41);
+    for (const server of hosted.filter((entry) => entry.remoteAuth === "api-key"))
+      expect(server.apiKeyHeader, server.id).toBeTruthy();
   });
 
   it("curates overlapping official MCP servers out of the built-in registry", async () => {

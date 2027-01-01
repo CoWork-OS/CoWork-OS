@@ -1,5 +1,6 @@
 import type { GpuPreviewShown } from "../../../shared/gpu-machines";
 import type { TaskEvent } from "../../../shared/types";
+import { bracketPathTargets } from "../../utils/markdown-autolink";
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
 import {
   isSpreadsheetArtifactFile,
@@ -295,9 +296,11 @@ export function collectMarkdownEmbeddedImageNames(eventStream: TaskEvent[]): Set
       }
     }
     if (!text.includes("](")) continue;
+    // The answer shows pictures whose path has a space too.
+    const links = bracketPathTargets(text);
     MARKDOWN_IMAGE_EMBED_RE.lastIndex = 0;
     let match: RegExpExecArray | null;
-    while ((match = MARKDOWN_IMAGE_EMBED_RE.exec(text))) {
+    while ((match = MARKDOWN_IMAGE_EMBED_RE.exec(links))) {
       const isEmbed = match[1] === "!";
       const target = match[2] || "";
       if (/^(?:https?:|data:)/i.test(target)) continue;

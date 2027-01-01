@@ -3452,6 +3452,10 @@ export class MCPRegistryManager {
             defaultToolsApprovalMode: "writes" as const,
           }
         : {}),
+      // The key itself is entered later, under Configure, and stored encrypted.
+      ...(entry.transport !== "stdio" && entry.remoteAuth === "api-key"
+        ? { auth: { type: "api-key" as const, headerName: entry.apiKeyHeader } }
+        : {}),
       registryId: entry.id,
       version: entry.version,
       author: entry.author,

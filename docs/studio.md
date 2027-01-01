@@ -256,7 +256,7 @@ was reached. The steps count from the beginning when you write to an agent, in t
 its own session. **Pause crew** stops automatic starts and asks the agents that are in a turn to end it after their present step. Claude Code and Codex hear it at once, and their cards say **Pausing** until they stopped. Another agent hears it with its next Studio tool, and otherwise finishes its turn. To end a turn without waiting, choose **Stop** in the menu on the card. When you end the pause, the agents it stopped go on where they were; an agent that you stopped yourself does not. While the crew is paused, each card has a pause icon and each agent's session says **Paused by the director** above the message box, with a button that ends the pause. A waiting agent’s card shows when
 a limit, pause or failed start is holding its messages and when **Hand over** is available.
 
-### Create media with Gemini, fal.ai, ElevenLabs and Muse
+### Create images, video and speech
 
 In the desktop channel, select one agent running a CoWork OS provider model. Write your brief,
 attach a shot if needed and choose **Media**. The same button appears in a conversation with

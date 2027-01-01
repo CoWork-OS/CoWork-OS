@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> &middot; <a href="#studio">Studio</a> &middot; <a href="#everyday-work">Everyday work</a> &middot; <a href="#github">GitHub</a> &middot; <a href="#documentation">Docs</a> &middot; <a href="docs/release-notes-0.5.70.md">Release notes</a> &middot; <strong>English</strong> &middot; <a href="i18n/README.zh-CN.md">简体中文</a>
+  <a href="#install">Install</a> &middot; <a href="#studio">Studio</a> &middot; <a href="#everyday-work">Everyday work</a> &middot; <a href="#github">GitHub</a> &middot; <a href="#documentation">Docs</a> &middot; <a href="docs/release-notes-0.5.71.md">Release notes</a> &middot; <strong>English</strong> &middot; <a href="i18n/README.zh-CN.md">简体中文</a>
 </p>
 
 Give an agent a folder of invoices and ask for totals by vendor. Review the command it wants to run, then open the spreadsheet beside the conversation. CoWork OS runs on macOS, Windows and Linux.
@@ -38,7 +38,7 @@ Use CoWork's own agent with a cloud or local model, or bring [an agent you alrea
 
 <p align="center"><sub>Free and MIT licensed · no CoWork account · your model provider may charge you · 29,000+ automated tests · <a href="ZeroLeaks-Report-jn70f56art03m4rj7fp4b5k9p180aqfd.pdf">independent security assessment</a></sub></p>
 
-**New in 0.5.70** · [Linux desktop](docs/linux-installation.md) · [Project crews](#studio) · [Email and calendar approvals](#email-and-calendar-approvals) · [Pull request review](#github) · [All changes and upgrade notes](docs/release-notes-0.5.70.md)
+**New in 0.5.71** · [Pictures, video and speech in Studio](docs/studio.md#create-images-video-and-speech) · [Codex without an adapter](docs/connected-agents.md#ask-for-approval-with-codex) · [A model on your Mac](docs/providers.md#run-a-model-on-this-computer) · [Computer use on Linux](docs/computer-use.md#linux-behavior) · [All changes and upgrade notes](docs/release-notes-0.5.71.md)
 
 ## Install
 
@@ -92,7 +92,7 @@ Open **Studio** in the sidebar, or choose **Open in Studio** on a saved folder. 
 </p>
 
 1. **Divide the work.** Assign a chapter to the author and a separate review to the editor. Agents can reserve work items and files. Use separate files for parallel drafts, since reservations cannot prevent direct edits on disk.
-2. **Follow the conversation.** The crew shares a channel with formatted Markdown messages. An API or local model can start when another agent writes to it. Agents on a subscription or their own sign-in wait for you to message them or click **Hand over**. **Pause crew** stops automatic starts. [How turns work](docs/studio.md#the-crew)
+2. **Follow the conversation.** The crew shares a channel with formatted Markdown messages. An API or local model can start when another agent writes to it. Agents on a subscription or their own sign-in wait for you to message them or click **Hand over**, unless you let messages start them. **Pause crew** stops automatic starts and asks agents at work to stop after their present step. [How turns work](docs/studio.md#the-crew)
 3. **Review the result.** In **Files**, switch between the formatted draft and its source. Request changes or approve that exact version. A changed file needs a new submission and approval. Only you can mark the work done.
 
 <details>
@@ -114,6 +114,8 @@ In **Machines**, send just `chapter.md` to a Linux machine over SSH and run `wc 
 
 **Work across computers.** [Claude Code and Codex](docs/studio.md#claude-code-and-codex-on-your-servers) use their own sign-ins on the machines where they run. You can also [run a Linux job](docs/studio.md#run-a-job-on-linux) without an agent or a GPU. Turn on **Crew may use it** for a machine in a specific project to let that crew start jobs there.
 
+**Make pictures, video and speech.** Choose **Media** in the channel and use your own fal.ai, ElevenLabs or Gemini account. It works with agents that run a model from your providers, and your provider may charge you. [Create images, video and speech](docs/studio.md#create-images-video-and-speech)
+
 **Review a film frame by frame.** Studio counts rendered frames on disk, shows gaps and lets you retry missing frames. Compare two cuts and leave a note on the exact frame that needs work. [Film review](docs/studio.md#film-review)
 
 <p align="center">
@@ -121,7 +123,7 @@ In **Machines**, send just `chapter.md` to a Linux machine over SSH and run `wc 
 </p>
 
 > [!NOTE]
-> You can [rent a GPU](docs/studio.md#rent-a-machine) with your own Lambda, Runpod or Shadeform account. Only you can start or end a rental. **Closing CoWork does not stop charges.** On Lambda the budget is an alert. End the rental yourself. Runpod still charges for storage on stopped machines. Only Lambda has been tested with a real rental.
+> You can [rent a GPU](docs/studio.md#rent-a-machine) with your own Lambda, Runpod or Shadeform account. Nothing is rented without your approval. **Closing CoWork OS does not stop charges.** For a machine you rent in Studio on Lambda, the budget is an alert, so end the rental yourself. A machine that [a session rents](docs/cloud-gpu.md#let-a-session-rent-a-machine) ends at its budget while CoWork OS is open. Runpod still charges for storage on stopped machines. Only Lambda has been tested with a real rental.
 
 ## Choose the agent and the model
 
@@ -242,7 +244,7 @@ Guides: [Hermes](docs/migrating-from-hermes.md) · [OpenClaw](docs/migrating-fro
 | **Projects with several agents** | [Studio](docs/studio.md) |
 | **Safety** | [Access profiles](docs/access-profiles.md) · [Security Guide](docs/security-guide.md) · [What you own](docs/what-you-own.md) |
 | **Servers and machines** | [Self-Hosting](docs/self-hosting.md) · [Remote Access](docs/remote-access.md) · [GPU machines](docs/cloud-gpu.md) · [CoWork CLI](docs/cli.md) |
-| **Project** | [All docs](docs/index.md) · [Development](docs/development.md) · [Changelog](CHANGELOG.md) · [Release Notes 0.5.70](docs/release-notes-0.5.70.md) |
+| **Project** | [All docs](docs/index.md) · [Development](docs/development.md) · [Changelog](CHANGELOG.md) · [Release Notes 0.5.71](docs/release-notes-0.5.71.md) |
 
 ## Community
 

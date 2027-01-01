@@ -134,6 +134,8 @@ const REVIEW_WAIT_MS = 15_000;
 /** Closed rentals stay in the list this long. */
 const SHOWN_MS = 90 * 24 * 60 * MINUTE_MS;
 const MAX_USD = 100_000;
+/** Well within STOP_AHEAD_MS, so that an end that fails once can be ordered again in time. */
+const BUDGET_TICK_MS = 15_000;
 const MAX_HOURS = 24 * 31;
 const PROVIDER_NAME_LIMIT = 50;
 const TAG_PATTERN = /cowork-[0-9a-f]{8}-[0-9a-f]{3}(?![0-9a-z])/;
@@ -285,6 +287,8 @@ export class RentalService implements RentalPort, StudioPart {
   private round: Promise<void> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private dueAt: number | null = null;
+  private budgetTimer: NodeJS.Timeout | null = null;
+  private budgetStop: Promise<void> | null = null;
   private offersCache: { at: number; answer: Promise<Offers> } | null = null;
   private keyKnown: boolean | null = null;
   private stopResume: (() => void) | null = null;
@@ -327,6 +331,10 @@ export class RentalService implements RentalPort, StudioPart {
     if (this.started || this.stopping.signal.aborted) return;
     this.started = true;
     this.stopResume = this.deps.onResume?.(() => this.wake()) ?? null;
+    // Apart from the rounds: one that compares a machine's files can take longer than the time
+    // between a budget stop and the last of the money of another machine.
+    this.budgetTimer = setInterval(() => void this.track(this.stopOverBudget()), BUDGET_TICK_MS);
+    this.budgetTimer.unref?.();
     // The providers are asked in the background: a slow one must not hold up the app.
     void this.tick(true);
   }
@@ -345,6 +353,8 @@ export class RentalService implements RentalPort, StudioPart {
     this.stopResume = null;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    if (this.budgetTimer) clearInterval(this.budgetTimer);
+    this.budgetTimer = null;
     this.stopping.abort();
     await Promise.allSettled([...this.working, this.round]);
   }
@@ -468,15 +478,32 @@ export class RentalService implements RentalPort, StudioPart {
    * A session may spend what the person agreed to and nothing more, also on a cloud that ends
    * nothing itself. After a sleep or a restart an overdue machine is ended in the first round.
    */
-  private async stopOverBudget(): Promise<void> {
+  private stopOverBudget(): Promise<void> {
+    // A round and the timer can come at the same moment; one request is enough.
+    this.budgetStop ??= this.endOverBudget().finally(() => {
+      this.budgetStop = null;
+    });
+    return this.budgetStop;
+  }
+
+  private async endOverBudget(): Promise<void> {
+    if (this.stopping.signal.aborted) return;
     const now = this.deps.now();
-    const due = this.ledger.open().filter((entry) => budgetIsUsedUp(entry, now));
+    const open = this.ledger.open();
     await Promise.all(
-      due.map(async ({ rental }) => {
-        log.info(`The budget of rental ${rental.id} is used up. Ending it.`);
-        await this.orderEnd(rental.id, "budget").catch((error) =>
-          log.error(`Rental ${rental.id} could not be ended at its budget:`, error),
-        );
+      open.map(async (entry) => {
+        const { id } = entry.rental;
+        try {
+          if (budgetIsUsedUp(entry, now)) {
+            log.info(`The budget of rental ${id} is used up. Ending it.`);
+            await this.orderEnd(id, "budget");
+          } else if (entry.endOrder?.reason === "budget") {
+            // The provider may have refused; that must not wait for the round either.
+            await this.retryEnd(entry);
+          }
+        } catch (error) {
+          log.error(`Rental ${id} could not be ended at its budget:`, error);
+        }
       }),
     );
   }

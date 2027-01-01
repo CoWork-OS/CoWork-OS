@@ -265,6 +265,52 @@ describe("the budget stop", () => {
     expect(world.lambda.count(TERMINATE)).toBe(1);
   });
 
+  it("comes in time, and is repeated, while the files of another machine are compared", async () => {
+    let finish: () => void = () => undefined;
+    let comparing = false;
+    const service = world.window({
+      taskOver: async (taskId) => taskId === "over",
+      taskLeft: async () => nothingLeft,
+      leftOn: async () => {
+        comparing = true;
+        await new Promise<void>((resolve) => (finish = resolve));
+        return { files: [] };
+      },
+    });
+    await service.rentForTask({ ...yes, name: "Done box", taskId: "over", budgetUsd: 43.6 });
+    await service.rentForTask(yes);
+    world.now += 5 * MINUTE;
+    world.lambda.boot(0);
+    world.lambda.boot(1, "198.51.100.3");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await service.start();
+      await vi.waitFor(() => expect(comparing).toBe(true));
+
+      world.now = T0 + 2 * HOUR - 3 * MINUTE;
+      vi.advanceTimersByTime(15_000);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(world.lambda.count(TERMINATE)).toBe(0);
+
+      world.lambda.terminateFails = true;
+      world.now = T0 + 2 * HOUR - 2 * MINUTE;
+      vi.advanceTimersByTime(15_000);
+      await vi.waitFor(() => expect(world.lambda.count(TERMINATE)).toBe(1));
+      await vi.waitFor(async () => expect((await service.ofTask("task-1"))[0].error).toBeDefined());
+
+      world.lambda.terminateFails = false;
+      vi.advanceTimersByTime(15_000);
+      await vi.waitFor(() => expect(world.lambda.instances).toHaveLength(1));
+      expect(world.lambda.instances[0].name).toContain("Done");
+      expect(world.lambda.count(TERMINATE)).toBe(2);
+    } finally {
+      const closed = service.close();
+      finish();
+      await closed;
+      vi.useRealTimers();
+    }
+  });
+
   it("leaves a person's own rental to warnings, as before", async () => {
     const service = world.window();
     await service.rent({ ...rentInput, hours: 2, capUsd: 8.72 });

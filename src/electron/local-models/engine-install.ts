@@ -24,13 +24,16 @@ export function engineProgram(root: string, build: EngineBuild): string {
   return path.join(root, "engine", ENGINE_VERSION, build.program);
 }
 
+export const hasEngine = (root: string, build: EngineBuild): boolean =>
+  fs.existsSync(engineProgram(root, build));
+
 export async function installEngine(
   root: string,
   build: EngineBuild,
   options: DownloadOptions & { extract?: Extract },
 ): Promise<string> {
   const program = engineProgram(root, build);
-  if (fs.existsSync(program)) return program;
+  if (hasEngine(root, build)) return program;
 
   const engines = path.join(root, "engine");
   const archive = path.join(engines, path.basename(new URL(build.url).pathname));

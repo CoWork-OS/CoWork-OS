@@ -1,1 +1,152 @@
-{}
+{
+  "ornith-1.5-9b-q4-k-m": {
+    "engine": "b13865",
+    "sha256": "70c112196e0b7023803c9762752e46d29e612a92c83f995bc3ba1ceb07e8fab6",
+    "date": "2026-12-31",
+    "computer": "Apple M3 Max, 128 GB",
+    "passed": 41,
+    "total": 42,
+    "isPass": true,
+    "cases": {
+      "answers without a tool": "3/3",
+      "reads a file": "3/3",
+      "picks the right tool": "3/3",
+      "writes difficult text exactly": "2/3",
+      "changes one value": "3/3",
+      "runs a command": "3/3",
+      "works in several steps": "3/3",
+      "recovers from an error": "3/3",
+      "fills nested arguments": "3/3",
+      "keeps nested arguments over several turns": "3/3",
+      "uses two results": "3/3",
+      "finds a detail in a long result": "3/3",
+      "copies an address from a result": "3/3",
+      "says when no tool can do it": "3/3"
+    },
+    "memoryBesidesWeights": {
+      "32768": 1312020234,
+      "65536": 2452870922,
+      "131072": 4734572298
+    }
+  },
+  "qwen3.5-4b-q4-k-m": {
+    "engine": "b13865",
+    "sha256": "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14",
+    "date": "2026-12-31",
+    "computer": "Apple M3 Max, 128 GB",
+    "passed": 42,
+    "total": 42,
+    "isPass": true,
+    "cases": {
+      "answers without a tool": "3/3",
+      "reads a file": "3/3",
+      "picks the right tool": "3/3",
+      "writes difficult text exactly": "3/3",
+      "changes one value": "3/3",
+      "runs a command": "3/3",
+      "works in several steps": "3/3",
+      "recovers from an error": "3/3",
+      "fills nested arguments": "3/3",
+      "keeps nested arguments over several turns": "3/3",
+      "uses two results": "3/3",
+      "finds a detail in a long result": "3/3",
+      "copies an address from a result": "3/3",
+      "says when no tool can do it": "3/3"
+    },
+    "memoryBesidesWeights": {
+      "32768": 1287074611,
+      "65536": 2427967242,
+      "131072": 4709731533
+    }
+  },
+  "minicpm5-15b-a2.5b-q4-k-m": {
+    "engine": "b13865",
+    "sha256": "658e7b698a9ad0a7bd061b9a676a48c5c6acc0cf8bb98e327d6b3c8b306cf523",
+    "date": "2026-12-31",
+    "computer": "Apple M3 Max, 128 GB",
+    "passed": 38,
+    "total": 42,
+    "isPass": false,
+    "cases": {
+      "answers without a tool": "3/3",
+      "reads a file": "3/3",
+      "picks the right tool": "3/3",
+      "writes difficult text exactly": "3/3",
+      "changes one value": "3/3",
+      "runs a command": "2/3",
+      "works in several steps": "3/3",
+      "recovers from an error": "3/3",
+      "fills nested arguments": "3/3",
+      "keeps nested arguments over several turns": "3/3",
+      "uses two results": "3/3",
+      "finds a detail in a long result": "3/3",
+      "copies an address from a result": "3/3",
+      "says when no tool can do it": "0/3"
+    },
+    "memoryBesidesWeights": {
+      "32768": 1136750756,
+      "65536": 2143383716,
+      "131072": 4156649636
+    }
+  },
+  "muse-glimmer-1.5-30b-int4": {
+    "engine": "b13865",
+    "sha256": "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
+    "date": "2026-12-31",
+    "computer": "Apple M3 Max, 128 GB",
+    "passed": 42,
+    "total": 42,
+    "isPass": true,
+    "cases": {
+      "answers without a tool": "3/3",
+      "reads a file": "3/3",
+      "picks the right tool": "3/3",
+      "writes difficult text exactly": "3/3",
+      "changes one value": "3/3",
+      "runs a command": "3/3",
+      "works in several steps": "3/3",
+      "recovers from an error": "3/3",
+      "fills nested arguments": "3/3",
+      "keeps nested arguments over several turns": "3/3",
+      "uses two results": "3/3",
+      "finds a detail in a long result": "3/3",
+      "copies an address from a result": "3/3",
+      "says when no tool can do it": "3/3"
+    },
+    "memoryBesidesWeights": {
+      "32768": 802496184,
+      "65536": 1305812664,
+      "131072": 2312445624
+    }
+  },
+  "qwen4-35b-a3b-q4-k-m": {
+    "engine": "b13865",
+    "sha256": "e460b427a02773d2efb8f7c267460763333991ef46fb7e6db632894f7a2da3e7",
+    "date": "2026-12-31",
+    "computer": "Apple M3 Max, 128 GB",
+    "passed": 41,
+    "total": 42,
+    "isPass": true,
+    "cases": {
+      "answers without a tool": "3/3",
+      "reads a file": "3/3",
+      "picks the right tool": "3/3",
+      "writes difficult text exactly": "2/3",
+      "changes one value": "3/3",
+      "runs a command": "3/3",
+      "works in several steps": "3/3",
+      "recovers from an error": "3/3",
+      "fills nested arguments": "3/3",
+      "keeps nested arguments over several turns": "3/3",
+      "uses two results": "3/3",
+      "finds a detail in a long result": "3/3",
+      "copies an address from a result": "3/3",
+      "says when no tool can do it": "3/3"
+    },
+    "memoryBesidesWeights": {
+      "32768": 1087467684,
+      "65536": 1969351557,
+      "131072": 3792951050
+    }
+  }
+}

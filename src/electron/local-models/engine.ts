@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import * as net from "node:net";
 import { LOCAL_MODEL_IDLE_MINUTES } from "../../shared/local-models";
 import { createLogger } from "../utils/logger";
+import { serverFetch } from "./server-fetch";
 import { dismissWatcher, startServer } from "./server-process";
 
 const logger = createLogger("LocalModelEngine");
@@ -126,6 +127,11 @@ export class LocalModelEngine {
   /** The model in memory, once it answers. */
   get loadedId(): string | null {
     return this.running?.isReady ? this.running.model.id : null;
+  }
+
+  /** The model that is in memory or on its way there. */
+  get currentId(): string | null {
+    return this.running?.model.id ?? null;
   }
 
   /** Starts the model if needed and keeps it until `release`. */
@@ -295,7 +301,7 @@ export class LocalModelEngine {
         );
       }
       try {
-        const response = await fetch(`http://127.0.0.1:${running.port}/health`, {
+        const response = await serverFetch(`http://127.0.0.1:${running.port}/health`, {
           signal: AbortSignal.timeout(2_000),
         });
         await response.body?.cancel();

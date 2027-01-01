@@ -88,30 +88,17 @@ function cleanCustomProviders(
 }
 
 /**
- * Downloading and removing a model on this computer keep their own entry up to date. A form that
- * was opened before that may only choose among the downloaded models.
+ * The models on this computer have their own buttons, which save their entry at once. A form that
+ * was opened before that would bring back an older choice, so what it says about them is ignored.
  */
 function keepLocalModels(
   incoming: LLMSettingsData["customProviders"],
   existing: LLMSettingsData["customProviders"],
 ): LLMSettingsData["customProviders"] {
   if (!incoming) return existing;
-  const { [LOCAL_MODELS_PROVIDER]: form, ...others } = incoming;
+  const { [LOCAL_MODELS_PROVIDER]: _form, ...others } = incoming;
   const saved = existing?.[LOCAL_MODELS_PROVIDER];
-  if (!saved) return others;
-  const orSaved = <T extends string | undefined>(chosen: T, current: T): T =>
-    saved.cachedModels?.some((model) => model.key === chosen) ? chosen : current;
-  return {
-    ...others,
-    [LOCAL_MODELS_PROVIDER]: {
-      ...saved,
-      ...form,
-      model: orSaved(form?.model, saved.model),
-      strongModelKey: orSaved(form?.strongModelKey, saved.strongModelKey),
-      cheapModelKey: orSaved(form?.cheapModelKey, saved.cheapModelKey),
-      cachedModels: saved.cachedModels,
-    },
-  };
+  return saved ? { ...others, [LOCAL_MODELS_PROVIDER]: saved } : others;
 }
 
 function normalizeAzureSettings(

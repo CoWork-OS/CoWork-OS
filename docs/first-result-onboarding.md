@@ -66,7 +66,7 @@ See [Running a session in another agent](connected-agents.md). Tests:
 
 ## A model on this computer
 
-On a Mac with Apple silicon, one line offers **Run a model on this computer** with the size of the
+On a Mac with Apple silicon and 16 GB of memory or more, one line offers **Run a model on this computer** with the size of the
 download and one button. You can go on with the first screen while it downloads. The model is
 selected once it runs. **Options** lists the other models that fit. See
 [Run a model on this computer](providers.md#run-a-model-on-this-computer). Test:

@@ -438,6 +438,10 @@ other program. It works on Macs with Apple silicon; on other computers, use
 **Options** lists the other models, with what each needs, its licence and its source. **Remove**
 deletes a model from the disk.
 
+An update of CoWork OS can bring a newer engine. The button then says **Update**, and tasks with the
+model wait for that small download: CoWork OS never starts a download by itself. If an update no
+longer offers a model you have, the same page shows how much disk space it takes and removes it.
+
 ### Which models are offered
 
 Only models that passed CoWork OS's own tool-use test with the exact file and engine you get. The
@@ -448,6 +452,17 @@ than one time in three. The list is in `src/electron/local-models/reviewed-model
 results are in `tool-use-results.json` beside it, and `scripts/qa/local-model-tool-use.mjs` repeats
 the test.
 
+| Model | Download | Result, 31 December 2026 | Offered |
+| --- | --- | --- | --- |
+| Qwen4 35B A3B | 37.3 GB | 41 of 42 | From 48 GB of memory |
+| Ornith 1.5 9B | 5.8 GB | 41 of 42 | From 16 GB |
+| Muse Glimmer 1.5 30B | 15.7 GB | 42 of 42, about five times slower than Ornith | From 24 GB, under **Options** |
+| Qwen3.5 4B | 3.0 GB | 42 of 42 | From 16 GB, under **Options** |
+| MiniCPM5 15B A2.5B | 9.1 GB | 38 of 42: it doesn't say when something can't be done | No |
+
+The test ran on an Apple M3 Max with 128 GB of memory. From which memory a model is offered is
+calculated from what it took there; it was not tried on a smaller Mac.
+
 A pass means that the model can work with tools. It is still smaller than the models of the large
 providers: expect it to be slower and to need clearer requests, above all for long work.
 
@@ -456,7 +471,9 @@ providers: expect it to be slower and to need clearer requests, above all for lo
 CoWork OS looks at the memory of your computer. macOS lets the graphics processor use about two
 thirds of it, or three quarters above 36 GB, and CoWork OS leaves at least 4 GB for everything
 else. A model is offered when it fits there with a context of 32,768 tokens or more; with more
-memory it gets up to 131,072. If nothing fits, CoWork OS says so.
+memory it gets up to 131,072. The recommended one is the best that fits with 65,536 tokens or more,
+so on a Mac with 48 GB it is Ornith 1.5 9B. If nothing fits, as on a Mac with 8 GB, CoWork OS says
+so.
 
 ### How it runs
 

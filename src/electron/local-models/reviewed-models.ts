@@ -50,13 +50,13 @@ const file = (repository: string, commit: string, name: string) => ({
   sourceUrl: `https://huggingface.co/${repository}`,
 });
 
-/** The best choice first: the first one that fits is recommended. */
+/** The best choice first, because `recommend` takes the first that fits. So a slow one comes later. */
 export const REVIEWED_MODELS: readonly ReviewedModel[] = [
   {
     id: "qwen4-35b-a3b-q4-k-m",
     name: "Qwen4 35B A3B",
     maker: "Qwen",
-    summary: "The most capable here, and quick for its size.",
+    summary: "The largest here, and still quick.",
     licence: APACHE,
     ...file(
       "bartowski/Qwen4-35B-A3B-GGUF",
@@ -66,50 +66,14 @@ export const REVIEWED_MODELS: readonly ReviewedModel[] = [
     sizeBytes: 37_308_182_816,
     sha256: "e460b427a02773d2efb8f7c267460763333991ef46fb7e6db632894f7a2da3e7",
     maxContextTokens: 1_048_576,
-    bytesPerContextToken: 20_480,
-    overheadBytes: 1_000_000_000,
-  },
-  {
-    id: "minicpm5-15b-a2.5b-q4-k-m",
-    name: "MiniCPM5 15B A2.5B",
-    maker: "OpenBMB",
-    summary: "Quick, for everyday work.",
-    licence: APACHE,
-    ...file(
-      "openbmb/MiniCPM5-15B-A2.5B-GGUF",
-      "b88a7997e986940c7c55bb6f584ff73d2322ae66",
-      "MiniCPM5-15B-A2.5B-Q4_K_M.gguf",
-    ),
-    sizeBytes: 9_115_883_936,
-    sha256: "658e7b698a9ad0a7bd061b9a676a48c5c6acc0cf8bb98e327d6b3c8b306cf523",
-    maxContextTokens: 524_288,
-    bytesPerContextToken: 28_672,
-    overheadBytes: 600_000_000,
-    // Its maker warns that the engine's default of 0.05 makes it repeat itself.
-    engineArgs: ["--min-p", "0"],
-  },
-  {
-    id: "muse-glimmer-1.5-30b-int4",
-    name: "Muse Glimmer 1.5 30B",
-    maker: "Meta",
-    summary: "Thorough, but slow to answer on most Macs.",
-    licence: APACHE,
-    ...file(
-      "meta-models/Muse-Glimmer-1.5-30B-GGUF",
-      "916bf4e6737f6e99751310a7d4c569f21da516aa",
-      "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
-    ),
-    sizeBytes: 15_686_273_440,
-    sha256: "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
-    maxContextTokens: 1_048_576,
-    bytesPerContextToken: 13_312,
-    overheadBytes: 800_000_000,
+    bytesPerContextToken: 27_522,
+    overheadBytes: 186_000_000,
   },
   {
     id: "ornith-1.5-9b-q4-k-m",
     name: "Ornith 1.5 9B",
     maker: "Ornith AI",
-    summary: "For everyday work on a computer with 16 GB of memory.",
+    summary: "For everyday work, also with 16 GB of memory.",
     licence: MIT,
     ...file(
       "ornith-ai/Ornith-1.5-9B-GGUF",
@@ -119,8 +83,25 @@ export const REVIEWED_MODELS: readonly ReviewedModel[] = [
     sizeBytes: 5_780_090_816,
     sha256: "70c112196e0b7023803c9762752e46d29e612a92c83f995bc3ba1ceb07e8fab6",
     maxContextTokens: 262_144,
-    bytesPerContextToken: 32_768,
-    overheadBytes: 600_000_000,
+    bytesPerContextToken: 34_816,
+    overheadBytes: 172_000_000,
+  },
+  {
+    id: "muse-glimmer-1.5-30b-int4",
+    name: "Muse Glimmer 1.5 30B",
+    maker: "Meta",
+    summary: "Much slower to answer than the others here.",
+    licence: APACHE,
+    ...file(
+      "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+      "916bf4e6737f6e99751310a7d4c569f21da516aa",
+      "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+    ),
+    sizeBytes: 15_686_273_440,
+    sha256: "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
+    maxContextTokens: 1_048_576,
+    bytesPerContextToken: 15_360,
+    overheadBytes: 300_000_000,
   },
   {
     id: "qwen3.5-4b-q4-k-m",
@@ -136,7 +117,27 @@ export const REVIEWED_MODELS: readonly ReviewedModel[] = [
     sizeBytes: 3_032_091_584,
     sha256: "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14",
     maxContextTokens: 262_144,
-    bytesPerContextToken: 32_768,
-    overheadBytes: 500_000_000,
+    bytesPerContextToken: 34_818,
+    overheadBytes: 147_000_000,
+  },
+  // Did not pass, so it is not offered. It stays here with its result to be tested again.
+  {
+    id: "minicpm5-15b-a2.5b-q4-k-m",
+    name: "MiniCPM5 15B A2.5B",
+    maker: "OpenBMB",
+    summary: "Quick, for everyday work.",
+    licence: APACHE,
+    ...file(
+      "openbmb/MiniCPM5-15B-A2.5B-GGUF",
+      "b88a7997e986940c7c55bb6f584ff73d2322ae66",
+      "MiniCPM5-15B-A2.5B-Q4_K_M.gguf",
+    ),
+    sizeBytes: 9_115_883_936,
+    sha256: "658e7b698a9ad0a7bd061b9a676a48c5c6acc0cf8bb98e327d6b3c8b306cf523",
+    maxContextTokens: 524_288,
+    bytesPerContextToken: 30_720,
+    overheadBytes: 131_000_000,
+    // Its maker warns that the engine's default of 0.05 makes it repeat itself.
+    engineArgs: ["--min-p", "0"],
   },
 ];

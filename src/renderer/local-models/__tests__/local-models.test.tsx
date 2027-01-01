@@ -1,8 +1,14 @@
+import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LocalModelsState, LocalModelView } from "../../../shared/local-models";
 import { formatSize, LocalModelsView } from "../LocalModels";
-import { modelInFocus, selectionChanged, type LocalModelsControl } from "../use-local-models";
+import {
+  modelInFocus,
+  selectionChanged,
+  wasJustSetUp,
+  type LocalModelsControl,
+} from "../use-local-models";
 
 const GIB = 1024 ** 3;
 const model = (id: string, more: Partial<LocalModelView> = {}): LocalModelView => ({
@@ -27,6 +33,9 @@ const stateOf = (more: Partial<LocalModelsState> = {}): LocalModelsState => ({
   recommendedId: "small",
   selectedId: null,
   loadedId: null,
+  needsEngine: false,
+  setUps: 0,
+  oldModelsBytes: 0,
   ...more,
 });
 const withStep = (
@@ -42,15 +51,18 @@ const withStep = (
 describe("Run a model on this computer", () => {
   const show = (
     state: LocalModelsState | null,
-    more: Partial<LocalModelsControl> & { showsProblems?: boolean; disabled?: boolean } = {},
+    more: Partial<LocalModelsControl> &
+      Partial<
+        Pick<ComponentProps<typeof LocalModelsView>, "place" | "showsProblems" | "isAgentChosen">
+      > = {},
   ) => {
-    const { showsProblems, disabled, ...control } = more;
+    const { place = "settings", showsProblems, isAgentChosen, ...control } = more;
     const nothing = vi.fn();
     const markup = renderToStaticMarkup(
       <LocalModelsView
-        place="settings"
+        place={place}
         showsProblems={showsProblems}
-        disabled={disabled}
+        isAgentChosen={isAgentChosen}
         control={{
           state,
           error: "",
@@ -59,6 +71,7 @@ describe("Run a model on this computer", () => {
           pause: nothing,
           cancel: nothing,
           remove: nothing,
+          removeOld: nothing,
           unload: nothing,
           ...control,
         }}
@@ -92,8 +105,12 @@ describe("Run a model on this computer", () => {
 
   it("offers the recommended model with its size and one button", () => {
     const { text, lineButtons } = show(stateOf());
-    expect(text).toContain("Model small · 5.8 GB download");
+    expect(text).toMatch(/Model small\s+5.8 GB download/);
     expect(lineButtons).toEqual(["Download"]);
+
+    const first = show(stateOf(), { place: "welcome" }).text;
+    expect(first).toContain("Run a model on this computer");
+    expect(first).toContain("Model small · 5.8 GB download");
   });
 
   it("shows the progress, with Pause and Cancel, then Resume", () => {
@@ -163,12 +180,44 @@ describe("Run a model on this computer", () => {
 
   it("knows when new sessions get another model", () => {
     const starting = withStep("small", { step: "starting" });
-    const ready = withStep("small", { step: "ready" }, { selectedId: "small" });
+    const ready = withStep("small", { step: "ready" }, { selectedId: "small", setUps: 1 });
     expect(selectionChanged(null, ready)).toBe(false);
     expect(selectionChanged(starting, ready)).toBe(true);
-    expect(selectionChanged({ ...starting, selectedId: "small" }, ready)).toBe(true);
+    // Set up again while it is selected and in memory, which has no step in between.
+    expect(selectionChanged(ready, { ...ready, setUps: 2 })).toBe(true);
     expect(selectionChanged(ready, ready)).toBe(false);
     expect(selectionChanged(ready, stateOf())).toBe(true);
+  });
+
+  it("does not take a choice in another menu for a model that was just set up", () => {
+    const ready = withStep("small", { step: "ready" }, { selectedId: "small", setUps: 1 });
+    expect(wasJustSetUp(withStep("small", { step: "starting" }), ready)).toBe(true);
+    expect(wasJustSetUp(ready, { ...ready, setUps: 2 })).toBe(true);
+    // Chosen in a menu some time ago; this event only says that it was loaded.
+    const elsewhere = { ...ready, selectedId: null };
+    expect(selectionChanged(elsewhere, { ...ready, loadedId: "small" })).toBe(true);
+    expect(wasJustSetUp(elsewhere, { ...ready, loadedId: "small" })).toBe(false);
+  });
+
+  it("offers the way back while new sessions start in an agent", () => {
+    const ready = withStep("small", { step: "ready" }, { selectedId: "small" });
+    const { text, lineButtons } = show(ready, { place: "welcome", isAgentChosen: true });
+    expect(text).toContain("Model small · On this computer");
+    expect(lineButtons).toEqual(["Use"]);
+  });
+
+  it("offers the update that a newer engine needs", () => {
+    const ready = withStep("small", { step: "ready" }, { selectedId: "small", needsEngine: true });
+    const { text, lineButtons } = show(ready);
+    expect(text).toContain("Needs a small update before it can run");
+    expect(lineButtons).toEqual(["Update"]);
+  });
+
+  it("offers to remove models that are no longer offered, also when none is", () => {
+    const old = { oldModelsBytes: 15.7e9 };
+    expect(show(stateOf(old)).text).toContain("15.7 GB on the disk belong to models");
+    expect(show(stateOf({ ...old, models: [] })).text).toContain("Remove them");
+    expect(show(stateOf(old), { place: "welcome" }).text).not.toContain("Remove them");
   });
 
   it("writes sizes as downloads and disks do", () => {

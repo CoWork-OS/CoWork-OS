@@ -7,7 +7,7 @@ import {
   modelsThatPassed,
   type ToolUseResult,
 } from "../catalogue";
-import { MIN_CONTEXT_TOKENS } from "../fit";
+import { memoryNeeded, MIN_CONTEXT_TOKENS } from "../fit";
 import { ENGINE_BUILDS, REVIEWED_MODELS, type ReviewedModel } from "../reviewed-models";
 import results from "../tool-use-results.json";
 
@@ -42,6 +42,18 @@ describe("the catalogue of local models", () => {
     for (const { id, sha256, test } of LOCAL_MODEL_CATALOGUE) {
       expect(recorded[id]).toEqual(test);
       expect(test).toMatchObject({ engine: ENGINE_VERSION, sha256, isPass: true });
+    }
+  });
+
+  it("counts at least as much memory as the test measured, and little more", () => {
+    for (const model of REVIEWED_MODELS) {
+      const measured = Object.entries(recorded[model.id]?.memoryBesidesWeights ?? {});
+      expect(measured, model.id).toHaveLength(3);
+      for (const [tokens, bytes] of measured) {
+        const counted = memoryNeeded(model, Number(tokens)) - model.sizeBytes;
+        expect(counted, `${model.id} at ${tokens}`).toBeGreaterThanOrEqual(bytes);
+        expect(counted, `${model.id} at ${tokens}`).toBeLessThan(bytes * 1.03);
+      }
     }
   });
 

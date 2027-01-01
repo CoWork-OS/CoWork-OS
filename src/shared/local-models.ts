@@ -11,6 +11,8 @@ export const LOCAL_MODELS_IPC_CHANNELS = {
   PAUSE: "localModels:pause",
   CANCEL: "localModels:cancel",
   REMOVE: "localModels:remove",
+  /** Delete the files of models that are no longer offered. */
+  REMOVE_OLD: "localModels:removeOld",
   /** Free the memory now instead of after the idle time. */
   UNLOAD: "localModels:unload",
   STATE_CHANGED: "localModels:stateChanged",
@@ -81,4 +83,10 @@ export interface LocalModelsState {
   selectedId: string | null;
   /** The model in memory now. */
   loadedId: string | null;
+  /** The engine is not here yet, or an update of CoWork needs a newer one. */
+  needsEngine: boolean;
+  /** How often a click made a model run and selected it, since CoWork OS started. */
+  setUps: number;
+  /** What models take on the disk that this version no longer offers. */
+  oldModelsBytes: number;
 }

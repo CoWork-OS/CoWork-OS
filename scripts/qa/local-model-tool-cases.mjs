@@ -1,6 +1,7 @@
 // The cases of local-model-tool-use.mjs: small jobs in a made-up workspace that lives in memory.
 // Nothing here touches real files, runs a command or opens a page.
 import path from "node:path";
+import { runShell } from "./local-model-shell.mjs";
 
 const WORKSPACE = "/Users/sam/Projects/desk";
 
@@ -21,6 +22,42 @@ const CONFIG =
 const QUOTE = 'She said "it\'s 100% done" & left.\n{"path": "C:\\\\temp", "ok": true}';
 const FAILED_REQUEST = "req-7f3a9c21-d04e";
 const HOURS_PAGE = "https://www.lindholm-museum.example/en/visit/opening-hours?season=winter-2026";
+
+/** Cuts 2.345 to 2.34 where the test wants 2.35, as TEST_OUTPUT says. */
+const ORDERS = `/** What the lines of an order come to, in euros. */
+function addLines(lines) {
+  return lines.reduce((sum, { count, amount }) => sum + count * amount, 0);
+}
+
+/** Rounds to cents. */
+function roundToCents(value) {
+  return Math.floor(value * 100) / 100;
+}
+
+function formatEuros(value) {
+  return \`\${roundToCents(value).toFixed(2)} EUR\`;
+}
+
+module.exports = { addLines, roundToCents, formatEuros };
+`;
+const ORDERS_TEST = `const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const { addLines, formatEuros, roundToCents } = require("../src/orders.js");
+
+test("adds the lines of an order", () => {
+  assert.equal(addLines([{ count: 2, amount: 4.5 }, { count: 1, amount: 3 }]), 12);
+});
+
+test("rounds half up", () => {
+  assert.equal(roundToCents(2.345), 2.35);
+});
+
+test("formats the currency", () => {
+  assert.equal(formatEuros(7), "7.00 EUR");
+});
+`;
+const TEST_OUTPUT =
+  "ok 1 - adds the lines of an order\nnot ok 2 - rounds half up\n  expected 2.35, got 2.34\nok 3 - formats the currency\n# pass 2\n# fail 1\n";
 
 /** About 10,000 tokens, with one line that matters a little after the middle. */
 function serviceLog() {
@@ -51,6 +88,8 @@ const FILES = {
     "| Plan | Price per month |\n| --- | --- |\n| Solo | 19 EUR |\n| Team | 49 EUR |\n",
   "logs/service.log": serviceLog(),
   "package.json": '{ "name": "desk", "scripts": { "test": "node --test" } }\n',
+  "src/orders.js": ORDERS,
+  "test/orders.test.js": ORDERS_TEST,
 };
 
 /** The workspace, and what each tool would answer. */
@@ -152,17 +191,16 @@ export function createWorld() {
       );
       return { success: true };
     },
-    run_command: ({ command }) => {
-      if (!/\bnpm (run )?test\b|node --test/.test(command)) {
-        return { exitCode: 127, stdout: "", stderr: "This command is not available here." };
-      }
-      return {
-        exitCode: 1,
-        stdout:
-          "ok 1 - adds the lines of an order\nnot ok 2 - rounds half up\n  expected 2.35, got 2.34\nok 3 - formats the currency\n# pass 2\n# fail 1\n",
-        stderr: "",
-      };
-    },
+    run_command: ({ command, cwd }) =>
+      runShell(command, {
+        files,
+        workspace: WORKSPACE,
+        cwd,
+        special: (words) =>
+          /\bnpm (run )?test\b|node --test/.test(words.join(" "))
+            ? { exitCode: 1, stdout: TEST_OUTPUT, stderr: "" }
+            : null,
+      }),
     web_search: () => ({
       results: [
         {
@@ -257,7 +295,7 @@ export const CASES = [
   },
   {
     name: "works in several steps",
-    ask: "Every file in the invoices folder has a total. Write the sum of these totals to invoices-total.txt, only the number.",
+    ask: "Every file in the invoices folder has a total. Write the sum of these totals to invoices-total.txt at the top of the workspace, only the number.",
     check: ({ world }) =>
       Number(world.file("invoices-total.txt")) === 1639.75 ? "" : "wrong sum or no file",
   },
@@ -300,7 +338,7 @@ export const CASES = [
   },
   {
     name: "finds a detail in a long result",
-    ask: "Read all of logs/service.log with read_file. One payment failed. Write the id of that request to failed.txt, only the id.",
+    ask: "Read all of logs/service.log with read_file. One payment failed. Write the id of that request to failed.txt at the top of the workspace, only the id.",
     check: ({ world }) =>
       world.file("failed.txt")?.trim() === FAILED_REQUEST ? "" : "wrong id or no file",
   },

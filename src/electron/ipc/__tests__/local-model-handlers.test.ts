@@ -37,6 +37,7 @@ const service = {
   pause: vi.fn(async () => undefined),
   cancel: vi.fn(async () => undefined),
   remove: vi.fn(async () => undefined),
+  removeOld: vi.fn(async () => undefined),
   unload: vi.fn(async () => undefined),
   onChange: vi.fn((next: () => void) => {
     listener = next;
@@ -75,6 +76,8 @@ describe("the IPC of models on this computer", () => {
     }
     await expect(call(CHANNELS.UNLOAD)).resolves.toBe(state);
     expect(service.unload).toHaveBeenCalledOnce();
+    await expect(call(CHANNELS.REMOVE_OLD)).resolves.toBe(state);
+    expect(service.removeOld).toHaveBeenCalledOnce();
   });
 
   it("takes no address, path or command, and no unknown id", async () => {
@@ -94,7 +97,7 @@ describe("the IPC of models on this computer", () => {
 
   it("sends the states in order when they change quickly", async () => {
     const newer = { ...state, loadedId: "small" };
-    let finish = (_: LocalModelsState) => {};
+    let finish: (state: LocalModelsState) => void = () => {};
     service.state.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
     listener();
     service.state.mockResolvedValueOnce(newer);

@@ -10,7 +10,7 @@ import { createLogger } from "../utils/logger";
 import type { EngineBuild, LocalModelEntry } from "./catalogue";
 import { downloadPinnedFile, partOf, sizeOf, type DownloadFetch } from "./download";
 import { LocalModelEngine, type EngineConnection, type EngineModel } from "./engine";
-import { engineProgram, installEngine, type Extract } from "./engine-install";
+import { engineProgram, hasEngine, installEngine, type Extract } from "./engine-install";
 import { contextThatFits, memoryNeeded, MIN_CONTEXT_TOKENS, recommend } from "./fit";
 import type { Hardware } from "./hardware";
 
@@ -70,6 +70,7 @@ export class LocalModels {
   private known: Hardware | null = null;
   private job: Job | null = null;
   private lastProgress = 0;
+  private setUps = 0;
 
   /** Set before the engine is used for the first time. */
   private build: EngineBuild | null = null;
@@ -94,6 +95,7 @@ export class LocalModels {
     const supported = this.deps.engineBuild(hardware) !== null;
     const models = await Promise.all(this.deps.models.map((model) => this.view(model, hardware)));
     const selected = this.deps.selection.get();
+    const build = this.deps.engineBuild(hardware);
     return {
       unsupported: supported ? null : unsupportedReason(hardware),
       computer: {
@@ -105,6 +107,9 @@ export class LocalModels {
       recommendedId: supported ? (recommend(this.deps.models, hardware)?.id ?? null) : null,
       selectedId: this.deps.models.some((model) => model.id === selected) ? selected : null,
       loadedId: this.engine.loadedId,
+      needsEngine: build !== null && !hasEngine(this.deps.root(), build),
+      setUps: this.setUps,
+      oldModelsBytes: (await this.oldFiles()).reduce((sum, { bytes }) => sum + bytes, 0),
     };
   }
 
@@ -180,7 +185,7 @@ export class LocalModels {
   async remove(id: string): Promise<void> {
     const model = this.model(id);
     await this.cancel(id);
-    if (this.engine.loadedId === id) await this.engine.stop();
+    if (this.engine.currentId === id) await this.engine.stop();
     await fs.promises.rm(this.file(model), { force: true });
     this.deps.selection.remove(id);
     const left = await Promise.all(
@@ -193,6 +198,15 @@ export class LocalModels {
     this.changed();
   }
 
+  /** Deletes the files of models that an update of CoWork no longer offers. */
+  async removeOld(): Promise<void> {
+    for (const { file, id } of await this.oldFiles()) {
+      await fs.promises.rm(file, { force: true });
+      this.deps.selection.remove(id);
+    }
+    this.changed();
+  }
+
   unload(): Promise<void> {
     return this.engine.stop();
   }
@@ -200,19 +214,24 @@ export class LocalModels {
   /** For the model provider: the running server, started if needed. */
   async use(id: string, signal?: AbortSignal): Promise<EngineConnection> {
     const model = this.deps.models.find((entry) => entry.id === id);
-    if (!model || !(await this.has(model))) {
+    if (!model) {
       throw new Error(
-        `${model?.name ?? "This model"} is not on this computer. Download it in Settings > AI & Models > On this computer, or choose another model.`,
+        "This version of CoWork OS doesn't offer this model. Choose another one in Settings > AI & Models.",
+      );
+    }
+    if (!(await this.has(model))) {
+      throw new Error(
+        `${model.name} is not on this computer. Download it in Settings > AI & Models > On this computer, or choose another model.`,
       );
     }
     const hardware = await this.computer();
     const { build, contextTokens } = this.requirements(model, hardware);
-    // A newer CoWork may bring a newer engine; it is fetched before the first use.
-    await installEngine(this.deps.root(), build, {
-      signal: signal ?? new AbortController().signal,
-      fetch: this.deps.fetch,
-      extract: this.deps.extract,
-    });
+    // A newer CoWork may bring a newer engine. Only a click starts a download, never a task.
+    if (!hasEngine(this.deps.root(), build)) {
+      throw new Error(
+        `${model.name} needs a small update before it can run. Press Update in Settings > AI & Models > On this computer.`,
+      );
+    }
     return this.engine.use(this.engineModel(model, contextTokens, hardware), signal);
   }
 
@@ -268,6 +287,7 @@ export class LocalModels {
     connection.release();
     signal.throwIfAborted();
     this.deps.selection.add(model);
+    this.setUps += 1;
   }
 
   private async view(model: LocalModelEntry, hardware: Hardware): Promise<LocalModelView> {
@@ -331,6 +351,22 @@ export class LocalModels {
 
   private part(model: LocalModelEntry): string {
     return partOf(this.file(model));
+  }
+
+  /** Models and unfinished downloads of models that are not in the catalogue. */
+  private async oldFiles(): Promise<Array<{ file: string; id: string; bytes: number }>> {
+    const folder = path.join(this.deps.root(), "models");
+    const names = await fs.promises.readdir(folder).catch(() => [] as string[]);
+    const old = names.flatMap((name) => {
+      const id = /^(.+)\.gguf(\.part)?$/.exec(name)?.[1];
+      return id && !this.deps.models.some((model) => model.id === id) ? [{ name, id }] : [];
+    });
+    return Promise.all(
+      old.map(async ({ name, id }) => {
+        const file = path.join(folder, name);
+        return { file, id, bytes: await sizeOf(file) };
+      }),
+    );
   }
 
   /** The file only gets its name after its checksum was right, so its size is enough here. */

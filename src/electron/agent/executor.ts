@@ -22215,8 +22215,12 @@ ${transcript}
   private static readonly MAX_EXPLICIT_MCP_TOOLS = 8;
 
   private getToolCountCaps(): { baseCap: number; softCap: number } {
-    const defaultBase = isSmallLocalProvider(this.provider?.type) ? 40 : TaskExecutor.BASE_MAX_TOOLS_OFFERED;
-    const defaultSoft = isSmallLocalProvider(this.provider?.type) ? 56 : TaskExecutor.SOFT_MAX_TOOLS_OFFERED;
+    const defaultBase = isSmallLocalProvider(this.provider?.type)
+      ? 40
+      : TaskExecutor.BASE_MAX_TOOLS_OFFERED;
+    const defaultSoft = isSmallLocalProvider(this.provider?.type)
+      ? 56
+      : TaskExecutor.SOFT_MAX_TOOLS_OFFERED;
     const configuredBase = Number(process.env.COWORK_LLM_MAX_TOOLS_BASE ?? defaultBase);
     const configuredSoft = Number(process.env.COWORK_LLM_MAX_TOOLS_SOFT ?? defaultSoft);
 
@@ -35475,7 +35479,9 @@ Return ONLY a JSON object:
       // Local Ollama models can take close to two minutes to return a compact
       // plan after evaluating a large prompt. Keep planning below Ollama's
       // provider-level five-minute timeout while allowing that normal latency.
-      const planBaseTimeoutMs = isSmallLocalProvider(this.provider.type) ? 4 * 60_000 : LLM_TIMEOUT_MS;
+      const planBaseTimeoutMs = isSmallLocalProvider(this.provider.type)
+        ? 4 * 60_000
+        : LLM_TIMEOUT_MS;
       response = await this.callLLMWithRetry((attempt) => {
         const requestTimeoutMs = this.getRetryTimeoutMs(planBaseTimeoutMs, attempt);
         const cappedTokens = this.applyRetryTokenCap(planMaxTokens, attempt, requestTimeoutMs);

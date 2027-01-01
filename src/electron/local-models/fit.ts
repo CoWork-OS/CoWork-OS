@@ -38,10 +38,15 @@ export function contextThatFits(
   );
 }
 
-/** The first model that fits; the catalogue lists the most capable first. */
+/**
+ * The first model that fits with room for longer work, or else the first that fits at all. The
+ * catalogue lists the best choice first, but one that only just fits is no good default.
+ */
 export function recommend<T extends ModelMemory>(
   models: readonly T[],
   hardware: Pick<Hardware, "modelMemoryBytes">,
 ): T | null {
-  return models.find((model) => contextThatFits(model, hardware) !== null) ?? null;
+  const fits = (least: number) =>
+    models.find((model) => (contextThatFits(model, hardware) ?? 0) >= least);
+  return fits(2 * MIN_CONTEXT_TOKENS) ?? fits(MIN_CONTEXT_TOKENS) ?? null;
 }

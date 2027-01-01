@@ -24,7 +24,7 @@ export interface LocalModelIpcDeps {
   getMainWindow: () => BrowserWindow | null;
   service?: Pick<
     LocalModels,
-    "state" | "setUp" | "pause" | "cancel" | "remove" | "unload" | "onChange"
+    "state" | "setUp" | "pause" | "cancel" | "remove" | "removeOld" | "unload" | "onChange"
   >;
 }
 
@@ -66,6 +66,10 @@ export function setupLocalModelHandlers(deps: LocalModelIpcDeps): void {
   change(CHANNELS.PAUSE, (id) => service.pause(id));
   change(CHANNELS.CANCEL, (id) => service.cancel(id));
   change(CHANNELS.REMOVE, (id) => service.remove(id));
+  handle(CHANNELS.REMOVE_OLD, RATE_LIMIT_CONFIGS.standard, async () => {
+    await service.removeOld();
+    return service.state();
+  });
   handle(CHANNELS.UNLOAD, RATE_LIMIT_CONFIGS.standard, async () => {
     await service.unload();
     return service.state();

@@ -24,8 +24,6 @@ export interface ToolUseResult {
   isPass: boolean;
   /** Passed and total runs of each case. */
   cases: Record<string, string>;
-  /** How long the whole test took, which says how quick the model is on that computer. */
-  minutes: number;
   /** What the engine took besides the weights, by tokens of context. */
   memoryBesidesWeights: Record<string, number>;
 }

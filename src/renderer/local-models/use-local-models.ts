@@ -13,11 +13,14 @@ export function selectionChanged(
   after: LocalModelsState,
 ): boolean {
   if (!before) return false;
-  if (before.selectedId !== after.selectedId) return true;
-  // Chosen again, for example after another model was picked elsewhere.
-  const step = (state: LocalModelsState) =>
-    state.models.find((model) => model.id === after.selectedId)?.step;
-  return step(before) === "starting" && step(after) === "ready";
+  // Set up again counts too, for example after another model was picked elsewhere.
+  return before.selectedId !== after.selectedId || wasJustSetUp(before, after);
+}
+
+/** Whether the person's click on a model is what selected it, and not a choice in another menu. */
+export function wasJustSetUp(before: LocalModelsState | null, after: LocalModelsState): boolean {
+  // Counted, because a model that is in memory already is ready before this window hears of it.
+  return before !== null && after.setUps > before.setUps;
 }
 
 /** The model the first line is about: the one being worked on, in use, here, or recommended. */
@@ -46,10 +49,11 @@ export function useLocalModelSelection(onChanged: (selectedId: string | null) =>
       .catch(() => undefined);
     const stop = window.electronAPI.onLocalModelsChanged!((state) => {
       const changed = selectionChanged(before, state);
+      const isSetUp = wasJustSetUp(before, state);
       before = state;
       if (!changed) return;
       // Downloading a model means wanting to use it, so new sessions leave another runtime.
-      const settled = state.selectedId ? leaveOwnAgents() : Promise.resolve();
+      const settled = isSetUp ? leaveOwnAgents() : Promise.resolve();
       void settled.catch(() => undefined).then(() => isOpen && latest.current(state.selectedId));
     });
     return () => {
@@ -68,6 +72,7 @@ export interface LocalModelsControl {
   pause: (id: string) => void;
   cancel: (id: string) => void;
   remove: (id: string) => void;
+  removeOld: () => void;
   unload: () => void;
 }
 
@@ -102,6 +107,7 @@ export function useLocalModels(): LocalModelsControl {
     pause: (id) => act(api.pauseLocalModel!(id)),
     cancel: (id) => act(api.cancelLocalModel!(id)),
     remove: (id) => act(api.removeLocalModel!(id)),
+    removeOld: () => act(api.removeOldLocalModels!()),
     unload: () => act(api.unloadLocalModel!()),
   };
 }

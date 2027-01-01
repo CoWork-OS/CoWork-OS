@@ -4986,6 +4986,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   pauseLocalModel: (id: string) => ipcRenderer.invoke(LOCAL_MODELS_IPC_CHANNELS.PAUSE, { id }),
   cancelLocalModel: (id: string) => ipcRenderer.invoke(LOCAL_MODELS_IPC_CHANNELS.CANCEL, { id }),
   removeLocalModel: (id: string) => ipcRenderer.invoke(LOCAL_MODELS_IPC_CHANNELS.REMOVE, { id }),
+  removeOldLocalModels: () => ipcRenderer.invoke(LOCAL_MODELS_IPC_CHANNELS.REMOVE_OLD),
   unloadLocalModel: () => ipcRenderer.invoke(LOCAL_MODELS_IPC_CHANNELS.UNLOAD),
   onLocalModelsChanged: (listener: (state: LocalModelsState) => void) => {
     const handler = (_: unknown, state: LocalModelsState) => listener(state);
@@ -9408,6 +9409,7 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   pauseLocalModel?: (id: string) => Promise<LocalModelsState>;
   cancelLocalModel?: (id: string) => Promise<LocalModelsState>;
   removeLocalModel?: (id: string) => Promise<LocalModelsState>;
+  removeOldLocalModels?: () => Promise<LocalModelsState>;
   unloadLocalModel?: () => Promise<LocalModelsState>;
   onLocalModelsChanged?: (listener: (state: LocalModelsState) => void) => () => void;
   /** Desktop only: agents the person added. The values of their variables never come back. */

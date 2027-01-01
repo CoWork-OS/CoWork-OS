@@ -9,6 +9,7 @@
  * Downloads are gigabytes and stay in --root; --download only gets them, and goes on where it
  * stopped. Run one test at a time: it keeps the GPU busy. */
 import { build } from "esbuild";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -18,7 +19,6 @@ import { qaTempFolder } from "./qa-temp.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const RESULTS = path.join(repo, "src/electron/local-models/tool-use-results.json");
-const MIB = 1024 ** 2;
 
 const { values: options } = parseArgs({
   options: {
@@ -77,16 +77,16 @@ async function loadApp() {
   fs.mkdirSync(path.dirname(inRepo), { recursive: true });
   fs.renameSync(outfile, inRepo);
   fs.rmdirSync(folder);
-  return import(pathToFileURL(inRepo).href).then((module) => module.default);
+  const { default: modules } = await import(pathToFileURL(inRepo).href);
+  return { ...modules, source: fs.readFileSync(inRepo, "utf8") };
 }
 
 /** What the server says it took from the memory besides the weights, in bytes. */
 function memoryBesidesWeights(log) {
-  let sum = 0;
-  for (const [, kind, size] of log.matchAll(/(\S+) +(?:buffer )?size += +([\d.]+) MiB/g)) {
-    if (kind !== "model") sum += Number(size);
-  }
-  return Math.round(sum * MIB);
+  const sizes = log.matchAll(/(\S+) buffer size = +([\d.]+) MiB/g);
+  const besides = [...sizes].filter(([, kind]) => kind !== "model");
+  if (besides.length === 0) throw new Error("The engine did not say how much memory it uses.");
+  return Math.round(besides.reduce((sum, [, , size]) => sum + Number(size), 0) * 1024 ** 2);
 }
 
 const app = await loadApp();
@@ -124,10 +124,10 @@ if (options.download) {
 let log = "";
 let selected = null;
 /** The app's own service; `more` changes the computer it believes it runs on. */
-const serve = (more = {}) =>
+const serve = (more = {}, engineArgs = []) =>
   new app.LocalModels({
     root: () => path.resolve(options.root),
-    models: [{ ...model, test: {} }],
+    models: [{ ...model, engineArgs: [...(model.engineArgs ?? []), ...engineArgs], test: {} }],
     engineBuild: app.engineBuildFor,
     detectHardware: async () => ({ ...hardware, ...more }),
     selection: { get: () => selected, add: ({ id }) => (selected = id), remove: () => {} },
@@ -162,7 +162,11 @@ async function setUp(service) {
 }
 
 let service = serve();
-process.once("SIGINT", () => void service.close().finally(() => process.exit(130)));
+let isStopped = false;
+process.once("SIGINT", () => {
+  isStopped = true;
+  void service.close().finally(() => process.exit(130));
+});
 try {
   console.log(`${model.name} on ${computer}, engine ${app.ENGINE_VERSION}`);
   await setUp(service);
@@ -176,28 +180,34 @@ try {
     const modelMemoryBytes =
       model.sizeBytes + model.overheadBytes + model.bytesPerContextToken * tokens + 1;
     if (modelMemoryBytes > hardware.modelMemoryBytes) continue;
-    service = serve({ modelMemoryBytes });
+    // The sizes are in its longer log.
+    service = serve({ modelMemoryBytes }, ["--log-verbosity", "4"]);
     (await service.use(model.id)).release();
     memory[tokens] = memoryBesidesWeights(log);
     console.log(
       `${tokens} tokens of context: ${(memory[tokens] / 1e9).toFixed(2)} GB besides the weights`,
     );
-    // The last one is the shortest context, which every computer that runs the model has.
-    if (tokens !== app.CONTEXT_STEPS.at(-1)) await service.close();
+    await service.close();
   }
-  if (options.case) service = serve();
+  // The shortest context, which every computer that runs the model has.
+  service = serve({
+    modelMemoryBytes:
+      model.sizeBytes +
+      model.overheadBytes +
+      model.bytesPerContextToken * app.CONTEXT_STEPS.at(-1) +
+      1,
+  });
 
   const provider = new app.LocalModelProvider({
     model: model.id,
     use: (id, signal) => service.use(id, signal),
   });
   const quiet = console.log;
-  const tokens = { input: 0, output: 0 };
   const ask = async (messages) => {
     // The provider logs every request.
     console.log = () => {};
     try {
-      const response = await provider.createMessage({
+      const { content } = await provider.createMessage({
         model: model.id,
         maxTokens: 8_192,
         system: SYSTEM,
@@ -205,41 +215,55 @@ try {
         tools,
         signal: AbortSignal.timeout(5 * 60_000),
       });
-      tokens.input += response.usage?.inputTokens ?? 0;
-      tokens.output += response.usage?.outputTokens ?? 0;
-      return response.content;
+      return content;
     } finally {
       console.log = quiet;
     }
   };
 
-  const outcomes = [];
-  const transcripts = [];
-  const startedAt = Date.now();
+  // Each case is saved when it ends, so a stopped test goes on where it was. Results from other
+  // cases, another model file or other code of the app don't count.
+  const transcript = path.resolve(options.root, `${model.id}-${app.ENGINE_VERSION}.json`);
+  const cases = ["local-model-tool-cases.mjs", "local-model-shell.mjs"].map((file) =>
+    fs.readFileSync(new URL(file, import.meta.url), "utf8"),
+  );
+  const setup = createHash("sha256")
+    .update(JSON.stringify([cases, tools, model.sha256, model.engineArgs]))
+    .update(app.source)
+    .digest("hex");
+  const saved = fs.existsSync(transcript) ? JSON.parse(fs.readFileSync(transcript, "utf8")) : {};
+  const done = saved.setup === setup ? saved.done : [];
   const chosen = CASES.filter(({ name }) => name.includes(options.case));
-  for (let run = 1; run <= Number(options.runs); run += 1) {
+  const outcomes = [];
+  for (let run = 1; run <= Number(options.runs) && !isStopped; run += 1) {
     for (const testCase of chosen) {
-      const began = Date.now();
-      const outcome = await runCase(testCase, tools, ask).catch((error) => ({
-        problem: error.message,
-        messages: [],
-      }));
-      const seconds = (Date.now() - began) / 1_000;
-      outcomes.push({ name: testCase.name, problem: outcome.problem });
-      transcripts.push({ run, name: testCase.name, seconds, ...outcome });
+      const { name } = testCase;
+      let outcome = done.find((entry) => entry.run === run && entry.name === name);
+      if (!outcome) {
+        const began = Date.now();
+        const result = await runCase(testCase, tools, ask).catch((error) => ({
+          problem: error.message,
+          messages: [],
+        }));
+        // Ctrl+C ends the request too, which says nothing about the model.
+        if (isStopped) break;
+        outcome = { run, name, seconds: (Date.now() - began) / 1_000, ...result };
+        done.push(outcome);
+        fs.writeFileSync(`${transcript}.new`, JSON.stringify({ setup, done }, null, 2));
+        fs.renameSync(`${transcript}.new`, transcript);
+      }
+      outcomes.push(outcome);
       const mark = outcome.problem ? `FAILED: ${outcome.problem}` : "passed";
-      console.log(`${run}/${options.runs} ${testCase.name}: ${mark} (${seconds.toFixed(1)} s)`);
+      console.log(`${run}/${options.runs} ${name}: ${mark} (${outcome.seconds.toFixed(1)} s)`);
     }
   }
-  const minutes = (Date.now() - startedAt) / 60_000;
+  const minutes = outcomes.reduce((sum, { seconds }) => sum + seconds, 0) / 60;
   const summary = summarize(outcomes);
-  const transcript = path.resolve(options.root, `${model.id}-${app.ENGINE_VERSION}.json`);
-  fs.writeFileSync(transcript, `${JSON.stringify(transcripts, null, 2)}\n`);
   console.log(
     `${summary.passed} of ${summary.total} in ${minutes.toFixed(1)} minutes: ${summary.isPass ? "PASS" : "NO PASS"}. Transcripts: ${transcript}`,
   );
 
-  if (!options.case) {
+  if (!options.case && !isStopped) {
     const results = JSON.parse(fs.readFileSync(RESULTS, "utf8"));
     results[model.id] = {
       engine: app.ENGINE_VERSION,
@@ -247,7 +271,6 @@ try {
       date: new Date().toLocaleDateString("sv"),
       computer,
       ...summary,
-      minutes: Number(minutes.toFixed(1)),
       memoryBesidesWeights: memory,
     };
     fs.writeFileSync(RESULTS, `${JSON.stringify(results, null, 2)}\n`);

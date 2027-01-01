@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from "react";
-import { Laptop } from "lucide-react";
+import { ChevronRight, Laptop } from "lucide-react";
 import {
   LOCAL_MODEL_IDLE_MINUTES,
   type LocalModelsState,
@@ -53,24 +53,22 @@ function useTimeLeft(model: LocalModelView | null, t: Text): string | null {
 }
 
 function describe(model: LocalModelView, state: LocalModelsState, time: string | null, t: Text) {
-  const { name } = model;
   const size = formatSize(model.sizeBytes);
   const done = formatSize(model.downloadedBytes);
   switch (model.step) {
     case "downloading":
-      return time
-        ? t("downloadingTime", { name, done, size, time })
-        : t("downloading", { name, done, size });
+      return time ? t("downloadingTime", { done, size, time }) : t("downloading", { done, size });
     case "checking":
-      return t("checking", { name });
+      return t("checking");
     case "starting":
-      return t("starting", { name });
+      return t("starting");
     case "paused":
-      return t("paused", { name, done, size });
+      return t("paused", { done, size });
     case "ready":
-      return t(state.selectedId === model.id ? "inUse" : "onDisk", { name });
+      if (state.needsEngine) return t("needsUpdate");
+      return t(state.selectedId === model.id ? "inUse" : "onDisk");
     default:
-      return t("offer", { name, size });
+      return t("offer", { size });
   }
 }
 
@@ -79,6 +77,8 @@ interface LocalModelsProps {
   disabled?: boolean;
   /** Off where someone who already has an AI does not need to know that nothing fits. */
   showsProblems?: boolean;
+  /** New sessions start in one of the person's agents, so the selected model is not in use. */
+  isAgentChosen?: boolean;
 }
 
 export function LocalModels(props: LocalModelsProps) {
@@ -90,26 +90,44 @@ export function LocalModelsView({
   place,
   disabled = false,
   showsProblems = true,
+  isAgentChosen = false,
   control,
 }: LocalModelsProps & { control: LocalModelsControl }) {
   const t = useText(localModels);
-  const { state, error } = control;
-  const focus = state && !state.unsupported ? modelInFocus(state) : null;
+  const { error } = control;
+  const focus = control.state && !control.state.unsupported ? modelInFocus(control.state) : null;
+  const state =
+    control.state && isAgentChosen ? { ...control.state, selectedId: null } : control.state;
   const time = useTimeLeft(focus, t);
   const main = place === "welcome" ? "welcome-button" : "button-primary button-small";
   const other = place === "welcome" ? "onboarding-route-link" : "button-secondary button-small";
 
   const note = (text: ReactNode) =>
     showsProblems ? <p className="local-models-note">{text}</p> : null;
+  const oldModels = state && state.oldModelsBytes > 0 && place === "settings" && (
+    <p className="local-models-note">
+      {t("oldModels", { size: formatSize(state.oldModelsBytes) })}{" "}
+      <button type="button" className={other} onClick={control.removeOld}>
+        {t("removeOld")}
+      </button>
+    </p>
+  );
   if (!localModelsAvailable()) return note(t("desktopOnly"));
   if (!state) return control.hasFailed ? note(t("readFailed")) : null;
   if (state.unsupported) return note(state.unsupported);
-  if (state.models.length === 0) return note(t("noneTested"));
   if (!focus) {
-    return note(t("nothingFits", { memory: formatMemory(state.computer.memoryBytes) }));
+    const memory = formatMemory(state.computer.memoryBytes);
+    return (
+      <>
+        {note(state.models.length === 0 ? t("noneTested") : t("nothingFits", { memory }))}
+        {oldModels}
+      </>
+    );
   }
 
-  const isSelected = focus.step === "ready" && state.selectedId === focus.id;
+  const status = describe(focus, state, time, t);
+  const isHere = focus.step === "ready";
+  const isSelected = isHere && !state.needsEngine && state.selectedId === focus.id;
   const problem = error || focus.error;
   return (
     <div className="local-models" data-place={place}>
@@ -117,8 +135,9 @@ export function LocalModelsView({
       <div className="local-models-row">
         <Laptop size={18} strokeWidth={1.5} aria-hidden="true" />
         <div className="local-models-text">
-          <strong>{t("title")}</strong>
-          <span>{describe(focus, state, time, t)}</span>
+          {/* In Settings the section has the title. */}
+          <strong>{place === "welcome" ? t("title") : focus.name}</strong>
+          <span>{place === "welcome" ? t("named", { name: focus.name, status }) : status}</span>
         </div>
         {focus.step === "downloading" && (
           <button type="button" className={other} onClick={() => control.pause(focus.id)}>
@@ -142,7 +161,11 @@ export function LocalModelsView({
               disabled={disabled}
               onClick={() => control.setUp(focus.id)}
             >
-              {t(focus.step === "paused" ? "resume" : focus.step === "ready" ? "use" : "download")}
+              {focus.step === "paused"
+                ? t("resume")
+                : isHere
+                  ? t(state.needsEngine ? "update" : "use")
+                  : t("download")}
             </button>
           )
         )}
@@ -160,8 +183,11 @@ export function LocalModelsView({
           {problem}
         </p>
       )}
+      {oldModels}
       <details className="local-models-options">
-        <summary>{t("options")}</summary>
+        <summary>
+          <ChevronRight size={14} aria-hidden="true" /> {t("options")}
+        </summary>
         <ul>
           {state.models.map((model) => (
             <ModelOption
@@ -209,7 +235,7 @@ function ModelOption({
   const { name, step } = model;
   const fits = model.contextTokens !== null;
   const memory = formatSize(model.memoryBytes);
-  const isInUse = step === "ready" && state.selectedId === model.id;
+  const isInUse = step === "ready" && !state.needsEngine && state.selectedId === model.id;
   return (
     <li className="local-models-row">
       <div className="local-models-text">
@@ -245,13 +271,20 @@ function ModelOption({
           type="button"
           className={buttonClass}
           disabled={disabled}
-          aria-label={t(
-            step === "paused" ? "resumeNamed" : step === "ready" ? "useNamed" : "downloadNamed",
-            { name },
-          )}
+          aria-label={
+            step === "paused"
+              ? t("resumeNamed", { name })
+              : step === "ready"
+                ? t(state.needsEngine ? "updateNamed" : "useNamed", { name })
+                : t("downloadNamed", { name })
+          }
           onClick={onSetUp}
         >
-          {t(step === "paused" ? "resume" : step === "ready" ? "use" : "download")}
+          {step === "paused"
+            ? t("resume")
+            : step === "ready"
+              ? t(state.needsEngine ? "update" : "use")
+              : t("download")}
         </button>
       )}
       {step === "ready" && (

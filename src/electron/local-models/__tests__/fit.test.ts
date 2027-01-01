@@ -49,7 +49,15 @@ describe("whether a model fits", () => {
     expect(memoryNeeded(model(4), 65_536)).toBe(6.5 * GIB);
   });
 
-  it("recommends the most capable model that fits, or none", () => {
+  it("does not recommend one that only just fits when another has room", () => {
+    const [large, small] = [model(20), model(4)];
+    // 20 GB and half a GB, with 1 GB for each 32,768 tokens.
+    expect(contextThatFits(large, memory(22))).toBe(32_768);
+    expect(recommend([large, small], memory(22))).toBe(small);
+    expect(recommend([large], memory(22))).toBe(large);
+  });
+
+  it("recommends the best model that fits, or none", () => {
     const [large, small] = [model(20), model(4)];
     expect(recommend([large, small], memory(48))).toBe(large);
     expect(recommend([large, small], memory(10))).toBe(small);

@@ -61,10 +61,17 @@
 }
 
 .local-models-options summary {
+  display: flex;
+  gap: 5px;
+  align-items: center;
   width: fit-content;
   font-size: 13px;
   color: var(--color-text-secondary);
   cursor: pointer;
+}
+
+.local-models-options[open] summary > svg {
+  transform: rotate(90deg);
 }
 
 .local-models-options ul {
@@ -98,6 +105,10 @@
   color: inherit;
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+.local-models[data-place="welcome"] {
+  margin-bottom: 14px;
 }
 
 /* On the first screen the rest of the list stands under the text, not under the icon. */

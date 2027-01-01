@@ -20,11 +20,11 @@ describe("buildSavedLLMSettings", () => {
       buildSavedLLMSettings(LLMSettingsSchema.parse({ ...legacy, customProviders }), from)
         .customProviders?.["this-computer"];
 
+    // The form was opened before another model was chosen, downloaded or removed.
     expect(save({ "this-computer": { model: "large" } })).toMatchObject({
-      model: "large",
+      model: "small",
       cachedModels,
     });
-    // The form was opened before the download, or still shows a model that was removed.
     expect(save({ opencode: { model: "x" } })).toMatchObject({ model: "small", cachedModels });
     expect(save({ "this-computer": { model: "gone", cachedModels: [] } })).toMatchObject({
       model: "small",

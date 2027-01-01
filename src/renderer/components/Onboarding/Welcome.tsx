@@ -286,7 +286,12 @@ export function Welcome({
           />
         )}
         {settled && showsLocalModels && (
-          <LocalModels place="welcome" disabled={busy} showsProblems={nothingFound} />
+          <LocalModels
+            place="welcome"
+            disabled={busy}
+            showsProblems={nothingFound}
+            isAgentChosen={access.agent !== undefined}
+          />
         )}
         {helpers.length > 0 && (
           <p className="welcome-note welcome-helpers">

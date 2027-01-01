@@ -8679,7 +8679,7 @@ export function Settings({
           </p>
         </div>
 
-        {renderModelSettingsActions({ includeProviderActions: !isLocalModels })}
+        {!isLocalModels && renderModelSettingsActions({ includeProviderActions: true })}
       </div>
     </div>
   );

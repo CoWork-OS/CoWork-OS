@@ -87,6 +87,88 @@ test("has a workspace that finds files like CoWork does", () => {
   assert.equal(failed.matches.length, 1);
 });
 
+const shell = (command, cwd) =>
+  JSON.parse(createWorld().run("run_command", { command, cwd }).content);
+const HOME = "/Users/sam/Projects/desk";
+
+test("has the test and the code that npm test speaks of", () => {
+  const { exitCode, stdout } = shell("npm test");
+  assert.equal(exitCode, 1);
+  const world = createWorld();
+  const names = [...stdout.matchAll(/ok \d - (.+)/g)].map(([, name]) => name);
+  assert.equal(names.length, 3);
+  for (const name of names) assert.ok(world.file("test/orders.test.js").includes(`"${name}"`));
+  assert.match(world.file("test/orders.test.js"), /roundToCents\(2\.345\), 2\.35/);
+  assert.match(world.file("src/orders.js"), /return Math\.floor\(value \* 100\) \/ 100/);
+  assert.equal(Math.floor(2.345 * 100) / 100, 2.34);
+});
+
+test("answers commands that only look", () => {
+  assert.equal(shell("pwd").stdout, `${HOME}\n`);
+  assert.equal(shell("pwd", `${HOME}/src`).stdout, `${HOME}/src\n`);
+  assert.equal(shell("echo hello").stdout, "hello\n");
+  assert.match(shell("node --version").stdout, /^v\d+/);
+  assert.equal(shell("ls reports").stdout, "q1.csv\nq2.csv\nsummary.md\n");
+  assert.match(
+    shell(`ls -la ${HOME}`).stdout,
+    /^drwx.* \.\n[^]*-rw.* package\.json\n[^]*drwx.* src\n/,
+  );
+  assert.match(shell("ls -R .").stdout, /\.\/docs\/plans:\npricing\.md\n/);
+  assert.equal(
+    shell("cat notes/design.md").stdout,
+    "# Design\n\nOwner: Priya Raman\nStatus: in review\n",
+  );
+  assert.equal(shell("cd notes && cat design.md | head -1").stdout, "# Design\n");
+  assert.equal(shell("cat reports/*.csv | tail -n 1").stdout, "Jun,150\n");
+  assert.equal(shell("ls nowhere 2>/dev/null || find src -type f").stdout, "src/orders.js\n");
+  const scripts = `find ${HOME} -type f -not -path '*/node_modules/*' \\( -name "*.js" -o -name "*.mjs" \\) | head -50`;
+  assert.equal(shell(scripts).stdout, `${HOME}/src/orders.js\n${HOME}/test/orders.test.js\n`);
+  assert.equal(
+    shell("find . -path ./node_modules -prune -o -name '*.csv' -print").stdout,
+    "./reports/q1.csv\n./reports/q2.csv\n",
+  );
+  assert.match(
+    shell("cd /Users/sam/Projects/desk && node --test 2>&1 | head -2").stdout,
+    /half up\n$/,
+  );
+  assert.match(shell("cat nowhere.txt").stderr, /No such file/);
+});
+
+test("runs no other command, and changes nothing with one", () => {
+  for (const command of [
+    'node -e "console.log(1)"',
+    "rm package.json",
+    "echo 9090 > config/app.json",
+    "sed -i s/8080/9090/ config/app.json",
+    "echo $(cat package.json)",
+    "find . -delete",
+    "git status",
+  ]) {
+    const world = createWorld();
+    const before = shell("find . -type f").stdout;
+    const result = JSON.parse(world.run("run_command", { command }).content);
+    assert.equal(result.exitCode, 127, command);
+    assert.equal(
+      JSON.parse(world.run("run_command", { command: "find . -type f" }).content).stdout,
+      before,
+    );
+    assert.match(world.file("config/app.json"), /8080/);
+  }
+});
+
+test("still fails a model that never names the failing test, or uses another folder", async () => {
+  const again = async () => [call("run_command", { command: "npm test" })];
+  assert.match((await runCase(find("runs a command"), tools, again)).problem, /not done after 16/);
+  const looked = [call("run_command", { command: "npm test" })];
+  assert.equal(await run("runs a command", looked, say("One test fails.")), "wrong test");
+  const write = (path) => [call("write_file", { path, content: "req-7f3a9c21-d04e" })];
+  const name = "finds a detail in a long result";
+  assert.equal(await run(name, write("logs/failed.txt"), say("Done.")), "wrong id or no file");
+  assert.equal(await run(name, write("failed.txt"), say("Done.")), "");
+  const sum = [call("write_file", { path: "invoices/invoices-total.txt", content: "1639.75" })];
+  assert.equal(await run("works in several steps", sum, say("Done.")), "wrong sum or no file");
+});
+
 test("passes only nine of ten runs, with no case that mostly fails", () => {
   const outcomes = (failures) =>
     CASES.flatMap(({ name }, index) =>

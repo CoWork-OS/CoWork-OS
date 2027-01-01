@@ -45,7 +45,6 @@ function entry(id: string, memoryGib: number): LocalModelEntry {
       total: 12,
       isPass: true,
       cases: {},
-      minutes: 1,
       memoryBesidesWeights: {},
     },
   };
@@ -69,6 +68,7 @@ describe("models on this computer", () => {
   let hold: Promise<void> | null;
   const engine = {
     loadedId: null as string | null,
+    currentId: null as string | null,
     use: vi.fn(),
     stop: vi.fn(async () => undefined),
     close: vi.fn(async () => undefined),
@@ -111,6 +111,7 @@ describe("models on this computer", () => {
     free = 100 * GIB;
     hold = null;
     engine.loadedId = null;
+    engine.currentId = null;
     engine.use.mockImplementation(async () => ({ release }));
     fetchFile.mockImplementation(async (url, { headers, signal }) => {
       if (url === build.url) return new Response(archive);
@@ -232,6 +233,15 @@ describe("models on this computer", () => {
     expect((await view("small")).error).toBeUndefined();
   });
 
+  it("counts each click that made a model run, also when it was in memory already", async () => {
+    engine.use.mockRejectedValueOnce(new Error("could not start"));
+    for (const setUps of [0, 1, 2]) {
+      await service.setUp("small");
+      await reaches("small", "ready");
+      expect((await service.state()).setUps).toBe(setUps);
+    }
+  });
+
   it("removes the model, and the engine with the last one", async () => {
     await service.setUp("small");
     await vi.waitFor(() => expect(selected).toBe("small"));
@@ -244,9 +254,52 @@ describe("models on this computer", () => {
     expect(fs.existsSync(path.join(root, "engine"))).toBe(false);
   });
 
+  it("stops a model that is still loading before it is removed", async () => {
+    service = make({ models: [entry("other", 5), small] });
+    for (const id of ["other", "small"]) {
+      await service.setUp(id);
+      await vi.waitFor(() => expect(selected).toBe(id));
+      await reaches(id, "ready");
+    }
+    engine.currentId = "small";
+    await service.remove("small");
+    expect(engine.stop).toHaveBeenCalledOnce();
+    expect(fs.existsSync(path.join(root, "engine"))).toBe(true);
+  });
+
+  it("downloads a newer engine on a click, never for a task", async () => {
+    await service.setUp("small");
+    await vi.waitFor(() => expect(selected).toBe("small"));
+    await reaches("small", "ready");
+    expect((await service.state()).needsEngine).toBe(false);
+    fs.rmSync(path.join(root, "engine"), { recursive: true });
+    fetchFile.mockClear();
+    engine.use.mockClear();
+    expect((await service.state()).needsEngine).toBe(true);
+    await expect(service.use("small")).rejects.toThrow("Press Update");
+    expect(fetchFile).not.toHaveBeenCalled();
+    await service.setUp("small");
+    await vi.waitFor(() => expect(engine.use).toHaveBeenCalledOnce());
+    expect(fetchFile.mock.calls.map(([url]) => url)).toEqual([build.url]);
+  });
+
+  it("removes models that are no longer offered", async () => {
+    fs.mkdirSync(path.join(root, "models"));
+    fs.writeFileSync(weights("old"), "12345");
+    fs.writeFileSync(`${weights("older")}.part`, "123");
+    fs.writeFileSync(`${weights("small")}.part`, "1");
+    selected = "old";
+    expect((await service.state()).oldModelsBytes).toBe(8);
+    await expect(service.use("old")).rejects.toThrow("doesn't offer this model");
+    await service.removeOld();
+    expect(fs.readdirSync(path.join(root, "models"))).toEqual(["small.gguf.part"]);
+    expect(selected).toBeNull();
+    expect((await service.state()).oldModelsBytes).toBe(0);
+  });
+
   it("starts only a model that is here", async () => {
     await expect(service.use("small")).rejects.toThrow("is not on this computer");
-    await expect(service.use("../../etc/passwd")).rejects.toThrow("is not on this computer");
+    await expect(service.use("../../etc/passwd")).rejects.toThrow("doesn't offer this model");
     expect(fetchFile).not.toHaveBeenCalled();
     expect(engine.use).not.toHaveBeenCalled();
   });

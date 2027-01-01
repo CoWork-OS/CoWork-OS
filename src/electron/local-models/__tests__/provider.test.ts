@@ -19,6 +19,7 @@ const answer = {
 describe("the provider for models on this computer", () => {
   let server: http.Server;
   let failures: number;
+  let answers: unknown[];
   const seen: Array<{ url?: string; key?: string; body: Any }> = [];
   const release = vi.fn();
   const crashed = vi.fn(async () => true);
@@ -34,6 +35,7 @@ describe("the provider for models on this computer", () => {
     vi.clearAllMocks();
     seen.length = 0;
     failures = 0;
+    answers = [];
     server = http.createServer(async (incoming, response) => {
       let body = "";
       for await (const chunk of incoming) body += chunk;
@@ -47,7 +49,7 @@ describe("the provider for models on this computer", () => {
         return incoming.socket.destroy();
       }
       response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify(answer));
+      response.end(JSON.stringify(answers.shift() ?? answer));
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   });
@@ -66,6 +68,24 @@ describe("the provider for models on this computer", () => {
       body: { model: "small" },
     });
     expect(release).toHaveBeenCalledOnce();
+  });
+
+  it("asks again without thinking when the model only thought", async () => {
+    const message = { role: "assistant", content: "", reasoning_content: "One test failed." };
+    const onlyThought = { choices: [{ message, finish_reason: "stop" }] };
+    answers = [onlyThought];
+    const response = await provider().createMessage(request);
+    expect(response.content).toEqual([expect.objectContaining({ type: "text", text: "Hi" })]);
+    expect(seen.map(({ body }) => body.chat_template_kwargs)).toEqual([
+      undefined,
+      { enable_thinking: false },
+    ]);
+    expect(release).toHaveBeenCalledOnce();
+
+    // Once is enough: some models have nothing to say.
+    answers = [onlyThought, onlyThought, answer];
+    await provider().createMessage(request);
+    expect(seen).toHaveLength(4);
   });
 
   it("asks once more when the server ended by itself", async () => {

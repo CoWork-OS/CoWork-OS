@@ -4,6 +4,7 @@ import { OpenAICompatibleProvider } from "../agent/llm/openai-compatible-provide
 import type { ProviderDiagnosticFetch } from "../agent/llm/provider-diagnostic-fetch";
 import type { LLMProvider, LLMRequest, LLMResponse } from "../agent/llm/types";
 import type { EngineConnection } from "./engine";
+import { serverFetch } from "./server-fetch";
 
 export interface LocalModelProviderOptions {
   model: string;
@@ -39,15 +40,22 @@ export class LocalModelProvider implements LLMProvider {
   private async ask(request: LLMRequest): Promise<LLMResponse> {
     const model = request.model || this.options.model;
     const connection = await this.options.use(model, request.signal);
-    try {
-      return await new OpenAICompatibleProvider({
+    const send = (chatTemplateOptions?: Record<string, boolean>) =>
+      new OpenAICompatibleProvider({
         type: LOCAL_MODELS_PROVIDER,
         providerName: "On this computer",
         apiKey: connection.apiKey,
         baseUrl: connection.baseUrl,
         defaultModel: model,
         diagnosticFetch: this.options.diagnosticFetch,
+        chatTemplateOptions,
+        chatFetch: serverFetch,
       }).createMessage(request);
+    try {
+      const response = await send();
+      // Small models sometimes end inside their thinking, so nothing is said and nothing is done.
+      // Without thinking, the same request gets a real answer or a tool call.
+      return saysNothing(response) ? await send({ enable_thinking: false }) : response;
     } catch (error) {
       if (!request.signal?.aborted && (await connection.crashed())) throw new ServerEnded(error);
       throw error;
@@ -55,6 +63,12 @@ export class LocalModelProvider implements LLMProvider {
       connection.release();
     }
   }
+}
+
+function saysNothing({ content, stopReason }: LLMResponse): boolean {
+  return (
+    stopReason === "end_turn" && content.every((part) => part.type === "text" && !part.text.trim())
+  );
 }
 
 class ServerEnded extends Error {

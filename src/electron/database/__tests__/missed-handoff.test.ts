@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchExternal, withExternalAction } from "../../agent/runtime/external-action";
 import { ToolAttemptTracker, type ToolAttemptPersistence } from "../../agent/runtime/tool-attempts";
 import * as pause from "../../mcp/connector-pause";
-import { missDeadline } from "../../mcp/__tests__/helpers/miss-deadline";
+import { allowSlowDisk, missDeadline } from "../../mcp/__tests__/helpers/miss-deadline";
 import { TaskStore, WorkspaceStore } from "../repositories";
 import { DatabaseManager } from "../schema";
 import { ToolAttemptStore } from "../tool-attempt-sql";
@@ -38,6 +38,7 @@ describe("a task whose command missed the pause journal's deadline", () => {
       workspaceId,
     });
     journal = new pause.ConnectorPauseStore(join(directory, "pause.db"));
+    allowSlowDisk(journal);
     vi.spyOn(pause, "connectorPauseStore").mockReturnValue(journal);
     const ledger = new ToolAttemptStore(db);
     const tracker = new ToolAttemptTracker(

@@ -116,6 +116,58 @@ describe("a task that runs in an added agent", () => {
     expect(prompt.mock.calls[0][0]).toMatch(/Continue from where you left off[\s\S]*Make it blue$/);
   });
 
+  describe("a message sent while it works", () => {
+    const setUp = (program: SavedAgent["program"]) => {
+      const executor = create();
+      vi.spyOn(ConnectedAgentsStore, "get").mockReturnValue({ ...AGENT, program });
+      const queue = [{ message: "Also this", messageId: "m1", deliveryMode: "follow_up" }];
+      const runtime = {
+        state: { queues: { pendingFollowUps: queue } },
+        changesInteractionMode: () => false,
+        markFollowUpMessageConsumed: vi.fn(),
+        removeFollowUpAtTurnBoundary: () => void queue.pop(),
+        saveSnapshot: vi.fn(),
+      };
+      Object.defineProperty(executor, "isRunning", { value: true, writable: true });
+      executor.sendingNow = new Set();
+      executor.steeringNext = new Set();
+      executor.steeringChain = Promise.resolve();
+      executor.getSessionRuntime = () => runtime;
+      executor.daemon.markQueuedUserFollowUpRead = vi.fn(async () => {});
+      executor.getAcpxRuntimeRunner();
+      const add = vi.spyOn(ConnectedAgentRunner.prototype, "addMessage").mockReturnValue(true);
+      return { executor, queue, add };
+    };
+
+    it("joins the turn of Codex, and leaves the queue once it was read", async () => {
+      const { executor, queue, add } = setUp("codex");
+      // Only a message the person sent in this window.
+      expect(executor.queuedMessageState("m1")).toBe("waiting");
+      claudeCodeTurnPermits.permitMessage(executor.task.id, "Also this", "m1");
+      executor.steerOutsideTurn("m1");
+      await executor.steeringChain;
+      expect(add).toHaveBeenCalledExactlyOnceWith("Also this", [], expect.any(Function));
+      expect(queue).toHaveLength(1);
+      add.mock.calls[0][2](true);
+      expect(queue).toEqual([]);
+      expect(claudeCodeTurnPermits.hasMessage(executor.task.id, "Also this", "m1")).toBe(false);
+    });
+
+    it("waits for the next turn of an agent that takes none", async () => {
+      const { executor, queue, add } = setUp("opencode");
+      claudeCodeTurnPermits.permitMessage(executor.task.id, "Also this", "m1");
+      executor.steerOutsideTurn("m1");
+      await executor.steeringChain;
+      expect(add).not.toHaveBeenCalled();
+      expect(executor.queuedMessageState("m1")).toBe("waiting");
+      await expect(executor.sendQueuedMessageNow("m1", "Also this")).rejects.toThrow(
+        "Work agent can't take this message right now",
+      );
+      expect(queue).toHaveLength(1);
+      expect(claudeCodeTurnPermits.hasMessage(executor.task.id, "Also this", "m1")).toBe(true);
+    });
+  });
+
   it("is named in the interface and never gets a CoWork model", () => {
     const executor = create();
     expect(executor.getExternalRuntimeLabel()).toBe("Work agent");

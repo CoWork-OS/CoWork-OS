@@ -4996,6 +4996,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
   ) => ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.SET_NEW_SESSION, data),
   setTaskConnectedAgent: (data: import("../shared/connected-agents").ConnectedAgentForTask) =>
     ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.SET_TASK_AGENT, data),
+  onConnectedAgentLimits: (
+    callback: (update: import("../shared/connected-agents").ConnectedAgentLimitsUpdate) => void,
+  ) => {
+    const handler = (
+      _: Any,
+      update: import("../shared/connected-agents").ConnectedAgentLimitsUpdate,
+    ) => callback(update);
+    ipcRenderer.on(CONNECTED_AGENT_IPC_CHANNELS.LIMITS_UPDATED, handler);
+    return () => ipcRenderer.removeListener(CONNECTED_AGENT_IPC_CHANNELS.LIMITS_UPDATED, handler);
+  },
   getOutsideChatSources: () => ipcRenderer.invoke(OUTSIDE_CHAT_IPC_CHANNELS.SOURCES),
   listOutsideChats: (data: { source: string }) =>
     ipcRenderer.invoke(OUTSIDE_CHAT_IPC_CHANNELS.LIST, data),
@@ -9416,6 +9426,10 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   setTaskConnectedAgent?: (
     data: import("../shared/connected-agents").ConnectedAgentForTask,
   ) => Promise<import("../shared/types").Task>;
+  /** Desktop only: an agent reported its plan limits. */
+  onConnectedAgentLimits?: (
+    callback: (update: import("../shared/connected-agents").ConnectedAgentLimitsUpdate) => void,
+  ) => () => void;
   /** Desktop only: chats the person had with Claude Code or an added agent outside CoWork. */
   getOutsideChatSources?: () => Promise<import("../shared/outside-chats").OutsideChatSources>;
   listOutsideChats?: (data: {

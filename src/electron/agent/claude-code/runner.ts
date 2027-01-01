@@ -434,6 +434,8 @@ interface TurnOutcome {
 export class ClaudeCodeRunner {
   /** "stopped": the person stopped the turn after it was let through and before it began. */
   private admitted: "no" | "yes" | "stopped" = "no";
+  /** Messages can be added to a running turn. */
+  readonly takesMessages = true;
   private sessionId?: string;
   private active: {
     child?: ChildProcessWithoutNullStreams;

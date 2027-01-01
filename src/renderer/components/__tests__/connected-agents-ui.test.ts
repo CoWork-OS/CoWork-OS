@@ -19,9 +19,11 @@ import {
   ConnectedAgentsSettings,
   describeAgentStatus,
 } from "../ConnectedAgentsSettings";
+import { AgentLimitRing } from "../AgentLimits";
 import { filterRegistry, RegistryAgentRow } from "../AgentRegistry";
 import { AgentSource } from "../MainContent/AgentSource";
 import { AgentQuickPanel } from "../MainContent/ModelDropdown";
+import type { ModelCapacity } from "../MainContent/ProviderCapacity";
 
 const status = (more: Partial<ConnectedAgentStatus> = {}): ConnectedAgentStatus => ({
   state: "ready",
@@ -173,6 +175,37 @@ describe("the settings of added agents", () => {
   });
 });
 
+describe("the plan limits an agent reported", () => {
+  const limits = (percent: number) => ({
+    state: "available" as const,
+    windows: [
+      { kind: "named" as const, scope: "5-hour limit", percent, severity: "normal" as const },
+      { kind: "named" as const, scope: "Weekly limit", percent: 12, severity: "normal" as const },
+    ],
+    checkedAt: Date.now() - 4 * 60_000,
+  });
+
+  it("are in its card, with who said so and how old they are", () => {
+    const card = (shown: ConnectedAgentView) =>
+      renderToStaticMarkup(
+        createElement(AgentCard, { agent: shown, busy: undefined, act: async () => false }),
+      );
+    const markup = card(agent({ name: "Codex", program: "codex", limits: limits(42) }));
+    expect(markup).toContain("5-hour limit");
+    expect(markup).toContain("42% used");
+    expect(markup).toMatch(/Codex reported them 4 minutes ago, at /);
+    expect(markup).toContain("also outside CoWork OS");
+    expect(card(agent())).not.toContain("Plan limits");
+  });
+
+  it("fill the ring to the fullest one", () => {
+    const ring = renderToStaticMarkup(
+      createElement(AgentLimitRing, { name: "Codex", limits: limits(42) }),
+    );
+    expect(ring).toContain('aria-label="Plan limits: 5-hour limit 42% used"');
+  });
+});
+
 describe("added agents in the model menu", () => {
   const source = (more: Partial<AgentChoice> = {}, shown = agent()) =>
     renderToStaticMarkup(
@@ -237,6 +270,22 @@ describe("added agents in the model menu", () => {
     expect(session).not.toContain("GPT Test");
     // Removed from the settings: there is nothing left to choose in it.
     expect(panel({ session: true, agents: [] })).not.toContain("Model:");
+  });
+
+  it("shows how much of the plan is used, when the agent says so", () => {
+    const panel = (capacity?: ModelCapacity) =>
+      renderToStaticMarkup(
+        createElement(AgentQuickPanel, {
+          choice: { ...choice({ session: true }), chosen: agent() },
+          capacity,
+          modelLabel: "Kimi",
+          onUseModel: () => {},
+          onOpenAdvanced: () => {},
+        }),
+      );
+    const capacity = { summary: "Weekly limit 42% used", detail: "Codex plan", warning: false };
+    expect(panel(capacity)).toContain("Weekly limit 42% used");
+    expect(panel()).not.toContain("plan");
   });
 
   it("names the chosen model, or the agent's own", () => {

@@ -326,12 +326,17 @@ export function ClaudeCodeQuickPanel({
 export function AgentQuickPanel({
   choice,
   favorites,
+  capacity,
+  backup,
   modelLabel,
   onUseModel,
   onOpenAdvanced,
 }: {
   choice: AgentChoice & { chosen: NonNullable<AgentChoice["chosen"]> };
   favorites?: React.ReactNode;
+  /** From the plan limits the agent reported, if it reports any. */
+  capacity?: ModelCapacity;
+  backup?: BackupReview;
   /** The CoWork model a new session goes back to. */
   modelLabel: string;
   onUseModel: () => void;
@@ -363,6 +368,9 @@ export function AgentQuickPanel({
           <strong>{model ? `Model: ${model.name}` : "Model and options"}</strong>
           <ChevronRight size={16} aria-hidden="true" />
         </button>
+      )}
+      {capacity && (
+        <CapacityDetails capacity={capacity} onBackup={onOpenAdvanced} backup={backup} />
       )}
       {favorites}
       {choice.session ? (
@@ -569,19 +577,23 @@ export function ModelDropdown({
   const agent = agents?.chosen ?? null;
   const agentModel = agent && describeAgentModel(agent, agents?.choices ?? {});
   const ownProgram = claudeCodeChosen ? "Claude Code" : agent?.name;
+  const ownLimits = claudeCodeChosen ? planLimits : agent?.limits;
   const currentProviderLabel =
     configuredProviders.find((provider) => provider.type === selectedProvider)?.name ||
     selectedProvider;
   const currentAccess = providerAccess(selectedProvider, selectedModelInfo);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (!claudeCodeChosen || !planLimits) return;
+    if (!ownLimits) return;
     setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 30000);
     return () => window.clearInterval(timer);
-  }, [claudeCodeChosen, planLimits]);
-  const capacity =
-    claudeCodeChosen && planLimits ? planCapacity(planLimits, now) : ownProgram ? undefined : usage;
+  }, [ownLimits]);
+  const capacity = ownLimits
+    ? planCapacity(ownLimits, now, ownProgram)
+    : ownProgram
+      ? undefined
+      : usage;
   const isDraft = scopeLabel && scopeLabel !== "This conversation";
   const disconnected = Boolean(
     isDraft &&
@@ -843,6 +855,8 @@ export function ModelDropdown({
             <AgentQuickPanel
               choice={{ ...agents, chosen: agent }}
               favorites={favorites}
+              capacity={capacity}
+              backup={backup}
               modelLabel={selectedModelLabel}
               onUseModel={() => {
                 void agents.onChoose(null, {});

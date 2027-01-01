@@ -15,9 +15,12 @@
  * What a rule saved in Codex allows is the exception: Codex runs it there without a question.
  */
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import * as os from "node:os";
 import * as path from "node:path";
+import type { PlanLimits } from "../../../shared/connected-agents";
 import { isPathStrictlyInside } from "../../utils/path-containment";
+import type { OnMessageRead } from "../claude-code/runner";
 import {
   earlierUpdates,
   fields,
@@ -28,6 +31,7 @@ import {
   serverToolCall,
   typedInput,
 } from "./codex-items";
+import { CodexLimits } from "./codex-limits";
 import { findAllowingRules, ruleFolders } from "./codex-rules";
 import { connectedAgentErrors } from "./errors";
 import {
@@ -50,6 +54,8 @@ const VERSION = /^[^/\s]*\/(\S+)/;
 /** Older ones were not tried. */
 const ASKS_SINCE = 180;
 const INTERRUPT_TIMEOUT_MS = 5_000;
+/** Codex asks OpenAI for them, and nothing waits for the answer except a check. */
+const LIMITS_TIMEOUT_MS = 15_000;
 const LIST_PAGE = 100;
 const MAX_MODEL_PAGES = 10;
 
@@ -78,6 +84,9 @@ const FULL_SETTINGS = { features: { goals: false } };
 const EFFORT_NAMES: Record<string, string> = { xhigh: "Extra high" };
 const effortName = (effort: string): string =>
   EFFORT_NAMES[effort] ?? effort.charAt(0).toUpperCase() + effort.slice(1);
+
+/** CoWork's own update, beside those of the protocol: `addMessage` works from here on. */
+export const TAKES_MESSAGES = "takes_messages";
 
 export function codexAskProblem(version: string | undefined): string | undefined {
   const [, major, minor] = /^(\d+)\.(\d+)\./.exec(version ?? "") ?? [];
@@ -113,6 +122,11 @@ export class CodexRpc implements AgentRpc {
   /** Actions somebody said yes to: changed files by id, server tools by name and how often. */
   private readonly allowed = new Map<string, number>();
   private nextCall = 0;
+  /** Messages added to the turn that Codex has not read yet, by the id they were sent with. */
+  private readonly unread = new Map<string, OnMessageRead>();
+  private readonly limits = new CodexLimits();
+  /** Settled once the plan limits were asked for. It never fails. */
+  limitsRead: Promise<void> = Promise.resolve();
 
   constructor(
     child: ChildProcessWithoutNullStreams,
@@ -121,6 +135,8 @@ export class CodexRpc implements AgentRpc {
     private readonly name: string,
     /** Codex has to ask before every change. */
     private readonly ask: boolean,
+    /** Undefined for a sign-in without plan limits. */
+    private readonly onLimits: (limits: PlanLimits | undefined) => void = () => {},
   ) {
     this.rpc = new RpcConnection(
       child,
@@ -201,6 +217,8 @@ export class CodexRpc implements AgentRpc {
     const { account, requiresOpenaiAuth } = fields(
       await this.rpc.request("account/read", { refreshToken: false }, timeoutMs),
     );
+    const hasPlan = fields(account).type === "chatgpt";
+    if (!hasPlan) this.onLimits(undefined);
     if (requiresOpenaiAuth === true && !isRecord(account)) throw new RpcError(AUTH_REQUIRED, "");
     this.models ??= await this.readModels(timeoutMs);
     const { cwd } = params;
@@ -230,7 +248,21 @@ export class CodexRpc implements AgentRpc {
       effort: text(result.reasoningEffort),
       tier: text(result.serviceTier),
     };
+    if (hasPlan) this.limitsRead = this.readLimits();
     return { sessionId: this.thread, configOptions: this.options() };
+  }
+
+  private async readLimits(): Promise<void> {
+    try {
+      // For the provider of this conversation, which the settings of a project can change.
+      const params = { threadId: this.thread };
+      this.limits.replace(
+        fields(await this.rpc.request("account/rateLimits/read", params, LIMITS_TIMEOUT_MS)),
+      );
+      this.onLimits(this.limits.get());
+    } catch {
+      // It has none to report, or couldn't ask for them. Older figures keep their time.
+    }
   }
 
   private async readSettings(cwd: string, timeoutMs?: number): Promise<Fields> {
@@ -456,11 +488,7 @@ export class CodexRpc implements AgentRpc {
       const started = fields(
         await this.rpc.request("turn/start", {
           threadId: this.thread,
-          input: content.map((part) =>
-            part.type === "image"
-              ? { type: "image", url: `data:${text(part.mimeType)};base64,${text(part.data)}` }
-              : { type: "text", text: text(part.text), text_elements: [] },
-          ),
+          input: userInput(content),
           approvalPolicy: this.ask ? "on-request" : "untrusted",
           approvalsReviewer: "user",
           sandboxPolicy: this.ask
@@ -471,15 +499,43 @@ export class CodexRpc implements AgentRpc {
       );
       this.turnId = text(fields(started.turn).id);
       if (this.stopping) this.interrupt(this.thread, this.turnId);
+      else this.report({ sessionUpdate: TAKES_MESSAGES });
       const { status, error } = await ended;
       if (status === "failed") throw turnError(fields(error));
       return { stopReason: this.stopping ? "cancelled" : "end_turn" };
     } finally {
       this.running = undefined;
+      for (const id of this.unread.keys()) this.settleMessage(id, false);
       // Nobody would see what they do from here on, or answer them.
       for (const [thread, turn] of this.helpers) this.interrupt(thread, turn);
       this.helpers.clear();
     }
+  }
+
+  /**
+   * Adds a message to the running turn. Codex reads it as soon as it can and says so. False
+   * when the turn takes none now; otherwise `onRead` tells whether it was read before the end.
+   */
+  addMessage(content: Fields[], onRead: OnMessageRead): boolean {
+    if (!this.running || !this.turnId || this.stopping) return false;
+    const clientUserMessageId = randomUUID();
+    this.unread.set(clientUserMessageId, onRead);
+    this.rpc
+      .request("turn/steer", {
+        threadId: this.thread,
+        // Refused when that turn ended meanwhile.
+        expectedTurnId: this.turnId,
+        clientUserMessageId,
+        input: userInput(content),
+      })
+      .catch(() => this.settleMessage(clientUserMessageId, false));
+    return true;
+  }
+
+  private settleMessage(id: string, read: boolean): void {
+    const onRead = this.unread.get(id);
+    this.unread.delete(id);
+    onRead?.(read);
   }
 
   private interrupt(threadId: string, turnId: string): void {
@@ -491,6 +547,10 @@ export class CodexRpc implements AgentRpc {
   }
 
   private onNotification(method: string, params: RpcParams): void {
+    if (method === "account/rateLimits/updated") {
+      if (this.limits.merge(params.rateLimits)) this.onLimits(this.limits.get());
+      return;
+    }
     if (!this.running) return;
     const threadId = text(params.threadId);
     const own = threadId === this.thread;
@@ -503,6 +563,12 @@ export class CodexRpc implements AgentRpc {
         if (own) this.running.resolve(fields(params.turn));
         else this.helpers.delete(threadId);
         return;
+      case "thread/tokenUsage/updated": {
+        const { last, modelContextWindow: size } = fields(params.tokenUsage);
+        const used = fields(last).totalTokens;
+        if (own && size) this.report({ sessionUpdate: "usage_update", used, size });
+        return;
+      }
       case "item/started":
         return this.onItem(fields(params.item), false, own);
       case "item/completed":
@@ -531,6 +597,10 @@ export class CodexRpc implements AgentRpc {
 
   private onItem(item: Fields, done: boolean, own: boolean): void {
     const id = text(item.id);
+    if (item.type === "userMessage") {
+      if (own) this.settleMessage(text(item.clientId), true);
+      return;
+    }
     if (item.type === "agentMessage") {
       if (own && done && !this.streamed.has(id))
         this.say("agent_message_chunk", id, text(item.text));
@@ -662,6 +732,13 @@ export class CodexRpc implements AgentRpc {
     return true;
   }
 }
+
+const userInput = (content: Fields[]): Fields[] =>
+  content.map((part) =>
+    part.type === "image"
+      ? { type: "image", url: `data:${text(part.mimeType)};base64,${text(part.data)}` }
+      : { type: "text", text: text(part.text), text_elements: [] },
+  );
 
 const toolKey = (server: string, tool: string): string => JSON.stringify([server, tool]);
 

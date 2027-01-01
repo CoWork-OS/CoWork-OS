@@ -141,6 +141,17 @@ A turn that changed files ends with **Review** and **Undo**, as with CoWork's ow
 - **Other agents, and OpenCode 2 with Full access,** can change a file before they tell CoWork. A file that is new, or that nobody had touched since the turn began, can still be put back when the agent names it first. For any other file the end of the turn says that no copy could be kept.
 - **Commands are not covered.** What a command changes, such as `rm`, a formatter or `git`, stays as it is, and the question before the undo says when the turn ran some. The same goes for the files that OpenCode's sub-agents change.
 
+## Write to Codex while it works
+
+A message you send while Codex works joins the running turn. Codex reads it as soon as it can, also while a command still runs, and may drop what it was about to do. Until then the message waits above the message box. **⌘Enter** (Ctrl+Enter on Windows and Linux) keeps it for after the run. If the turn ends first, or you changed the access meanwhile, the message starts the next turn instead. So nothing is lost or sent twice. This needs your own message in the app window, as every turn does.
+
+Other agents can't take a message during a turn. There it waits until the turn is done.
+
+## Plan limits and the size of a conversation
+
+- **Plan limits.** With a ChatGPT plan, Codex tells CoWork how much of each limit is used and when it resets. You see it as a ring beside the message box, in the model menu and in Codex's card in Settings. Codex updates the figures with every message, CoWork never asks for them in between, and they say how old they are. They cover all your use, also outside CoWork. CoWork keeps them only until it closes and never picks an account, model or agent by them. With an API key there are none. When a limit is used up, **Remind me when it resets** knows the exact time.
+- **Size.** After a turn, the message box shows how full the conversation is, for Codex and for other agents that report it, such as OpenCode. CoWork doesn't summarize an agent's conversation; the agent does that itself.
+
 ## Who can start it
 
 Only you, in the desktop window. Each message you send allows one turn. CoWork refuses an agent for scheduled tasks, bots, message channels, the browser app, remote and headless callers, sub-agents, autonomous, team and temporary sessions, and chat-only, planning and read-only sessions.
@@ -151,8 +162,8 @@ CoWork's suggested replies, automatic titles and icons, and the watchdog's progr
 
 ## Limits
 
-- A message you send while the agent works waits until the turn is done.
-- CoWork shows no plan limits or context size for an agent. When an agent's error says that a usage limit was reached, the session offers [**Continue with…**](providers.md#when-a-plans-usage-limit-is-reached).
+- Only Codex takes a message [while it works](#write-to-codex-while-it-works), and only Codex reports [plan limits](#plan-limits-and-the-size-of-a-conversation).
+- When an agent's error says that a usage limit was reached, the session offers [**Continue with…**](providers.md#when-a-plans-usage-limit-is-reached).
 - The agent keeps its own history. Deleting a session in CoWork does not delete it there, and a check can leave an empty conversation behind when the agent can't delete one.
 - Agents that an agent of CoWork starts by itself still use [acpx](acp-acpx-integration.md).
 
@@ -168,7 +179,7 @@ Undo was tried with the real Codex 0.180.0 and OpenCode 1.18.20 on macOS in Full
 
 Hermes Agent connected and continued a conversation, but no tool call was tried. Factory Droid was asked only whether it is signed in. Windows and Linux were not tried.
 
-Codex 0.180.0 was run for real on macOS with a scripted local model in place of an account, against settings that allow everything and a trusted hook that says yes to every question: `scripts/qa/ask-first-codex.mjs`. A real ChatGPT account, plugins and Windows were not tried.
+Codex 0.180.0 was run for real on macOS with a scripted local model in place of an account, against settings that allow everything and a trusted hook that says yes to every question: `scripts/qa/ask-first-codex.mjs`. A message during a turn and the size of the conversation were tried the same way, and the plan limits with made-up figures: `scripts/qa/codex-session.mjs`. A real ChatGPT account, and so real plan limits, plugins and Windows were not tried.
 
 The automated tests are in `src/electron/agent/connected-agents/__tests__/`, `src/electron/agent/__tests__/executor-connected-agent.test.ts`, `src/electron/ipc/__tests__/connected-agent-handlers.test.ts` and `src/renderer/components/__tests__/connected-agents-ui.test.ts`.
 

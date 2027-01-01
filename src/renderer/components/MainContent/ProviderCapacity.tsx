@@ -158,7 +158,11 @@ export function taskCapacity(
 }
 
 /** Use existing, account-scoped readings only. Never infer percentages from notices or old windows. */
-export function planCapacity(limits: ClaudeCodeLimits, now: number): ModelCapacity | undefined {
+export function planCapacity(
+  limits: ClaudeCodeLimits,
+  now: number,
+  name = "Claude Code",
+): ModelCapacity | undefined {
   const summary = summarizeClaudeCodeLimits(limits, now);
   if (!summary) return;
   const notice = currentLimitNotice(limits, now);
@@ -170,7 +174,7 @@ export function planCapacity(limits: ClaudeCodeLimits, now: number): ModelCapaci
     !activeNotice && fullest?.resetsAt ? ` · Resets ${formatLimitTime(fullest.resetsAt, now)}` : "";
   return {
     summary: summary.text,
-    detail: `Claude Code plan${reset}${limits.failedAt ? " · Refresh failed" : ""}`,
+    detail: `${name} plan${reset}${limits.failedAt ? " · Refresh failed" : ""}`,
     warning: summary.tone === "warning",
     updatedAt: activeNotice ? notice.observedAt : limits.checkedAt,
   };

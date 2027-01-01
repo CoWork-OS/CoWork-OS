@@ -11050,6 +11050,45 @@ describe("TaskExecutor step loop control", () => {
       },
     );
 
+    it.each([true, false])(
+      "lets an agent hand its result over after a tool lock only in a crew (%s)",
+      async (inCrew) => {
+        // Every call fails: tool use that gets nowhere still locks the tools, at the tenth turn.
+        const responses = Array.from({ length: 9 }, (_, i) =>
+          toolCall("web_fetch", { url: "https://source" + i + ".fixture.test/page" }, "fetch" + i),
+        );
+        responses.push(
+          toolCall("web_fetch", { url: "https://late.fixture.test/page" }, "late"),
+          toolCall("studio_send", { to: ["scenes"], body: "Shot s1 passes." }, "verdict"),
+          textResponse("I sent the verdict."),
+        );
+        const executor = createFollowUpExecutor(responses, {
+          web_fetch: () => ({ success: false, error: "Source unavailable" }),
+          studio_send: () => "Sent to @scenes.",
+        });
+        executor.guardrailPhaseAEnabled = true;
+        executor.toolRegistry.hasStudioSeat = () => inCrew;
+        executor.getAvailableTools.mockReturnValue([
+          ...executor.getAvailableTools(),
+          {
+            name: "studio_send",
+            description: "",
+            input_schema: { type: "object", properties: {} },
+          },
+        ]);
+        await sendFollowUp(executor, "Check shot s1 and tell the others.");
+        const ran = executor.toolRegistry.executeTool.mock.calls.map((call: Any[]) => call[0]);
+        expect(executor.daemon.logEvent.mock.calls.map((call: Any[]) => call[1])).toContain(
+          "tool_use_lock_enabled",
+        );
+        expect(ran.filter((name: string) => name === "studio_send")).toHaveLength(inCrew ? 1 : 0);
+        expect(JSON.stringify(executor.toolRegistry.executeTool.mock.calls)).not.toContain("late");
+        expect(userTexts(executor).join("\n").includes("Only studio_send and studio_submit")).toBe(
+          inCrew,
+        );
+      },
+    );
+
     it.each(["step", "follow-up"])(
       "records %s loop guidance after the exchange that triggered it",
       async (phase) => {

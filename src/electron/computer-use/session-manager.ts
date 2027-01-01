@@ -53,6 +53,9 @@ export class ComputerUseSessionManager {
   private aborted = false;
   private mainWindowGetter: (() => BrowserWindow | null) | null = null;
   private notifyHandler: ((e: ComputerUseSessionEvent) => void) | null = null;
+  private readonly endListeners = new Set<
+    (taskId: string, reason: ComputerUseSessionEndReason) => void
+  >();
   /** Tasks waiting for the computer, first come first served. */
   private waiters: Array<{
     taskId: string;
@@ -71,6 +74,19 @@ export class ComputerUseSessionManager {
 
   setNotifyHandler(handler: ((e: ComputerUseSessionEvent) => void) | null): void {
     this.notifyHandler = handler;
+  }
+
+  /** Runs as soon as a session ends, before another task can take the computer. */
+  onSessionEnded(
+    listener: (taskId: string, reason: ComputerUseSessionEndReason) => void,
+  ): () => void {
+    this.endListeners.add(listener);
+    return () => this.endListeners.delete(listener);
+  }
+
+  /** Lets the agent press Escape without that key stopping its own session. */
+  async whileSendingEscape<T>(run: () => Promise<T>): Promise<T> {
+    return await this.shortcutGuard.withoutEscape(run);
   }
 
   getActiveTaskId(): string | null {
@@ -232,6 +248,7 @@ export class ComputerUseSessionManager {
     this.activeTaskId = null;
     const daemon = this.daemon;
     this.daemon = null;
+    for (const listener of this.endListeners) listener(taskId, reason);
 
     if (reason === "completed") {
       daemon?.logEvent(taskId, "computer_use_session_ended", { reason: "task_finished" });

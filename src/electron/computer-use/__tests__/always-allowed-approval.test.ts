@@ -157,5 +157,8 @@ describe("always-allowed apps in requestApproval", () => {
     const appAccess = { name: "Terminal", bundleId: "com.apple.Terminal", level: "background" };
     expect(await ask({ appAccess }, {})).toBeUndefined();
     expect(await ask({}, { appAccess })).toEqual({ ...appAccess, sensitive: "commands" });
+    // A Linux app that may not be listed comes without an id, but with the tool's own warning.
+    const unlisted = { name: "XTerm", sensitive: "commands", level: "background" };
+    expect(await ask({}, { appAccess: unlisted })).toEqual(unlisted);
   });
 });

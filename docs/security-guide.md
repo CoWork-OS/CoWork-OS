@@ -1149,7 +1149,7 @@ Ordinary uploaded-PDF reading uses the local `parse_document` extraction path. T
 
 High-autonomy modes and session "Approve all" do not silently bypass this export/egress lane.
 
-The computer-use family (`screenshot`, `click`, `type_text`, `keypress`, and related tools on macOS and Windows) is **not** low-risk read-only automation: it can drive arbitrary UI the operator can reach. Treat it as **high trust** and keep the `computer_use` built-in category disabled unless you need it. See [Computer use](computer-use.md).
+The computer-use family (`screenshot`, `click`, `type_text`, `keypress`, and related tools on macOS, Windows and Linux) is **not** low-risk read-only automation: it can drive arbitrary UI the operator can reach. Treat it as **high trust** and keep the `computer_use` built-in category disabled unless you need it. See [Computer use](computer-use.md).
 
 ### Computer use security
 

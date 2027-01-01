@@ -154,6 +154,7 @@ import {
   type HandoffCreateInput,
 } from "../shared/agent-handoff";
 import type { AndroidPhoneSettings, AndroidPhoneStatus } from "../shared/android-phone";
+import type { LinuxDesktopState } from "../shared/linux-computer-use";
 import type {
   CuaSpaceConnectionResult,
   CuaSpaceDisplaySettings,
@@ -8875,6 +8876,7 @@ export interface ElectronAPI extends ReleaseReviewAPI {
     accessibilityTrusted: boolean;
     screenCaptureStatus: string;
     error: string | null;
+    linux: LinuxDesktopState | null;
   }>;
   computerEnvironmentAction: (
     taskId: string,

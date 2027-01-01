@@ -12393,12 +12393,9 @@ export class AgentDaemon extends EventEmitter {
     if (opts?.allowOrdinaryDeletes === true) enrichedDetails.allowOrdinaryDeletes = true;
     if (opts?.answerWithinMs) enrichedDetails.answerWithinMs = opts.answerWithinMs;
     if (opts?.askInFullAccess === true) enrichedDetails.askInFullAccess = true;
-    const alwaysAllowApp = computerUseAlwaysAllowCandidate(
-      this.taskRepo,
-      taskId,
-      type,
-      enrichedDetails,
-    );
+    const alwaysAllowApp = opts?.appAccess?.sensitive
+      ? null
+      : computerUseAlwaysAllowCandidate(this.taskRepo, taskId, type, enrichedDetails);
     const acceptCreatedApproval = (approval: ApprovalRequest): boolean => {
       try {
         return opts?.onApprovalCreated?.(approval) !== false;
@@ -12508,7 +12505,7 @@ export class AgentDaemon extends EventEmitter {
         ? {
             appAccess: {
               ...opts.appAccess,
-              sensitive: sensitiveAppCategory(opts.appAccess.bundleId),
+              sensitive: sensitiveAppCategory(opts.appAccess.bundleId) ?? opts.appAccess.sensitive,
             },
           }
         : {}),

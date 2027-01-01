@@ -404,7 +404,7 @@ describe("production skill routing evaluator", () => {
       readFileSync(resolve("resources/skills/_evals/routing-contracts.json"), "utf8"),
     );
     expect(contracts.corpus).toEqual({
-      positiveExamples: 641,
+      positiveExamples: 642,
       negativeExamples: 628,
       datasetRows: 34,
       datasetExpectedCases: 34,

@@ -161,11 +161,24 @@ does not start a turn. A handover rechecks the selected account and work or file
 Local sessions retain their workspace access even when project records are separate.
 A file approval is tied to its digest. The review dialog shows plain text and never executes a submission.
 
-- **Money**: only the person can rent or end a machine, in the desktop window, with the price in view. No
-  agent tool and no other window can. The main process reads the price again, checks the monthly limit
+- **Money**: a machine is rented only with the person's approval, with the price in view: in the desktop
+  window of the Studio, or on a card when a session they started asks for one. An agent can end only
+  the machine its own session rented. The main process reads the price again, checks the monthly limit
   and records the rental before it sends one order. An order without a clear answer is searched for, never
-  repeated. The one automatic ending needs the person's choice when renting, and every frame verified by
-  checksum;
+  repeated. The automatic ending of a machine rented in the Studio needs the person's choice when renting,
+  and every frame verified by checksum;
+- **Rentals by a session** (`gpu_rent`, `gpu_rental_extend`) ask in every access profile, Full access and
+  Autonomous included. No saved rule, hook, **Always allow**, earlier approval or automatic review answers
+  for the person. Each approval covers one machine or one higher budget. The main process fills the card
+  from the provider's data; the agent's own words are quoted and decide nothing. If the price rose
+  after the approval, nothing is ordered and a new question follows. Sub-agents, scheduled tasks,
+  channels, the command line and agents of Studio projects are refused. An Autonomous session can show
+  this card only if the person wrote its request, and every other approval stays off there. The budget is a
+  hard stop that the main process enforces, also after a restart. The approval also lets that session
+  use that machine;
+- **SSH keys for rentals**: the person can choose an existing key file in the system's dialog or the key of
+  a machine in Settings. The window never supplies a path. Only the path is stored, the key is matched
+  by its public half, and an unknown key is refused instead of uploaded;
 - **Provider keys** are stored encrypted and go only to that provider's fixed address. The window learns
   only whether a key exists;
 - **Agents on the person's own sign-in** (Claude Code, added agents, programs on servers) start only after

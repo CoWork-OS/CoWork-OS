@@ -4627,13 +4627,13 @@ export function App() {
       const detail = (event as CustomEvent<{ tab?: string; connector?: string }>).detail;
       const tab = detail?.tab;
       setSettingsConnector(
-        tab === "connectors" && typeof detail?.connector === "string"
+        (tab === "connectors" || tab === "mcp") && typeof detail?.connector === "string"
           ? detail.connector
           : undefined,
       );
       // "connectors" opens Integrations, whose first sub-tab is Connectors.
       setSettingsTab(
-        tab === "general" || tab === "appearance"
+        tab === "general" || tab === "appearance" || tab === "mcp"
           ? tab
           : tab === "connectors"
             ? "integrations"

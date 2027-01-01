@@ -1,0 +1,10 @@
+{
+  "client_id": "https://cdn.jsdelivr.net/gh/CoWork-OS/CoWork-OS@main/docs/elevenlabs-oauth-client.json",
+  "client_name": "CoWork OS",
+  "client_uri": "https://coworkosapp.com",
+  "application_type": "native",
+  "redirect_uris": ["http://127.0.0.1:18768/oauth/callback"],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none"
+}

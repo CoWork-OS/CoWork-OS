@@ -6,6 +6,7 @@
  * and routes tool calls to the appropriate server.
  */
 
+import { STUDIO_MEDIA } from "../../../shared/studio-media";
 import { assignExposedToolNames, type ServerToolCatalog } from "./tool-namespacing";
 import { EventEmitter } from "events";
 import path from "path";
@@ -664,13 +665,27 @@ export class MCPClientManager extends EventEmitter {
   getConnectorChoices(): MCPConnectorChoice[] {
     const { servers } = MCPSettingsManager.loadSettings();
     const policies = loadPolicies();
-    return servers.map((server) => ({
-      id: server.id,
-      name: server.name,
-      status: this.connections.get(server.id)?.getStatus().status ?? "disconnected",
-      enabled: server.enabled !== false,
-      blockedByPolicy: findBlockedConnectorId(server, policies) !== null,
-    }));
+    return servers.map((server) => {
+      const status = this.connections.get(server.id)?.getStatus().status ?? "disconnected";
+      const enabled = server.enabled !== false;
+      const blockedByPolicy = findBlockedConnectorId(server, policies) !== null;
+      const choice = { id: server.id, name: server.name, status, enabled, blockedByPolicy };
+      const media = STUDIO_MEDIA.find((entry) => entry.id === server.registryId);
+      if (!media) return choice;
+
+      // Use the exposed catalog so disabled and screen-only tools stay out of Studio.
+      const offered = new Set<string>();
+      if (enabled && !blockedByPolicy && status === "connected") {
+        for (const { name } of this.toolCatalogSnapshot.tools) {
+          if (this.toolServerMap.get(name) === server.id)
+            offered.add(this.getServerToolName(name) ?? name);
+        }
+      }
+      const tools = media.abilities.flatMap((ability) =>
+        ability.tools.filter((name) => offered.has(name)),
+      );
+      return { ...choice, studioMedia: { registryId: media.id, tools: [...new Set(tools)] } };
+    });
   }
 
   /**

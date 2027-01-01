@@ -26,6 +26,18 @@ describe("context usage", () => {
     ).toBeNull();
   });
 
+  it("keeps the conversation of an added agent apart from CoWork's own", () => {
+    const events = [
+      event("llm_usage", { context: { promptTokens: 20, windowTokens: 100 } }, 1),
+      event("log", { agentId: "a1", context: { promptTokens: 42, windowTokens: 100 } }, 2),
+      event("log", { agentId: "a2", context: { promptTokens: 80, windowTokens: 100 } }, 3),
+      event("log", { message: "Something else" }, 4),
+    ];
+    expect(getLatestContextUsage(events, "a1")?.percent).toBe(42);
+    expect(getLatestContextUsage(events)?.percent).toBe(20);
+    expect(getLatestContextUsage(events, "a3")).toBeNull();
+  });
+
   it("ignores broken values and caps at 100%", () => {
     expect(
       getLatestContextUsage([

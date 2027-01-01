@@ -108,6 +108,8 @@ describe("Provider access and budget cues", () => {
     const capacity = planCapacity(limits, now)!;
     expect(capacity.summary).toContain("89% used");
     expect(capacity.detail).toContain("Resets");
+    expect(capacity.detail).toContain("Claude Code plan");
+    expect(planCapacity(limits, now, "Codex")?.detail).toContain("Codex plan");
     expect(planCapacity(limits, now + 1001)).toBeUndefined();
     const onBackup = vi.fn();
     const markup = renderToStaticMarkup(

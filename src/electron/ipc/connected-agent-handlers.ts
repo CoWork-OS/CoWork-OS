@@ -11,16 +11,19 @@ import {
   MAX_AGENT_VARIABLE_VALUE,
   MAX_CONNECTED_AGENT_NAME,
   type ConnectedAgentChoices,
+  type ConnectedAgentLimitsUpdate,
   type ConnectedAgentsState,
 } from "../../shared/connected-agents";
 import type { Task } from "../../shared/types";
 import { checkAgent } from "../agent/connected-agents/check";
 import { closeAgentConnections } from "../agent/connected-agents/connection";
+import { agentPlanLimits } from "../agent/connected-agents/plan-limits";
 import { agentSearch, locateAgent } from "../agent/connected-agents/programs";
 import { registryAgentToAdd, searchRegistry } from "../agent/connected-agents/registry";
 import { ConnectedAgentsStore, toView } from "../agent/connected-agents/settings";
 import { RATE_LIMIT_CONFIGS, rateLimiter } from "../utils/rate-limiter";
 import { ConnectedAgentChoicesSchema, validateInput } from "../utils/validation";
+import { sendToSessionViews } from "../windows/session-windows";
 import { isMainWindowSender } from "./claude-code-handlers";
 
 const agentId = z.string().uuid();
@@ -74,7 +77,10 @@ export function setupConnectedAgentHandlers(deps: ConnectedAgentIpcDeps): void {
   const checking = new Map<string, { model?: string; done: Promise<void> }>();
 
   const state = async (): Promise<ConnectedAgentsState> => {
-    const agents = ConnectedAgentsStore.list().map(toView);
+    const agents = ConnectedAgentsStore.list().map((agent) => ({
+      ...toView(agent),
+      limits: agentPlanLimits.get(agent.id),
+    }));
     const programs = await Promise.all(
       CONNECTED_AGENT_PROGRAMS.map(async (program) => ({
         program,
@@ -144,6 +150,11 @@ export function setupConnectedAgentHandlers(deps: ConnectedAgentIpcDeps): void {
     });
   };
 
+  agentPlanLimits.setListener((agentId, limits) => {
+    const update: ConnectedAgentLimitsUpdate = { agentId, limits };
+    sendToSessionViews(deps.getMainWindow(), CHANNELS.LIMITS_UPDATED, update);
+  });
+
   handle(CHANNELS.GET_STATE, RATE_LIMIT_CONFIGS.frequent, state);
 
   handle(CHANNELS.ADD, RATE_LIMIT_CONFIGS.standard, async (raw) => {
@@ -166,6 +177,8 @@ export function setupConnectedAgentHandlers(deps: ConnectedAgentIpcDeps): void {
   handle(CHANNELS.UPDATE, RATE_LIMIT_CONFIGS.standard, async (raw) => {
     const change = validateInput(updateSchema, raw, "agent");
     ConnectedAgentsStore.update(change);
+    // A variable can choose another account, whose limits are others.
+    if (change.setVariable || change.removeVariable) agentPlanLimits.clear(change.id);
     if (change.enabled === false) await closeAgentConnections(change.id);
     return state();
   });
@@ -173,6 +186,7 @@ export function setupConnectedAgentHandlers(deps: ConnectedAgentIpcDeps): void {
   handle(CHANNELS.REMOVE, RATE_LIMIT_CONFIGS.standard, async (raw) => {
     const { id } = validateInput(idSchema, raw, "agent");
     ConnectedAgentsStore.remove(id);
+    agentPlanLimits.clear(id);
     await closeAgentConnections(id);
     return state();
   });

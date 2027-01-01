@@ -22257,13 +22257,14 @@ export class AgentDaemon extends EventEmitter {
         effectiveOptions?.notificationKind,
         waitForTurn,
       );
-      // CoWork's own agent takes it from the queue at its next step. Claude Code has to be told.
+      // CoWork's own agent takes it from the queue at its next step. An outside program has to be
+      // told; for one that takes no messages during a turn this does nothing.
       if (
         !waitForTurn &&
         effectiveOptions?.messageId &&
-        isClaudeCodeRuntime(effectiveTask.agentConfig)
+        isPersonalRuntime(effectiveTask.agentConfig)
       ) {
-        executor.steerClaudeCodeTurn(effectiveOptions.messageId);
+        executor.steerOutsideTurn(effectiveOptions.messageId);
       }
       // queueFollowUp snapshots the pending item; include that row in the return
       // boundary so the accepted queue item survives an immediate restart.

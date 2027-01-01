@@ -42,6 +42,8 @@ export class AgentTurn {
   private messageId = "";
   private message = "";
   private lastText = "";
+  /** How full the conversation is, as the agent last said. */
+  private size: { promptTokens: number; windowTokens: number } | undefined;
   private ended = false;
 
   constructor(
@@ -72,7 +74,23 @@ export class AgentTurn {
       case "tool_call":
       case "tool_call_update":
         return this.onToolCall(update);
+      case "usage_update": {
+        const [promptTokens, windowTokens] = [Number(update.used), Number(update.size)];
+        if (promptTokens > 0 && windowTokens > 0) this.size = { promptTokens, windowTokens };
+      }
     }
+  }
+
+  /** The person's message was read in the middle of the turn. What was said before stays before it. */
+  messageRead(): void {
+    if (!this.ended) this.flush();
+  }
+
+  /** The size of the conversation after this turn, for the meter in the composer. */
+  takeSize(): { promptTokens: number; windowTokens: number } | undefined {
+    const { size } = this;
+    this.size = undefined;
+    return size;
   }
 
   /** What is known about the action a permission request is for. */

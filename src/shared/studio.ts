@@ -214,6 +214,8 @@ export interface StudioSeat {
   wakesItself: boolean;
   /** Reason this seat's current queue cannot start an automatic turn. */
   wakeHold?: "paused" | "hops" | "rate" | "broadcast" | "retry";
+  /** The crew is paused, and this agent was asked to end its turn after its present step. */
+  pausing?: boolean;
   lastActiveAt?: number;
   createdAt: number;
 }

@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Pausing a film crew takes effect soon.** In Studio, **Pause crew** now also asks agents that are at work to stop after their present step, and their cards say **Pausing**. Before, an agent first finished its whole turn, which could take hours. When you end the pause, the agents it stopped go on where they were.
 - **Crew** is now the first tab of a Studio project.
 - **Quote an agent of your crew.** In Studio, select words under **Latest work** and click **Quote** to write to the agent about them.
 - **A message you send while the agent works stands where the agent read it.** Before, it stayed where you sent it, above work and answers that came before it was read. The rows that repeated it, **Queued a follow-up** and **Started a follow-up**, are gone. **Undo** and editing such a message go by the same moment. Older sessions show it too.

@@ -3,6 +3,7 @@ import { STUDIO_LIMITS, type StudioFilm, type StudioRuntime } from "../../../../
 import { studioPersonText } from "../../../../shared/runtime-notice-message";
 import type { StoredTurn } from "../../contracts";
 import { detachStudioSeatsFromTask } from "../../store/studio-schema";
+import { GO_ON_MESSAGE, PAUSE_NOTE } from "../pause";
 import { CLAUDE_CODE, createCrew, permitFor, PROVIDER, SERVER } from "./crew-fixture";
 
 type Fixture = ReturnType<typeof createCrew>;
@@ -1150,6 +1151,119 @@ describe("studio_wait", () => {
     await pass(100);
     await f.crew.close();
     expect((await waiting).text).toContain("closing");
+  });
+});
+
+describe("a pause", () => {
+  const pause = async (paused: boolean) => {
+    f.setFilm({ paused });
+    f.crew.filmChanged("film");
+    await f.crew.pauseChanged("film", paused, permitFor);
+    await pass(100);
+  };
+  const shown = async (handle: string) =>
+    (await f.crew.seats("film")).find((seat) => seat.handle === handle)!;
+
+  it("asks the turns that run now to end, and lets those agents go on after it", async () => {
+    const opus = await f.seat("opus", CLAUDE_CODE, "working");
+    await f.seat("light", CLAUDE_CODE, "idle");
+    await pause(true);
+    expect(f.told.map(({ taskId, text }) => ({ taskId, text }))).toEqual([
+      { taskId: opus.taskId, text: PAUSE_NOTE },
+    ]);
+    expect(await shown("opus")).toMatchObject({ state: "working", pausing: true });
+    f.told[0].read(true);
+    f.states.set(opus.taskId!, "idle");
+    await pass(5_000);
+    expect((await shown("opus")).pausing).toBeUndefined();
+    expect(f.sent).toHaveLength(0);
+
+    await pause(false);
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0]).toMatchObject({ taskId: opus.taskId });
+    expect(f.sent[0].text).toContain("From CoWork OS Studio to you");
+    expect(f.sent[0].text).toContain(GO_ON_MESSAGE);
+    // Once: the next pause finds nothing that was cut.
+    f.states.set(opus.taskId!, "idle");
+    await pause(true);
+    await pause(false);
+    expect(f.sent).toHaveLength(1);
+  });
+
+  it("starts nobody whose turn came to its own end before it read the note", async () => {
+    const opus = await f.seat("opus", CLAUDE_CODE, "working");
+    await pause(true);
+    f.states.set(opus.taskId!, "idle");
+    f.told[0].read(false);
+    await pass(100);
+    await pause(false);
+    expect(f.sent).toHaveLength(0);
+  });
+
+  it("is told with the next Studio tool where a program takes no message during a turn", async () => {
+    const [glm, far] = [
+      await f.seat("glm", PROVIDER, "working"),
+      await f.seat("far", SERVER, "working"),
+    ];
+    f.deaf.add(glm.taskId!);
+    await pause(true);
+    expect((await shown("glm")).pausing).toBeUndefined();
+    const call = (seat: { id: string }) =>
+      f.crew.call({ seatId: seat.id, tool: "studio_status", input: {} });
+    expect((await call(glm)).text).toContain(PAUSE_NOTE);
+    expect((await call(glm)).text).not.toContain(PAUSE_NOTE);
+    expect((await call(far)).text).toContain(PAUSE_NOTE);
+    expect(await shown("glm")).toMatchObject({ pausing: true });
+    f.states.set(glm.taskId!, "idle");
+    f.serverStates.set(far.id, "idle");
+    await pause(false);
+    expect(f.sent.map(({ taskId }) => taskId)).toEqual([glm.taskId]);
+    expect(f.turns.map(({ seatId }) => seatId)).toEqual([far.id]);
+  });
+
+  it("ends a wait for messages at once", async () => {
+    const opus = await f.seat("opus", CLAUDE_CODE, "working");
+    const waiting = f.crew.call({ seatId: opus.id, tool: "studio_wait", input: { seconds: 300 } });
+    await pass(100);
+    await pause(true);
+    expect((await waiting).text).toContain("The director paused the crew");
+  });
+
+  it("leaves an agent alone that was stopped meanwhile, but not one the app's end cut off", async () => {
+    const [stopped, left, cut] = [
+      await f.seat("stopped", CLAUDE_CODE, "working"),
+      await f.seat("left", CLAUDE_CODE, "working"),
+      await f.seat("cut", CLAUDE_CODE, "working"),
+    ];
+    await pause(true);
+    f.told.forEach(({ read }) => read(true));
+    await f.crew.stopSeat("film", stopped.id);
+    f.states.set(stopped.taskId!, "idle");
+    f.states.set(left.taskId!, "stopped");
+    f.states.set(cut.taskId!, "stopped");
+    const state = f.deps.sessions.state;
+    f.deps.sessions.state = async (taskId) => {
+      const reading = await state(taskId);
+      return reading && taskId === cut.taskId ? { ...reading, interrupted: true } : reading;
+    };
+    await pause(false);
+    expect(f.sent.map(({ taskId }) => taskId)).toEqual([cut.taskId]);
+  });
+
+  it("does not mark a turn the person starts during it", async () => {
+    const opus = await f.seat("opus", CLAUDE_CODE, "working");
+    await pause(true);
+    f.told[0].read(true);
+    f.states.set(opus.taskId!, "idle");
+    await f.crew.sendMessage(
+      { filmId: "film", body: "Show me s1", toSeatIds: [opus.id], toEveryone: false },
+      permitFor,
+    );
+    await pass(100);
+    f.states.set(opus.taskId!, "working");
+    expect((await shown("opus")).pausing).toBeUndefined();
+    await pause(false);
+    expect(f.sent.map(({ text }) => text.includes(GO_ON_MESSAGE))).toEqual([false, true]);
   });
 });
 

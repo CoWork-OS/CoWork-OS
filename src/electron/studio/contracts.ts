@@ -533,11 +533,19 @@ export interface SessionPort {
     /** As for `create`. */
     fromAgents?: boolean;
   }): Promise<void>;
-  /** Null when the session was deleted. */
-  state(
-    taskId: string,
-  ): Promise<{ state: StudioSeatState; detail?: string; lastActiveAt?: number } | null>;
+  /** Null when the session was deleted. `interrupted`: the app closed during its turn. */
+  state(taskId: string): Promise<{
+    state: StudioSeatState;
+    detail?: string;
+    lastActiveAt?: number;
+    interrupted?: boolean;
+  } | null>;
   stop(taskId: string): Promise<void>;
+  /**
+   * Tells a turn that runs now something, without a permit: it can't start one. Resolves to whether
+   * the turn read it before its end; null when the turn takes no message.
+   */
+  tellTurn(taskId: string, text: string): Promise<boolean> | null;
   /** Called when a session's state or step changed. */
   onChanged(listener: (taskId: string) => void): () => void;
   /** Called when the person wrote to a session in the app's own window. */

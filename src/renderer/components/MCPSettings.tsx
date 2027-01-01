@@ -19,6 +19,7 @@ import {
   type RemoteOAuthForm,
   type StoredRemoteSecrets,
 } from "./mcp-remote-oauth-form";
+import { McpApiKeyField, mcpApiKeyUpdate } from "./McpApiKeyField";
 import { WorkdayAgentSetupModal } from "./WorkdayAgentSetupModal";
 import type { WorkdayAdminDisplay } from "./workday-agent-setup-model";
 import { McpServerToolsList, nextDisabledTools } from "./McpServerTools/McpServerToolsList";
@@ -281,6 +282,7 @@ export function MCPSettings({
   const [editingServer, setEditingServer] = useState<string | null>(null);
   const [editServerArgs, setEditServerArgs] = useState("");
   const [editServerEnv, setEditServerEnv] = useState("");
+  const [editApiKey, setEditApiKey] = useState("");
   const [editApprovalMode, setEditApprovalMode] = useState<MCPToolApprovalMode>("auto");
   const [editReviewedReadOnlyTools, setEditReviewedReadOnlyTools] = useState("");
   const [readReviewBaseline, setReadReviewBaseline] = useState({
@@ -792,6 +794,7 @@ export function MCPSettings({
           .join("\n")
       : "";
     setEditServerEnv(envString);
+    setEditApiKey("");
     setEditApprovalMode(config.defaultToolsApprovalMode || "auto");
     const reviewedTools = config.reviewedReadOnlyTools?.join("\n") ?? "";
     setEditReviewedReadOnlyTools(reviewedTools);
@@ -833,6 +836,7 @@ export function MCPSettings({
       await invokeMcpApi("updateMCPServer", editingServer, {
         args: args.length > 0 ? args : undefined,
         env: Object.keys(env).length > 0 ? env : undefined,
+        ...mcpApiKeyUpdate(config?.auth, editApiKey),
         defaultToolsApprovalMode: editApprovalMode,
         ...(editReviewedReadOnlyTools !== readReviewBaseline.text
           ? {
@@ -1014,6 +1018,8 @@ export function MCPSettings({
   if (loading) {
     return <div className="settings-loading">Loading MCP settings...</div>;
   }
+
+  const editedServer = settings?.servers.find((server) => server.id === editingServer);
 
   return (
     <div className="mcp-settings">
@@ -2158,6 +2164,11 @@ export function MCPSettings({
               </button>
             </div>
             <div className="mcp-modal-content">
+              <McpApiKeyField
+                auth={editedServer?.auth}
+                value={editApiKey}
+                onChange={setEditApiKey}
+              />
               <div className="settings-field">
                 <label htmlFor="mcp-tool-approval-mode">Tool approvals</label>
                 <select

@@ -52,7 +52,9 @@ A provider that needs its own sign-in, request format or background service is a
 
 For a server you or the vendor runs. Nothing is installed on the person's computer. [#1315](https://github.com/CoWork-OS/CoWork-OS/pull/1315) is a complete example.
 
-The server must use streamable HTTP. If it needs a sign-in, that must be MCP OAuth with dynamic client registration, because the app has no client id or key for your service.
+The server must use streamable HTTP. If it needs a sign-in, use MCP OAuth with dynamic client registration, because the app has no client id or key for your service. A server that only takes the person's own API key in a header uses `remoteAuth: "api-key"` with `apiKeyHeader`. It is installed turned off, and the key is entered under **Configure**.
+
+If its tools can rent machines or spend the person's money in another way without a published price, add it to `src/electron/mcp/server-cost-policy.ts` too, so each such call asks.
 
 1. `src/electron/mcp/registry/hosted-mcp-servers.ts`: add the entry in alphabetical order. `homepage` is the page that documents the server. Leave `tools` empty: the server reports its tools once connected.
 2. `src/electron/mcp/__tests__/MCPRegistryManager.test.ts`: raise the counts of hosted servers, and of those with OAuth if yours uses it.

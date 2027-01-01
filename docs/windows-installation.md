@@ -75,3 +75,10 @@ Open **Settings > Apps > Installed apps**, find **CoWork OS**, and choose **Unin
 ## First start
 
 Choose how to power AI; [Getting Started](getting-started.md) walks through the first task.
+
+After installing, check that the first start worked:
+
+- [ ] CoWork OS opens on its own after the PowerShell installer finishes, or opens from the Start menu. You should see the **Welcome to CoWork** screen.
+- [ ] The installer output ends with `CoWork OS <version> installed.` That version is the release you installed. You can also confirm it under **Settings > Apps > Installed apps > CoWork OS**.
+- [ ] From the welcome screen, either connect an account, API or local model, personalize first, try an offline sample, or choose **Start without AI** to explore before connecting anything.
+- [ ] If a security notice appears before the main window, read it and choose **I understand the risks** to continue. Declining it leaves CoWork OS closed to use until you accept.

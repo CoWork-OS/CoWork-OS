@@ -13,6 +13,7 @@ import {
   isClickableTarget,
   isTypingTarget,
   keyEventFromModalDialog,
+  keyEventIsForCard,
   openNextQuestion,
   openPreviousQuestion,
   replyFieldEnterAction,
@@ -25,6 +26,7 @@ import {
   typedAnswerRow,
 } from "./structured-input-flow";
 import type {
+  CardKeys,
   InputRequestAnswers,
   StructuredInputFlow,
   StructuredInputStep,
@@ -79,6 +81,7 @@ interface StructuredQuestionCardProps {
   questions: readonly StructuredQuestion[];
   onSubmit: (answers: InputRequestAnswers) => void;
   onDismiss: () => void;
+  keys?: CardKeys;
 }
 
 /**
@@ -91,6 +94,7 @@ export function StructuredQuestionCard({
   questions,
   onSubmit,
   onDismiss,
+  keys = "window",
 }: StructuredQuestionCardProps) {
   const [flow, setFlow] = useState<StructuredInputFlow>(EMPTY_STRUCTURED_INPUT_FLOW);
   const baseId = useId();
@@ -171,6 +175,7 @@ export function StructuredQuestionCard({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!keyEventIsForCard(keys, cardRef.current, event.target)) return;
       // A modal on top (e.g. the image lightbox) handles Esc and the other shortcuts itself.
       if (event.isComposing || keyEventFromModalDialog(event.target)) return;
       if (event.key === "Escape") {

@@ -49,6 +49,21 @@ describe("the updates of a session", () => {
     ]);
   });
 
+  it("leaves out the line over a permission card, whose buttons are not below it here", () => {
+    const updates = updatesOfSession([
+      says(1, "I need one package."),
+      says(
+        2,
+        "I need your decision before I can continue. Choose **Deny** or **Allow once** below.",
+        {
+          source: "assistant_approval_request",
+        },
+      ),
+      ran(3, "run_command"),
+    ]);
+    expect(updates).toMatchObject([{ text: "I need one package.", commands: 1 }]);
+  });
+
   it("shows work without a word, in stretches", () => {
     const updates = updatesOfSession([
       event("user_message", 0, {}),

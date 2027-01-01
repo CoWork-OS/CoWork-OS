@@ -11436,6 +11436,11 @@ export function App() {
                     setCurrentView("settings");
                   }}
                   onNotify={addToast}
+                  requests={{
+                    pending: pendingInputRequests,
+                    tasks,
+                    respond: handleInputRequestResponse,
+                  }}
                 />
               ) : currentView === "missionControl" ? (
                 <main className="main-content mission-control-main">

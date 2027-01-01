@@ -74,6 +74,16 @@ describe("the briefing", () => {
     expect(text).not.toContain("studio_");
   });
 
+  it("has questions of programs an agent started passed on to the director", () => {
+    const rule = "send the director its exact words with";
+    expect(buildBriefing(input())).toContain(`${rule} studio_send`);
+    expect(buildBriefing(input({ onServer: true }))).toContain(`${rule} \`studio send\``);
+    const project = { ...film, kind: "writing" } as StudioFilm;
+    expect(buildBriefing(input({ film: project }))).toContain(`${rule} studio_send`);
+    // It can start no program but `studio`.
+    expect(buildBriefing(input({ onServer: true, onlyStudioCommand: true }))).not.toContain(rule);
+  });
+
   it.each([false, true])("stays below the limit with everything full (server: %s)", (onServer) => {
     const long = { ...film, name: "N".repeat(80), brief: "b ".repeat(4_000) };
     const text = buildBriefing(

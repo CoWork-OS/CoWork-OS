@@ -6,6 +6,7 @@
  *
  *   StudioHome                         no film open
  *   FilmHeader, FilmStrip              above every tab of a film
+ *   AgentRequests                      what the crew's sessions ask the person, above every tab
  *   ShotsTab, CrewTab, MachinesView, ReviewTab
  *   ChannelPanel                       beside the tabs from 1100 px, a tab of its own below that
  *   ConversationSheet                  an agent on a server
@@ -40,6 +41,7 @@ import {
   type StudioRead,
 } from "../../state/film-studio-store";
 import type { SettingsTarget } from "../SettingsNav/settings-pages";
+import { AgentRequests, type SessionRequests } from "./AgentRequests";
 import { ChannelPanel } from "./ChannelPanel";
 import { ChannelResizeHandle } from "./ChannelResizeHandle";
 import { ConversationSheet } from "./ConversationSheet";
@@ -96,6 +98,8 @@ export interface StudioViewProps {
   onOpenSession: (taskId: string) => void;
   onOpenSettings: (target: SettingsTarget) => void;
   onNotify: (toast: Omit<ToastNotification, "id">) => void;
+  /** Open permission cards and questions of all sessions. */
+  requests: SessionRequests;
 }
 
 export function StudioView({ tabs, ...props }: StudioViewProps) {
@@ -121,6 +125,7 @@ function StudioPane({
   onOpenSession,
   onOpenSettings,
   onNotify,
+  requests,
 }: Omit<StudioViewProps, "tabs"> & { paneId: string }) {
   const rootRef = useRef<HTMLElement>(null);
   const [place, setPlace] = useState<StudioPlace>(() => places.get(paneId) ?? HOME);
@@ -227,6 +232,7 @@ function StudioPane({
               key={snapshot.film.id}
               snapshot={snapshot}
               context={context}
+              requests={requests}
               error={film.error}
               onRetry={() => void film.refresh()}
               place={place}
@@ -329,6 +335,7 @@ function FilmLoader({
 export function FilmPage({
   snapshot,
   context,
+  requests,
   error,
   onRetry,
   place,
@@ -339,6 +346,7 @@ export function FilmPage({
 }: {
   snapshot: StudioPageData;
   context: StudioPageContext;
+  requests: SessionRequests;
   /** The newest read failed; the page shows older data. */
   error: string | null;
   onRetry: () => void;
@@ -478,6 +486,12 @@ export function FilmPage({
           />
         )}
       </div>
+      <AgentRequests
+        requests={requests}
+        seats={seats}
+        onOpen={openSeat}
+        onOpenIntegrations={() => context.openSettings({ tab: "mcp" })}
+      />
       <div className="fs-film-body" data-channel={channelBeside ? "side" : undefined}>
         <TabPanel
           idBase={idBase}

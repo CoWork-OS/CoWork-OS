@@ -200,6 +200,18 @@ desktop app.
   turned on stay as they are, and an agent whose session you deleted still needs your message.
 - Follow the terms of your plan, and check that they cover agents that start by themselves.
 
+When an agent on this computer needs your permission or asks you something, its card appears under
+the tabs, whichever tab is open. Answer it there: it is the same card as in the agent's session,
+and an answer in one place counts in both. If several agents wait, you see the oldest request
+first, and the arrow shows the next one. Keys such as Esc and Enter count only after you clicked
+into the card.
+
+A program that an agent starts by itself, such as a tool from its own command line, can ask a
+question that CoWork OS never sees. Agents are told to send you its exact words in the channel and
+to leave the answer to you. To get a card instead, connect the tool in CoWork OS and turn on
+[**Let … use my connectors and skills**](claude-code-runtime.md#your-connectors-and-skills) for
+that agent.
+
 **Latest work**, under the agents, shows what they do in their own sessions, newest first: what
 each one wrote about its work, a line with what it ran, read and wrote since, and the pictures it
 made or looked at. Click a picture to see it large. An agent that works for a while without a word

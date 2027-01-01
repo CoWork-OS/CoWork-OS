@@ -5,7 +5,9 @@ import {
 } from "../ApprovalDraftReview";
 import { ApprovalActionCard } from "../ApprovalActionCard/ApprovalActionCard";
 import { AppAccessCard } from "../AppAccessCard/AppAccessCard";
+import { RentalApprovalCard } from "../RentalApprovalCard/RentalApprovalCard";
 import { normalizeApprovalAppCard } from "../../../shared/approval-app-card";
+import { normalizeApprovalRentalCard } from "../../../shared/approval-rental-card";
 import {
   actionCardButtonLabel,
   normalizeApprovalActionCard,
@@ -228,6 +230,13 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
         : undefined,
     [activeQuestion, questions.length],
   );
+  const rentalCard = useMemo(
+    () =>
+      questions.length === 1 && activeQuestion?.id === ASSISTANT_APPROVAL_QUESTION_ID
+        ? normalizeApprovalRentalCard(activeQuestion.rentalCard)
+        : undefined,
+    [activeQuestion, questions.length],
+  );
   const activeIsResponsibilityReview =
     activeQuestion?.id === RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID;
   const actionCard = useMemo(
@@ -238,6 +247,7 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
     questions.length === 1 &&
     activeQuestion?.id === ASSISTANT_APPROVAL_QUESTION_ID &&
     !appCard &&
+    !rentalCard &&
     !actionCard;
   const captured = useInlineApprovalDraftReview({ request }, isPlainApproval);
   const changes = isPlainApproval ? activeQuestion?.preview?.changes : undefined;
@@ -327,7 +337,8 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
       // A modal on top (e.g. the image lightbox) handles Esc and the other shortcuts itself.
       if (keyEventFromModalDialog(event.target)) return;
 
-      const appDecision = appCard && appCardKeyDecision(event, document.activeElement);
+      const appDecision =
+        (appCard || rentalCard) && appCardKeyDecision(event, document.activeElement);
       if (appDecision) {
         const option = activeQuestion.options.find((entry) =>
           entry.label.trim().toLowerCase().startsWith(appDecision),
@@ -439,6 +450,7 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
     onDismiss,
     onSubmit,
     questions,
+    rentalCard,
     selectedOptionByQuestion,
     selectWithKey,
     updateSelection,
@@ -579,6 +591,26 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
               {approvalDetails}
               {otherField}
             </AppAccessCard>
+          </div>
+        </div>
+      );
+    }
+    if (rentalCard) {
+      return (
+        <div className="input-request-composer-shell" role="region" aria-label="Your input needed">
+          <div
+            ref={cardRef}
+            className="input-request-card input-request-card-inline input-request-card-approval input-request-card-app"
+          >
+            <RentalApprovalCard
+              card={rentalCard}
+              options={visibleOptions}
+              selected={activeSelected}
+              onChoose={submitOption}
+              replyActions={activeOtherSelected ? replyActions : undefined}
+            >
+              {otherField}
+            </RentalApprovalCard>
           </div>
         </div>
       );

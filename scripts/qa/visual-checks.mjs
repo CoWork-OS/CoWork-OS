@@ -35,13 +35,8 @@ export default async function ({ relaunch, seeded, profile, shot }) {
   const start = async (s, fromPanel = false) => {
     let preview;
     if (fromPanel) {
-      await page.locator(".title-bar-more-btn").click();
-      await page.locator(".title-bar-more-item").filter({ hasText: "Files" }).first().click();
-      await page.locator(".session-dashboard-preview-trigger").click();
-      const tools = page.locator(".session-dashboard-preview");
-      assert.ok((await tools.textContent()).includes(s.branch));
-      await tools.getByRole("button", { name: "Start", exact: true }).click();
-      await tools.getByRole("button", { name: "Open", exact: true }).waitFor();
+      await page.locator(".run-app-button").click();
+      await page.locator(".run-app-button").filter({ hasText: "Running" }).waitFor();
       preview = (
         await page.evaluate(
           (workspaceId) => window.electronAPI.listLocalPreviews(workspaceId),
@@ -75,8 +70,9 @@ export default async function ({ relaunch, seeded, profile, shot }) {
   };
   const open = async (preview, fromPanel = false) => {
     if (fromPanel) {
+      await page.locator(".run-app-button").click();
       await page
-        .locator(".session-dashboard-preview")
+        .locator(".run-app-panel")
         .getByRole("button", { name: "Open", exact: true })
         .click();
     } else {

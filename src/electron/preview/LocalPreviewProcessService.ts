@@ -14,6 +14,7 @@ import type {
 } from "../../shared/local-preview";
 import { createLogger } from "../utils/logger";
 import { relativePathEscapes } from "../utils/path-containment";
+import { listeningPorts } from "./listening-ports";
 
 const logger = createLogger("LocalPreviewProcessService");
 
@@ -54,6 +55,12 @@ const MAX_LOG_LINE_LENGTH = 8_000;
 const HEALTH_TIMEOUT_MS = 1_500;
 const START_HEALTH_TIMEOUT_MS = 12_000;
 const STOP_PROCESS_TIMEOUT_MS = 1_500;
+/** A first compile or a slow disk takes longer than a template's own start. */
+const LAUNCH_TIMEOUT_MS = 90_000;
+const INSTALL_TIMEOUT_MS = 10 * 60_000;
+/** An error page, or a server without a page at "/", counts as started once it stays that way. */
+const OTHER_ANSWER_MS = 3_000;
+const LOOK_FOR_PORT_MS = 1_500;
 const HOST_PLACEHOLDER = "${HOST}";
 const PORT_PLACEHOLDER = "${PORT}";
 const SENSITIVE_LOG_PATTERN =
@@ -81,7 +88,19 @@ const PREVIEW_ENV_KEYS = new Set([
   "WINDIR",
 ]);
 
+/** What the Run button starts in place of a template. Built in the main process only. */
+export interface PreviewLaunch {
+  executable: string;
+  args: string[];
+  label: string;
+  /** PATH of the person's terminal. */
+  path: string;
+  /** Install the project's packages first. */
+  installArgs?: string[];
+}
+
 type LaunchRequest = LocalPreviewStartRequest & {
+  launch?: PreviewLaunch;
   workspacePath: string;
   checkoutKey?: string;
   branch?: string;
@@ -91,7 +110,7 @@ type PreviewRuntime = {
   key: string;
   info: LocalPreviewProcessInfo;
   request: LaunchRequest;
-  child: ChildProcess;
+  child?: ChildProcess;
   stopRequested: boolean;
   logListeners: Map<string, (event: LocalPreviewLogEvent) => void>;
 };
@@ -101,6 +120,7 @@ export interface LocalPreviewProcessServiceDeps {
   spawnProcess?: typeof spawn;
   allowLocalPreviewUrl?: (url: string, taskId?: string) => void;
   revokeLocalPreviewUrl?: (url: string, taskId?: string) => void;
+  findPorts?: typeof listeningPorts;
   now?: () => number;
 }
 
@@ -131,7 +151,10 @@ function isTemplateId(value: unknown): value is LocalPreviewTemplateId {
   return LOCAL_PREVIEW_TEMPLATES.some((template) => template.id === value);
 }
 
-function substituteTemplate(template: LocalPreviewCommandTemplate, port: number): string[] {
+function substituteTemplate(
+  template: Pick<LocalPreviewCommandTemplate, "args">,
+  port: number,
+): string[] {
   return template.args.map((arg) =>
     arg.replaceAll(HOST_PLACEHOLDER, LOCAL_PREVIEW_HOST).replaceAll(PORT_PLACEHOLDER, String(port)),
   );
@@ -157,13 +180,16 @@ function appendLogLines(existing: string[], output: string): string[] {
   return [...existing, ...lines].slice(-MAX_LOG_LINES);
 }
 
-function buildPreviewEnvironment(port: number): NodeJS.ProcessEnv {
+function buildPreviewEnvironment(port: number, searchPath?: string): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (PREVIEW_ENV_KEYS.has(key) || /^LC_[A-Z0-9_]+$/.test(key)) {
       environment[key] = value;
     }
   }
+  if (searchPath) environment.PATH = searchPath;
+  // The output is shown as plain text.
+  environment.NO_COLOR = "1";
   environment.HOST = LOCAL_PREVIEW_HOST;
   environment.HOSTNAME = LOCAL_PREVIEW_HOST;
   environment.PORT = String(port);
@@ -223,6 +249,12 @@ async function waitForProcessExit(child: ChildProcess): Promise<void> {
   }
 }
 
+function describeSpawnError(error: Error, launch?: PreviewLaunch): string {
+  return launch && (error as NodeJS.ErrnoException).code === "ENOENT"
+    ? `${launch.executable} isn't installed, or your terminal doesn't find it either.`
+    : error.message;
+}
+
 async function resolveDirectory(rawPath: string): Promise<string> {
   const resolved = await fs.realpath(rawPath);
   const stat = await fs.stat(resolved);
@@ -258,26 +290,33 @@ async function checkUrl(
 ): Promise<{
   ok: boolean;
   statusCode?: number;
+  /** The answer is a page, and not an API's. */
+  html?: boolean;
   latencyMs: number;
   error?: string;
 }> {
   const startedAt = Date.now();
   return await new Promise((resolve) => {
     let settled = false;
-    const finish = (result: { ok: boolean; statusCode?: number; error?: string }) => {
+    const finish = (result: {
+      ok: boolean;
+      statusCode?: number;
+      html?: boolean;
+      error?: string;
+    }) => {
       if (settled) return;
       settled = true;
       resolve({ ...result, latencyMs: Date.now() - startedAt });
     };
     const request = http.get(url, { timeout: timeoutMs }, (response) => {
-      response.resume();
-      response.once("end", () => {
-        const statusCode = response.statusCode;
-        finish({
-          ok: typeof statusCode === "number" && statusCode >= 200 && statusCode < 400,
-          statusCode,
-        });
+      // The first line answers it. A page that keeps streaming would never end.
+      const statusCode = response.statusCode;
+      finish({
+        ok: typeof statusCode === "number" && statusCode >= 200 && statusCode < 400,
+        statusCode,
+        html: /^text\/html\b/i.test(response.headers["content-type"] ?? ""),
       });
+      response.destroy();
     });
     request.once("error", (error) => finish({ ok: false, error: error.message }));
     request.once("timeout", () => {
@@ -292,6 +331,7 @@ export class LocalPreviewProcessService {
   private readonly spawnProcess: typeof spawn;
   private readonly allowLocalPreviewUrl?: (url: string, taskId?: string) => void;
   private readonly revokeLocalPreviewUrl?: (url: string, taskId?: string) => void;
+  private readonly findPorts: typeof listeningPorts;
   private readonly now: () => number;
   private readonly runtimes = new Map<string, PreviewRuntime>();
   private readonly runtimeIdsByKey = new Map<string, string>();
@@ -302,6 +342,7 @@ export class LocalPreviewProcessService {
     this.spawnProcess = deps.spawnProcess || spawn;
     this.allowLocalPreviewUrl = deps.allowLocalPreviewUrl;
     this.revokeLocalPreviewUrl = deps.revokeLocalPreviewUrl;
+    this.findPorts = deps.findPorts || listeningPorts;
     this.now = deps.now || Date.now;
   }
 
@@ -353,7 +394,8 @@ export class LocalPreviewProcessService {
     identity?: Pick<LaunchRequest, "checkoutKey" | "branch">,
   ): Promise<LocalPreviewProcessInfo> {
     const runtime = this.getRuntime(previewId);
-    const request = { ...runtime.request };
+    const { launch, ...rest } = runtime.request;
+    const request = { ...rest, launch: launch && { ...launch, installArgs: undefined } };
     await this.stop(previewId);
     return await this.start({ ...request, ...identity, workspacePath: runtime.info.workspacePath });
   }
@@ -361,12 +403,12 @@ export class LocalPreviewProcessService {
   async stop(previewId: string): Promise<LocalPreviewProcessInfo> {
     const runtime = this.getRuntime(previewId);
     runtime.stopRequested = true;
-    killProcessTree(runtime.child);
-    await waitForProcessExit(runtime.child);
+    await this.endChild(runtime);
     this.revokeLocalPreviewUrl?.(runtime.info.url, runtime.info.taskId);
     runtime.info = {
       ...runtime.info,
       status: "stopped",
+      installing: undefined,
       updatedAt: this.now(),
     };
     if (this.runtimeIdsByKey.get(runtime.key) === previewId) {
@@ -419,7 +461,8 @@ export class LocalPreviewProcessService {
   ): Promise<LocalPreviewProcessInfo> {
     const template = this.templates.find((candidate) => candidate.id === request.templateId)!;
     const port = await allocateLoopbackPort(normalizePort(request.port));
-    const args = substituteTemplate(template, port);
+    const launch = request.launch;
+    const args = substituteTemplate(launch ?? template, port);
     const healthPath = normalizeHealthPath(request.healthPath);
     const url = `http://${LOCAL_PREVIEW_HOST}:${port}/`;
     const healthUrl = new URL(healthPath, url).href;
@@ -434,7 +477,7 @@ export class LocalPreviewProcessService {
       checkoutKey: request.checkoutKey,
       branch: request.branch,
       templateId: request.templateId,
-      command: formatCommand(template, args),
+      command: launch?.label ?? formatCommand(template, args),
       host: LOCAL_PREVIEW_HOST,
       port,
       url,
@@ -445,41 +488,58 @@ export class LocalPreviewProcessService {
       updatedAt: now,
       logs: [],
     };
-    const child = this.spawnProcess(template.executable, args, {
-      cwd: request.workingDirectory,
-      env: buildPreviewEnvironment(port),
-      shell: false,
-      detached: process.platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
+    const environment = buildPreviewEnvironment(port, launch?.path);
+    const spawnHere = (executable: string, argv: string[]) =>
+      this.spawnProcess(executable, argv, {
+        cwd: request.workingDirectory,
+        env: environment,
+        // On Windows package managers are .cmd files, which only a shell starts. Every word of
+        // the command is the app's own: a program name, fixed options, an address and a port.
+        shell: process.platform === "win32" && launch !== undefined,
+        detached: process.platform !== "win32",
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
     const runtime: PreviewRuntime = {
       key: `${request.workspaceId}:${request.workingDirectory}`,
-      info: { ...info, pid: child.pid },
+      info,
       request: { ...request },
-      child,
       stopRequested: false,
       logListeners: new Map(),
     };
     this.runtimes.set(id, runtime);
     this.runtimeIdsByKey.set(runtime.key, id);
+    if (launch?.installArgs) await this.install(runtime, launch, spawnHere);
+    const child = spawnHere(launch?.executable ?? template.executable, args);
+    runtime.child = child;
+    runtime.info = { ...runtime.info, pid: child.pid };
     this.allowLocalPreviewUrl?.(url, request.taskId);
     this.attachOutput(runtime, "stdout", child.stdout);
     this.attachOutput(runtime, "stderr", child.stderr);
     child.once("error", (error) => {
-      this.updateAfterExit(runtime, null, error.message);
+      this.updateAfterExit(runtime, null, describeSpawnError(error, launch));
     });
     child.once("exit", (code) => {
       this.updateAfterExit(runtime, code ?? null);
     });
 
-    const healthDeadline = this.now() + START_HEALTH_TIMEOUT_MS;
+    const healthDeadline = this.now() + (launch ? LAUNCH_TIMEOUT_MS : START_HEALTH_TIMEOUT_MS);
+    let otherAnswerAt: number | undefined;
+    let lookForPortAt = this.now() + LOOK_FOR_PORT_MS;
     while (this.now() < healthDeadline) {
       if (runtime.info.status === "failed" || runtime.info.status === "stopped") break;
-      const result = await checkUrl(healthUrl, HEALTH_TIMEOUT_MS);
-      if (result.ok) {
+      const result = await checkUrl(runtime.info.healthUrl, HEALTH_TIMEOUT_MS);
+      if (!result.statusCode) otherAnswerAt = undefined;
+      else otherAnswerAt ??= this.now();
+      const settled = launch && otherAnswerAt && this.now() - otherAnswerAt >= OTHER_ANSWER_MS;
+      // It may have ended while the page was asked for.
+      if ((result.ok || settled) && runtime.info.status === "starting") {
         runtime.info = { ...runtime.info, status: "ready", updatedAt: this.now() };
         return this.cloneInfo(runtime.info);
+      }
+      if (launch && !result.statusCode && this.now() >= lookForPortAt) {
+        await this.followOwnPort(runtime);
+        lookForPortAt = this.now() + LOOK_FOR_PORT_MS;
       }
       await new Promise((resolve) => setTimeout(resolve, 150));
     }
@@ -489,19 +549,80 @@ export class LocalPreviewProcessService {
       );
     }
     runtime.stopRequested = true;
-    killProcessTree(runtime.child);
-    await waitForProcessExit(runtime.child);
+    await this.endChild(runtime);
     this.revokeLocalPreviewUrl?.(runtime.info.url, runtime.info.taskId);
     runtime.info = {
       ...runtime.info,
       status: "failed",
-      lastError: "Local preview process did not become healthy before the startup timeout.",
+      lastError: launch
+        ? "The app was stopped after 90 seconds, because it showed no page at the port in PORT."
+        : "Local preview process did not become healthy before the startup timeout.",
       updatedAt: this.now(),
     };
     if (this.runtimeIdsByKey.get(runtime.key) === runtime.info.id) {
       this.runtimeIdsByKey.delete(runtime.key);
     }
     throw new Error(runtime.info.lastError);
+  }
+
+  private async endChild(runtime: PreviewRuntime): Promise<void> {
+    if (!runtime.child) return;
+    killProcessTree(runtime.child);
+    await waitForProcessExit(runtime.child);
+  }
+
+  /** Installs the packages, and throws with the preview marked as failed when that didn't work. */
+  private async install(
+    runtime: PreviewRuntime,
+    launch: PreviewLaunch,
+    spawnHere: (executable: string, args: string[]) => ChildProcess,
+  ): Promise<void> {
+    const child = spawnHere(launch.executable, launch.installArgs!);
+    runtime.child = child;
+    runtime.info = { ...runtime.info, installing: true, pid: child.pid };
+    this.attachOutput(runtime, "stdout", child.stdout);
+    this.attachOutput(runtime, "stderr", child.stderr);
+    const problem = await new Promise<string | null>((resolve) => {
+      const timer = setTimeout(() => {
+        void this.endChild(runtime);
+        resolve("Installing the packages took longer than 10 minutes, so it was stopped.");
+      }, INSTALL_TIMEOUT_MS);
+      child.once("error", (error) => {
+        clearTimeout(timer);
+        resolve(describeSpawnError(error, launch));
+      });
+      child.once("close", (code) => {
+        clearTimeout(timer);
+        resolve(code === 0 ? null : "The packages couldn't be installed.");
+      });
+    });
+    runtime.info = { ...runtime.info, installing: undefined };
+    if (!problem && !runtime.stopRequested) return;
+    const shown = runtime.stopRequested ? undefined : (problem ?? undefined);
+    this.updateAfterExit(runtime, child.exitCode, shown);
+    throw new Error(shown ?? "The app was stopped.");
+  }
+
+  /** Some projects fix their own port. Follow the app there, but only to a port it opened. */
+  private async followOwnPort(runtime: PreviewRuntime): Promise<void> {
+    if (!runtime.child?.pid) return;
+    const ports = await this.findPorts(runtime.child.pid);
+    let other: string | undefined;
+    for (const { port, ipv4 } of ports) {
+      const url = `http://${ipv4 ? LOCAL_PREVIEW_HOST : "localhost"}:${port}/`;
+      const result = await checkUrl(url);
+      if (result.html) return this.moveTo(runtime, port, url);
+      // An API or a reload socket beside the page also answers. The page may still be starting.
+      if (result.statusCode) other ??= url;
+    }
+    if (other && ports.length === 1) this.moveTo(runtime, ports[0]!.port, other);
+  }
+
+  private moveTo(runtime: PreviewRuntime, port: number, url: string): void {
+    if (runtime.stopRequested || runtime.info.status !== "starting") return;
+    this.revokeLocalPreviewUrl?.(runtime.info.url, runtime.info.taskId);
+    this.allowLocalPreviewUrl?.(url, runtime.info.taskId);
+    runtime.info = { ...runtime.info, port, url, healthUrl: url, updatedAt: this.now() };
   }
 
   private attachOutput(
@@ -534,7 +655,10 @@ export class LocalPreviewProcessService {
       status: runtime.stopRequested ? "stopped" : "failed",
       exitCode,
       lastError:
-        error || (runtime.stopRequested ? undefined : `Preview exited with code ${exitCode}.`),
+        error ||
+        (runtime.stopRequested
+          ? undefined
+          : `${runtime.request.launch ? "The app ended" : "Preview exited"} with code ${exitCode}.`),
       updatedAt: this.now(),
     };
     if (this.runtimeIdsByKey.get(runtime.key) === runtime.info.id) {

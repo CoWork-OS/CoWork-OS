@@ -103,8 +103,7 @@ html.visual-calm .right-panel {
     .context-row,
     .context-detail-name,
     .in-flight-row,
-    .session-members-card-trigger,
-    .session-dashboard-preview-trigger
+    .session-members-card-trigger
   ):focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: -2px;
@@ -119,8 +118,7 @@ html.visual-calm .right-panel {
     .context-detail,
     .collab-agent-summary-row,
     .in-flight-row,
-    .session-members-card-trigger,
-    .session-dashboard-preview-trigger
+    .session-members-card-trigger
   ) {
   display: flex;
   align-items: center;
@@ -144,8 +142,7 @@ html.visual-calm .right-panel {
   :is(
     .context-row,
     .in-flight-row,
-    .session-members-card-trigger,
-    .session-dashboard-preview-trigger
+    .session-members-card-trigger
   ) {
   cursor: pointer;
 }
@@ -157,8 +154,7 @@ html.visual-calm .right-panel {
     .context-connector,
     button.collab-agent-summary-row,
     .in-flight-row,
-    .session-members-card-trigger,
-    .session-dashboard-preview-trigger
+    .session-members-card-trigger
   ):hover {
   background: var(--panel-row-hover);
 }
@@ -353,18 +349,14 @@ html.visual-calm .right-panel {
   color: var(--color-error);
 }
 
-/* ---------- Share and local preview ---------- */
-.right-panel > :is(.session-members-card-trigger, .session-dashboard-preview-trigger) {
+/* ---------- Share ---------- */
+.right-panel > .session-members-card-trigger {
   width: calc(100% - 16px);
   margin: 12px 8px 0;
   color: var(--right-panel-text-secondary);
 }
 
-.right-panel > .session-dashboard-preview-trigger {
-  margin: 0 8px 12px;
-}
-
-.right-panel > :is(.session-members-card-trigger, .session-dashboard-preview-trigger) svg {
+.right-panel > .session-members-card-trigger svg {
   flex: 0 0 16px;
   color: var(--right-panel-text-muted);
 }

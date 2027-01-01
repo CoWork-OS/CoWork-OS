@@ -1,7 +1,8 @@
 import * as fs from "node:fs/promises";
+import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   LocalPreviewProcessService,
   type LocalPreviewProcessServiceDeps,
@@ -107,4 +108,98 @@ describe("LocalPreviewProcessService", () => {
       }),
     ).rejects.toThrow("between 1024 and 65535");
   });
+
+  const node = (script: string) => ["-e", script];
+  const serve = (port: string, type = "text/html", status = 200) =>
+    `require('node:http').createServer((q,r)=>{r.writeHead(${status},{'content-type':'${type}'});r.end('x')}).listen(${port},'127.0.0.1')`;
+  async function setUp(deps: LocalPreviewProcessServiceDeps = {}) {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cowork-project-run-"));
+    const service = new LocalPreviewProcessService(deps);
+    cleanup.push(async () => {
+      await service.stopAll();
+      await fs.rm(root, { recursive: true, force: true });
+    });
+    const run = (args: string[], installArgs?: string[], executable = process.execPath) =>
+      service.start({
+        taskId: "task-1",
+        workspaceId: "workspace-1",
+        workspacePath: root,
+        templateId: "npm-dev",
+        launch: {
+          executable,
+          args,
+          label: "npm run dev",
+          path: process.env.PATH ?? "",
+          installArgs,
+        },
+      });
+    return { root, service, run };
+  }
+
+  it("follows an app to the port it fixed itself, and to the page beside an API", async () => {
+    const allowed: string[] = [];
+    const revoked: string[] = [];
+    const ports: number[] = [];
+    const { run } = await setUp({
+      allowLocalPreviewUrl: (url) => allowed.push(url),
+      revokeLocalPreviewUrl: (url) => revoked.push(url),
+      findPorts: async () => ports.map((port) => ({ port, ipv4: true })),
+    });
+    const free = async () => {
+      const server = net.createServer().listen(0, "127.0.0.1");
+      await new Promise((resolve) => server.once("listening", resolve));
+      const { port } = server.address() as net.AddressInfo;
+      await new Promise((resolve) => server.close(resolve));
+      return port;
+    };
+    ports.push(await free(), await free());
+    const started = await run(
+      node(`${serve(String(ports[0]), "application/json")};${serve(String(ports[1]))}`),
+    );
+    expect(started).toMatchObject({ status: "ready", port: ports[1], command: "npm run dev" });
+    expect(started.url).toBe(`http://127.0.0.1:${ports[1]}/`);
+    expect(allowed.at(-1)).toBe(started.url);
+    expect(revoked).toEqual([allowed[0]]);
+  }, 20_000);
+
+  it("shows an app whose first page is an error", async () => {
+    const { run } = await setUp();
+    expect((await run(node(serve("process.env.PORT", "text/html", 500)))).status).toBe("ready");
+  }, 20_000);
+
+  it("installs first, and says what went wrong when it can't", async () => {
+    const { root, service, run } = await setUp();
+    const mark = path.join(root, "installed");
+    const install = node(`require('node:fs').writeFileSync(${JSON.stringify(mark)},'')`);
+    const app = node(
+      `if(!require('node:fs').existsSync(${JSON.stringify(mark)}))process.exit(3);${serve("process.env.PORT")}`,
+    );
+    await expect(run(app)).rejects.toThrow("ended with code 3");
+    await expect(run(app, node("console.log('no network');process.exit(1)"))).rejects.toThrow(
+      "couldn't be installed",
+    );
+    expect(service.list().at(-1)).toMatchObject({ status: "failed", logs: ["no network"] });
+    const started = await run(app, install);
+    expect(started.status).toBe("ready");
+    expect(started.installing).toBeUndefined();
+    await service.stop(started.id);
+    await expect(run(app, undefined, "no-such-manager")).rejects.toThrow("isn't installed");
+  }, 30_000);
+
+  it("stops while it installs, and starts nothing after that", async () => {
+    const { root, service, run } = await setUp();
+    const mark = path.join(root, "ran");
+    const running = run(
+      node(`require('node:fs').writeFileSync(${JSON.stringify(mark)},'')`),
+      node("setInterval(()=>{},1000)"),
+    );
+    const ended = expect(running).rejects.toThrow("The app was stopped.");
+    await vi.waitFor(() => expect(service.list()[0]?.installing).toBe(true));
+    const stopped = await service.stop(service.list()[0]!.id);
+    await ended;
+    expect(stopped.status).toBe("stopped");
+    expect(service.list()[0]?.status).toBe("stopped");
+    expect(service.list()[0]?.lastError).toBeUndefined();
+    await expect(fs.access(mark)).rejects.toThrow();
+  }, 20_000);
 });

@@ -137,6 +137,54 @@ describe("browser guards before first remote load", () => {
     expect(await decide("ws://loopback.example.com:5173/")).toEqual({ cancel: true });
     delete fixtures.dns["loopback.example.com"];
   });
+  it("opens each session's own local app while another session's tab is alive", async () => {
+    const first = contents();
+    const manager = new BrowserSessionManager();
+    const register = async (taskId: string, id: number, port: number) => {
+      fixtures.contents = { ...first.value, id };
+      manager.setAccessPolicy(taskId, { networkEnabled: true, accessNetworkMode: "enabled" });
+      await manager.registerElectronWorkbenchSession({
+        taskId,
+        webContentsId: id,
+        url: "about:blank",
+        sessionId: "default",
+      });
+      manager.allowUserLocalPreviewUrl(taskId, `http://127.0.0.1:${port}/`, "default");
+    };
+    await register("one", 7, 5173);
+    const [assertDestination, options] = vi.mocked(createBrowserNetworkProxy).mock.calls.at(-1)!;
+    await register("two", 8, 4321);
+    for (const port of [5173, 4321]) {
+      expect(() => assertDestination(`http://127.0.0.1:${port}/app.js`)).not.toThrow();
+      expect(options!.allowsLoopback!(`http://127.0.0.1:${port}`)).toBe(true);
+    }
+    expect(options!.allowsLoopback!("http://127.0.0.1:9999")).toBe(false);
+    // Neither tab reaches the other's app, and a request from no tab reaches none.
+    expect(first.request("http://127.0.0.1:5173/", 7)).toEqual({});
+    expect(first.request("http://127.0.0.1:4321/", 8)).toEqual({});
+    for (const [port, id] of [
+      [4321, 7],
+      [5173, 8],
+      [5173, -1],
+    ] as const) {
+      expect(first.request(`http://127.0.0.1:${port}/`, id)).toEqual({ cancel: true });
+    }
+    // For any other address one tab's stricter policy still holds for all of them.
+    manager.setAccessPolicy("two", { networkEnabled: true, accessNetworkMode: "disabled" });
+    expect(() => assertDestination("https://example.com")).toThrow();
+  });
+  it("shows a page again when the person asks, also while it is still alive", async () => {
+    const service = new BrowserWorkbenchService();
+    const send = vi.fn();
+    service.setMainWindow({ webContents: { send }, isDestroyed: () => false } as never);
+    const alive = { taskId: "one", sessionId: "app" } as never;
+    vi.spyOn(service, "getSession").mockReturnValue(alive);
+    const input = { taskId: "one", sessionId: "app", url: "http://127.0.0.1:5173/" };
+    expect(await service.requestOpen(input)).toBe(alive);
+    expect(send).not.toHaveBeenCalled();
+    expect(await service.requestOpen({ ...input, show: true })).toBe(alive);
+    expect(send).toHaveBeenCalledOnce();
+  });
   it("denies unregistered workers before any guest has loaded", () => {
     const { value, request } = contents();
     const manager = new BrowserSessionManager();

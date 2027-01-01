@@ -1,0 +1,160 @@
+/* Run, beside the session title, with a panel for what the app prints. */
+
+.run-app {
+  position: relative;
+  flex: 0 0 auto;
+  -webkit-app-region: no-drag;
+}
+
+.run-app-button.run-app-failed {
+  color: var(--color-error);
+}
+
+.run-app-dot {
+  width: 7px;
+  height: 7px;
+  margin: 0 3px;
+  border-radius: 50%;
+  background: var(--color-success);
+}
+
+.run-app-spin {
+  animation: run-app-spin 1s linear infinite;
+}
+
+@keyframes run-app-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.run-app-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: var(--layer-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 400px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md, 8px);
+  /* Opaque, as the menus beside it: the title bar's styles would let the conversation through. */
+  background: #1a1d23 !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  isolation: isolate;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.theme-light .run-app-panel {
+  background: #ffffff !important;
+  border-color: rgba(0, 0, 0, 0.12);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+}
+
+.run-app-panel p {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.run-app-panel code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+}
+
+.run-app-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.run-app-choice + .run-app-choice {
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.run-app-head,
+.run-app-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.run-app-head,
+.run-app-choice .run-app-actions:has(code) {
+  justify-content: space-between;
+}
+
+.run-app-problem {
+  color: var(--color-error);
+  overflow-wrap: anywhere;
+}
+
+.run-app-log {
+  max-height: 220px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--color-bg-secondary);
+  color: var(--color-text-secondary);
+  font: 11.5px/1.5 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.run-app-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 3px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text);
+  font: 520 12px/1.25 var(--font-ui);
+  cursor: pointer;
+}
+
+.run-app-actions button:hover {
+  background: var(--color-bg-hover);
+}
+
+.run-app-actions .run-app-primary {
+  border-color: transparent;
+  background: var(--color-accent);
+  color: var(--color-bg-primary);
+}
+
+.run-app-actions .run-app-primary:hover {
+  background: var(--color-accent-hover, var(--color-accent));
+}
+
+.run-app-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  font: 11.5px var(--font-mono);
+  cursor: pointer;
+}
+
+.run-app-link:hover {
+  text-decoration: underline;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run-app-spin {
+    animation: none;
+  }
+}

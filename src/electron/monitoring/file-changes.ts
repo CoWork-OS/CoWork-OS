@@ -72,7 +72,7 @@ export class FileChangeGatherer {
 
   /** Report everything gathered so far, without waiting. */
   flush(): void {
-    for (const workspaceId of [...this.gathering.keys()]) this.report(workspaceId);
+    for (const workspaceId of this.gathering.keys()) this.report(workspaceId);
   }
 
   private report(workspaceId: string): void {

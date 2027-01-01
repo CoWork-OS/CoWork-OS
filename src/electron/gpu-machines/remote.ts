@@ -178,7 +178,8 @@ export async function runMachineCommand(
 ): Promise<RunCommandResult> {
   assertCommand(input.command);
   const seconds = Math.min(MAX_GPU_RUN_SECONDS, Math.max(1, Math.round(input.timeoutSeconds)));
-  const id = randomBytes(8).toString("hex");
+  // Starts like the ids of the task's jobs, so that a look at the machine can tell whose it is.
+  const id = createJobId(input.workFolder.split("/").at(-1) ?? "", "command");
   const result = await run(
     machine,
     machineScript(machine, RUN_SCRIPT, [id, input.workFolder, `${seconds}s`, gpuList(input.gpus)]),
@@ -384,6 +385,47 @@ export async function stopJob(
   signal?: AbortSignal,
 ): Promise<void> {
   await run(machine, machineScript(machine, STOP_SCRIPT, [jobId]), { timeoutMs: 60_000, signal });
+}
+
+const RUNNING_SCRIPT = `
+cd "$base/.cowork/jobs" 2>/dev/null || { echo end; exit 0; }
+boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+for job in */; do
+  [ -f "\${job}pid" ] && [ ! -f "\${job}exit" ] || continue
+  [ "$(cat "\${job}boot" 2>/dev/null)" = "$boot" ] || continue
+  kill -0 "$(cat "\${job}pid")" 2>/dev/null && echo "job=\${job%/}"
+done
+for file in *.pid; do
+  [ -s "$file" ] && kill -0 "$(cat "$file")" 2>/dev/null && echo "command=\${file%.pid}"
+done
+echo end
+`;
+
+/**
+ * Everything CoWork started on a machine that still runs, whoever asked for it: jobs by their id,
+ * and commands somebody waits for. Throws when the machine did not answer in full.
+ */
+export async function listRunning(
+  run: RemoteRunner,
+  machine: GpuMachine,
+  signal?: AbortSignal,
+): Promise<{ jobs: string[]; commands: string[] }> {
+  const result = await run(machine, machineScript(machine, RUNNING_SCRIPT), {
+    timeoutMs: QUICK_TIMEOUT_MS,
+    signal,
+  });
+  const lines = result.stdout.split("\n").map((line) => line.trim());
+  if (!lines.includes("end")) {
+    throw new GpuMachineSshError(`${machine.name} did not report what runs there.`);
+  }
+  const named = (kind: string) =>
+    lines.filter((line) => line.startsWith(`${kind}=`)).map((line) => line.slice(kind.length + 1));
+  return { jobs: named("job"), commands: named("command") };
+}
+
+/** Whether a job or command id belongs to a task or its sub-agents. */
+export function isOfTask(id: string, rootTaskId: string): boolean {
+  return id.startsWith(`${createJobId(rootTaskId, "job").split("-")[0]}-`);
 }
 
 const LIST_JOBS_SCRIPT = `

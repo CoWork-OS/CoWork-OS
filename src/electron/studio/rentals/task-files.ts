@@ -11,8 +11,7 @@ import { createHash } from "crypto";
 import * as path from "path";
 import { z } from "zod";
 import { gpuJobName, type GpuMachine } from "../../../shared/gpu-machines";
-import { isGpuJobOver } from "../../gpu-machines/job-watcher";
-import { listJobIds, readJobStatus, workFolderFor } from "../../gpu-machines/remote";
+import { isOfTask, listRunning, workFolderFor } from "../../gpu-machines/remote";
 import type { RemoteRunner } from "../../gpu-machines/ssh";
 import type { StudioStore } from "../contracts";
 import { remoteSizes } from "../machines/remote-files";
@@ -37,6 +36,8 @@ export interface TaskFilesLeft {
 export interface TaskLeft {
   running: Array<{ id: string; name: string }>;
   files: TaskFilesLeft[];
+  /** What other sessions, or the Studio, run there. Not this session's to end. */
+  others?: string[];
 }
 
 /** Files in a session's folder as they are at one moment, by their path in that folder. */
@@ -98,11 +99,16 @@ export class TaskFiles {
     signal?: AbortSignal,
   ): Promise<TaskLeft> {
     const saved = await this.savedOf(rentalId);
-    const running: TaskLeft["running"] = [];
-    for (const id of await listJobIds(this.run, machine, taskId, signal)) {
-      const { state } = await readJobStatus(this.run, machine, id, { logBytes: 1, signal });
-      if (!isGpuJobOver(state)) running.push({ id, name: gpuJobName(id) });
-    }
+    const { jobs, commands } = await listRunning(this.run, machine, signal);
+    const mine = (id: string) => isOfTask(id, taskId);
+    const running: TaskLeft["running"] = [
+      ...jobs.filter(mine).map((id) => ({ id, name: gpuJobName(id) })),
+      ...commands.filter(mine).map((id) => ({ id, name: "a command" })),
+    ];
+    const others = [
+      ...jobs.filter((id) => !mine(id)).map((id) => `The job ${gpuJobName(id)} runs there`),
+      ...(commands.some((id) => !mine(id)) ? ["Another command runs there"] : []),
+    ];
     const groups = new Map<string, TaskFilesLeft>();
     for (const [name, facts] of await this.look(machine, taskId, ".", signal)) {
       if (UNIMPORTANT.test(path.posix.basename(name))) continue;
@@ -111,7 +117,11 @@ export class TaskFiles {
       const group = groups.get(top) ?? { name: top, files: 0, bytes: 0, example: name };
       groups.set(top, { ...group, files: group.files + 1, bytes: group.bytes + facts.bytes });
     }
-    return { running, files: [...groups.values()].sort((a, b) => b.bytes - a.bytes) };
+    return {
+      running,
+      files: [...groups.values()].sort((a, b) => b.bytes - a.bytes),
+      ...(others.length > 0 ? { others } : {}),
+    };
   }
 
   private async savedOf(rentalId: string): Promise<Set<string>> {

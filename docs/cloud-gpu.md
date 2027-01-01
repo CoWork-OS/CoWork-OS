@@ -51,6 +51,8 @@ refused at once and tells you so: scheduled and **Autonomous** tasks, tasks from
 and `cowork run`. Start such work as a normal session. CoWork asks once more after you
 restart it, or after you change what the task may do, such as its access profile. Choosing
 **Always allow** for something else, such as looking at pictures, does not make it ask again.
+A machine that a session rented itself needs no second question, also after a restart, until
+you change what the session may do or the machine's address.
 
 The agent normally writes the code in your folder, uploads it, tries one small frame,
 starts the long work as jobs and downloads the result. For a film with several shots it
@@ -106,7 +108,8 @@ Add the API key of your provider once, under **Studio > Machines > Clouds**. The
    budget ends it.
 4. When the result is on your computer, the agent ends the machine, waits until the provider
    confirms it and tells you the cost. It can't end the machine while a job runs or while files in
-   the task's folder were not downloaded, unless it has listed them and gives them up.
+   the task's folder were not downloaded, unless it has listed them and gives them up. While other
+   work runs there, such as a Studio render or another session's job, it can't end the machine at all.
 
 **The budget is a hard stop.** CoWork OS ends the machine about two minutes before the money is used
 up, whatever runs there. The agent is warned 5 to 20 minutes earlier and can ask you for more.

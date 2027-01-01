@@ -175,7 +175,8 @@ A file approval is tied to its digest. The review dialog shows plain text and ne
   channels, the command line and agents of Studio projects are refused. An Autonomous session can show
   this card only if the person wrote its request, and every other approval stays off there. The budget is a
   hard stop that the main process enforces, also after a restart. The approval also lets that session
-  use that machine;
+  use that machine, and is kept with the rental: it ends when the session's rights, the address or the key
+  of the machine change;
 - **SSH keys for rentals**: the person can choose an existing key file in the system's dialog or the key of
   a machine in Settings. The window never supplies a path. Only the path is stored, the key is matched
   by its public half, and an unknown key is refused instead of uploaded;

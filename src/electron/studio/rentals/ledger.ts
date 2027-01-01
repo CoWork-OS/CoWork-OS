@@ -49,6 +49,7 @@ const notesSchema = z.object({
       estimateUsd: z.number().finite().nonnegative(),
     })
     .optional(),
+  consent: z.string().optional(),
   disk: z.object({ name: z.string(), mountPoint: z.string() }).optional(),
   identityFile: z.string().optional(),
 });

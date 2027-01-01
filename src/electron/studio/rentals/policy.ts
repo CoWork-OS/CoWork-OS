@@ -71,6 +71,8 @@ export interface RentalNotes {
   restoreMachineId?: string;
   /** Set when a session rented it: its budget then ends the machine. */
   task?: RentalTask;
+  /** What that session could do when the person agreed: the yes covers the machine's use too. */
+  consent?: string;
   /** The disk of the person's account that was attached at the start. */
   disk?: { name: string; mountPoint: string };
   /** The private key file it was rented with; absent: CoWork OS's own. */

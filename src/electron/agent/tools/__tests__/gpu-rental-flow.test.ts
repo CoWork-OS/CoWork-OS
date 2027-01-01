@@ -358,6 +358,37 @@ describe("the yes to a rental", () => {
     expect(questions[1].rentalCard).toBeUndefined();
   });
 
+  it("lasts over a restart of the app, for the same machine and the same rights", async () => {
+    const { call, questions, rows } = setup({ root: { ...autonomous } });
+    await call("root", "gpu_rent", rentCall);
+    const restart = async () => {
+      clearGpuMachineConsentsForTesting();
+      clearGpuRentalToolStateForTesting();
+      service = world.window();
+      await service.tick(true);
+      connect();
+    };
+    await restart();
+    await call("root", "gpu_run_command", { machine: "render-box", command: "nvidia-smi" });
+    expect(questions).toHaveLength(1);
+
+    await restart();
+    rows.root.agentConfig = started({ accessProfileId: "ask_for_approval" }).agentConfig;
+    await call("root", "gpu_run_command", { machine: "render-box", command: "nvidia-smi" });
+    expect(questions).toHaveLength(2);
+  });
+
+  it("covers a second machine, and the status is about the one that is open", async () => {
+    const { call, questions } = setup({ root: autonomous });
+    await call("root", "gpu_rent", rentCall);
+    await call("root", "gpu_end_rental");
+    await call("root", "gpu_rent", { ...rentCall, name: "second-box" });
+    const status = await call("root", "gpu_rental_status", { wait_minutes: 10 });
+    expect(status).toMatchObject({ state: "ready", machine: "second-box" });
+    await call("root", "gpu_run_command", { machine: "second-box", command: "nvidia-smi" });
+    expect(questions).toHaveLength(2);
+  });
+
   it("does not cover another machine, or the same one at another address", async () => {
     const { call, questions } = setup({ root: started() });
     const { machine } = await call("root", "gpu_rent", rentCall);

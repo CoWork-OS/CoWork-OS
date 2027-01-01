@@ -1121,6 +1121,8 @@ export class RentalService implements RentalPort, StudioPart {
       let final = await this.judge(rental);
       if (final === "done") final = await this.lookThrough(rental);
       if (final === "done") final = await this.judge(rental);
+      // Comparing the files takes a while, in which the person may have continued the session.
+      if (final === "done" && !(await this.taskIsOver(entry))) final = "working";
       if (this.stopping.signal.aborted || this.countdowns.get(id) !== countdown) return;
       if (final !== "done") {
         this.hold(rental, final);
@@ -1245,7 +1247,7 @@ export class RentalService implements RentalPort, StudioPart {
       const { unsaved } = await this.deps.unfinishedOn(machineId);
       const taskId = this.ledger.get(id)?.notes.task?.taskId;
       const ofTask = taskId ? await this.deps.taskLeft?.(id, machineId, taskId) : undefined;
-      if (ofTask && ofTask.running.length > 0) return "working";
+      if (ofTask && (ofTask.running.length > 0 || ofTask.others?.length)) return "working";
       if (unsaved.length > 0) why = `Not all frames of ${unsaved[0].name} are here any more.`;
       else if (left) why = `${left.name}.`;
       else if (ofTask && ofTask.files.length > 0) why = leftThereText(ofTask.files);
@@ -1334,7 +1336,7 @@ export class RentalService implements RentalPort, StudioPart {
 
   /** Only after the person's yes to the quote with this price. */
   rentForTask(
-    input: TaskRentInput & { shownHourlyUsd: number },
+    input: TaskRentInput & { shownHourlyUsd: number; consent?: string },
   ): Promise<{ rental: StudioRental } | { priceChanged: { hourlyUsd: number } }> {
     return this.budgetTurn(async () => {
       const wanted = taskRentSchema.parse(input);
@@ -1351,6 +1353,7 @@ export class RentalService implements RentalPort, StudioPart {
         }),
         {
           disk: wanted.disk,
+          consent: input.consent,
           task: {
             taskId: wanted.taskId,
             estimateMinutes: estimate.minutes,
@@ -1410,7 +1413,7 @@ export class RentalService implements RentalPort, StudioPart {
 
   private async rentNow(
     input: z.infer<typeof rentSchema>,
-    extra: { task?: RentalTask; disk?: string } = {},
+    extra: { task?: RentalTask; consent?: string; disk?: string } = {},
   ): Promise<{ rental: StudioRental } | { priceChanged: { hourlyUsd: number } }> {
     if (this.stopping.signal.aborted) throw new Error("CoWork OS is closing.");
     if (input.filmId) {
@@ -1477,6 +1480,7 @@ export class RentalService implements RentalPort, StudioPart {
         ...(hostKey ? { hostKey: hostKey.publicKey } : {}),
         ...(sshKey.identityFile ? { identityFile: sshKey.identityFile } : {}),
         ...(extra.task ? { task: extra.task } : {}),
+        ...(extra.consent ? { consent: extra.consent } : {}),
         ...(disk ? { disk: { name: disk.name, mountPoint: disk.mountPoint } } : {}),
       });
       await this.yieldToOtherWindow(rental);
@@ -1804,30 +1808,49 @@ export class RentalService implements RentalPort, StudioPart {
   }
 
   /**
-   * Work of the person or of a Studio agent that the session knows nothing about. `null` when
-   * the machine can't be looked at.
+   * The yes that came with a rental, for its machine as the provider handed it over. Undefined
+   * once the person changed the address, the key file or the host key the machine was given.
    */
-  async othersOn(rentalId: string, taskId: string): Promise<string[] | null> {
+  consentOn(machine: GpuMachine, taskId: string): string | undefined {
+    const notes = this.rentedForTask(machine.id, taskId)?.notes;
+    if (!notes?.consent || !notes.address) return undefined;
+    const { host, user, port = 22, identityFile, hostKey } = machine;
+    const same =
+      user !== undefined &&
+      sameAddress(notes.address, { host, user, port }) &&
+      identityFile === (notes.identityFile ?? this.machineKey.identityFile) &&
+      (!notes.hostKey || notes.hostKey === hostKey);
+    return same ? notes.consent : undefined;
+  }
+
+  /**
+   * Work of the person or of a Studio agent that the session knows nothing about. What this
+   * computer knows is always named; `unread` says that the machine itself could not be looked at.
+   */
+  async othersOn(rentalId: string, taskId: string): Promise<{ others: string[]; unread: boolean }> {
     const { machineId } = this.requireOfTask(rentalId, taskId).rental;
-    if (!machineId) return [];
-    try {
-      const [{ running, unsaved }, turns, { files }] = await Promise.all([
-        this.deps.unfinishedOn(machineId),
-        this.deps.store.openTurns(),
-        this.deps.leftOn(machineId),
-      ]);
-      return [
+    if (!machineId) return { others: [], unread: false };
+    // First: looking at the machine can take the word "saved" back from a job.
+    const left = await this.deps.leftOn(machineId).catch((error) => {
+      log.warn("The files on a rented machine could not be compared:", error);
+      return null;
+    });
+    const [{ running, unsaved }, turns] = await Promise.all([
+      this.deps.unfinishedOn(machineId).catch(() => this.unfinishedInLedger(machineId)),
+      this.deps.store.openTurns(),
+    ]);
+    return {
+      others: [
         ...running.map(({ name }) => `The Studio job ${name} runs there`),
         ...unsaved.map(({ name }) => `Not all frames of the Studio job ${name} are saved`),
         ...(turns.some((turn) => turn.machineId === machineId)
           ? ["A Studio agent works there"]
           : []),
-        ...describeLeft(files).map(({ name }) => name),
-      ];
-    } catch (error) {
-      log.warn("Other work on a rented machine could not be read:", error);
-      return null;
-    }
+        ...describeLeft(left?.files ?? []).map(({ name }) => name),
+        ...(left?.unchecked?.length ? ["Some Studio project folders there can't be checked"] : []),
+      ],
+      unread: left === null,
+    };
   }
 
   /**

@@ -34,7 +34,7 @@ export interface TaskBudget {
 }
 
 export interface TaskEndCheck extends TaskLeft {
-  /** Work of the person or a Studio agent there. A session may not discard it. */
+  /** Work of the person, a Studio agent or another session there. A session may not discard it. */
   others: string[];
   /** The machine could not be looked at, so nobody knows what would be lost. */
   unread?: boolean;
@@ -45,8 +45,9 @@ export interface TaskRentals {
   hasKey(): boolean;
   offers(): Promise<TaskOffers>;
   quote(input: TaskRentInput): Promise<TaskRentQuote>;
+  /** `consent` is what the session could do when the person was asked. */
   rent(
-    input: TaskRentInput & { shownHourlyUsd: number },
+    input: TaskRentInput & { shownHourlyUsd: number; consent?: string },
   ): Promise<{ rental: StudioRental } | { priceChanged: { hourlyUsd: number } }>;
   list(taskId: string): Promise<StudioRental[]>;
   view(rentalId: string, taskId: string): Promise<TaskRentalView>;
@@ -67,6 +68,11 @@ export interface TaskRentals {
     taskId: string,
     mayEnd: (found: TaskEndCheck) => boolean,
   ): Promise<{ ordered: boolean; found: TaskEndCheck }>;
+  /**
+   * What the session could do when the person agreed to this rental, if the machine is still the
+   * one that was rented. It is stored with the rental, so it outlives a restart.
+   */
+  consentOn(machine: GpuMachine, taskId: string): string | undefined;
   /** From memory: what a machine this session rented may still spend. */
   budgetOn(machineId: string, taskId: string): TaskBudget | undefined;
   /** What the files in the session's folder are now; undefined for a machine it did not rent. */
@@ -100,14 +106,14 @@ export function createTaskRentals(deps: {
     const nothing: TaskEndCheck = { running: [], files: [], others: [] };
     if (!rental.machineId) return nothing;
     const machine = deps.machine(rental.machineId);
-    const [left, others] = await Promise.all([
+    const [left, { others, unread }] = await Promise.all([
       machine ? files.left(rentalId, machine, taskId).catch(() => null) : null,
       rentals.othersOn(rentalId, taskId),
     ]);
     return {
       ...(left ?? nothing),
-      others: others ?? [],
-      ...(left && others ? {} : { unread: true }),
+      others: [...others, ...(left?.others ?? [])],
+      ...(left && !unread ? {} : { unread: true }),
     };
   };
 
@@ -150,6 +156,7 @@ export function createTaskRentals(deps: {
         });
         return { ordered, found };
       }),
+    consentOn: (machine, taskId) => rentals.consentOn(machine, taskId),
     budgetOn(machineId, taskId) {
       const entry = rentals.rentedForTask(machineId, taskId);
       const now = deps.now();

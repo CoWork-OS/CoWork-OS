@@ -3,11 +3,13 @@
  * many commands, and asking for each one would teach people to click through. The answer covers
  * the task and the sub-agents it starts, so a team of agents doesn't ask once each, and it ends
  * with the app, a change of the machine, or a change of what the task may do.
+ * The yes to a rental is the exception: it is kept with the rental and lasts as long as that.
  */
 import { createHash } from "crypto";
 import { gpuMachineAddress, type GpuMachine } from "../../shared/gpu-machines";
 import { deriveCanonicalTaskStatus, isTerminalTaskStatus } from "../../shared/task-status";
 import type { AgentDaemon } from "../agent/daemon";
+import { getTaskRentals } from "../studio/rentals/task-rentals";
 
 export type GpuConsentDaemon = Pick<AgentDaemon, "requestApproval"> &
   Partial<Pick<AgentDaemon, "getTaskConsentAuthority" | "getTaskById">>;
@@ -56,17 +58,6 @@ function remember(key: string, taskId: string, authority: string): void {
   grants.set(key, { askedBy: taskId, authorities: new Map([[taskId, authority]]) });
 }
 
-/**
- * The person's yes to renting a machine is also the yes to use it, for the session that asked. It
- * waits here until the machine is first used: a provider that gives no host key up front leaves
- * it to the person to trust one, and only then is the machine complete.
- */
-const rented = new Map<string, { address: string; taskId: string; authority: string }>();
-
-const rentedKey = (rootTaskId: string, machineId: string) => `${rootTaskId}:${machineId}`;
-const withoutHostKey = (machine: GpuMachine) =>
-  machineFingerprint({ ...machine, hostKey: undefined });
-
 /** What the session may do now. The yes to a rental counts only while that is unchanged. */
 export async function rentalConsentAuthority(
   daemon: GpuConsentDaemon,
@@ -81,23 +72,11 @@ export async function rentalConsentAuthority(
   );
 }
 
-export async function allowRentedMachine(
-  daemon: GpuConsentDaemon,
-  taskId: string,
-  machine: GpuMachine,
-  /** Read before the person was asked. */
-  authority: string | null,
-): Promise<void> {
-  if (!authority || (await rentalConsentAuthority(daemon, taskId)) !== authority) return;
-  const rootTaskId = await findRootTaskId(daemon, taskId);
-  rented.set(rentedKey(rootTaskId, machine.id), {
-    address: withoutHostKey(machine),
-    taskId,
-    authority,
-  });
-}
-
-/** Turns a yes to a rental into the consent for its machine, the first time it is used. */
+/**
+ * The person's yes to renting a machine is also the yes to use it, for the session that asked. It
+ * is kept with the rental, because a restart must not lock a session out of a machine that holds
+ * its results and costs money. Here it becomes the consent for the machine when it is first used.
+ */
 async function useRentalConsent(
   daemon: GpuConsentDaemon,
   taskId: string,
@@ -105,16 +84,13 @@ async function useRentalConsent(
   key: string,
   readAuthority: ReadAuthority,
 ): Promise<void> {
+  // Without a host key the machine can't be reached yet; the person has to trust one first.
+  if (grants.has(key) || !machine.hostKey) return;
   const rootTaskId = await findRootTaskId(daemon, taskId);
-  const id = rentedKey(rootTaskId, machine.id);
-  const yes = rented.get(id);
-  if (!yes || grants.has(key)) return;
-  // Without a host key the machine can't be reached yet, so the yes is not used up.
-  if (machine.hostKey) rented.delete(id);
-  if (yes.address !== withoutHostKey(machine)) return;
-  if ((await rentalConsentAuthority(daemon, yes.taskId)) !== yes.authority) return;
-  const current = await readAuthority(yes.taskId);
-  if (current) remember(key, yes.taskId, current);
+  const agreed = getTaskRentals()?.consentOn(machine, rootTaskId);
+  if (!agreed || (await rentalConsentAuthority(daemon, rootTaskId)) !== agreed) return;
+  const current = await readAuthority(rootTaskId);
+  if (current) remember(key, rootTaskId, current);
 }
 
 type ReadAuthority = (taskId: string) => Promise<string | null>;
@@ -247,5 +223,4 @@ async function askPerson(
 export function clearGpuMachineConsentsForTesting(): void {
   grants.clear();
   questions.clear();
-  rented.clear();
 }

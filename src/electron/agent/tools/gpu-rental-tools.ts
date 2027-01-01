@@ -24,11 +24,7 @@ import {
   type StudioRental,
 } from "../../../shared/studio";
 import type { Task } from "../../../shared/types";
-import {
-  allowRentedMachine,
-  rentalConsentAuthority,
-  type GpuConsentDaemon,
-} from "../../gpu-machines/consent";
+import { rentalConsentAuthority, type GpuConsentDaemon } from "../../gpu-machines/consent";
 import { isClosed, taskEstimate } from "../../studio/rentals/policy";
 import type { TaskRentQuote } from "../../studio/rentals/rental-service";
 import {
@@ -403,8 +399,12 @@ export class GpuRentalTools {
             "User denied the rental, so nothing was rented. Do not ask again unless they want another machine or budget.",
         };
       }
-      const answer = await rentals.rent({ ...wanted, shownHourlyUsd: quote.offer.hourlyUsd });
-      if ("rental" in answer) return this.started(rentals, answer.rental, authority, signal);
+      const answer = await rentals.rent({
+        ...wanted,
+        shownHourlyUsd: quote.offer.hourlyUsd,
+        ...(authority ? { consent: authority } : {}),
+      });
+      if ("rental" in answer) return this.started(rentals, answer.rental, signal);
       previousHourlyUsd = quote.offer.hourlyUsd;
     }
     return {
@@ -413,11 +413,10 @@ export class GpuRentalTools {
     };
   }
 
-  /** Waits for the machine, and lets this session use it without a second question. */
+  /** Waits for the machine. The yes that is kept with the rental lets this session use it. */
   private async started(
     rentals: TaskRentals,
     { id }: StudioRental,
-    authority: string | null,
     signal?: AbortSignal,
   ): Promise<Result> {
     const rental = await this.waitFor(
@@ -427,12 +426,6 @@ export class GpuRentalTools {
       GPU_RENTAL_WAIT_MS,
       signal,
     );
-    const machine = rentals.machine(rental);
-    if (machine) {
-      await allowRentedMachine(this.daemon as GpuConsentDaemon, this.taskId, machine, authority);
-    } else if (!isClosed(rental.state)) {
-      pendingConsent.set(id, authority);
-    }
     return this.describe(rentals, rental);
   }
 
@@ -481,7 +474,9 @@ export class GpuRentalTools {
     const mine = await rentals.list(this.taskId);
     if (mine.length === 0)
       return { success: true, rentals: [], message: "This session rented no machine." };
-    if (!input.rental_id && mine.length > 1) {
+    const open = mine.filter(({ state }) => !isClosed(state));
+    // With one open machine the question is about that one, whatever was rented before it.
+    if (!input.rental_id && mine.length > 1 && open.length !== 1) {
       return {
         success: true,
         rentals: await Promise.all(mine.map((rental) => this.describe(rentals, rental))),
@@ -495,12 +490,6 @@ export class GpuRentalTools {
       (input.wait_minutes ?? 0) * 60_000,
       signal,
     );
-    const machine = rentals.machine(rental);
-    const authority = pendingConsent.get(id);
-    if (machine && authority !== undefined) {
-      pendingConsent.delete(id);
-      await allowRentedMachine(this.daemon as GpuConsentDaemon, this.taskId, machine, authority);
-    }
     return this.describe(rentals, rental);
   }
 
@@ -559,7 +548,6 @@ export class GpuRentalTools {
       if (!ordered) return refusal(id, found);
     }
     shownAsUnsaved.delete(id);
-    pendingConsent.delete(id);
     const rental = await this.waitFor(
       rentals,
       id,
@@ -647,9 +635,6 @@ export class GpuRentalTools {
   }
 }
 
-/** Yes to a rental whose machine had no address yet when the call ended. */
-const pendingConsent = new Map<string, string | null>();
-
 function rentCard(
   input: InputOf<"gpu_rent">,
   quote: TaskRentQuote,
@@ -731,7 +716,7 @@ function unsavedItems({ running, files, unread }: TaskEndCheck): Map<string, num
 }
 
 function mayEnd(rentalId: string, found: TaskEndCheck, discard: boolean): boolean {
-  // Work of the person or of a Studio agent is never this session's to throw away.
+  // Work of the person, a Studio agent or another session is never this session's to throw away.
   if (found.others.length > 0) return false;
   const shown = shownAsUnsaved.get(rentalId);
   return [...unsavedItems(found)].every(
@@ -784,5 +769,4 @@ function refusal(rentalId: string, found: TaskEndCheck): Result {
 
 export function clearGpuRentalToolStateForTesting(): void {
   shownAsUnsaved.clear();
-  pendingConsent.clear();
 }

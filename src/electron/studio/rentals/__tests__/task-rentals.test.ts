@@ -325,6 +325,40 @@ describe("ending by the session", () => {
     expect(found).toMatchObject({ unread: true, others: ["The Studio job shot 4 runs there"] });
   });
 
+  it("names the person's Studio work also when the machine can't be looked at", async () => {
+    world.unfinished = { running: [{ name: "shot 4" } as never], unsaved: [] };
+    const { service, id } = await rented(
+      {},
+      {
+        leftOn: async () => {
+          throw new Error("unreachable");
+        },
+      },
+    );
+    expect(await service.othersOn(id, "task-1")).toEqual({
+      others: ["The Studio job shot 4 runs there"],
+      unread: true,
+    });
+  });
+
+  it("names Studio folders that can't be checked and work of another session", async () => {
+    const { service, id } = await rented(
+      {},
+      { leftOn: async () => ({ files: [], unchecked: ["film"] }) },
+    );
+    const rentals = port(service, async () => ({
+      ...nothingLeft,
+      others: ["The job training runs there"],
+    }));
+    const { ordered, found } = await rentals.end(id, "task-1", ({ others }) => !others.length);
+    expect(ordered).toBe(false);
+    expect(found.others).toEqual([
+      "Some Studio project folders there can't be checked",
+      "The job training runs there",
+    ]);
+    expect(world.lambda.count(TERMINATE)).toBe(0);
+  });
+
   it("refuses a rental of the person or of another session", async () => {
     const service = world.window();
     const answer = await service.rent(rentInput);
@@ -349,6 +383,35 @@ describe("after the session", () => {
     world.now += 10 * MINUTE;
     await service.tick(true);
     expect(world.lambda.count(TERMINATE)).toBe(1);
+  });
+
+  it("keeps a machine whose session goes on while its files are compared", async () => {
+    let goesOn = false;
+    let comparing = false;
+    const { service } = await rented(
+      {},
+      {
+        taskOver: async () => !goesOn,
+        taskLeft: async () => {
+          if (comparing) goesOn = true;
+          return nothingLeft;
+        },
+      },
+    );
+    comparing = true;
+    world.now += 10 * MINUTE;
+    await service.tick(true);
+    expect(goesOn).toBe(true);
+    expect(world.lambda.count(TERMINATE)).toBe(0);
+    expect((await service.ofTask("task-1"))[0].task?.endingAt).toBeUndefined();
+  });
+
+  it("keeps a machine on which another session works", async () => {
+    const taskLeft = async () => ({ ...nothingLeft, others: ["The job training runs there"] });
+    const { service } = await rented({}, { ...over, taskLeft });
+    world.now += 20 * MINUTE;
+    await service.tick(true);
+    expect(world.lambda.count(TERMINATE)).toBe(0);
   });
 
   it("keeps it until its budget once the person stops the countdown", async () => {

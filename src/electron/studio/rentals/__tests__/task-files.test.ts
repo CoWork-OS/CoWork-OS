@@ -77,4 +77,28 @@ it("names the jobs of this session that still run, and no others", async () => {
   expect((await files.left("r1", machine, TASK)).running).toEqual([
     { id: running, name: "render" },
   ]);
+  // Another session's job is reported apart: this one may not give it up.
+  expect((await files.left("r1", machine, TASK)).others).toEqual(["The job render runs there"]);
+});
+
+it("finds a running job behind many newer ones, and a command somebody waits for", async () => {
+  const boot = await fs.readFile("/proc/sys/kernel/random/boot_id", "utf8").catch(() => "");
+  const long = createJobId(TASK, "render");
+  box.write(`home/.cowork/jobs/${long}/pid`, String(process.pid));
+  box.write(`home/.cowork/jobs/${long}/boot`, boot);
+  await fs.utimes(`${box.home}/.cowork/jobs/${long}`, 1, 1);
+  for (let index = 0; index < 25; index++) {
+    const id = createJobId(TASK, `check ${index}`);
+    box.write(`home/.cowork/jobs/${id}/pid`, "");
+    box.write(`home/.cowork/jobs/${id}/exit`, "0");
+  }
+  const mine = createJobId(workFolderFor(TASK).split("/")[1], "command");
+  box.write(`home/.cowork/jobs/${mine}.pid`, String(process.pid));
+  box.write("home/.cowork/jobs/99999999-command-abcdef.pid", String(process.pid));
+  const found = await files.left("r1", machine, TASK);
+  expect(found.running).toEqual([
+    { id: long, name: "render" },
+    { id: mine, name: "a command" },
+  ]);
+  expect(found.others).toEqual(["Another command runs there"]);
 });

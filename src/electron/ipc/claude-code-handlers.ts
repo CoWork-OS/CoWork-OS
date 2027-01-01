@@ -16,6 +16,8 @@ import { CLAUDE_CODE_EFFORTS, CLAUDE_CODE_MODELS, type Task } from "../../shared
 import { ClaudeCodeSettingsManager } from "../agent/claude-code/settings";
 import { checkClaudeStatus, type ClaudeCodeAccountStatus } from "../agent/claude-code/status";
 import { claudeCodeUsageLimits } from "../agent/claude-code/usage-limits";
+import { reportPlanFigures } from "../agent/usage-limit-service";
+import { CLAUDE_CODE_PLAN } from "../../shared/usage-limit-wait";
 import { RATE_LIMIT_CONFIGS, rateLimiter } from "../utils/rate-limiter";
 import { validateInput } from "../utils/validation";
 import { sendToSessionViews, sessionOfWindowSender } from "../windows/session-windows";
@@ -83,7 +85,10 @@ export function isMainWindowSender(
   );
 }
 
-export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
+export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): {
+  /** Reads the plan limits again if that is due. */
+  readLimits(trigger: "automatic" | "person"): Promise<void>;
+} {
   const checkStatus = deps.checkStatus ?? checkClaudeStatus;
   let status: ClaudeCodeStatus | null = null;
   let checking: Promise<ClaudeCodeAccountStatus> | null = null;
@@ -136,6 +141,7 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
 
   claudeCodeUsageLimits.setListener((limits) => {
     sendToSessionViews(deps.getMainWindow(), CLAUDE_CODE_IPC_CHANNELS.LIMITS_UPDATED, limits);
+    reportPlanFigures(CLAUDE_CODE_PLAN, limits);
   });
 
   // Answers at once, with what is known, so the composer opens with the last choice. It asks for
@@ -189,16 +195,19 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
     },
   );
 
+  const readLimits = async (trigger: "automatic" | "person"): Promise<void> => {
+    if (!ClaudeCodeSettingsManager.isEnabled()) return;
+    // Someone can switch accounts in a terminal at any time, so look before showing figures.
+    const recent = status && Math.abs(Date.now() - status.checkedAt) < ACCOUNT_CHECK_INTERVAL_MS;
+    const current = status && recent ? status : await check(false);
+    if (current.supported && current.signedIn) await claudeCodeUsageLimits.refresh(trigger);
+  };
+
   handle(CLAUDE_CODE_IPC_CHANNELS.GET_LIMITS, RATE_LIMIT_CONFIGS.standard, async (raw) => {
     const { refresh } = validateInput(limitsSchema, raw, "Claude Code limits");
-    if (ClaudeCodeSettingsManager.isEnabled()) {
-      // Someone can switch accounts in a terminal at any time, so look before showing figures.
-      const recent = status && Math.abs(Date.now() - status.checkedAt) < ACCOUNT_CHECK_INTERVAL_MS;
-      const current = status && recent ? status : await check(false);
-      if (current.supported && current.signedIn) {
-        await claudeCodeUsageLimits.refresh(refresh ? "person" : "automatic");
-      }
-    }
+    await readLimits(refresh ? "person" : "automatic");
     return claudeCodeUsageLimits.get();
   });
+
+  return { readLimits };
 }

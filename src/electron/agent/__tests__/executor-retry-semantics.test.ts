@@ -1102,7 +1102,10 @@ describe("TaskExecutor provider error classification with real SDK errors", () =
       expect.objectContaining({ failed: true }),
     );
     await executor.callLLMWithRetry(vi.fn().mockResolvedValue(answer), "test");
-    expect(executor.daemon.reportUsageLimit).toHaveBeenCalledWith(executor.task.id, null);
+    expect(executor.daemon.reportUsageLimit).toHaveBeenLastCalledWith(
+      executor.task.id,
+      expect.objectContaining({ answered: true, provider: "openai" }),
+    );
   });
 
   it("fails over immediately on an exhausted quota when a fallback is configured", async () => {

@@ -630,6 +630,7 @@ import {
 } from "../../shared/protected-credential-card";
 import {
   USAGE_LIMIT_EVENT,
+  type ModelAnswer,
   type OtherFailure,
   type UsageLimitHit,
 } from "../../shared/usage-limit-wait";
@@ -9689,8 +9690,11 @@ export class AgentDaemon extends EventEmitter {
     return true;
   }
 
-  /** A plan is used up (a hit), the model answered again (null), or a later run failed. */
-  reportUsageLimit(taskId: string, hit: UsageLimitHit | OtherFailure | null): void {
+  /** A plan is used up (a hit), the model or agent answered (or null), or a later run failed. */
+  reportUsageLimit(
+    taskId: string,
+    hit: UsageLimitHit | OtherFailure | ModelAnswer | null,
+  ): void {
     this.emit(USAGE_LIMIT_EVENT, taskId, hit);
   }
 

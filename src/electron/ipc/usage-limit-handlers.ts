@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   USAGE_LIMIT_CHANNELS as C,
   USAGE_LIMIT_EVENT,
+  type ModelAnswer,
   type OtherFailure,
   type UsageLimitHit,
   type UsageLimitState,
@@ -33,6 +34,7 @@ export function setupUsageLimitHandlers(deps: {
   getNotifications: () => Pick<NotificationService, "add"> | null;
   getMainWindow: () => BrowserWindow | null;
   isOwner(event: IpcMainInvokeEvent): boolean;
+  readClaudeCodeFigures?(): Promise<unknown>;
   authorizeTask(
     event: IpcMainInvokeEvent,
     taskId: string,
@@ -68,6 +70,7 @@ export function setupUsageLimitHandlers(deps: {
     changed: (state) => {
       sendToSessionViews(deps.getMainWindow(), C.CHANGED, state);
     },
+    readClaudeCodeFigures: deps.readClaudeCodeFigures,
   });
 
   function handle(channel: string, perform: (event: IpcMainInvokeEvent, raw: unknown) => unknown) {
@@ -95,8 +98,10 @@ export function setupUsageLimitHandlers(deps: {
   handle(C.SET_ALWAYS, (_event, raw) =>
     service.setAlways(validateInput(alwaysSchema, raw, "usage limit setting").always),
   );
-  agentDaemon.on(USAGE_LIMIT_EVENT, (taskId: string, hit: UsageLimitHit | OtherFailure | null) =>
-    service.report(taskId, hit),
+  agentDaemon.on(
+    USAGE_LIMIT_EVENT,
+    (taskId: string, hit: UsageLimitHit | OtherFailure | ModelAnswer | null) =>
+      service.report(taskId, hit),
   );
   for (const name of ["task_completed", "follow_up_completed"])
     agentDaemon.on(name, (event: unknown) => service.ended(eventFields(event).taskId));

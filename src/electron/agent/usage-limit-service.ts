@@ -11,14 +11,20 @@ import {
   limitHasReset,
   planName,
 } from "../../shared/usage-limit-text";
+import type { ClaudeCodeLimits } from "../../shared/claude-code-runtime";
 import {
+  answerEndsLimit,
+  CLAUDE_CODE_PLAN,
   continueAfterLimitMessage,
+  figuresEndLimit,
+  liftEarly,
   limitReached,
   MAX_USAGE_LIMITS,
   MAX_WAIT_MS,
   planWait,
   readStoredUsageLimits,
   TOO_LATE_TO_CONTINUE_MS,
+  type ModelAnswer,
   type OtherFailure,
   type UsageLimitHit,
   type UsageLimitState,
@@ -37,6 +43,8 @@ const MIN_TIMER_MS = 250;
 /** Sessions that share a plan would otherwise all start in the same second. */
 const BETWEEN_STARTS_MS = 20_000;
 const BUSY_RETRY_MS = 60_000;
+/** How often Claude Code is asked whether its plan has room again while a reminder is set. */
+export const READ_FIGURES_MS = 15 * 60_000;
 
 export interface UsageLimitServiceDeps {
   load(): unknown;
@@ -48,6 +56,8 @@ export interface UsageLimitServiceDeps {
   continue(taskId: string, message: string, messageId: string): Promise<void>;
   tell(taskId: string, notice: { title: string; message: string }): void | Promise<void>;
   changed(state: UsageLimitState): void;
+  /** Reads Claude Code's plan figures again; they come back through `figures`. */
+  readClaudeCodeFigures?(): Promise<unknown>;
   now?: () => number;
 }
 
@@ -60,6 +70,7 @@ export class UsageLimitService {
   private started = false;
   private looking = false;
   private nextStartAt = 0;
+  private figuresReadAt = Number.NEGATIVE_INFINITY;
 
   constructor(private readonly deps: UsageLimitServiceDeps) {}
 
@@ -100,7 +111,14 @@ export class UsageLimitService {
   }
 
   /** What the session's model just did: refused at a limit, answered, or failed otherwise. */
-  report(taskId: string, hit: UsageLimitHit | OtherFailure | null): void {
+  report(taskId: string, hit: UsageLimitHit | OtherFailure | ModelAnswer | null): void {
+    if (hit && "answered" in hit) {
+      const answer = hit;
+      const ended = this.drop(taskId);
+      const lifted = this.lift((wait) => answerEndsLimit(wait, answer));
+      if (ended && !lifted) this.publish();
+      return;
+    }
     if (hit && "failed" in hit) {
       // A wait the person set for this same model still stands.
       const wait = this.waits.get(taskId);
@@ -129,6 +147,44 @@ export class UsageLimitService {
         message:
           "CoWork OS continued this session, and it was refused again. Open it to choose another model or a later time.",
       });
+  }
+
+  /** All figures of a plan were read. They can show that its limit ended early. */
+  figures(provider: string, limits: ClaudeCodeLimits): void {
+    this.lift((wait) => wait.provider === provider && figuresEndLimit(wait, limits));
+  }
+
+  private lift(over: (wait: UsageLimitWait) => boolean): boolean {
+    let lifted = false;
+    for (const wait of this.waits.values()) {
+      const next = over(wait) ? liftEarly(wait, this.now()) : undefined;
+      if (!next) continue;
+      // In place, so the order of the list stays.
+      this.waits.set(wait.taskId, next);
+      lifted = true;
+    }
+    if (lifted) {
+      this.publish();
+      this.schedule();
+    }
+    return lifted;
+  }
+
+  /** Nobody may be looking at the figures, and the person asked to be told. */
+  private readFigures(): void {
+    const now = this.now();
+    const asked = [...this.waits.values()].some(
+      (wait) =>
+        wait.provider === CLAUDE_CODE_PLAN &&
+        wait.next !== undefined &&
+        wait.resetsAt !== undefined &&
+        wait.resetsAt > now,
+    );
+    if (!asked || now - this.figuresReadAt < READ_FIGURES_MS) return;
+    this.figuresReadAt = now;
+    void this.deps
+      .readClaudeCodeFigures?.()
+      .catch((error: unknown) => logger.warn("Claude Code's figures could not be read:", error));
   }
 
   /** The person asks to go on after the reset, or at a time they picked. */
@@ -203,6 +259,7 @@ export class UsageLimitService {
           this.notBefore.set(taskId, this.now() + BUSY_RETRY_MS);
         }
       }
+      this.readFigures();
     } finally {
       this.looking = false;
       this.schedule();
@@ -314,6 +371,11 @@ let current: UsageLimitService | null = null;
 
 export function setUsageLimitService(service: UsageLimitService | null): void {
   current = service;
+}
+
+/** For those who read a plan's figures; see UsageLimitService.figures. */
+export function reportPlanFigures(provider: string, limits: ClaudeCodeLimits): void {
+  current?.figures(provider, limits);
 }
 
 /** What to say about a session that ended at a usage limit, in place of "Failed". */

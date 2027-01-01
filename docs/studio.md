@@ -208,9 +208,10 @@ into the card.
 
 A program that an agent starts by itself, such as a tool from its own command line, can ask a
 question that CoWork OS never sees. Agents are told to send you its exact words in the channel and
-to leave the answer to you. To get a card instead, connect the tool in CoWork OS and turn on
-[**Let … use my connectors and skills**](claude-code-runtime.md#your-connectors-and-skills) for
-that agent.
+to leave the answer to you. To get a card instead, connect the tool in CoWork OS and give that work
+to an agent that runs on a CoWork OS provider model. Claude Code, agents you added and agents on a
+server get only the project's own tools from CoWork OS, also when
+[**Let … use my connectors and skills**](claude-code-runtime.md#your-connectors-and-skills) is on.
 
 **Latest work**, under the agents, shows what they do in their own sessions, newest first: what
 each one wrote about its work, a line with what it ran, read and wrote since, and the pictures it

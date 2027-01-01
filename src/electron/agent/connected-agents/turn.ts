@@ -4,8 +4,12 @@ import { CommandOutputs } from "../claude-code/command-outputs";
 import { redactForHistory } from "../claude-code/process";
 import { ClaudeCodeProgress } from "../claude-code/progress";
 import { resolveInWorkspace, TurnFiles } from "../claude-code/turn-files";
+import { studioInputForHistory } from "../claude-code/studio-tools";
 import { sharedCallForHistory } from "../shared-tools/history";
 import type { AgentFileChanges } from "../../turn-changes/agent-file-changes";
+import { isStudioToolName, studioToolsFor, type StudioToolName } from "../../studio/tools";
+import type { AgentConnection } from "./connection";
+import { isServerToolCall } from "./permission";
 import { isRecord, text } from "./rpc";
 import { sharedInputOf, sharedToolCallOf } from "./shared-tools";
 import {
@@ -49,8 +53,10 @@ export class AgentTurn {
   constructor(
     private readonly cwd: string,
     private readonly emit: (type: string, payload: Record<string, unknown>) => void,
-    /** Name of the server with the person's connectors and skills, when it was offered. */
-    private readonly sharedServer?: string,
+    /** Names of the servers CoWork offered: the Studio's, or the person's connectors and skills. */
+    private readonly offered: Partial<
+      Pick<AgentConnection, "sharedServer" | "studioServer" | "studioKind">
+    > = {},
     private readonly changes?: AgentFileChanges,
   ) {
     this.files = new TurnFiles(cwd, emit);
@@ -159,26 +165,41 @@ export class AgentTurn {
     if (known.done) return;
     known.update = mergeUpdate(known.update, update);
     this.changed.observe(update);
-    const call = readToolCall(known.update);
+    const read = readToolCall(known.update);
+    const studio = this.studioToolOf(read);
+    // The command of a Studio job runs on the job's machine, not in this session.
+    const call = studio ? { ...read, command: "" } : read;
     const finished = call.status === "completed" || call.status === "failed";
     if (changesFiles(call)) this.changes?.reported(id, this.look(call));
-    if (!known.announced && (finished || isReady(call))) this.announce(known, call);
+    if (!known.announced && (finished || isReady(call))) this.announce(known, call, studio);
     if (finished) this.finishCall(known, call);
     if ([...this.calls.values()].every((entry) => entry.done)) this.progress.waiting();
     else this.progress.clear();
   }
 
-  private announce(known: KnownCall, call: AgentToolCall): void {
+  /** The Studio tool a report is about, or undefined for anything else. */
+  private studioToolOf(call: AgentToolCall): StudioToolName | undefined {
+    const { studioServer, studioKind } = this.offered;
+    return studioServer
+      ? isServerToolCall(call, studioServer, studioToolsFor(studioKind))
+      : undefined;
+  }
+
+  private announce(known: KnownCall, call: AgentToolCall, studio?: StudioToolName): void {
     for (const { path: file, before } of call.changes) {
       if (before === undefined) known.fresh.add(file);
     }
     if (changesFiles(call) && call.status !== "completed") {
       for (const file of call.paths) if (!this.files.exists(file)) known.fresh.add(file);
     }
-    const shared = this.sharedServer && sharedToolCallOf(call, this.sharedServer);
-    known.announced = shared
-      ? sharedCallForHistory(shared, sharedInputOf(call))
-      : describeToolCall(call, this.cwd, known.fresh.has(call.paths[0]));
+    const { sharedServer } = this.offered;
+    const shared = sharedServer && sharedToolCallOf(call, sharedServer);
+    known.announced = studio
+      ? // By the tool's own name, which the session and the crew page know, not the server's random one.
+        { tool: studio, input: studioInputForHistory(sharedInputOf(call)) }
+      : shared
+        ? sharedCallForHistory(shared, sharedInputOf(call))
+        : describeToolCall(call, this.cwd, known.fresh.has(call.paths[0]));
     this.emit("tool_call", {
       ...known.announced,
       toolUseId: call.id,
@@ -211,7 +232,12 @@ export class AgentTurn {
       ...(call.command || (files && success) ? {} : { ownRow: true }),
       success,
       ...(success
-        ? { result: { output, ...(files || call.command ? {} : subjectOf(known)) } }
+        ? {
+            result: {
+              output,
+              ...(files || call.command || isStudioToolName(tool) ? {} : subjectOf(known)),
+            },
+          }
         : { error: output || "The action did not work." }),
     });
     if (!files || !success) return;

@@ -10,6 +10,7 @@ import {
   StudioSessions,
   type RuntimeCatalog,
 } from "../session-port";
+import { STUDIO_TOOL_NAMES } from "../tools";
 
 const resolveModel = vi.hoisted(() =>
   vi.fn((config: AgentConfig) => ({
@@ -669,6 +670,15 @@ describe("sessions of a film's agents", () => {
     await expect(describe({ kind: "agent", agentId: WORKSPACE })).resolves.toMatchObject({
       label: "Removed agent",
     });
+  });
+
+  it("says what an agent does with each Studio tool, without the tool's name", () => {
+    expect(describeToolStep("studio_send", { to: ["light"], body: "s07 is up" })).toBe(
+      "Writes a message",
+    );
+    for (const tool of STUDIO_TOOL_NAMES) {
+      expect(describeToolStep(tool, {}), tool).not.toMatch(/^Uses |studio|_/i);
+    }
   });
 
   it("keeps secrets of a command out of the step it shows", () => {

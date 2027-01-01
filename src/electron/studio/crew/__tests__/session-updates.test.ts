@@ -64,6 +64,21 @@ describe("the updates of a session", () => {
     expect(updates).toMatchObject([{ text: "I need one package.", commands: 1 }]);
   });
 
+  it("leaves out the person's own answer to a card, which the agent did not write", () => {
+    const answers = (minute: number, answer: string) =>
+      says(minute, `You chose:\n- ${answer}`, { source: "structured_input_selection" });
+    const updates = updatesOfSession([
+      event("user_message", 0, {}),
+      says(1, "I compare the two grades."),
+      answers(2, "Permission: Allow once"),
+      ran(2, "run_command"),
+      answers(3, "Look: Blue night"),
+      event("task_completed", 4, { resultSummary: "I compare the two grades." }),
+    ]);
+    expect(updates).toMatchObject([{ text: "I compare the two grades.", commands: 1 }]);
+    expect(updatesOfSession([answers(1, "Permission: Allow once")])).toEqual([]);
+  });
+
   it("shows work without a word, in stretches", () => {
     const updates = updatesOfSession([
       event("user_message", 0, {}),

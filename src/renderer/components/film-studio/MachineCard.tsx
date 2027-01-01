@@ -364,13 +364,17 @@ export function RentalPlan({ rental }: { rental: StudioRental }) {
         <span
           className="fs-num"
           data-tone={left <= 0 ? "error" : left < 1_200 ? "warning" : undefined}
-          title={`${new Date(endsAt).toLocaleString()}${endsAt < rental.endsAt ? ", when the money is used up" : ""}`}
+          title={new Date(endsAt).toLocaleString()}
         >
           {left <= 0
             ? `Planned end was ${formatDuration(-left)} ago`
             : rental.task
               ? `The session's budget ends it in ${formatDuration(left)}`
-              : `Planned end in ${formatDuration(left)}`}
+              : !byItself
+                ? `Planned end in ${formatDuration(left)}, not automatic`
+                : endsAt < rental.endsAt
+                  ? `Ends in ${formatDuration(left)}, when ${formatUsd(rental.capUsd)} is used up`
+                  : `Ends in ${formatDuration(left)}`}
         </span>
       )}
       {/* Of a session's machine this only means "after the session", which its alert says. */}

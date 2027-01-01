@@ -49,11 +49,17 @@ export function RentalPlanDialog({
   } = rentPlan(rental.hourlyUsd, hoursText, capText);
   const left = hours === null ? null : rental.requestedAt + hours * HOUR_MS - now;
   const byItself = endsItself(rental.cloud);
-  /** Until the money is used up, when that comes before the hours are over. */
-  const paidLeft =
-    !unknown && byItself && usedUpAfterHours !== null
-      ? rental.requestedAt + usedUpAfterHours * HOUR_MS - now
-      : null;
+  /** CoWork OS ends a session's machine at its budget, also where the provider ends nothing. */
+  const isLimit = byItself || rental.task !== undefined;
+  /** Until the amount is reached, when that comes before the hours are over. */
+  const reachedIn =
+    unknown || usedUpAfterHours === null
+      ? null
+      : rental.task && cap !== null
+        ? // A session's budget goes by the real cost, which starts later than the order.
+          ((cap - rental.costUsd) / rental.hourlyUsd) * HOUR_MS
+        : rental.requestedAt + usedUpAfterHours * HOUR_MS - now;
+  const paidLeft = isLimit ? reachedIn : null;
   const changing = hoursText !== before.hours || capText !== before.cap;
   const stopTooSoon =
     changing && rental.cloud === "runpod" && paidLeft !== null && Math.round(paidLeft) <= 60_000;
@@ -110,7 +116,7 @@ export function RentalPlanDialog({
         <>
           <Button onClick={onClose}>{pending ? "Close" : "Cancel"}</Button>
           <Button variant="primary" pending={pending} onClick={() => void save()}>
-            {byItself && cap !== null && cap > rental.capUsd
+            {isLimit && cap !== null && cap > rental.capUsd
               ? `Allow up to ${formatUsd(cap)}`
               : "Save"}
           </Button>
@@ -125,7 +131,11 @@ export function RentalPlanDialog({
             left === null
               ? "Counted from when it was rented"
               : left > 0
-                ? `${byItself ? "Ends" : "Planned end"} in ${formatDuration(left / 1_000)}`
+                ? paidLeft !== null
+                  ? "The cost limit ends it earlier"
+                  : isLimit
+                    ? `Ends in ${formatDuration(left / 1_000)}`
+                    : `Planned end in ${formatDuration(left / 1_000)}, not automatic`
                 : `Over for ${formatDuration(-left / 1_000)}`
           }
         >
@@ -140,7 +150,7 @@ export function RentalPlanDialog({
           )}
         </Field>
         <Field
-          label={byItself ? "Cost at most, in dollars" : "Spending alert, in dollars"}
+          label={isLimit ? "Cost at most, in dollars" : "Spending alert, in dollars"}
           error={checked || stopTooSoon ? errors.cap : null}
           hint={unknown || total === null ? undefined : `${formatUsd(total)} for all the hours`}
         >
@@ -166,6 +176,18 @@ export function RentalPlanDialog({
           </span>
           <Button size="sm" onClick={() => setCapText(formatPlain(total))}>
             Raise the limit to {formatUsd(total)}
+          </Button>
+        </div>
+      )}
+      {!isLimit && reachedIn !== null && total !== null && (
+        <div className="fs-price-changed" role="status">
+          <span>
+            {reachedIn > 0
+              ? `The alert comes in ${formatDuration(reachedIn / 1_000)}, before the planned end. It does not end the machine.`
+              : "The alert amount is reached already. It does not end the machine."}
+          </span>
+          <Button size="sm" onClick={() => setCapText(formatPlain(total))}>
+            Move the alert to {formatUsd(total)}
           </Button>
         </div>
       )}

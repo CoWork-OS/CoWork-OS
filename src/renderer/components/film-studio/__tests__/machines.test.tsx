@@ -19,6 +19,7 @@ import {
   withTypedAddress,
 } from "../NewAddressDialog";
 import { CodeNote, firstMachine, NewRenderDialog } from "../NewRenderDialog";
+import { RentalPlan } from "../MachineCard";
 import { RentalPlanDialog } from "../RentalPlanDialog";
 import { LogText, RenderRow } from "../RenderRow";
 import { Offers, RentDialog, RentForm, RentResult } from "../RentDialog";
@@ -212,6 +213,43 @@ describe("project jobs", () => {
     expect(row).toContain("Read log from server");
     expect(row).not.toContain("Reading the log");
     preview("closing-rental", page(view(live(data))));
+  });
+
+  it("says what really ends a machine when the hours cost more than the limit", () => {
+    const now = Date.now();
+    const plan = { requestedAt: now, endsAt: now + 4 * 3_600_000, hourlyUsd: 4.36, capUsd: 13.08 };
+    const shown = (change: Partial<StudioRental>) => {
+      const rental = { ...rentalWith({ ...plan, costUsd: 0, endWhenDone: false }), ...change };
+      return {
+        card: words(draw(<RentalPlan rental={rental} />)),
+        dialog: words(
+          draw(<RentalPlanDialog rental={rental} actions={quietActions} onClose={noop} />),
+        ),
+      };
+    };
+    // Lambda ends nothing at either limit.
+    const lambda = shown({ cloud: "lambda" });
+    expect(lambda.card).toMatch(/Planned end in (4 h|3 h 59 min), not automatic/);
+    expect(lambda.dialog).toMatch(/The alert comes in .* It does not end the machine\./);
+    expect(lambda.dialog).toContain("Move the alert to $17.44");
+
+    const runpod = shown({ cloud: "runpod" });
+    expect(runpod.card).toMatch(/Ends in (3 h|2 h 59 min), when \$13\.08 is used up/);
+    expect(runpod.dialog).toContain("The cost limit ends it earlier");
+    expect(runpod.dialog).toContain("Raise the limit to $17.44");
+
+    // A session's machine is ended at its budget by CoWork OS, also on Lambda.
+    const task = {
+      taskId: "task",
+      estimateUsd: 13,
+      estimateMinutes: 180,
+      stopsAt: now + 3 * 3_600_000,
+      warnsAt: now + 2 * 3_600_000,
+    };
+    const session = shown({ cloud: "lambda", task });
+    expect(session.dialog).toContain("Cost at most");
+    expect(session.dialog).toContain("when $13.08 is used up");
+    expect(shown({ cloud: "runpod", capUsd: 20 }).card).not.toContain("used up");
   });
 
   it("keeps plan edits independent of frame completion in a non-film project", () => {

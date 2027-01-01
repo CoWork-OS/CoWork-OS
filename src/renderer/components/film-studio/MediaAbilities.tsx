@@ -88,7 +88,7 @@ export function MediaAbilities({
       onClose={onClose}
       description="Choose an ability to draft a message. Providers may charge credits when the agent runs a tool."
     >
-      {!supported && <p>Select one CoWork model agent in the channel to use these abilities.</p>}
+      {!supported && <p>Select one CoWork OS model agent in the channel to use these abilities.</p>}
       {!choices && !error && <p role="status">Checking connections…</p>}
       {choices &&
         STUDIO_MEDIA.map((provider) => {

@@ -241,7 +241,7 @@ a limit, pause or failed start is holding its messages and when **Hand over** is
 
 ### Create media with fal.ai and ElevenLabs
 
-In the desktop channel, select one agent running a CoWork provider model. Write your brief,
+In the desktop channel, select one agent running a CoWork OS provider model. Write your brief,
 attach a shot if needed and choose **Media**. The same button appears in a conversation with
 one agent. Added programs, Claude Code and server agents have separate tool connections.
 

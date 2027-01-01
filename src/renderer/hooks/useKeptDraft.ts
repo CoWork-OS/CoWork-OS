@@ -35,7 +35,8 @@ export function useKeptDraft(owner: ComposerDraftKeyInput | undefined) {
   }, [key, owner]);
 
   const swap = useCallback(
-    async (onApply: () => void) => (owner ? composerDraftStore.swapKept(owner, onApply) : null),
+    async (options: { onApply: () => void; boxIsEmpty: boolean }) =>
+      owner ? composerDraftStore.swapKept(owner, options) : null,
     [owner],
   );
   const discard = useCallback(

@@ -71,7 +71,7 @@ describe("a draft kept for later", () => {
     const before = open();
     before.update(main, { text: "later", attachments: attach(mainKey, file(1)) });
     const onApply = vi.fn();
-    expect(await before.swapKept(main, onApply)).toEqual({ result: "kept", missingFiles: 0 });
+    expect(await before.swapKept(main, { onApply })).toEqual({ result: "kept", missingFiles: 0 });
     expect(onApply).toHaveBeenCalledOnce();
     expect(message(before.get(mainKey))).toEqual(["", ""]);
     expect(message(rows.get(keptKey))).toEqual(["later", "file-1.txt"]);
@@ -167,6 +167,29 @@ describe("a draft kept for later", () => {
     await two.discardKept(main);
     expect(await one.loadKept(main)).toBeNull();
     expect(one.get(keptKey)).toBeNull();
+  });
+
+  it("does not keep a message that was just sent, whether or not its clear has started", async () => {
+    for (const clearing of [true, false]) {
+      const { rows, files, transport, attach, open } = disk();
+      const store = open();
+      store.update(main, { text: "later", attachments: attach(mainKey, file(1)) });
+      await store.swapKept(main);
+      const sent = store.update(main, { text: "sent", attachments: attach(mainKey, file(2)) });
+      await store.flush(mainKey);
+      const clear = transport.clear.getMockImplementation()!;
+      transport.clear.mockImplementationOnce(async (request) => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return clear(request);
+      });
+      const cleared = clearing ? store.clearAfterAccepted(main, sent.revision) : undefined;
+      expect((await store.swapKept(main, { boxIsEmpty: true }))?.result).toBe("restored");
+      await cleared;
+      await store.flushAll();
+      expect(message(rows.get(mainKey))).toEqual(["later", "file-1.txt"]);
+      expect(files.has(rows.get(mainKey)!.attachments[0].refId)).toBe(true);
+      expect(rows.has(keptKey)).toBe(false);
+    }
   });
 
   it("runs one swap at a time", async () => {

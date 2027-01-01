@@ -6971,9 +6971,12 @@ function MainContentComponent({
     }
     const isCurrentOwner = attachmentOwnerFenceRef.current.capture();
     try {
-      const swapped = await keptDraft.swap(() => {
-        // The box now shows another message, with its own files: fill it as for a new owner.
-        if (isCurrentOwner()) previousDraftKeyRef.current = undefined;
+      const swapped = await keptDraft.swap({
+        boxIsEmpty: !hasDraftMessage,
+        onApply: () => {
+          // The box now shows another message, with its own files: fill it as for a new owner.
+          if (isCurrentOwner()) previousDraftKeyRef.current = undefined;
+        },
       });
       if (!isCurrentOwner()) return;
       if (swapped?.missingFiles) {

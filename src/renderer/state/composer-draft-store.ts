@@ -565,17 +565,30 @@ export class ComposerDraftStore {
    * Trade the message in the box for the one set aside from it. Either may be empty, so this
    * keeps a message, brings one back, or swaps the two. The choices for a new session, such as
    * its model, stay with the box. `onApply` runs right before the box's draft changes.
+   * `boxIsEmpty` says that what is stored for the box was just sent and is still being cleared.
    */
-  async swapKept(main: ComposerDraftKeyInput, onApply?: () => void): Promise<KeptSwap | null> {
+  async swapKept(
+    main: ComposerDraftKeyInput,
+    { onApply, boxIsEmpty = false }: { onApply?: () => void; boxIsEmpty?: boolean } = {},
+  ): Promise<KeptSwap | null> {
     const kept = keptOwner(main);
     const mainKey = buildComposerDraftKey(main);
     const keptKey = buildComposerDraftKey(kept);
     if (this.keptSwaps.has(keptKey)) return null;
     this.keptSwaps.add(keptKey);
+    const sentRevision = boxIsEmpty ? this.get(mainKey)?.revision : undefined;
+    const inBox = () => {
+      const draft = this.get(mainKey);
+      return draft?.revision === sentRevision ? null : withMessage(draft);
+    };
     const copies: { owner: ComposerDraftKeyInput; refs: DraftAttachmentRef[] }[] = [];
     try {
+      // Clearing a sent message removes every file of the box, so it has to finish before any
+      // file is copied there.
+      await this.clearChains.get(mainKey)?.catch(() => false);
       const aside = withMessage(await this.loadKept(main));
-      const files = withMessage(await this.readForSubmission(main))?.attachments ?? [];
+      await this.readForSubmission(main);
+      const files = inBox()?.attachments ?? [];
       const toKept: DraftAttachmentRef[] = [];
       const toMain: DraftAttachmentRef[] = [];
       copies.push({ owner: kept, refs: toKept }, { owner: main, refs: toMain });
@@ -592,7 +605,7 @@ export class ComposerDraftStore {
       }
 
       // Words typed while the files were copied go along; other files would be left behind.
-      const typed = withMessage(this.get(mainKey));
+      const typed = inBox();
       if (!typed && !aside) return null;
       const before = files.map((file) => file.refId).join();
       if ((typed?.attachments ?? []).map((file) => file.refId).join() !== before) {

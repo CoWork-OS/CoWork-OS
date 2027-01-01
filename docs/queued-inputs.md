@@ -14,7 +14,7 @@ A message is not sent while its editor is open, even when the run ends in the me
 sends the new text, canceling the old one. What you wrote after it waits too, so the order
 stays; messages from agents pass. A first message that waits for a free slot works the same way,
 and other waiting tasks go ahead of it. The window renews this hold every 20 seconds. If the
-window crashes, the hold ends after 90 seconds. Closing the app drops the draft, and the
+window crashes, the hold ends after two minutes. Closing the app drops the draft, and the
 message goes out unchanged after the next start. See `src/electron/agent/queued-edit-holds.ts`.
 
 The durable user-message receipt owns edited text. Recovery reconciles an older

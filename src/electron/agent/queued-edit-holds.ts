@@ -1,5 +1,11 @@
-/** How long a hold lasts without a renewal, so a window that crashed cannot stop a queue. */
-export const QUEUED_EDIT_LEASE_MS = 90_000;
+/**
+ * A hold ends without a renewal, so a window that crashed cannot stop a queue. Counted in short
+ * ticks: a timer may count the time the computer slept, and then only one tick is lost, not the
+ * whole lease before the window wakes up to renew it.
+ */
+const LEASE_TICK_MS = 30_000;
+const LEASE_TICKS = 4;
+export const QUEUED_EDIT_LEASE_MS = LEASE_TICK_MS * LEASE_TICKS;
 
 /**
  * The waiting messages someone is editing right now. The queue leaves them alone until the
@@ -15,11 +21,15 @@ export class QueuedEditHolds {
     const inputs = this.tasks.get(taskId) ?? new Map<string, Map<string, NodeJS.Timeout>>();
     const editors = inputs.get(inputId) ?? new Map<string, NodeJS.Timeout>();
     clearTimeout(editors.get(editId));
-    const lease = setTimeout(() => {
-      if (this.release(taskId, inputId, editId)) onExpired();
-    }, QUEUED_EDIT_LEASE_MS);
-    lease.unref?.();
-    editors.set(editId, lease);
+    const wait = (ticksLeft: number) => {
+      const tick = setTimeout(() => {
+        if (ticksLeft > 1) wait(ticksLeft - 1);
+        else if (this.release(taskId, inputId, editId)) onExpired();
+      }, LEASE_TICK_MS);
+      tick.unref?.();
+      editors.set(editId, tick);
+    };
+    wait(LEASE_TICKS);
     inputs.set(inputId, editors);
     this.tasks.set(taskId, inputs);
   }

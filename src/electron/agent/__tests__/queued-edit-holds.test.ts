@@ -30,6 +30,21 @@ describe("holds of edited messages", () => {
     expect(expired).toHaveBeenCalledOnce();
   });
 
+  it("survives a sleep, which makes the running timer late", () => {
+    const timers: Array<() => void> = [];
+    const timeout = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation(((run: () => void) => timers.push(run)) as Any);
+    try {
+      const holds = new QueuedEditHolds();
+      holds.hold(TASK, "m", "editor", () => {});
+      timers.pop()?.();
+      expect(holds.isHeld(TASK, "m")).toBe(true);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it("waits for the last of two editors", () => {
     const holds = new QueuedEditHolds();
     holds.hold(TASK, "m", "a", () => {});

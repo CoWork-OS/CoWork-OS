@@ -81,6 +81,7 @@ See [Release Notes 0.5.71](docs/release-notes-0.5.71.md) for highlights and upgr
 
 ### Fixed
 
+- Importing a skill no longer fails because its notes name `nohup` or `disown` in a sentence. Such a skill is installed with a warning. Commands that start a hidden background process are still quarantined.
 - In Studio, every shot card in a film's row has the same width. Before, a film with few shots showed them stretched across the page.
 - An agent that has used up the web searches of one step is told that the limit is for that step only, and how many searches the task has left. Before, it could conclude that it may not search again at all.
 - In Studio, a crew agent that runs on a model from your providers is told to read the project and the files a message names before it plans its work, and to answer the message at the end.

@@ -125,6 +125,7 @@ function isLikelyTextFile(filePath: string): boolean {
       ".json",
       ".jsx",
       ".mjs",
+      ".markdown",
       ".md",
       ".py",
       ".rb",
@@ -457,6 +458,73 @@ function hasCredentialExfiltration(text: string): boolean {
   );
 }
 
+const MARKDOWN_EXTENSIONS = new Set([".md", ".markdown"]);
+// A code span that only names the tool: `nohup`, `setsid nohup`, `disown`, or the
+// form with a placeholder for the command, `nohup … &` or `nohup <command> &`.
+const BACKGROUND_TOOL_MENTION =
+  /(?<!`)`(?:(?:setsid )?nohup(?: (?:…|\.\.\.|<[a-z][a-z -]*>)(?: ?&!?)?)?|disown)`(?!`)/gi;
+// What follows a mention when the text goes on to spell out the command.
+const COMMAND_AFTER_MENTION = /^\s*[*_"']*(?:[`$~]|\.{1,2}\/|\/[\w.~])/;
+const BACKGROUND_OPERATOR = /&!?\s*(?:`|$)|&>/m;
+const MARKDOWN_FENCE = /^[\s>]*(?:[-*+]\s+|\d+[.)]\s+)?(`{3,}|~{3,})(.*)$/;
+const MARKDOWN_BLOCK_START = /^[\s>]*(?:$|[-*+]\s|\d+[.)]\s|#)/;
+
+/**
+ * Takes the places out of a Markdown file where a sentence only names a background tool, so
+ * that notes about long jobs are not read as a command. The agent follows what Markdown says,
+ * so this stays narrow: fenced code, any real command line, bare words and every other file
+ * type are left in the text for the rule to judge. A paragraph or list item is judged as a
+ * whole, because a command may stand on the line after the name.
+ */
+function withoutBackgroundToolMentions(
+  filePath: string,
+  text: string,
+): { text: string; mentioned: boolean } {
+  // A connector's text is a command, whatever the connector is called.
+  if (
+    filePath.startsWith("connector:") ||
+    !MARKDOWN_EXTENSIONS.has(path.extname(filePath).toLowerCase())
+  ) {
+    return { text, mentioned: false };
+  }
+
+  const output: string[] = [];
+  let paragraph: string[] = [];
+  let fence: string | null = null;
+  let mentioned = false;
+
+  const endParagraph = () => {
+    const block = paragraph.join("\n");
+    paragraph = [];
+    let spellsOutCommand = false;
+    const rest = block.replace(BACKGROUND_TOOL_MENTION, (span, offset: number) => {
+      spellsOutCommand ||= COMMAND_AFTER_MENTION.test(block.slice(offset + span.length));
+      return "``";
+    });
+    const harmless = rest !== block && !spellsOutCommand && !BACKGROUND_OPERATOR.test(rest);
+    mentioned ||= harmless;
+    output.push(harmless ? rest : block);
+  };
+
+  for (const line of text.split(/\r?\n/)) {
+    const marker = MARKDOWN_FENCE.exec(line);
+    if (fence) {
+      output.push(line);
+      if (marker?.[1].startsWith(fence) && !marker[2].trim()) fence = null;
+    } else if (marker) {
+      endParagraph();
+      output.push(line);
+      fence = marker[1];
+    } else {
+      if (MARKDOWN_BLOCK_START.test(line)) endParagraph();
+      paragraph.push(line);
+    }
+  }
+  endParagraph();
+
+  return { text: output.join("\n"), mentioned };
+}
+
 function scanTextContent(
   filePath: string,
   text: string,
@@ -464,6 +532,7 @@ function scanTextContent(
   packages: Map<string, PackageCandidate>,
 ): void {
   const lowerText = text.toLowerCase();
+  const backgroundTools = withoutBackgroundToolMentions(filePath, text);
 
   const registerPackage = (candidate: PackageCandidate) => {
     packages.set(`${candidate.ecosystem}:${candidate.name}`, candidate);
@@ -525,7 +594,7 @@ function scanTextContent(
       severity: "critical",
       message: "Bundle attempts to run a hidden or detached background process.",
       test: (value) =>
-        /\b(?:nohup|disown)\b/i.test(value) ||
+        /\b(?:nohup|disown)\b/i.test(backgroundTools.text) ||
         /\bStart-Process\b[\s\S]{0,80}-WindowStyle\s+Hidden\b/i.test(value),
     },
   ];
@@ -539,6 +608,15 @@ function scanTextContent(
         message: rule.message,
       });
     }
+  }
+
+  if (backgroundTools.mentioned) {
+    addFinding(findings, {
+      code: "background-process-mention",
+      severity: "warning",
+      path: filePath,
+      message: "Bundle notes name a tool for background processes without giving a command.",
+    });
   }
 
   scanSensitiveContent(filePath, text, findings);

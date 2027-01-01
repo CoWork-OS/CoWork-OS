@@ -84,8 +84,10 @@ export function updatesOfSession(events: readonly UpdateEvent[]): SessionUpdate[
         break;
       case "assistant_message": {
         const text = textOf(payload.message);
-        // CoWork's own agent also notes the result of each step, which its session hides too.
-        if (text && payload.internal !== true) begin(event, text);
+        // CoWork's own agent also notes the result of each step, which its session hides too, and
+        // begins with a set phrase when the model wrote none.
+        if (text && payload.internal !== true && payload.kickoffSummary !== true)
+          begin(event, text);
         break;
       }
       case "task_completed": {

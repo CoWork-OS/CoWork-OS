@@ -162,9 +162,15 @@ describe("crew", () => {
   it("says that a pause lets a turn that already runs come to its end", () => {
     const snapshot = filmSnapshot();
     const paused = { ...snapshot, film: { ...snapshot.film, paused: true } };
-    expect(words(crew(pageOf(paused)))).toContain("@opus finishes the turn it is in");
+    expect(words(crew(pageOf(paused)))).toContain(
+      "@opus and @codex finish the turns they are in. To end one now, choose Stop in its menu.",
+    );
     const seats = paused.seats.map((seat) => ({ ...seat, state: "idle" as const }));
+    expect(words(cardOf(crew(pageOf(paused)), "opus"))).toContain("Working");
+    expect(cardOf(crew(pageOf(paused)), "opus")).toContain('aria-label="Crew paused"');
+    expect(crew()).not.toContain('aria-label="Crew paused"');
     const quiet = words(crew(pageOf({ ...paused, seats })));
+    expect(words(cardOf(crew(pageOf({ ...paused, seats })), "opus"))).toContain("Paused");
     expect(quiet).toContain("The crew is paused");
     expect(quiet).not.toContain("the turn");
   });

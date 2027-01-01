@@ -478,8 +478,18 @@ describe("the crew through the bridge", () => {
       expect(await bridge?.seatForTask(light.taskId!)).toEqual({ seatId: light.id });
       expect(await bridge?.seatForTask("another")).toBeNull();
       const crewOf = (taskId: string) => service.request("seats.ofSession", { taskId }, request);
-      expect(await crewOf(opus.taskId!)).toEqual({ filmId: film.id, filmName: film.name });
+      expect(await crewOf(opus.taskId!)).toEqual({
+        filmId: film.id,
+        filmName: film.name,
+        handle: "opus",
+        paused: false,
+      });
       expect(await crewOf("another")).toBeNull();
+      const pause = (paused: boolean) =>
+        service.request("films.pause", { filmId: film.id, paused }, request);
+      await pause(true);
+      expect(await crewOf(opus.taskId!)).toMatchObject({ paused: true });
+      await pause(false);
       // Its first turn looked for the tools as soon as the session began.
       expect(seatAtStart).toEqual([{ seatId: light.id }, { seatId: opus.id }]);
 

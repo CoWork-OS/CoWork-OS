@@ -78,6 +78,7 @@ describe("the updates of a session", () => {
   it("leaves out notes on steps, and shows the full answer at the end once", () => {
     const answer = "No frames are there yet.\n\nHold the render.";
     const events = [
+      says(0, "I’ll start with the folder.", { kickoffSummary: true }),
       says(1, "Checked the folder", { internal: true }),
       says(2, "No frames are there yet."),
       event("task_completed", 3, { resultSummary: answer }),

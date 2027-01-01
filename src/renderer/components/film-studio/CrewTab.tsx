@@ -94,7 +94,7 @@ export function CrewTab({
             <p className="fs-quiet">
               The crew is paused: agents start only when you write to them or hand messages over.
               {working.length > 0 &&
-                ` ${handleNames(working)} ${working.length === 1 ? "finishes the turn it is in" : "finish the turns they are in"}. To end one now, choose Open and stop it there.`}
+                ` ${handleNames(working)} ${working.length === 1 ? "finishes the turn it is in" : "finish the turns they are in"}. To end one now, choose Stop in its menu.`}
             </p>
           )}
           {error && <InlineError onDismiss={() => actions.clearError(key)}>{error}</InlineError>}
@@ -108,6 +108,7 @@ export function CrewTab({
                 shots={held.get(seat.id)?.shots ?? []}
                 work={held.get(seat.id)?.work ?? []}
                 claims={held.get(seat.id)?.claims ?? []}
+                paused={film.paused}
                 actions={actions}
                 onOpen={openSeat}
                 onWrite={writeTo}

@@ -556,7 +556,9 @@ export class StudioService implements StudioPart {
       },
       "seats.ofSession": async ({ taskId }) => {
         const found = await crew.seatForTask(taskId);
-        return found && { filmId: found.film.id, filmName: found.film.name };
+        if (!found) return null;
+        const { film, seat } = found;
+        return { filmId: film.id, filmName: film.name, handle: seat.handle, paused: film.paused };
       },
       "seats.pushFiles": async ({ filmId, seatId, paths }) =>
         servers.pushFiles(await this.seat(filmId, seatId), await films.project(filmId), paths),

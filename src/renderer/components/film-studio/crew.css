@@ -71,6 +71,13 @@ html:root .film-studio .fs-agent-state > .fs-dot {
   align-self: center;
 }
 
+html:root .film-studio .fs-agent-pause {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-self: center;
+  color: var(--calm-text-secondary);
+}
+
 html:root .film-studio .fs-agent-state-label {
   flex-shrink: 0;
   color: var(--fs-tone);

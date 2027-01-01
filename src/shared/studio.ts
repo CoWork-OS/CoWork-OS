@@ -363,6 +363,15 @@ export interface StudioUpdatePicture {
   seen: boolean;
 }
 
+/** The crew of one session, as its own screen shows it. */
+export interface StudioSessionCrew {
+  filmId: string;
+  filmName: string;
+  /** The agent whose session it is. */
+  handle: string;
+  paused: boolean;
+}
+
 /** What an agent wrote about its own work, and what it did until it wrote again. */
 export interface StudioUpdate {
   id: string;
@@ -874,8 +883,8 @@ export interface StudioMethods {
     InFilm & { seatId: string; pictureId: string; width: number },
     { dataUrl: string } | { problem: string }
   >;
-  /** The project whose crew a session on this computer is in, or null. */
-  "seats.ofSession": Method<{ taskId: string }, { filmId: string; filmName: string } | null>;
+  /** The crew that a session on this computer is in, or null. */
+  "seats.ofSession": Method<{ taskId: string }, StudioSessionCrew | null>;
   "seats.pushFiles": Method<
     InFilm & { seatId: string; paths: string[] },
     { files: number; bytes: number; skipped: string[] }

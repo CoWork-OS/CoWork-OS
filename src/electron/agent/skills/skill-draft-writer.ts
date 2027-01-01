@@ -265,7 +265,20 @@ const REPEATED: typeof CORRECTED = {
     "- the agent did the work right from the request. What the requests already say needs no skill",
   covered: "- a skill in the list already covers this work (name it in covered_by)",
   steps: "- steps: 1 to 5 short instructions",
-  example: [],
+  // Without an example, a local model answered {"save": true, "reason": …} and stopped there.
+  example: [
+    "",
+    "Example: the person asks for a newsletter every month, and each time the agent first looks for the logo in the wrong folder and exports it without its styles. A good answer is",
+    JSON.stringify({
+      save: true,
+      reason: "The requests don't name the logo's place or the export option.",
+      name: "Make the monthly newsletter",
+      when_to_use: "When the person asks for the monthly newsletter.",
+      steps: ["Take the logo from brand/logo.svg.", "Export it with `npm run mail -- --inline`."],
+      watch_out: [],
+      check: [],
+    }),
+  ],
 };
 
 /** `record` is `renderSkillDraftTrace` text after redaction. */

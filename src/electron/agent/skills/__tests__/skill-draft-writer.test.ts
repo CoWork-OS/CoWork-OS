@@ -258,6 +258,12 @@ describe("the record of the work", () => {
     }
   });
 
+  it.each(["corrected", "repeated"] as const)("shows a complete answer for %s work", (kind) => {
+    const prompt = buildSkillDraftPrompt({ kind, record: "x", existingSkills: [] });
+    const example = prompt.split("\n").find((line) => line.startsWith('{"save":true'));
+    expect(parseSkillDraftAnswer(example ?? "", [])).toHaveProperty("draft");
+  });
+
   it("asks for the words a later request will use", () => {
     const prompt = buildSkillDraftPrompt({ kind: "corrected", record: "x", existingSkills: [] });
     const field = prompt.split("\n").find((line) => line.startsWith("- when_to_use:"));

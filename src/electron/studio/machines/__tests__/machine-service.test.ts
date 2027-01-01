@@ -333,6 +333,7 @@ it.each([
   ["", true],
 ])("reads %j as a start that is over: %s", async (stdout, over) => {
   run = vi.fn(async () => ({ exitCode: 0, stdout, stderr: "", truncated: false }));
+  service = create();
   expect(await service.hasBooted("m1")).toBe(over);
 });
 

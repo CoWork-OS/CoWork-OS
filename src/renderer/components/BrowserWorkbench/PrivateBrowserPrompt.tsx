@@ -36,7 +36,9 @@ export function PrivateBrowserPromptDialog({
         ? { code: "Verification code" }
         : prompt.kind === "card_code"
           ? { cvc: "Security code" }
-          : BROWSER_VAULT_FIELD_LABELS[prompt.kind];
+          : prompt.kind === "page_login"
+            ? { username: "Name", password: "Password" }
+            : BROWSER_VAULT_FIELD_LABELS[prompt.kind];
   const title =
     prompt.kind === "unlock"
       ? `Unlock ${prompt.source === "onepassword" ? "1Password" : "Bitwarden"}`
@@ -44,7 +46,7 @@ export function PrivateBrowserPromptDialog({
         ? `Verification code for ${host}`
         : prompt.kind === "card_code"
           ? `Card security code for ${host}`
-          : prompt.kind === "login"
+          : prompt.kind === "login" || prompt.kind === "page_login"
             ? `Sign in to ${host} privately`
             : prompt.kind === "payment"
               ? `Payment card for ${host}`
@@ -118,10 +120,27 @@ export function PrivateBrowserPromptDialog({
         <p>
           Destination: <strong>{prompt.origin}</strong>
         </p>
-        <p>
-          CoWork OS enters secret fields directly on this site. Passwords, codes, payment details
-          and addresses stay out of chat and AI model input.
-        </p>
+        {prompt.kind === "page_login" ? (
+          <p>
+            This site asks for a name and password before it shows the page. CoWork OS sends them to
+            this site only and keeps them out of chat and AI model input. It forgets them when you
+            quit CoWork OS or sign out of all sites.
+          </p>
+        ) : (
+          <p>
+            CoWork OS enters secret fields directly on this site. Passwords, codes, payment details
+            and addresses stay out of chat and AI model input.
+          </p>
+        )}
+        {prompt.insecure && (
+          <p className="browser-private-warning">
+            The connection to this site is not encrypted. Others on the network could read your
+            password.
+          </p>
+        )}
+        {prompt.retry && (
+          <p role="alert">The site did not accept that name and password. Try again.</p>
+        )}
         {prompt.kind === "login" && (
           <p>Saved usernames may appear when CoWork OS lists matching accounts.</p>
         )}
@@ -200,7 +219,9 @@ export function PrivateBrowserPromptDialog({
                   ? shouldRemember
                     ? "Save & sign in"
                     : "Sign in once"
-                  : "Continue privately"}
+                  : prompt.kind === "page_login"
+                    ? "Sign in"
+                    : "Continue privately"}
           </button>
         </div>
       </form>

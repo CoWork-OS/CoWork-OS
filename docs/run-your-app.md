@@ -15,7 +15,7 @@ conversation. It is there when the project's `package.json` has a `dev` or a `st
   the agent to fix it** sends the command and the output to the session.
 
 If the top folder has no app, CoWork OS looks one folder below it and in `apps/`. With several apps
-you choose one. A session runs one app at a time.
+you choose one. A session runs one app at a time. When one fails, the panel also lists the others.
 
 ## What it can't do
 

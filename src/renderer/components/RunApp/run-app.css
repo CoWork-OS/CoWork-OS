@@ -76,7 +76,8 @@
   gap: 8px;
 }
 
-.run-app-choice + .run-app-choice {
+.run-app-choice + .run-app-choice,
+.run-app-actions + .run-app-choice {
   padding-top: 10px;
   border-top: 1px solid var(--color-border-subtle);
 }

@@ -162,6 +162,24 @@ describe("LocalPreviewProcessService", () => {
     expect(revoked).toEqual([allowed[0]]);
   }, 20_000);
 
+  it.skipIf(process.platform === "win32")(
+    "finds and stops an app that a task runner starts in a process group of its own",
+    async () => {
+      const { root, service, run } = await setUp();
+      const portFile = path.join(root, "port");
+      const task = `const s=require('node:http').createServer((_q,r)=>{r.setHeader('Content-Type','text/html');r.end('ok')}).listen(0,'127.0.0.1',()=>require('node:fs').writeFileSync(${JSON.stringify(portFile)},String(s.address().port)))`;
+      const started = await run(
+        node(
+          `require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(task)}],{detached:true,stdio:'ignore'});setInterval(()=>{},1000)`,
+        ),
+      );
+      expect(started.port).toBe(Number(await fs.readFile(portFile, "utf8")));
+      await service.stop(started.id);
+      await expect(fetch(started.url)).rejects.toThrow();
+    },
+    20_000,
+  );
+
   it("shows an app whose first page is an error", async () => {
     const { run } = await setUp();
     expect((await run(node(serve("process.env.PORT", "text/html", 500)))).status).toBe("ready");

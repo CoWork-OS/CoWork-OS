@@ -3,6 +3,7 @@ import { ExternalLink, LoaderCircle, Play, RotateCw, Square, Wrench } from "luci
 import type { LocalPreviewProcessInfo } from "../../../shared/local-preview";
 import {
   failedStartMessage,
+  folderOfPreview,
   type ProjectApp,
   type ProjectAppRunRequest,
 } from "../../../shared/project-app";
@@ -53,7 +54,7 @@ export function RunAppButton({
   const [pressed, setPressed] = useState(false);
   const [open, setOpen] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [folder, setFolder] = useState("");
+  const [pressedFolder, setPressedFolder] = useState("");
   const mounted = useRef(true);
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -101,6 +102,8 @@ export function RunAppButton({
     };
   }, [supported, find, look, refreshKey]);
 
+  // From the preview itself, so it is known too when the session was opened again.
+  const folder = pressed || !info ? pressedFolder : folderOfPreview(info);
   const state = stateOf(info, pressed);
   const busy = state === "starting" || state === "installing";
   useEffect(() => {
@@ -157,7 +160,7 @@ export function RunAppButton({
   };
 
   const run = async (app: ProjectApp, options: Partial<ProjectAppRunRequest> = {}) => {
-    setFolder(app.folder);
+    setPressedFolder(app.folder);
     setProblem(null);
     setPressed(true);
     try {
@@ -292,6 +295,7 @@ export function RunAppButton({
           ) : (
             <>
               <div className="run-app-head">
+                {again && apps.length > 1 && <strong>{place(again)}</strong>}
                 <code>{info?.command ?? again?.command}</code>
                 {state === "running" && info && (
                   <button type="button" className="run-app-link" onClick={() => void show(info)}>
@@ -362,6 +366,7 @@ export function RunAppButton({
                   </button>
                 )}
               </div>
+              {state === "failed" && apps.filter((app) => app !== again).map(choice)}
             </>
           )}
         </div>

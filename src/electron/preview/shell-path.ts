@@ -10,7 +10,8 @@ function askShell(shell: string): Promise<string | undefined> {
     const child = execFile(
       shell,
       ["-ilc", `printf '${MARK}%s${MARK}' "$PATH"`],
-      { timeout: 5_000, cwd: os.homedir(), env: process.env },
+      // An interactive shell ignores the usual signal, and would hold Run up for as long as it runs.
+      { timeout: 5_000, killSignal: "SIGKILL", cwd: os.homedir(), env: process.env },
       (_error, stdout) => resolve(stdout?.split(MARK)[1] || undefined),
     );
     child.stdin?.end();
@@ -25,6 +26,8 @@ export function shellPath(): Promise<string> {
   const own = process.env.PATH ?? process.env.Path ?? "";
   if (process.platform === "win32") return Promise.resolve(own);
   known ??= askShell(process.env.SHELL || "/bin/zsh").then((found) => {
+    // Ask again next time: it may only have been slow.
+    if (!found) known = undefined;
     const extra = ["/opt/homebrew/bin", "/usr/local/bin", path.join(os.homedir(), ".bun/bin")];
     const folders = [...(found ?? "").split(":"), ...own.split(":"), ...extra];
     return [...new Set(folders.filter((folder) => path.isAbsolute(folder)))].join(":");

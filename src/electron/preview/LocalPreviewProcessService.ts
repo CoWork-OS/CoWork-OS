@@ -15,6 +15,7 @@ import type {
 import { createLogger } from "../utils/logger";
 import { relativePathEscapes } from "../utils/path-containment";
 import { listeningPorts } from "./listening-ports";
+import { endSurvivors, processFamily } from "./process-family";
 
 const logger = createLogger("LocalPreviewProcessService");
 
@@ -567,8 +568,11 @@ export class LocalPreviewProcessService {
 
   private async endChild(runtime: PreviewRuntime): Promise<void> {
     if (!runtime.child) return;
+    const { pid, exitCode, signalCode } = runtime.child;
+    const family = pid && exitCode === null && signalCode === null ? await processFamily(pid) : [];
     killProcessTree(runtime.child);
     await waitForProcessExit(runtime.child);
+    await endSurvivors(family);
   }
 
   /** Installs the packages, and throws with the preview marked as failed when that didn't work. */

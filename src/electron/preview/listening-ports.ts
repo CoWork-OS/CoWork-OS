@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { processFamily } from "./process-family";
 
 export interface ListeningPort {
   port: number;
@@ -21,20 +22,22 @@ export function parseListeningPorts(output: string): ListeningPort[] {
 }
 
 /**
- * Ports on which one process group listens. Asking the system, and not reading an address from
+ * Ports on which a program and what it started listen. Asking the system, and not reading an address from
  * what the program printed, keeps a page from leading to another program's port.
  */
-export function listeningPorts(group: number): Promise<ListeningPort[]> {
-  if (process.platform === "win32") return Promise.resolve([]);
+export async function listeningPorts(root: number): Promise<ListeningPort[]> {
+  const family = await processFamily(root);
+  if (family.length === 0) return [];
+  const pids = family.map(({ pid }) => pid).join(",");
   return new Promise((resolve) => {
     execFile(
       "lsof",
-      ["-nP", "-a", "-g", String(group), "-iTCP", "-sTCP:LISTEN", "-Fn"],
+      ["-nP", "-a", "-p", pids, "-iTCP", "-sTCP:LISTEN", "-Fn"],
       {
         timeout: 4_000,
         env: { ...process.env, PATH: `${process.env.PATH ?? ""}:/usr/sbin:/usr/bin` },
       },
-      // It exits with 1 when nothing listens yet.
+      // It exits with 1 when one of them doesn't listen.
       (_error, stdout) => resolve(parseListeningPorts(stdout || "")),
     );
   });

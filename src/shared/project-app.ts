@@ -32,6 +32,16 @@ export interface ProjectAppApi {
   run(request: ProjectAppRunRequest): Promise<LocalPreviewProcessInfo>;
 }
 
+/** Which of the found apps a preview runs: its folder as `ProjectApp.folder` writes it. */
+export function folderOfPreview(
+  info: Pick<LocalPreviewProcessInfo, "workspacePath" | "workingDirectory">,
+): string {
+  const below = info.workingDirectory.startsWith(info.workspacePath)
+    ? info.workingDirectory.slice(info.workspacePath.length)
+    : "";
+  return below.replaceAll("\\", "/").replace(/^\/+/, "");
+}
+
 const MAX_OUTPUT = 6_000;
 
 /** The request that hands a failed start to the session's agent. */

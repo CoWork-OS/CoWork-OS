@@ -167,6 +167,40 @@ export default async function ({ relaunch, seeded, profile, shot }) {
   await stop();
   console.log("Missing packages are installed after one click.");
 
+  // Two apps: after a failure, and with the session opened again, both can still be started.
+  const two = (folder, files) =>
+    project(b, {}, {
+      [`apps/${folder}/package.json`]: JSON.stringify({ scripts: { dev: "node server.cjs" } }),
+      [`apps/${folder}/server.cjs`]: files,
+    });
+  two("admin", 'console.error("No admin today"); process.exit(1);');
+  two("web", page200("The other app", 'Number(process.env.PORT), "127.0.0.1"'));
+  await select(a);
+  await label("Run failed");
+  await select(b);
+  await label(/^Run$/);
+  await page.waitForTimeout(1_000);
+  await button.click();
+  const choice = (name) => panel.locator(".run-app-choice").filter({ hasText: name });
+  await choice("apps/admin").getByRole("button", { name: "Run", exact: true }).click();
+  await label("Run failed");
+  await select(a);
+  await page.waitForTimeout(500);
+  await select(b);
+  await label("Run failed");
+  await page.waitForTimeout(1_000);
+  await button.click();
+  await panel.getByText("No admin today").waitFor();
+  await panel.getByRole("button", { name: "Run again" }).waitFor();
+  await shot("7-two-apps");
+  await choice("apps/web").getByRole("button", { name: "Run", exact: true }).click();
+  await label("Running");
+  await shows("The other app");
+  await stop();
+  for (const name of ["admin", "web"])
+    fs.unlinkSync(path.join(b.wt, "apps", name, "package.json"));
+  console.log("With several apps, a failed one leaves the others to choose.");
+
   // The real Vite of this repository, which takes the address as options.
   const modules = path.join(b.wt, "node_modules");
   const ours = fs.realpathSync(path.join(process.cwd(), "node_modules"));
@@ -175,6 +209,10 @@ export default async function ({ relaunch, seeded, profile, shot }) {
   fs.symlinkSync(path.join(ours, "vite/bin/vite.js"), path.join(modules, ".bin/vite"));
   const index = { "index.html": "<!doctype html><title>Vite</title><h1>Vite page</h1>" };
   project(b, { scripts: { dev: "vite" }, devDependencies: { vite: "*" } }, index);
+  await select(a);
+  await label("Run failed");
+  await select(b);
+  await page.getByTitle("Run this project’s app (npm run dev)").waitFor();
   await button.click();
   await label("Running");
   info = await latest(b);

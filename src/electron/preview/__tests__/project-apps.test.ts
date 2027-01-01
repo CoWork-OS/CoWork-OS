@@ -2,8 +2,9 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { failedStartMessage } from "../../../shared/project-app";
+import { failedStartMessage, folderOfPreview } from "../../../shared/project-app";
 import { parseListeningPorts } from "../listening-ports";
+import { parseProcessFamily } from "../process-family";
 import { findProjectApps } from "../project-apps";
 
 const host = { assertTaskWorkspaceFilesystemAccess: () => undefined } as unknown as Parameters<
@@ -111,6 +112,32 @@ it("reads listening ports, and only those of this computer's own addresses", () 
     { port: 4321, ipv4: false },
   ]);
   expect(parseListeningPorts("")).toEqual([]);
+});
+
+it("finds what a program started, in any process group", () => {
+  const at = "Fri Jan  1 10:00:00 2027";
+  const line = (...ids: number[]) => `${ids.join("  ")} ${at}`;
+  const list = [
+    line(1, 0, 1),
+    line(13, 12, 12),
+    line(10, 1, 10),
+    line(12, 10, 12),
+    line(14, 1, 10),
+    line(20, 1, 20),
+    line(21, 20, 20),
+  ].join("\n");
+  expect(parseProcessFamily(list, 10)).toEqual(
+    [13, 10, 12, 14].map((pid) => ({ pid, startedAt: at })),
+  );
+  expect(parseProcessFamily("", 10)).toEqual([]);
+});
+
+it("names the folder that a preview runs in", () => {
+  const folder = (workspacePath: string, workingDirectory: string) =>
+    folderOfPreview({ workspacePath, workingDirectory });
+  expect(folder("/repo", "/repo")).toBe("");
+  expect(folder("/repo", "/repo/apps/web")).toBe("apps/web");
+  expect(folder("C:\\repo", "C:\\repo\\apps\\web")).toBe("apps/web");
 });
 
 it("hands a failed start to the agent, with output that can't end its own block", () => {

@@ -886,10 +886,8 @@ export class MCPServerConnection extends EventEmitter {
     // Discover tools
     if (this.serverInfo?.capabilities?.tools) {
       try {
-        const result = await this.transport!.sendRequest(MCP_METHODS.TOOLS_LIST);
-        this.setTools(result.tools || []);
+        await this.requestTools();
         logger.debug(`Discovered ${this.tools.length} tools from ${this.config.name}`);
-        this.emit("tools_changed", this.exposedTools);
       } catch (error) {
         logger.warn("Failed to list tools:", error);
       }
@@ -1104,8 +1102,29 @@ export class MCPServerConnection extends EventEmitter {
 
   private async requestTools(): Promise<void> {
     if (!this.transport) throw new Error("Not connected");
-    const result = await this.transport.sendRequest(MCP_METHODS.TOOLS_LIST);
-    this.setTools(result.tools || []);
+    const transport = this.transport;
+    const generation = this.toolsGeneration;
+    const tools: MCPTool[] = [];
+    const seen = new Set<string>();
+    let cursor: string | undefined;
+    // ElevenLabs lists Studio tools several pages in. Publish once, so a failed refresh
+    // leaves the previous catalog and its parameter bindings intact.
+    do {
+      const result = await transport.sendRequest(
+        MCP_METHODS.TOOLS_LIST,
+        cursor ? { cursor } : undefined,
+      );
+      if (transport !== this.transport || generation !== this.toolsGeneration) return;
+      if (!Array.isArray(result.tools)) throw new Error("Invalid MCP tool list");
+      if (tools.length + result.tools.length > 10_000)
+        throw new Error("MCP tool catalog too large");
+      tools.push(...result.tools);
+      cursor = typeof result.nextCursor === "string" ? result.nextCursor : undefined;
+      if (cursor && seen.has(cursor)) throw new Error("MCP tool catalog repeated its cursor");
+      if (cursor) seen.add(cursor);
+      if (seen.size >= 100) throw new Error("MCP tool catalog exceeded 100 pages");
+    } while (cursor);
+    this.setTools(tools);
     this.emit("tools_changed", this.exposedTools);
   }
 

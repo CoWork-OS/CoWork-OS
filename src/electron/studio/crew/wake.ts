@@ -2,8 +2,9 @@
  * When a message moves on to an agent, as rules without a clock, a database or a session.
  *
  * A message can reach an agent in three ways: it is waiting inside `studio_wait`, the Studio
- * starts a turn for it (only agents on an API key), or the person starts one. The limits here
- * keep two agents from starting one another for ever, which costs money while nobody looks.
+ * starts a turn for it (agents on an API key, and those on the person's own sign-in or plan where
+ * they allowed that for the project), or the person starts one. The limits here keep two agents
+ * from starting one another for ever, which costs money or uses up a plan while nobody looks.
  */
 import { STUDIO_LIMITS, type StudioSeatState } from "../../../shared/studio";
 import type { UnreadMessage } from "../contracts";
@@ -29,7 +30,7 @@ export type HoldReason =
   | "hops"
   /** Too many turns in an hour. */
   | "rate"
-  /** Runs on the person's own sign-in, so only the person starts a turn. */
+  /** Runs on the person's own sign-in, and the project leaves starting a turn to the person. */
   | "person_only"
   /** In a turn. Put into its session now, a message would not be found by `studio_wait`. */
   | "working"

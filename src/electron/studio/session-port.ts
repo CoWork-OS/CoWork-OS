@@ -3,8 +3,9 @@
  * the code behind the window's "new session", listed in the sidebar, opened and stopped there.
  *
  * Two rules live here. A turn the person asked for spends their permit first, and only then gets
- * the permit Claude Code and added agents look for. A turn the Studio starts by itself never gets
- * one, and is refused for every program that runs on the person's own sign-in.
+ * the permit Claude Code and added agents look for. A turn the Studio starts by itself gets one only
+ * where the person allowed that for the project (`ProjectPermit`). Without it, such a turn is
+ * refused for every program and model that runs on the person's own sign-in or plan.
  */
 import { randomUUID } from "node:crypto";
 import { sessionWaitReason, classifyTaskActivity } from "../../shared/attention";
@@ -31,7 +32,7 @@ import type { StartPersonTask } from "../ipc/start-person-task";
 import { redactSecrets } from "../memory/sensitive-content";
 import { createLogger } from "../utils/logger";
 import { TaskCreateSchema, validateInput } from "../utils/validation";
-import type { LocalRuntime, SessionPort, SessionUpdate } from "./contracts";
+import type { LocalRuntime, ProjectPermit, SessionPort, SessionUpdate } from "./contracts";
 import { UPDATE_EVENTS, updatesOfSession } from "./crew/session-updates";
 import {
   assertStudioDelivery,
@@ -105,7 +106,16 @@ export type SessionDaemon = Pick<
   off(event: string, listener: (event: unknown) => void): unknown;
 };
 
-type MessagePermits = Pick<ClaudeCodeTurnPermits, "permitMessage" | "revokeMessage" | "hasMessage">;
+type MessagePermits = Pick<
+  ClaudeCodeTurnPermits,
+  | "permitMessage"
+  | "revokeMessage"
+  | "hasMessage"
+  | "permitProjectTask"
+  | "permitProjectMessage"
+  | "takeProjectMessage"
+  | "revokeProject"
+>;
 
 /** How models and added agents are called in the app. */
 export interface RuntimeCatalog extends StudioRoutes {
@@ -249,8 +259,9 @@ export class StudioSessions implements SessionPort {
       if (!agent) throw new Error("This agent is no longer in Settings. Choose another program.");
       await this.deps.assertAgentAccess(input.workspaceId, agentConfig, agent.name);
     }
+    const { permit } = input;
     // Last, so that a mistake in the form doesn't use up the person's click.
-    if (input.permit) input.permit.spend(input.seatId);
+    if (permit) permit.spend(input.seatId);
     else if (!runtimeWakesItself(input.runtime, this.planProviders())) {
       throw new Error(ONLY_THE_PERSON);
     }
@@ -261,12 +272,12 @@ export class StudioSessions implements SessionPort {
         ...request.agentConfig,
         ...(input.briefing ? { startNote: input.briefing } : {}),
         ...(input.runtime.kind === "provider"
-          ? { studioInitialTurn: input.permit ? ("person" as const) : ("automatic" as const) }
+          ? { studioInitialTurn: permit?.from ?? ("automatic" as const) }
           : {}),
       },
     };
     const task = await this.deps.startPersonTask(started, {
-      fromMainWindow: input.permit !== null,
+      fromMainWindow: permit?.from === "person",
       // It can hold messages of other agents beside the person's, so it does not count as the
       // person's own typed words.
       provenance: {},
@@ -274,7 +285,14 @@ export class StudioSessions implements SessionPort {
         if (input.fromAgents) this.markAgentText(created.id);
         await input.onCreated?.(created.id);
         // The account can change while the new task is being saved and linked to its seat.
-        if (!input.permit) this.assertDelivery(created.id, true);
+        if (!permit) this.assertDelivery(created.id, true);
+        // Policy: the person switched on for this project that messages may start agents on their own
+        // sign-ins. The permit is for this one start, and the program still passes its admission.
+        // A provider's model looks for it when its first turn begins.
+        if (permit?.from === "project") {
+          this.assertNotWithdrawn(permit);
+          this.permits.permitProjectTask(created.id, permit.projectId);
+        }
       },
     });
     return { taskId: task.id };
@@ -401,23 +419,56 @@ export class StudioSessions implements SessionPort {
     assertStudioDelivery(this.requireTask(taskId).agentConfig, this.catalog, automatic);
   }
 
+  /** The switch can go off while a start is being prepared, after its permit was made. */
+  private assertNotWithdrawn(permit: ProjectPermit): void {
+    if (permit.withdrawn()) throw new Error(ONLY_THE_PERSON);
+  }
+
+  /** The person switched off that messages start agents: what still waits in a queue is refused. */
+  revokeProjectStarts(projectId: string): void {
+    this.permits.revokeProject(projectId);
+  }
+
   async wake(input: Parameters<SessionPort["wake"]>[0]): Promise<void> {
+    const { permit, taskId } = input;
     // Recheck after the daemon's asynchronous admission steps and on every delivery attempt.
-    const admissionGuard = () => this.assertDelivery(input.taskId, true);
-    await this.send(input.messageId, (messageId) => {
+    const project = permit?.from === "project" ? permit : null;
+    const admissionGuard = () => this.assertDelivery(taskId, !project);
+    admissionGuard();
+    permit?.spend(input.seatId);
+    await this.send(input.messageId, async (messageId) => {
       admissionGuard();
-      if (input.fromAgents) this.markAgentText(input.taskId);
-      return this.deps.daemon.sendMessage(input.taskId, input.text, undefined, undefined, {
-        messageSource: "agent",
-        admissionGuard,
-        notificationKind: "studio",
-        // If a person started a turn in the meantime, keep this wake on its own admission path.
-        waitForTurn: true,
-        senderLabel: "Studio",
-        messageId,
-        deliveryMode: "follow_up",
-        returnOnAccepted: true,
-      });
+      if (input.fromAgents) this.markAgentText(taskId);
+      // Policy: as in `create`, the person's yes for the project allows exactly this message.
+      if (project) {
+        this.assertNotWithdrawn(project);
+        this.permits.permitProjectMessage(taskId, messageId, project.projectId);
+      }
+      let taken = false;
+      try {
+        const result = await this.deps.daemon.sendMessage(
+          taskId,
+          input.text,
+          undefined,
+          undefined,
+          {
+            messageSource: "agent",
+            admissionGuard,
+            notificationKind: "studio",
+            // If a person started a turn in the meantime, keep this wake on its own admission path.
+            waitForTurn: true,
+            senderLabel: "Studio",
+            messageId,
+            deliveryMode: "follow_up",
+            returnOnAccepted: true,
+          },
+        );
+        taken = !result.duplicate && wasTaken(result);
+        return result;
+      } finally {
+        // This try started nothing, so its permit must not wait for another turn.
+        if (project && !taken) this.permits.takeProjectMessage(taskId, messageId);
+      }
     });
   }
 

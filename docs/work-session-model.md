@@ -287,7 +287,8 @@ and `src/electron/managed/ManagedSessionService.ts`.
 ## Phase 7: local preview
 
 CoWork previews static HTML and built outputs by default. A user may explicitly
-start a local preview server when a project has no built entrypoint.
+start a local preview server, normally with [**Run**](run-your-app.md) beside the
+session's title.
 
 The preview service provides:
 
@@ -302,9 +303,9 @@ The preview service provides:
 - exact URL registration and revocation through the Browser Workbench
   local-preview allowlist.
 
-The service does not infer consent from a project file. It does not install
-dependencies, run arbitrary package scripts, or launch a server merely because
-it detects React, Vite, Next, or another web framework. See
+The service does not infer consent from a project file. It starts only a project's
+`dev` or `start` script, and installs its packages only after **Install and run**.
+Neither happens without a click, whatever framework it detects. See
 [Web Page Artifacts — Preview Model](web-page-artifacts.md#preview-model).
 
 ## Phase 8: automation semantics

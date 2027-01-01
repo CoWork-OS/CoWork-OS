@@ -71,6 +71,7 @@ const VALID: Record<StudioMethodName, Record<string, unknown>> = {
   "films.archive": { ...film, archived: true },
   "films.pickFolder": {},
   "films.pause": { ...film, paused: true },
+  "films.planStarts": { ...film, on: true },
   "films.crewMachines": { ...film, machineIds: ["m-1"] },
   "films.watch": { filmId: null, machines: true },
   "shots.detect": film,

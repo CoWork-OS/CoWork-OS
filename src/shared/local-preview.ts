@@ -35,6 +35,8 @@ export interface LocalPreviewProcessInfo {
   url: string;
   healthUrl: string;
   status: LocalPreviewProcessStatus;
+  /** Its packages are being installed before it starts. */
+  installing?: boolean;
   pid?: number;
   exitCode?: number | null;
   lastError?: string;

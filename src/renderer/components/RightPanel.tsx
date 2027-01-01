@@ -2221,7 +2221,6 @@ function RightPanelComponent({
         showSummary={showExecutionSummary}
         onSelectTask={onSelectTask}
         onOpenFile={openFileFromFilesSection}
-        workspacePath={workspace?.path}
       />
       {showExecutionSummary ? (
         <ProgressSection

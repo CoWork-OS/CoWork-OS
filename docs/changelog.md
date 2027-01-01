@@ -21,9 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Write to Codex while it works.** Your message joins the running turn, and Codex reads it as soon as it can, also while a command still runs. **⌘Enter** keeps it for after the run. See [Write to Codex while it works](connected-agents.md#write-to-codex-while-it-works).
 - **Plan first in Claude Code and Codex.** Choose **Plan** instead of **Do**, also on the start page. The program looks around, asks you questions and shows a plan, and changes nothing, also with Full access. Write what should be different, or choose **Start the work**. CoWork OS's own sessions in **Plan** have the same button. See [Ask, Do and Plan](interaction-modes.md#plan).
 - **Codex's plan limits** show beside the message box, in the model menu and in Settings, with when each one resets. The message box also shows how full the conversation is, for Codex, OpenCode and other agents that report it.
+- **[Run your project's app](run-your-app.md) with one click.** **Run**, beside the session's title, starts the project's `dev` or `start` script in that session's checkout and opens the page beside the conversation. It uses the package manager of the project and offers to install missing packages. If the app doesn't start, you see its output and can hand it to the agent. It replaces **Local preview** in the files panel
+- **Let messages start agents on your plans.** In a [Studio](studio.md#let-messages-start-agents-on-your-plans) project, messages between agents can now start Claude Code, Codex, agents you added and models on a plan by themselves, so nobody waits for **Hand over**. Turn on **Messages start agents on your plans** on the **Crew** page. It is off by default, set for each project, and limited to 12 starts an hour for each agent; **Pause crew** holds it.
 
 ### Changed
 
+- **Crew** is now the first tab of a Studio project.
 - **Quote an agent of your crew.** In Studio, select words under **Latest work** and click **Quote** to write to the agent about them.
 - **A message you send while the agent works stands where the agent read it.** Before, it stayed where you sent it, above work and answers that came before it was read. The rows that repeated it, **Queued a follow-up** and **Started a follow-up**, are gone. **Undo** and editing such a message go by the same moment. Older sessions show it too.
 - **Follow a film crew from its own page.** In Studio, **Latest work** on the **Crew** page shows what each agent wrote and did in its own session, with the pictures it made or looked at. **Crew** at the top of an agent's session leads back. What agents write to one another is only in the channel now, where a line says who has read each message. While the crew is paused, every agent's card and session says so, and the page names the agents that still finish a turn. See [The crew](studio.md#the-crew).
@@ -56,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A connector over Streamable HTTP reconnects by itself when its server ends the session, for example after a server restart. Before, its tool calls could keep failing while it still showed as connected. The call that found the session ended is not sent again.
 - A hosted MCP server that you sign in to, such as Notion or Sentry, is turned on when you install it, so **Sign in** works at once. Before, it was off and **Sign in** was grayed out without a reason. CoWork doesn't contact it at startup until you have signed in.
 - Computer use in a [Cua Space](computer-use.md#run-computer-use-in-a-cua-space) follows the current Cua Driver: key combinations, moving the pointer, scrolling, typing into fields and finding the window in front of a Linux Space. A drag follows its whole path, and the Linux app can use a Space too.
+- **A second local page in a workspace opens in the browser.** While a tab of another session stayed open, the browser refused a `localhost` address that only this session had opened, and the page stayed empty. Each tab still reaches only the local addresses opened in its own session
 
 ## [0.5.70]
 

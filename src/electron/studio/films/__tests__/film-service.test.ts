@@ -166,11 +166,13 @@ describe("films", () => {
     expect(added).toMatchObject({ name: "Foundry", folder: "foundry", paused: false });
     await Promise.all([
       films.pause(added.id, true),
+      films.setPlanStarts(added.id, true),
       films.setCrewMachines(added.id, ["m1", "m1", "m2"]),
       films.save(filmInput({ id: added.id, folder: ".", brief: "dust" })),
     ]);
     expect(store.films.get(added.id)).toMatchObject({
       paused: true,
+      planStarts: true,
       crewMachineIds: ["m1", "m2"],
       brief: "dust",
       folder: "",

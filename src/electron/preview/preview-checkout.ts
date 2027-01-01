@@ -76,6 +76,20 @@ function describeCandidate(
   );
 }
 
+/** Where an app runs. Unlike its source, the folder is known while work is being committed too. */
+export async function resolvePreviewFolder(
+  daemon: AgentDaemon,
+  workspace: Workspace,
+  task: Task,
+  workingDirectory?: string,
+): Promise<Pick<PreviewCheckout, "root" | "cwd" | "branch" | "contentKey">> {
+  const { checkout, cwd } = await resolveTerminalCheckout(daemon, workspace, task, {
+    cwd: workingDirectory,
+    whileCommitting: true,
+  });
+  return { root: checkout.root, cwd, branch: checkout.branch ?? "", contentKey: "" };
+}
+
 export async function resolvePreviewCheckout(
   daemon: AgentDaemon,
   workspace: Workspace,
@@ -158,7 +172,7 @@ export function describePreviewSource(
     ...base,
     state: "unknown",
     route: page.origin,
-    message: "Source unknown. Only a managed local preview can confirm this checkout.",
+    message: "Source unknown. Only an app started with Run can confirm this checkout.",
   };
   if (!known || page.protocol !== "http:" || page.hostname !== "127.0.0.1") return unknown;
   if (
@@ -171,14 +185,14 @@ export function describePreviewSource(
     return {
       ...unknown,
       state: "mismatch",
-      message: "Wrong checkout. Open this task’s own Local preview before recording a check.",
+      message: "Wrong checkout. Press Run in this session before recording a check.",
     };
   }
   if (!checkout.contentKey || !known.checkoutKey) {
     return {
       ...unknown,
       message:
-        "Source unknown. Commit local changes, then restart Local preview to bind this screen to a revision.",
+        "Source unknown. Commit local changes, then restart the app with Run to bind this screen to a revision.",
     };
   }
   if (known.checkoutKey !== checkout.contentKey) {
@@ -186,7 +200,7 @@ export function describePreviewSource(
       ...unknown,
       state: "stale",
       message:
-        "The checkout changed after this server started. Restart Local preview before checking.",
+        "The checkout changed after this server started. Restart the app with Run before checking.",
     };
   }
   // URL parameters, user information and fragments may carry credentials.

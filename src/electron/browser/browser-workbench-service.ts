@@ -815,10 +815,12 @@ export class BrowserWorkbenchService {
     taskId: string;
     sessionId?: unknown;
     url?: unknown;
+    /** The person asks to see it. A page stays alive after its panel closes, unseen. */
+    show?: boolean;
   }): Promise<BrowserWorkbenchSession | null> {
     const sessionId = normalizeSessionId(input.sessionId);
     const existing = this.getSession(input.taskId, sessionId);
-    if (existing) return existing;
+    if (existing && !input.show) return existing;
     if (!this.mainWindow || this.mainWindow.isDestroyed?.()) return null;
 
     const request: BrowserWorkbenchOpenRequest = {
@@ -831,6 +833,7 @@ export class BrowserWorkbenchService {
       this.allowLocalPreviewUrl(request.url, input.taskId, sessionId);
     }
     this.mainWindow.webContents.send(IPC_CHANNELS.BROWSER_WORKBENCH_OPEN_REQUEST, request);
+    if (existing) return existing;
     return await this.waitForSession(input.taskId, sessionId, 12_000);
   }
 

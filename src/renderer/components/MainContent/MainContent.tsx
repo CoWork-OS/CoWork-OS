@@ -281,6 +281,7 @@ import { TaskBranchReviewButton, ReviewResultButton } from "../BranchReview/Bran
 import { SessionWindowMenuItem } from "../SessionWindowMenuItem";
 import { ownSessionId } from "../../state/session-windows-store";
 import { DiffDockButton } from "../BranchReview/dock-controls";
+import { RunAppButton } from "../RunApp/RunAppButton";
 import { openPhoneScreen, usePhoneScreenAvailable } from "../PhoneScreen/open-phone-screen";
 import { programOfTask, requestAgentHandoff } from "../AgentHandoff/open-handoff";
 import { workspaceFilePath } from "../../../shared/keep-file-current";
@@ -9840,6 +9841,15 @@ function MainContentComponent({
             )}
             {task && !task.worktreeBranch && !remoteSession && !isBotConversation && (
               <DiffDockButton taskId={task.id} />
+            )}
+            {task && !remoteSession && !isBotConversation && (
+              <RunAppButton
+                key={`run-${task.id}`}
+                taskId={task.id}
+                workspaceId={task.workspaceId}
+                refreshKey={`${task.status}:${task.worktreeStatus ?? ""}`}
+                askable={takesUnattendedTurns(task)}
+              />
             )}
             {task && !isBotConversation && sessionPullRequests.length > 0 && (
               <PullRequestChips

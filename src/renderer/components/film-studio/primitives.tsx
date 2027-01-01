@@ -522,7 +522,7 @@ export function ProgressBar({
   label: string;
   done: number | null;
   total: number;
-  unit?: "frame" | "work item";
+  unit?: "frame" | "to-do";
   coverage?: readonly number[];
   tone?: StudioTone;
 }) {

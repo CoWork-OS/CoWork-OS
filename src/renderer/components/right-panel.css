@@ -43,30 +43,12 @@
   background: transparent;
 }
 
-.session-dashboard-preview-trigger {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 2px 0;
-  border: 0;
-  background: transparent;
-  color: var(--color-text-muted);
-  font: inherit;
-  font-size: 10px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.session-members-card-toggle:hover,
-.session-dashboard-preview-trigger:hover {
+.session-members-card-toggle:hover {
   color: var(--color-accent);
 }
 
 .session-dashboard-header,
 .session-members-card-header,
-.session-dashboard-preview-status,
-.session-dashboard-preview-controls,
 .session-members-card-actions,
 .session-members-card-join {
   display: flex;
@@ -131,8 +113,7 @@
 }
 
 .session-dashboard-phase,
-.session-members-card-count,
-.session-dashboard-preview-status {
+.session-members-card-count {
   color: var(--color-text-muted);
   font-size: 10px;
 }
@@ -166,7 +147,6 @@
 .session-dashboard-metric-copy small,
 .session-dashboard-change,
 .session-dashboard-refresh-hint,
-.session-dashboard-preview-help,
 .session-members-card-help,
 .session-member-role,
 .session-member-presence {
@@ -181,7 +161,6 @@
 }
 
 .session-dashboard-changes,
-.session-dashboard-preview,
 .session-members-card-list {
   display: flex;
   flex-direction: column;
@@ -190,7 +169,6 @@
 
 .session-dashboard-change,
 .session-dashboard-branch,
-.session-dashboard-preview-controls button,
 .session-members-card-actions button,
 .session-members-card-join button,
 .session-member-revoke {
@@ -223,15 +201,6 @@
   gap: 4px;
 }
 
-.session-dashboard-preview {
-  padding-top: 8px;
-}
-
-.session-dashboard-preview-controls {
-  flex-wrap: wrap;
-}
-
-.session-dashboard-preview-controls select,
 .session-members-card-actions select,
 .session-members-card-join input {
   min-width: 0;
@@ -244,31 +213,6 @@
   font-size: 10px;
 }
 
-.session-dashboard-preview-controls select {
-  flex: 1 1 100%;
-}
-
-.session-dashboard-preview-status {
-  justify-content: space-between;
-  min-width: 0;
-}
-
-.session-dashboard-preview-status.ready {
-  color: var(--color-success, #6bdc8b);
-}
-
-.session-dashboard-preview-status.failed {
-  color: var(--color-error, #ef6b73);
-}
-
-.session-dashboard-preview-status code {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.session-dashboard-preview-error,
 .session-members-card-error {
   color: var(--color-error, #ef6b73);
   font-size: 10px;

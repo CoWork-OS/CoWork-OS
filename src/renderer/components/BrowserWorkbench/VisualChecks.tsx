@@ -137,7 +137,7 @@ export function VisualChecks({
         setMessage(
           previews.length
             ? "Open the correct preview for this task."
-            : "Start Local preview for this task first.",
+            : "Press Run in this session first.",
         );
     } catch (error) {
       setMessage(ipcErrorMessage(error));
@@ -436,7 +436,7 @@ export function VisualChecks({
             {step && (
               <div className="visual-check-actions">
                 <span>
-                  Start at {step.route || "the original page"} in this task’s Local preview.
+                  Start at {step.route || "the original page"} in this session’s running app.
                 </span>
                 {!confirmed && workspaceId && (
                   <button

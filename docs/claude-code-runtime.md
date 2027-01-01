@@ -175,11 +175,11 @@ Claude Code writes the plan as its answer. Then press **Start the work**, or wri
 
 ## Who can start it
 
-Only you, in the desktop window. CoWork refuses it for scheduled tasks, bots, message channels, the browser app, remote and headless callers, autonomous, team and temporary sessions, and chat-only and read-only sessions, except a second opinion. A message from another agent can't use it either.
+Only you, in the desktop window. CoWork refuses it for scheduled tasks, bots, message channels, the browser app, remote and headless callers, autonomous, team and temporary sessions, and chat-only and read-only sessions, except a second opinion. A message from another agent can't start it either, with the two exceptions below.
 
 If the app closes during a turn, the session waits as interrupted. **Resume** continues the same conversation and doesn't repeat your message. Nothing starts again until you press it. If the session's temporary folder has gone, it is made again, empty, and both you and Claude Code are told.
 
-One exception starts from an agent: in a session that you started, an agent may propose handing a brief to Claude Code. You see the whole brief and approve it once. That run may only read in the workspace; it can't change files, run commands or use the network.
+Two exceptions start from an agent. In a [Studio](studio.md#let-messages-start-agents-on-your-plans) project you can let the crew's messages start its agents, Claude Code included. That is off by default, set for each project, and limited to 12 starts an hour for each agent. And in a session that you started, an agent may propose handing a brief to Claude Code. You see the whole brief and approve it once. That run may only read in the workspace; it can't change files, run commands or use the network.
 
 You can also ask Claude Code for a [second opinion](second-opinion.md) on a reply of another model. That run starts with `Read`, `Glob` and `Grep` only, may read in the workspace, and never asks for more.
 

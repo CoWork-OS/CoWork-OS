@@ -2602,20 +2602,26 @@ export class BrowserSessionManager {
               this.accessGuardHandlers.get(candidate.webContentsId)?.contents.session ===
               electronSession,
           );
-        const allOwnersAllow = (url: string) => {
+        // The proxy can't tell which tab asks; the request guard, which can, has already
+        // refused a tab that may not open this URL, and a request from no tab at all. A local
+        // server is approved for one session, so its other tabs, each with an app of its own,
+        // can't all have approved it. Any other URL needs every tab's policy here too.
+        const ownersAllow = (url: string) => {
+          const allowed = (owner: BrowserSessionRecord) => this.isUrlAllowed(owner, url);
           const list = owners();
-          return list.length > 0 && list.every((owner) => this.isUrlAllowed(owner, url));
+          if (isLoopbackHttpUrl(url)) return list.some(allowed);
+          return list.length > 0 && list.every(allowed);
         };
         const proxy = await createBrowserNetworkProxy(
           (url) => {
-            if (!allOwnersAllow(url)) throw new Error("Browser network access denied");
+            if (!ownersAllow(url)) throw new Error("Browser network access denied");
           },
           {
-            // Loopback is reachable only as a local preview every owner approved; a DNS name
+            // Loopback is reachable only as a local preview an owner approved; a DNS name
             // or another address that leads there is refused when the proxy connects.
             allowsLoopback: (origin) => {
               const url = `${origin}/`;
-              return isLoopbackHttpUrl(url) && allOwnersAllow(url);
+              return isLoopbackHttpUrl(url) && ownersAllow(url);
             },
           },
         );

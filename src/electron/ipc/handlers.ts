@@ -316,10 +316,11 @@ import {
   normalizeHostname,
 } from "../security/address-classes";
 import { getLocalPreviewProcessService } from "../preview/LocalPreviewProcessService";
-import { resolvePreviewCheckout } from "../preview/preview-checkout";
+import { resolvePreviewCheckout, resolvePreviewFolder } from "../preview/preview-checkout";
 import { requirePreviewScript } from "../preview/checkout-manifest";
 import { setupVisualCheckHandlers } from "./visual-check-handlers";
 import { setupRelatedBranchHandlers } from "./related-branch-handlers";
+import { setupProjectAppHandlers } from "./project-app-handlers";
 import { setupGitHubWorkHandlers } from "./github-work-handlers";
 import { setupPhoneScreenHandlers } from "./phone-screen-handlers";
 import { setupPullRequestReviewHandlers } from "./pull-request-review-handlers";
@@ -6751,7 +6752,7 @@ export async function setupIpcHandlers(
     const workspace = await workspaceRepo.findById(info.workspaceId);
     if (!task || !workspace) throw new Error("The preview task is unavailable.");
     if (restarting) assertTerminalShellAllowed(workspace, task);
-    const source = await resolvePreviewCheckout(
+    const source = await (restarting ? resolvePreviewCheckout : resolvePreviewFolder)(
       agentDaemon,
       workspace,
       task,
@@ -6843,6 +6844,7 @@ export async function setupIpcHandlers(
       taskId: info.taskId,
       sessionId: `local-preview:${info.id}`,
       url: info.url,
+      show: true,
     });
     return info;
   });
@@ -6893,6 +6895,13 @@ export async function setupIpcHandlers(
   };
   setupVisualCheckHandlers(checkoutReview);
   setupRelatedBranchHandlers(checkoutReview);
+  setupProjectAppHandlers({
+    ...checkoutReview,
+    isOwner: isLocalOwner,
+    findTask: (taskId) => taskRepo.findById(taskId),
+    findWorkspace: (workspaceId) => workspaceRepo.findById(workspaceId),
+    assertShellAllowed: assertTerminalShellAllowed,
+  });
   const releaseReviewService = setupReleaseReviewHandlers({
     ...checkoutReview,
     artifacts: artifactRepo,
@@ -6908,7 +6917,7 @@ export async function setupIpcHandlers(
     workspaceIds: async () => (await workspaceRepo.findAll()).map((workspace) => workspace.id),
     usedBy: async (info) => {
       const terminals = TerminalPtyManager.getInstance();
-      const running = (status: string) => status === "starting" || status === "running";
+      const running = (status: string) => status === "starting" || status === "ready";
       return checkoutUser(agentDaemon, info, {
         terminals: terminals
           .listTabs(info.workspaceId)

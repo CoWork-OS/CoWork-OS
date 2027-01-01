@@ -114,6 +114,7 @@ export function filmFromRow(row: Row): StudioProject {
       ? { fps: num(row.fps), width: num(row.width), height: num(row.height) }
       : { kind: oneOf(row.project_kind, STUDIO_WORK_KINDS, "general") }),
     paused: row.paused !== 0,
+    ...(row.plan_starts === 1 ? { planStarts: true } : {}),
     // An unreadable list opens no machine to the agents.
     crewMachineIds: parseList(row.crew_machine_ids, isString),
     createdAt: num(row.created_at),

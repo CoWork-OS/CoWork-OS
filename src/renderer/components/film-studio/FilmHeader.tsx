@@ -85,7 +85,7 @@ export function FilmHeader({
           ? formatFilmFacts(film, filmTotals(snapshot).frames)
           : STUDIO_PROFILES[film.kind].label +
             " · " +
-            formatCount(snapshot.items?.length ?? 0, "item")}
+            formatCount(snapshot.items?.length ?? 0, "to-do")}
       </span>
       <div className="fs-film-states">
         {needsYou > 0 && (

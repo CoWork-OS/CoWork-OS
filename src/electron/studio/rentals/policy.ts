@@ -78,6 +78,8 @@ export interface RentalNotes {
   disk?: { name: string; mountPoint: string };
   /** The private key file it was rented with; absent: CoWork OS's own. */
   identityFile?: string;
+  /** The person agreed that CoWork OS ends it at its planned end. Absent in older rentals. */
+  endOnTime?: boolean;
   /** What the provider last said about a machine that is not ready yet. */
   startup?: StudioRentalStartup;
 }
@@ -93,8 +95,11 @@ export interface RentalTask {
 /** Written on its own the moment a rental is to be ended, so no other writer can lose it. */
 export interface EndOrder {
   at: number;
-  /** `budget`: what a session may spend is used up. `task`: the session that rented it asked. */
-  reason: "person" | "done" | "budget" | "task";
+  /**
+   * `budget`: what a session may spend is used up. `task`: the session that rented it asked.
+   * `time`: the planned end at which the person agreed to end it.
+   */
+  reason: "person" | "done" | "budget" | "task" | "time";
 }
 
 export interface RentalEntry {
@@ -233,6 +238,17 @@ export function agreedEnd(rental: StoredRental, capsSpend: boolean): number {
   if (capsSpend || rental.hourlyUsd <= 0) return rental.endsAt;
   const spentAt = rental.requestedAt + (rental.capUsd / rental.hourlyUsd) * HOUR_MS;
   return Math.min(rental.endsAt, Math.round(spentAt));
+}
+
+/** True from the planned end on, when the person agreed that CoWork OS ends the machine then. */
+export function isPastAgreedEnd({ rental, notes }: RentalEntry, now: number): boolean {
+  return (
+    notes.endOnTime === true &&
+    !notes.task &&
+    !rental.recovered &&
+    !isClosed(rental.state) &&
+    now >= rental.endsAt
+  );
 }
 
 // ---- Machines a session rented -----------------------------------------------------------------

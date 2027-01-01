@@ -3087,13 +3087,13 @@ if (isMacSafeStorageMigrationWorker) {
           // Quitting asks about rented machines, also before the Studio itself has started.
           void studioService.readRentals();
           // Whatever the setting for running tasks says: asleep, this computer can't end a
-          // machine whose budget is used up on a cloud that ends nothing itself.
+          // machine at its budget or planned end on a cloud that ends nothing itself.
           rentalKeepAwake = new KeepAwakeController({
             isEnabled: () => true,
             hasWorkingTask: () => studioService?.rentalNeedsAwake() === true,
             blocker: powerSaveBlocker,
             log: (message) => logger.info(message),
-            reason: "a session's rented machine is open",
+            reason: "a rented machine that CoWork OS has to end is open",
           });
           rentalKeepAwake.start();
         } catch (error) {

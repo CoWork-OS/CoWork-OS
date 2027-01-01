@@ -690,6 +690,12 @@ export interface StudioRental {
   endWhenDone: boolean;
   /** False when a rental belongs to a project without frame verification. */
   canEndWhenDone?: boolean;
+  /** What keeps `endWhenDone` from ending it now, in words for the person. */
+  notDoneBecause?: string;
+  /** CoWork OS ends it at the planned end, where the provider doesn't, also without any render. */
+  endOnTime?: boolean;
+  /** Past that end: what it still waits for. */
+  lateBecause?: string;
   costUsd: number;
   error?: string;
   /** Found at the provider with CoWork's tag, but not in CoWork's own list. */
@@ -733,6 +739,8 @@ export interface StudioRentInput {
   hours: number;
   capUsd: number;
   endWhenDone: boolean;
+  /** Only where the provider keeps no end itself. */
+  endOnTime?: boolean;
   /** The price the person saw; a higher one is refused and shown again. */
   shownHourlyUsd: number;
   filmId?: string;
@@ -1046,7 +1054,13 @@ export interface StudioMethods {
   "rentals.reviewEnd": Method<{ rentalId: string }, StudioEndReview>;
   "rentals.end": Method<{ rentalId: string; confirmation: StudioEndConfirmation }, void>;
   "rentals.update": Method<
-    { rentalId: string; hours?: number; capUsd?: number; endWhenDone?: boolean },
+    {
+      rentalId: string;
+      hours?: number;
+      capUsd?: number;
+      endWhenDone?: boolean;
+      endOnTime?: boolean;
+    },
     StudioRental
   >;
   "rentals.forget": Method<{ rentalId: string }, void>;

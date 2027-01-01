@@ -408,6 +408,7 @@ export const STUDIO_REQUEST_SCHEMAS: Schemas = {
         .max(24 * 31),
       capUsd: z.number().positive().max(100_000),
       endWhenDone: z.boolean(),
+      endOnTime: z.boolean().optional(),
       // What the person saw. The main process reads the real price and refuses a higher one.
       shownHourlyUsd: z.number().positive().max(10_000),
       filmId: id.optional(),
@@ -433,6 +434,7 @@ export const STUDIO_REQUEST_SCHEMAS: Schemas = {
         .optional(),
       capUsd: z.number().positive().max(100_000).optional(),
       endWhenDone: z.boolean().optional(),
+      endOnTime: z.boolean().optional(),
     })
     .strict(),
   "rentals.forget": z.object({ rentalId: id }).strict(),

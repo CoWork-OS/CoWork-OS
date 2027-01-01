@@ -368,6 +368,22 @@ Keep CoWork open for alerts. It warns 20 minutes before the planned end, or half
 a rental shorter than 40 minutes. A Lambda spending alert does not end a machine or move
 that reminder. Billing continues until termination. A machine that a session rented is
 different: CoWork OS ends it at its budget.
+
+The hours count from the order, not from the moment the machine is ready. Starting can take 10
+minutes or more, which matters for a short rental.
+
+On Lambda you can choose **End it at the planned end** when you rent, or later with the planned
+end. It is off at first, and a machine you rented before keeps its setting. CoWork OS then ends
+the machine at that time, also when it is idle, still starting or never rendered anything. Files
+that are only on it are lost.
+
+- While a job, an agent, a transfer or another program on a card still works there, CoWork OS
+  waits. An urgent alert and the machine's card say for what, and what the machine costs. This wait
+  has no limit, but nothing new can start there until you move the planned end.
+- If finished frames are not here yet, or the machine can't be read, it waits up to 30 minutes. That
+  time starts again with each frame that arrives, and after this computer slept.
+- CoWork OS has to be open. It keeps this computer from going to sleep while such a machine is
+  open. If it was closed or asleep at the planned end, it acts when it is back.
 If another window uses the remaining budget first, reopen the plan before increasing the limit.
 For a provider-managed stop, leave more than a minute when changing the plan. On Runpod a
 lower cost limit can bring that stop forward. If a provider refuses a reduction, the previous
@@ -415,7 +431,8 @@ With **End it when all frames are here** CoWork ends the machine by itself, but 
   comparison fails, CoWork pauses automatic ending.
 
 Then a countdown of 10 minutes starts, which you can stop, and everything is checked once more. If
-the machine rests but is not ended, an alert says why.
+the machine rests but is not ended, an alert says why. From the start, the machine's card shows what
+still keeps it from ending.
 
 What happens while CoWork is closed depends on the provider:
 
@@ -423,7 +440,7 @@ What happens while CoWork is closed depends on the provider:
 | --------- | --------------------------------------------------------------------------------- |
 | Shadeform | The provider deletes the machine                                                  |
 | Runpod    | The provider stops the machine; its storage still costs a little until you end it |
-| Lambda    | Nothing. **The machine keeps running and costing until you end it**               |
+| Lambda    | Nothing. **The machine keeps running and costing until it is ended**              |
 
 If a provider gives no clear answer to an order, CoWork does not order again. It looks for the
 machine at the provider and tells you that it may be costing money.

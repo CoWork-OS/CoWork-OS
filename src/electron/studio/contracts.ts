@@ -406,6 +406,7 @@ export interface RentalPort {
     hours?: number;
     capUsd?: number;
     endWhenDone?: boolean;
+    endOnTime?: boolean;
   }): Promise<StudioRental>;
   forget(rentalId: string): Promise<void>;
   costs(): Promise<{ todayUsd: number; monthUsd: number; runningHourlyUsd: number }>;

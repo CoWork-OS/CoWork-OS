@@ -201,6 +201,7 @@ export class StudioService implements StudioPart {
       scanHostKey: deps.scanHostKey,
       settings: deps.machineSettings,
       rentalOfMachine: (machineId) => this.rentals.rentalOfMachine(machineId),
+      isPastAgreedEnd: (machineId) => this.rentals.isPastAgreedEnd(machineId),
       onJobEnded: (job) => this.crew.system(jobEndNotice(job)),
       onMachinesChanged: () => this.publish({ scope: "machines" }),
     });

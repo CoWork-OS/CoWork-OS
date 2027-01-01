@@ -1,5 +1,6 @@
 /** The model provider for models CoWork runs itself: starts the model when a request needs it. */
 import { LOCAL_MODELS_PROVIDER } from "../../shared/local-models";
+import { buildOpenAICompatibleSystemMessages } from "../agent/llm/openai-compatible";
 import { OpenAICompatibleProvider } from "../agent/llm/openai-compatible-provider";
 import type { ProviderDiagnosticFetch } from "../agent/llm/provider-diagnostic-fetch";
 import type { LLMProvider, LLMRequest, LLMResponse } from "../agent/llm/types";
@@ -50,7 +51,7 @@ export class LocalModelProvider implements LLMProvider {
         diagnosticFetch: this.options.diagnosticFetch,
         chatTemplateOptions,
         chatFetch: serverFetch,
-      }).createMessage(request);
+      }).createMessage(withOneSystemMessage(request));
     try {
       const response = await send();
       // Small models sometimes end inside their thinking, so nothing is said and nothing is done.
@@ -63,6 +64,12 @@ export class LocalModelProvider implements LLMProvider {
       connection.release();
     }
   }
+}
+
+/** The chat templates of some models refuse a system message that is not the first message. */
+function withOneSystemMessage({ systemBlocks, ...request }: LLMRequest): LLMRequest {
+  const parts = buildOpenAICompatibleSystemMessages(request.system, systemBlocks);
+  return { ...request, system: parts.map(({ content }) => content).join("\n\n") };
 }
 
 function saysNothing({ content, stopReason }: LLMResponse): boolean {

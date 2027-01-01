@@ -70,6 +70,19 @@ describe("the provider for models on this computer", () => {
     expect(release).toHaveBeenCalledOnce();
   });
 
+  it("sends one system message, because some models refuse a second one", async () => {
+    const systemBlocks = [
+      { text: "Be brief.", scope: "session", cacheable: true, stableKey: "rules" },
+      { text: "It is Friday.", scope: "turn", cacheable: false, stableKey: "day" },
+    ] as LLMRequest["systemBlocks"];
+    const system = "Be brief.\n\nIt is Friday.";
+    await provider().createMessage({ ...request, system, systemBlocks });
+    expect(seen[0].body.messages).toEqual([
+      { role: "system", content: system },
+      { role: "user", content: "Hello" },
+    ]);
+  });
+
   it("asks again without thinking when the model only thought", async () => {
     const message = { role: "assistant", content: "", reasoning_content: "One test failed." };
     const onlyThought = { choices: [{ message, finish_reason: "stop" }] };

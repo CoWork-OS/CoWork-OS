@@ -34,6 +34,8 @@ export function classifyPaidGenerationCall(p: {
   const input =
     p.input && typeof p.input === "object" ? (p.input as Record<string, unknown>) : undefined;
   switch (p.toolName) {
+    case "gemini_create_media":
+      return input?.kind === "audio" ? "voice" : input?.kind === "video" ? "video" : "image";
     case "generate_image":
       return "image";
     case "generate_video":

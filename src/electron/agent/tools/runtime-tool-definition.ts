@@ -238,6 +238,7 @@ const ALWAYS_EXPOSE_TOOLS = new Set([
   "team_room",
   // Offered only to the agents of a film's crew, never deferred for them.
   ...STUDIO_TOOL_NAMES,
+  "gemini_create_media",
   // Keep bot-to-bot handoffs discoverable for persistent bot conversations.
   // Runtime policy still gates execution; deferring this tool makes delegation
   // silently unavailable when the prompt omits the exact tool name.
@@ -327,7 +328,7 @@ function inferInterruptBehavior(toolName: string, readOnly: boolean): RuntimeToo
   // What was ordered is written down and looked after without the call.
   if (isGpuRentalToolName(toolName)) return "cancel";
   // A wait or an upload must not hold up a stop.
-  if (isStudioToolName(toolName)) return "cancel";
+  if (isStudioToolName(toolName) || toolName === "gemini_create_media") return "cancel";
   if (toolName.startsWith("browser_") || isComputerUseToolName(toolName)) return "cancel";
   return readOnly ? "cancel" : "block";
 }

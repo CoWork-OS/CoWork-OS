@@ -134,6 +134,7 @@ import { MontyTools } from "./monty-tools";
 import { TextTools } from "./text-tools";
 import { BrowserTools } from "./browser-tools";
 import { ShellTools, resolveRunCommandTimeoutMs } from "./shell-tools";
+import { GeminiMediaTools } from "./gemini-media-tools";
 import { ImageTools } from "./image-tools";
 import { VideoTools } from "./video-tools";
 import { YouTubeTools } from "./youtube-tools";
@@ -825,6 +826,7 @@ export class ToolRegistry {
   private textTools: TextTools;
   private browserTools: BrowserTools;
   private shellTools: ShellTools;
+  private geminiMediaTools: GeminiMediaTools;
   private imageTools: ImageTools;
   private videoTools: VideoTools;
   private youtubeTools: YouTubeTools;
@@ -979,6 +981,7 @@ export class ToolRegistry {
     this.textTools = new TextTools(workspace, daemon, taskId, this.fileTools);
     this.browserTools = new BrowserTools(workspace, daemon, taskId);
     this.shellTools = new ShellTools(workspace, daemon, taskId);
+    this.geminiMediaTools = new GeminiMediaTools(workspace, daemon, taskId);
     this.imageTools = new ImageTools(workspace, daemon, taskId);
     this.videoTools = new VideoTools(workspace, daemon, taskId, () => this.attemptSource?.());
     this.youtubeTools = new YouTubeTools(workspace, daemon, taskId);
@@ -1573,6 +1576,7 @@ export class ToolRegistry {
     this.qaTools.setWorkspace(workspace);
     this.webPreviewTools.setWorkspace(workspace);
     this.shellTools.setWorkspace(workspace);
+    this.geminiMediaTools.setWorkspace(workspace);
     this.imageTools.setWorkspace(workspace);
     this.videoTools.setWorkspace(workspace);
     this.youtubeTools.setWorkspace(workspace);
@@ -2360,7 +2364,10 @@ export class ToolRegistry {
     const proposingTask =
       typeof this.daemon.getTask === "function" ? this.daemon.getTask(this.taskId) : undefined;
     if (proposingTask?.agentConfig?.roomJob) allTools.push(...TeamRoomTools.getToolDefinitions());
-    if (this.studioSeat) allTools.push(...StudioTools.getToolDefinitions(this.studioSeat));
+    if (this.studioSeat) {
+      allTools.push(...StudioTools.getToolDefinitions(this.studioSeat));
+      allTools.push(...GeminiMediaTools.getToolDefinitions());
+    }
     if (!proposingTask?.parentTaskId) {
       allTools.push(...TaskProposalTools.getToolDefinitions());
     }
@@ -3114,6 +3121,7 @@ export class ToolRegistry {
     if (canonicalToolName === "skill_proposal" && input?.action === "approve") {
       return "risk_gate";
     }
+    if (canonicalToolName === "gemini_create_media") return "external_service";
     // Keep cloud consent ahead of the generic workspace-write fallback. The permission
     // engine separately gates local rendering and saving a completed download.
     if (
@@ -3299,6 +3307,8 @@ export class ToolRegistry {
   private toolHandlesApprovalInternally(toolName: string, input?: Any): boolean {
     if (this.environmentController?.().isSelected() && isEnvironmentTool(toolName)) return false;
     return (
+      // GeminiMediaTools requires fresh consent for the exact prompt before each API call.
+      toolName === "gemini_create_media" ||
       (toolName === "spawn_agent" && input?.runtime === "acpx") ||
       // memory_forget asks before deleting a local memory, except one this task's agent
       // inferred itself (MemoryTools.confirmForget).
@@ -4884,6 +4894,12 @@ export class ToolRegistry {
         action === "inspect" ? readParallelSchedulerSpec : exclusiveSchedulerSpec,
       );
     }
+    register("gemini_create_media", async ({ request }) =>
+      this.geminiMediaTools.generate(
+        request.input,
+        request.runtime?.signal instanceof AbortSignal ? request.runtime.signal : undefined,
+      ),
+    );
     register("generate_image", async ({ request }) =>
       this.imageTools.generateImage(request.input, {
         signal: request.runtime?.signal instanceof AbortSignal ? request.runtime.signal : undefined,
@@ -7277,6 +7293,11 @@ ${skillDescriptions}`;
     if (name === "git_merge_to_base") return await this.gitTools.gitMergeToBase(input);
 
     // Image tools
+    if (name === "gemini_create_media")
+      return await this.geminiMediaTools.generate(
+        input,
+        _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,
+      );
     if (name === "generate_image")
       return await this.imageTools.generateImage(input, {
         signal: _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AudioLines, Clapperboard } from "lucide-react";
 import type { MCPConnectorChoice } from "../../../shared/connectors-off";
 import { STUDIO_LIMITS, type StudioSeat } from "../../../shared/studio";
-import { STUDIO_MEDIA } from "../../../shared/studio-media";
+import { GEMINI_MEDIA, type GeminiMediaKind, STUDIO_MEDIA } from "../../../shared/studio-media";
 import { Button, Dialog } from "./primitives";
 
 type Provider = (typeof STUDIO_MEDIA)[number];
@@ -37,6 +37,20 @@ export function mediaRequest(provider: Provider, request: string, tool: string, 
   ].join("\n");
 }
 
+export function geminiMediaRequest(kind: GeminiMediaKind, body: string) {
+  const request =
+    kind === "audio"
+      ? "Create spoken audio"
+      : kind === "image"
+        ? "Create an image"
+        : "Create a video";
+  return [
+    `${request} with Google Gemini using gemini_create_media (kind="${kind}").`,
+    "Use only this tool. Ask for any missing brief or script. Submit once, wait for approval and share the saved file path. Do not retry or switch providers.",
+    body,
+  ].join("\n");
+}
+
 export function MediaAbilities({
   recipients,
   body,
@@ -48,11 +62,38 @@ export function MediaAbilities({
   onChoose: (message: string) => void;
   onClose: () => void;
 }) {
+  const [gemini, setGemini] = useState<"checking" | "ready" | "missing" | "unknown">("checking");
   const [choices, setChoices] = useState<MCPConnectorChoice[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const supported = recipients.length === 1 && recipients[0].runtime.kind === "provider";
   const api = window.electronAPI;
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve()
+      .then(() => api.getLLMConfigStatus())
+      .then(({ providers }) => {
+        if (active)
+          setGemini(
+            providers.some((p) => p.type === "gemini" && p.configured) ? "ready" : "missing",
+          );
+      })
+      .catch(() => {
+        if (active) setGemini("unknown");
+      });
+    return () => {
+      active = false;
+    };
+  }, [api]);
+
+  function choose(message: string) {
+    if (message.length > STUDIO_LIMITS.message) {
+      setError("Shorten the message to make room for the media request.");
+      return;
+    }
+    onChoose(message);
+  }
 
   useEffect(() => {
     let current = 0;
@@ -107,6 +148,49 @@ export function MediaAbilities({
       description="Choose an ability to draft a message. Providers may charge credits when the agent runs a tool."
     >
       {!supported && <p>Select one CoWork OS model agent in the channel to use these abilities.</p>}
+      <section aria-label="Google Gemini">
+        <div className="fs-row">
+          <Clapperboard size={16} aria-hidden="true" />
+          <strong>Google Gemini</strong>
+          <span className="fs-quiet">
+            {gemini === "ready"
+              ? "API key configured"
+              : gemini === "checking"
+                ? "Checking…"
+                : gemini === "missing"
+                  ? "API key required"
+                  : "Could not check API key"}
+          </span>
+          {gemini !== "checking" && gemini !== "ready" && (
+            <Button
+              size="sm"
+              onClick={() => {
+                onClose();
+                window.dispatchEvent(new CustomEvent("open-settings", { detail: { tab: "llm" } }));
+              }}
+            >
+              Set up
+            </Button>
+          )}
+        </div>
+        <p className="fs-quiet">
+          {gemini === "ready"
+            ? "Nano Banana images, Omni videos and Flash TTS speech. Each generation needs your approval."
+            : "Use the Google Gemini API key in model settings."}
+        </p>
+        <div className="fs-row">
+          {(Object.keys(GEMINI_MEDIA) as GeminiMediaKind[]).map((kind) => (
+            <Button
+              key={kind}
+              size="sm"
+              disabled={gemini !== "ready" || !supported || busy}
+              onClick={() => choose(geminiMediaRequest(kind, body))}
+            >
+              {GEMINI_MEDIA[kind].label}
+            </Button>
+          ))}
+        </div>
+      </section>
       {!choices && !error && <p role="status">Checking connections…</p>}
       {choices &&
         STUDIO_MEDIA.map((provider) => {
@@ -168,12 +252,7 @@ export function MediaAbilities({
                       disabled={!ready || !tool || !supported || busy}
                       onClick={() => {
                         if (!tool) return;
-                        const message = mediaRequest(provider, ability.request, tool, body);
-                        if (message.length > STUDIO_LIMITS.message) {
-                          setError("Shorten the message to make room for the media request.");
-                          return;
-                        }
-                        onChoose(message);
+                        choose(mediaRequest(provider, ability.request, tool, body));
                       }}
                     >
                       {ability.label}

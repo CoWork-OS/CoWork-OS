@@ -12445,6 +12445,7 @@ ${transcript}
       );
     }
 
+    if (toolName === "gemini_create_media") return normalizedSettingsTimeout ?? 15 * 60_000;
     if (isStudioToolName(toolName)) {
       return normalizedSettingsTimeout ?? studioToolTimeoutMs(toolName, toolInput);
     }
@@ -22421,7 +22422,11 @@ ${transcript}
     }
     // Offered only to an agent of a film's crew, which needs them whatever the message is about.
     for (const tool of tools) {
-      if (isStudioToolName(tool.name) && !filtered.includes(tool)) filtered.push(tool);
+      if (
+        (isStudioToolName(tool.name) || tool.name === "gemini_create_media") &&
+        !filtered.includes(tool)
+      )
+        filtered.push(tool);
     }
     if (
       this.hasMessagingChannelIntent(
@@ -23245,7 +23250,7 @@ ${transcript}
       // "Compile the renderer" does not say where it runs.
       if (isGpuToolName(name) || isGpuRentalToolName(name)) return true;
       // The Studio tools are offered only to an agent of a film's crew, for any step.
-      if (isStudioToolName(name)) return true;
+      if (isStudioToolName(name) || name === "gemini_create_media") return true;
       return allowlist.has(name);
     });
 

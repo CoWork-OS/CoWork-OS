@@ -272,6 +272,14 @@ describe("the registry", () => {
     expect(offered(crew).sort()).toEqual([...STUDIO_TOOL_NAMES].sort());
     expect(crew.hasStudioSeat()).toBe(true);
     expect(offered(other)).toEqual([]);
+    expect(crew.getTools().some((t) => t.name === "gemini_create_media")).toBe(true);
+    expect(other.getTools().some((t) => t.name === "gemini_create_media")).toBe(false);
+    expect(getDefaultRuntimeToolMetadata("gemini_create_media")).toMatchObject({
+      readOnly: false,
+      interruptBehavior: "cancel",
+      exposure: "always",
+      deferLoad: false,
+    });
     expect(crew.getToolDescriptions()).toContain("studio_status");
     expect(other.getToolDescriptions()).not.toContain("studio_");
 

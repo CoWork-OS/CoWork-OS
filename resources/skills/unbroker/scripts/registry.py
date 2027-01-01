@@ -125,7 +125,9 @@ def _get(row: list[str], idx: int | None) -> str:
 
 
 def _build(row: list[str], cm: dict[str, int], jurisdiction: str = "US-CA",
-           has_drop: bool = True) -> dict | None:
+           has_drop: bool = True, seen_ids: set[str] | None = None) -> dict | None:
+    if seen_ids is None:
+        seen_ids = set()
     name = _get(row, cm.get("name"))
     website = _get(row, cm.get("website"))
     if not (name or website):
@@ -192,10 +194,11 @@ def parse(csv_text: str, jurisdiction: str = "US-CA", has_drop: bool = True) -> 
     header_i, cm = _find_colmap(rows)
     out: list[dict] = []
     seen: dict[str, int] = {}
+    seen_ids: set[str] = set()
     for row in rows[header_i + 1:]:
         if not any(c.strip() for c in row):
             continue
-        rec = _build(row, cm, jurisdiction, has_drop)
+        rec = _build(row, cm, jurisdiction, has_drop, seen_ids)
         if not rec:
             continue
         bid = rec["id"]

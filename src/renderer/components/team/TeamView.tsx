@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Bot, CalendarClock, Plus, Workflow, type LucideIcon } from "lucide-react";
+import { CalendarClock, Plus, Workflow, type LucideIcon } from "lucide-react";
+import { BotIcon } from "../BotGlyph";
 import { BUILTIN_ACCESS_PROFILES } from "../../../shared/access-profiles";
 import type { Task, Workspace } from "../../../shared/types";
 import { useAttentionSnapshot } from "../../hooks/useAttentionSnapshot";
@@ -23,8 +24,8 @@ import "./team-view.css";
 const LOCAL_LABEL = navigator.userAgent.includes("Mac") ? "This Mac" : "This computer";
 
 const KIND_ICONS: Record<TeamMemberKind, LucideIcon> = {
-  bot: Bot,
-  agent: Bot,
+  bot: BotIcon,
+  agent: BotIcon,
   schedule: CalendarClock,
   automation: Workflow,
 };

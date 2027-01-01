@@ -88,6 +88,13 @@ export const GUEST_IPC_ALLOWLIST: ReadonlyMap<string, GuestIpcRule> = new Map<st
     [IPC_CHANNELS.ARTIFACT_LIST, member("Needs view access to the task.")],
     [IPC_CHANNELS.FILEHUB_ARTIFACTS, member("Lists only outputs of tasks the caller may view.")],
     [
+      IPC_CHANNELS.FILEHUB_THUMBNAIL,
+      member(
+        "With an artifact ID it needs view access; without one it reads any workspace file.",
+        withArtifactId,
+      ),
+    ],
+    [
       IPC_CHANNELS.FILE_READ_FOR_VIEWER,
       member(
         "With an artifact ID it needs view access; without one it reads any workspace file.",

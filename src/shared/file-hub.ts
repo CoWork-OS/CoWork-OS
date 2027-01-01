@@ -4,6 +4,8 @@
  * name the workspace and task each saved output came from.
  */
 
+import type { LibraryKind } from "./library-kinds";
+
 export const FILE_HUB_SOURCES = [
   "local",
   "artifacts",
@@ -41,6 +43,8 @@ export interface LibraryArtifactCursor {
 
 export interface LibraryArtifactRequest {
   query?: string;
+  /** Omit to list every kind of file. */
+  kind?: LibraryKind;
   /** Omit to browse all workspaces in this desktop profile. */
   workspaceId?: string;
   cursor?: LibraryArtifactCursor;
@@ -63,3 +67,19 @@ export interface LibraryArtifactPage {
   files: LibraryArtifactFile[];
   nextCursor: LibraryArtifactCursor | null;
 }
+
+/** A saved output is named by its record; any other file by the workspace folder it is in. */
+export interface LibraryThumbnailRequest {
+  path: string;
+  artifactId?: string;
+  workspacePath?: string;
+}
+
+/** What a file looks like when it is small. The Library draws all but pictures itself. */
+export type LibraryThumbnail =
+  | { type: "picture"; dataUrl: string; seconds?: number }
+  /** Loudness from 0 to 1, evenly spread over the whole length. */
+  | { type: "sound"; levels: number[]; seconds: number }
+  /** The opening lines. */
+  | { type: "text"; text: string }
+  | { type: "table"; rows: string[][] };

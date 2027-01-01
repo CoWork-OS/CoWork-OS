@@ -164,11 +164,12 @@ export class FileHubService {
   }
 
   private async listArtifacts(
-    { query, workspaceId, cursor, limit = 50 }: LibraryArtifactRequest,
+    { query, kind, workspaceId, cursor, limit = 50 }: LibraryArtifactRequest,
     visibleTaskIds?: string[],
   ): Promise<LibraryArtifactFile[]> {
     const artifacts = await this.deps.getArtifacts({
       query,
+      ...(kind ? { kind } : {}),
       workspaceId,
       cursor,
       limit,

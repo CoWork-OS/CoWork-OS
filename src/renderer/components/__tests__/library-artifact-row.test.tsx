@@ -5,6 +5,7 @@ import { TEMP_WORKSPACE_ID } from "../../../shared/types";
 import {
   LibraryArtifactControls,
   LibraryArtifactRow,
+  LibraryRunGroup,
   isLibraryArtifactFile,
 } from "../LibraryArtifactList";
 
@@ -80,6 +81,40 @@ describe("desktop Library artifact actions", () => {
     expect(markup).not.toContain('disabled=""');
     const guest = renderToStaticMarkup(<LibraryArtifactRow file={file} onPreview={vi.fn()} />);
     expect(guest.match(/disabled=""/g)).toHaveLength(1);
+  });
+
+  it("puts what a session made in one go under its name, with the folder said once", () => {
+    const made = (name: string) => ({
+      ...file,
+      id: name,
+      name,
+      path: `/project/mix/v2/${name}`,
+      metadata: { ...file.metadata, taskTitle: "@sound · Research" },
+    });
+    const files = ["review.mp4", "music.wav", "notes.md"].map(made);
+    const markup = renderToStaticMarkup(
+      <LibraryRunGroup run={{ id: "r", files }} onPreview={vi.fn()} onOpenSourceTask={vi.fn()} />,
+    );
+    expect(markup.match(/aria-label="Open session @sound · Research"/g)).toHaveLength(1);
+    expect(markup.match(/>mix\/v2</g)).toHaveLength(1);
+    // The session's name holds the project already.
+    expect(markup).not.toContain(">Research<");
+    expect(markup.match(/class="library-card /g)).toHaveLength(1);
+    expect(markup.match(/class="library-line /g)).toHaveLength(2);
+  });
+
+  it("holds back a long list of results until it is asked for", () => {
+    const files = Array.from({ length: 20 }, (_, index) => ({
+      ...file,
+      id: String(index),
+      name: `frame-${index}.png`,
+      path: `/project/frame-${index}.png`,
+    }));
+    const markup = renderToStaticMarkup(
+      <LibraryRunGroup run={{ id: "r", files }} onPreview={vi.fn()} />,
+    );
+    expect(markup.match(/class="library-card /g)).toHaveLength(8);
+    expect(markup).toContain("Show 12 more");
   });
 
   it("does not name the scratch folder of a session without a project", () => {

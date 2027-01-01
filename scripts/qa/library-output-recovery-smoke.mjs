@@ -137,6 +137,9 @@ async function launch() {
     env: {
       PATH: process.env.PATH,
       TMPDIR: os.tmpdir(),
+      // Linux only: the screen to draw on.
+      ...(process.env.DISPLAY && { DISPLAY: process.env.DISPLAY }),
+      ...(process.env.XAUTHORITY && { XAUTHORITY: process.env.XAUTHORITY }),
       SystemRoot: process.env.SystemRoot || "",
       NODE_ENV: "production",
       COWORK_USER_DATA_DIR: profile,

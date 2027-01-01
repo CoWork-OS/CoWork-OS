@@ -1,152 +1,404 @@
 /* The Library's lists (FileHub.tsx, LibraryArtifactList.tsx): saved outputs, project files and
-   connected sources share one row. Colours are the view tokens every appearance defines. */
+   connected sources share one card, and one line for what matters less. Colours are the view tokens every appearance defines. */
 
 .library-period {
   margin: 0;
-  padding: 18px 12px 6px;
+  padding: 24px 0 10px;
   color: var(--calm-text-secondary);
   font: 500 13px/18px var(--font-ui);
   letter-spacing: 0;
 }
 
 section:first-child > .library-period {
-  padding-top: 4px;
+  padding-top: 8px;
 }
 
-.library-row {
-  position: relative;
+/* ---------- Grid ---------- */
+
+.library-grid {
   display: grid;
-  grid-template-columns: 56px minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: 14px;
-  width: 100%;
-  padding: 7px 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(208px, 100%), 1fr));
+  gap: 20px 16px;
+  align-items: start;
+}
+
+/* What one session made in one go takes the whole width and keeps the columns. */
+.library-run {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  gap: 16px;
+  align-items: start;
+}
+
+.library-run:not(:first-child) {
+  margin-top: 8px;
+}
+
+.library-run:not(:last-child) {
+  margin-bottom: 8px;
+}
+
+.library-run-head {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: -6px;
+  font: 400 12px/18px var(--font-ui);
+}
+
+.library-run-head .library-output-session {
+  color: var(--calm-text);
+  font: 500 14px/20px var(--font-ui);
+}
+
+.library-run-head .library-detail {
+  flex: 0 1 auto;
+}
+
+.library-run-head time {
+  margin-left: auto;
+  color: var(--calm-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Files that go with the results, and folders. */
+.library-lines {
+  display: grid;
+  grid-column: 1 / -1;
+  /* Level with the columns of the cards; only the shade under the pointer reaches past them. */
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: 2px 4px;
+  margin-inline: -6px;
+}
+
+/* One or two results leave room at their side. */
+.library-lines[data-beside] {
+  margin-top: -5px;
+}
+
+.library-lines[data-beside="1"] {
+  grid-column: 2 / -1;
+}
+
+.library-lines[data-beside="2"] {
+  grid-column: 3 / -1;
+}
+
+.library-lines + .library-grid,
+.library-grid + .library-lines,
+.library-lines + .library-lines {
+  margin-top: 20px;
+}
+
+/* ---------- Card and line ---------- */
+
+.library-card,
+.library-line {
+  position: relative;
+  min-width: 0;
+  padding: 0;
   border: 0;
-  border-radius: 12px;
   background: transparent;
   color: var(--calm-text);
-  font: 400 13px/18px var(--font-ui);
+  font: 400 12px/17px var(--font-ui);
   text-align: left;
 }
 
-.library-output-row {
-  grid-template-columns: 56px minmax(0, 1fr) auto 28px;
+.library-card {
+  display: grid;
+  gap: 8px;
+  /* A button style of the app would cut the text at its round corners. */
+  overflow: visible;
 }
 
-.library-row:hover,
-.library-row:has([aria-haspopup="menu"][aria-expanded="true"]) {
-  background: var(--calm-surface-hover);
+.library-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 6px;
+  border-radius: 9px;
 }
 
-button.library-row {
+button.library-card,
+button.library-line {
   justify-content: stretch;
+  width: 100%;
   cursor: pointer;
 }
 
-/* ---------- Tile ---------- */
+.library-line:hover,
+.library-line:has([aria-expanded="true"]) {
+  background: var(--calm-surface-hover);
+}
 
-.library-tile {
+/* ---------- What a file looks like ---------- */
+
+.library-thumb {
+  position: relative;
   display: grid;
   place-items: center;
-  width: 56px;
-  height: 42px;
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--calm-surface-muted);
-  box-shadow: inset 0 0 0 1px var(--calm-border);
   color: var(--calm-text-muted);
 }
 
-.library-tile img {
-  grid-area: 1 / 1;
+.library-card .library-thumb {
   width: 100%;
-  height: 100%;
-  object-fit: cover;
+  aspect-ratio: 16 / 9;
 }
 
-/* The edge of a pale picture, drawn over it. */
-.library-tile:has(img)::after {
-  grid-area: 1 / 1;
-  width: 100%;
-  height: 100%;
+.library-line .library-thumb {
+  flex: none;
+  width: 40px;
+  height: 30px;
+  border-radius: 7px;
+}
+
+/* The edge, drawn over a pale picture; darker under the pointer. */
+.library-thumb::after {
+  position: absolute;
+  inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--calm-text) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--calm-text) 9%, transparent);
+  transition: box-shadow 0.15s ease;
   content: "";
 }
 
-.library-tile[data-tone="picture"] {
+.library-card:hover .library-thumb::after,
+.library-card:has([aria-expanded="true"]) .library-thumb::after {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--calm-text) 26%, transparent);
+}
+
+.library-thumb[data-tone="picture"] {
   color: color-mix(in srgb, var(--color-purple) 72%, var(--calm-text));
 }
 
-.library-tile[data-tone="sheet"] {
+.library-thumb[data-tone="sheet"] {
   color: color-mix(in srgb, var(--color-success) 66%, var(--calm-text));
 }
 
-.library-tile[data-tone="deck"],
-.library-tile[data-tone="folder"] {
+.library-thumb[data-tone="deck"],
+.library-thumb[data-tone="folder"] {
   color: color-mix(in srgb, var(--color-attention) 72%, var(--calm-text));
 }
 
-.library-tile[data-tone="document"] {
+.library-thumb[data-tone="document"] {
   color: color-mix(in srgb, var(--color-info) 72%, var(--calm-text));
 }
 
-.library-tile[data-tone="pdf"] {
+.library-thumb[data-tone="pdf"] {
   color: color-mix(in srgb, var(--color-error) 70%, var(--calm-text));
+}
+
+.library-picture,
+.library-paper,
+.library-sound {
+  animation: library-appear 0.18s ease-out;
+}
+
+@keyframes library-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+.library-picture {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* Set once its size is known: nearly the shape of the card, so little is lost at the edges. */
+.library-picture[data-fill],
+.library-line .library-picture {
+  object-fit: cover;
+}
+
+/* A sheet of paper that runs on below the edge. */
+.library-paper {
+  position: absolute;
+  inset: 14px 18% 0;
+  overflow: hidden;
+  border-radius: 4px 4px 0 0;
+  background: #fff;
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.08),
+    0 2px 10px rgba(15, 23, 42, 0.1);
+  color: #3a3f47;
+}
+
+.library-paper img {
+  display: block;
+  width: 100%;
+}
+
+.library-prose,
+.library-code {
+  inset-inline: 11%;
+  padding: 10px 12px;
+}
+
+.library-prose {
+  font: 400 8px/12px var(--font-ui);
+}
+
+.library-prose > span {
+  display: block;
+  margin-bottom: 3px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.library-prose > [data-heading] {
+  color: #14171c;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.library-code {
+  font: 400 7px/11px var(--font-mono);
+  white-space: pre;
+}
+
+.library-table {
+  inset-inline: 9%;
+  font: 400 8px/15px var(--font-ui);
+}
+
+.library-table > span {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  min-height: 15px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.library-table > span:first-child {
+  background: rgba(15, 23, 42, 0.04);
+  color: #14171c;
+  font-weight: 600;
+}
+
+.library-table > span > span {
+  padding: 0 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-table > span > span + span {
+  border-left: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.library-sound {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: calc(100% - 36px);
+  height: 46%;
+}
+
+.library-sound i {
+  flex: 1 1 0;
+  min-width: 1px;
+  max-width: 3px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.library-line .library-sound {
+  gap: 1px;
+  width: 30px;
+  height: 18px;
+}
+
+.library-length {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: rgba(15, 17, 21, 0.72);
+  color: #fff;
+  font: 500 11px/17px var(--font-ui);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- Text ---------- */
 
-.library-row-text {
+.library-text {
   display: grid;
-  gap: 1px;
   min-width: 0;
 }
 
-.library-row-open {
+.library-line .library-text {
+  flex: 1;
+}
+
+.library-open {
   display: flex;
   justify-content: flex-start;
   min-width: 0;
   padding: 0;
   border: 0;
+  /* Round corners would cut the foot of a first "p". */
+  border-radius: 0;
   background: transparent;
   color: inherit;
-  font: 500 14px/20px var(--font-ui);
+  font: 500 13px/18px var(--font-ui);
   text-align: left;
   cursor: pointer;
 }
 
-/* The name opens the file from anywhere on its row; the other controls sit above it. */
-.library-row-open::after {
+/* The name opens the file from anywhere on its card; the other controls sit above it. */
+.library-open::after {
   position: absolute;
   inset: 0;
-  border-radius: 12px;
+  border-radius: 10px;
   content: "";
 }
 
-.library-row-name {
+.library-name {
   min-width: 0;
   overflow: hidden;
-  font: 500 14px/20px var(--font-ui);
+  font: 500 13px/18px var(--font-ui);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.library-row-detail {
+.library-line .library-open,
+.library-line .library-name {
+  font-weight: 400;
+}
+
+.library-detail {
   display: flex;
   min-width: 0;
   color: var(--calm-text-muted);
   white-space: nowrap;
 }
 
-.library-row-detail > * {
+.library-detail > * {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.library-row-detail > * + *::before {
-  margin: 0 6px;
+/* The time and the size are short and say the most, so they are not the ones to be cut. */
+.library-detail > :last-child:not(:first-child) {
+  flex: none;
+}
+
+.library-detail > * + *::before {
+  margin: 0 5px;
   content: "·";
 }
 
@@ -155,12 +407,17 @@ button.library-row {
   z-index: 1;
   display: block;
   flex: 0 1 auto;
+  min-width: 0;
   padding: 0;
+  overflow: hidden;
   border: 0;
+  border-radius: 0;
   background: transparent;
   color: var(--calm-text-secondary);
   font: inherit;
   text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -174,55 +431,99 @@ button.library-row {
   cursor: default;
 }
 
-.library-output-project {
-  flex: 0 1 auto;
-  max-width: 45%;
-}
+/* ---------- Actions ---------- */
 
-.library-row-time {
-  color: var(--calm-text-muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.library-row-menu {
+.library-menu {
   position: relative;
   z-index: 1;
   display: grid;
+  flex: none;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
   color: var(--calm-text-muted);
+  opacity: 0;
   cursor: pointer;
 }
 
-.library-row-menu:hover {
+.library-card .library-menu {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  background: rgba(15, 17, 21, 0.72);
+  color: #fff;
+}
+
+.library-line .library-menu:hover {
   background: color-mix(in srgb, var(--calm-text) 9%, transparent);
+  color: var(--calm-text);
+}
+
+.library-card .library-menu:hover {
+  background: rgba(15, 17, 21, 0.9);
+}
+
+.library-card:hover .library-menu,
+.library-line:hover .library-menu,
+.library-output-row:focus-within .library-menu,
+.library-menu[aria-expanded="true"] {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .library-menu {
+    opacity: 1;
+  }
+}
+
+.library-more {
+  grid-column: 1 / -1;
+  justify-self: start;
+  margin-left: -6px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--calm-text-secondary);
+  font: 500 12px/18px var(--font-ui);
+  cursor: pointer;
+}
+
+.library-more:hover {
+  background: var(--calm-surface-hover);
   color: var(--calm-text);
 }
 
 /* ---------- Focus ---------- */
 
-/* Rows keep clear of the toolbar, which stays at the top while the page scrolls. */
-.library-row,
-.library-row button {
+/* Cards keep clear of the toolbar, which stays at the top while the page scrolls. */
+.library-card,
+.library-line,
+.library-card button,
+.library-line button {
   scroll-margin-block: 128px 24px;
 }
 
-.file-hub .library-row-open:focus-visible {
+.file-hub .library-open:focus-visible {
   outline: none;
 }
 
-.file-hub button.library-row:focus-visible,
-.file-hub .library-row-open:focus-visible::after,
+.file-hub button.library-card:focus-visible,
+.file-hub button.library-line:focus-visible,
+.file-hub .library-open:focus-visible::after,
 .file-hub .library-output-session:focus-visible,
-.file-hub .library-row-menu:focus-visible {
+.file-hub .library-more:focus-visible,
+.file-hub .library-menu:focus-visible {
   outline: 2px solid var(--calm-accent);
+  outline-offset: 2px;
+}
+
+.file-hub .library-line .library-open:focus-visible::after,
+.file-hub button.library-line:focus-visible {
   outline-offset: -2px;
 }
 
@@ -232,11 +533,26 @@ button.library-row {
   overflow: visible;
 }
 
+/* ---------- Narrow windows ---------- */
+
+@container library (max-width: 660px) {
+  .library-lines[data-beside] {
+    grid-column: 1 / -1;
+    margin-top: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .library-picture,
+  .library-paper,
+  .library-sound {
+    animation: none;
+  }
+}
+
 /* ---------- States ---------- */
 
 .library-output-error {
-  grid-column: 2 / -1;
-  padding-top: 4px;
   color: var(--color-error, var(--calm-text));
   font-size: 13px;
 }

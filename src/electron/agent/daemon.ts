@@ -537,6 +537,7 @@ import { getAwarenessService } from "../awareness/AwarenessService";
 import { PersonalityManager } from "../settings/personality-manager";
 import { MemoryFeaturesManager } from "../settings/memory-features-manager";
 import { IntentRoute, IntentRouter } from "./strategy/IntentRouter";
+import { routeCrewWork } from "./strategy/crew-route";
 import { DerivedTaskStrategy, TaskStrategyService } from "./strategy/TaskStrategyService";
 import {
   getReadOnlyExecutionToolRestrictions,
@@ -3044,7 +3045,11 @@ export class AgentDaemon extends EventEmitter {
     const routingPrompt = input.agentConfig?.workspaceProjectTask
       ? projectTaskRoutingPrompt(request)
       : request;
-    const route = IntentRouter.route(input.title, routingPrompt);
+    const route = routeCrewWork(
+      IntentRouter.route(input.title, routingPrompt),
+      input.agentConfig,
+      routingPrompt,
+    );
     if (input.agentConfig?.interactionMode) {
       input = {
         ...input,

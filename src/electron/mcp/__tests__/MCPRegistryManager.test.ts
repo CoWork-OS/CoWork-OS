@@ -208,12 +208,29 @@ describe("MCPRegistryManager install defaults", () => {
     expect(config.defaultToolsApprovalMode).toBeUndefined();
   });
 
+  it("installs the fal generation relay and the ElevenLabs audio server", async () => {
+    expect(await MCPRegistryManager.installServer("fal")).toMatchObject({
+      transport: "streamable-http",
+      url: "https://mcp.fal.ai/mcp-relay",
+      auth: { oauth: { dynamicClientRegistration: true } },
+      defaultToolsApprovalMode: "writes",
+    });
+    expect(await MCPRegistryManager.installServer("elevenlabs")).toMatchObject({
+      transport: "stdio",
+      enabled: false,
+      command: "uvx",
+      args: ["elevenlabs-mcp==0.12.2"],
+      env: { ELEVENLABS_API_KEY: "" },
+      defaultToolsApprovalMode: "prompt",
+    });
+  });
+
   it("lists the hosted MCP servers as bundled https entries", async () => {
     const registry = await MCPRegistryManager.fetchRegistry();
     const hosted = registry.servers.filter((server) => server.remoteAuth);
 
-    expect(hosted).toHaveLength(48);
-    expect(new Set(hosted.map((server) => server.id)).size).toBe(48);
+    expect(hosted).toHaveLength(49);
+    expect(new Set(hosted.map((server) => server.id)).size).toBe(49);
     for (const server of hosted) {
       expect(server.transport).toBe("streamable-http");
       expect(server[REGISTRY_ENTRY_PROVENANCE as keyof typeof server]).toBe("bundled");
@@ -222,7 +239,7 @@ describe("MCPRegistryManager install defaults", () => {
       if (server.id === "unreal-engine") expect(url.hostname).toBe("127.0.0.1");
       else expect(url.protocol).toBe("https:");
     }
-    expect(hosted.filter((server) => server.remoteAuth === "oauth")).toHaveLength(38);
+    expect(hosted.filter((server) => server.remoteAuth === "oauth")).toHaveLength(39);
   });
 
   it("curates overlapping official MCP servers out of the built-in registry", async () => {

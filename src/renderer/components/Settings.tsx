@@ -884,7 +884,7 @@ export function Settings({
       ? {
           id: `connector:${initialConnector}`,
           name: initialConnector,
-          kind: "native",
+          kind: initialTab === "mcp" ? "mcp" : "native",
           source: "notice",
           targetId: initialConnector,
         }

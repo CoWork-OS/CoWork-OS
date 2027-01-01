@@ -11,6 +11,23 @@ import type { MCPRegistryEntry } from "../types";
 
 export const HOSTED_MCP_SERVERS: MCPRegistryEntry[] = [
   {
+    id: "fal",
+    name: "fal.ai",
+    description: "Find models, check pricing and generate images, video and audio with fal credits.",
+    version: "1.0.0",
+    author: "fal",
+    homepage: "https://fal.ai/docs/documentation/setting-up/mcp",
+    installMethod: "manual",
+    transport: "streamable-http",
+    defaultUrl: "https://mcp.fal.ai/mcp-relay",
+    remoteAuth: "oauth",
+    defaultRequestTimeout: 180_000,
+    tools: [],
+    tags: ["fal", "studio", "image", "video", "audio", "oauth", "streamable-http"],
+    category: "productivity",
+    verified: true,
+  },
+  {
     id: "algolia",
     name: "Algolia",
     description:

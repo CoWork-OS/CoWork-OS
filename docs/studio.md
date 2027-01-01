@@ -239,6 +239,26 @@ was reached. The steps count from the beginning when you write to an agent, in t
 its own session. **Pause crew** stops automatic starts and asks the agents that are in a turn to end it after their present step. Claude Code and Codex hear it at once, and their cards say **Pausing** until they stopped. Another agent hears it with its next Studio tool, and otherwise finishes its turn. To end a turn without waiting, choose **Stop** in the menu on the card. When you end the pause, the agents it stopped go on where they were; an agent that you stopped yourself does not. While the crew is paused, each card has a pause icon and each agent's session says **Paused by the director** above the message box, with a button that ends the pause. A waiting agent’s card shows when
 a limit, pause or failed start is holding its messages and when **Hand over** is available.
 
+### Create media with fal.ai and ElevenLabs
+
+In the desktop channel, select one agent running a CoWork provider model. Write your brief,
+attach a shot if needed and choose **Media**. The same button appears in a conversation with
+one agent. Added programs, Claude Code and server agents have separate tool connections.
+
+- **fal.ai** uses the [generation relay](https://fal.ai/docs/documentation/setting-up/mcp).
+  Choose **Sign in** to authorize it in your browser. Choose Image, Video or Audio.
+- **ElevenLabs** uses the [legacy audio MCP server](https://github.com/elevenlabs/elevenlabs-mcp).
+  ElevenLabs has deprecated this local server. It requires `uvx` on your PATH. Choose **Set up**,
+  edit the server’s environment in MCP Servers, enter `ELEVENLABS_API_KEY` there and set
+  `ELEVENLABS_MCP_BASE_PATH` to an absolute path for a dedicated project media folder.
+  Enable and connect the server. Keep input audio in that folder. Choose Narration,
+  Sound effects, Transcribe or Isolate voice.
+
+Only connected, enabled tools are selectable. Choosing an ability adds instructions to your
+draft and keeps the brief. Review it before sending. The agent uses normal connector permissions
+and approvals. The draft asks the agent to confirm costs and uploads. This is a request to the
+agent, not a spending limit. Generation can consume provider credits.
+
 ### Working on the same files
 
 Ask agents to reserve shared paths and to-dos before changing them. Studio checks reservations

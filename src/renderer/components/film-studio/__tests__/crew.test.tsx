@@ -8,6 +8,8 @@ import type { SelectionReplyPopover } from "../../MainContent/SelectionReplyPopo
 import { AddAgentDialog, describeWaking } from "../AddAgentDialog";
 import { NEW_RUNTIME } from "../agent-runtime";
 import { AgentCard } from "../AgentCard";
+import { STUDIO_MEDIA } from "../../../../shared/studio-media";
+import { mediaRequest } from "../MediaAbilities";
 import { ChannelComposer } from "../ChannelComposer";
 import { ChannelPanel } from "../ChannelPanel";
 import { messageBoxes, NO_DRAFT } from "../message-drafts";
@@ -398,6 +400,18 @@ describe("channel", () => {
     }
   });
 
+  it("drafts provider-specific media requests without replacing the brief", () => {
+    const [fal, eleven] = STUDIO_MEDIA;
+    const brief = "A harbor at night";
+    const video = mediaRequest(fal, "Generate a video", "submit_job", brief);
+    expect(video).toContain("fal.ai MCP (submit_job)");
+    expect(video).toContain("without resubmitting");
+    expect(video.endsWith(brief)).toBe(true);
+    const voice = mediaRequest(eleven, "Record narration", "text_to_speech", brief);
+    expect(voice).toContain("ElevenLabs MCP (text_to_speech)");
+    expect(voice.endsWith(brief)).toBe(true);
+  });
+
   it("writes to one agent without asking for whom", () => {
     const { seats, shots, messages, film } = filmSnapshot();
     const html = renderToStaticMarkup(
@@ -413,6 +427,7 @@ describe("channel", () => {
     );
     expect(html).toContain('aria-label="Message to @checker"');
     expect(html).not.toContain("Everyone");
+    expect(html).toContain(">Media</button>");
     expect(words(html)).toContain("Starts @checker.");
   });
 });

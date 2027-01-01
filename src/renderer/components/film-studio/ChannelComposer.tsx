@@ -41,7 +41,8 @@ import {
 } from "./crew-model";
 import { shotsInOrder } from "./film-model";
 import { messageBoxes, useMessageBox, type MessageDraftText as Draft } from "./message-drafts";
-import { AgentName, IconButton, InlineError, Menu } from "./primitives";
+import { MediaAbilities } from "./MediaAbilities";
+import { AgentName, Button, IconButton, InlineError, Menu } from "./primitives";
 
 export interface ComposerTarget {
   /** Empty means everyone. */
@@ -84,6 +85,7 @@ export function ChannelComposer({
     [draftKey],
   );
   const [mention, setMention] = useState<{ query: string; from: number } | null>(null);
+  const [mediaOpen, setMediaOpen] = useState(false);
   const [cursor, setCursor] = useState(0);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const caretRef = useRef<number | null>(null);
@@ -386,6 +388,23 @@ export function ChannelComposer({
             >
               <Film size={14} aria-hidden="true" />
             </Menu>
+          )}
+          {(typeof window === "undefined" || window.coworkBrowserHost !== true) && (
+            <Button size="sm" variant="plain" disabled={pending} onClick={() => setMediaOpen(true)}>
+              Media
+            </Button>
+          )}
+          {mediaOpen && (
+            <MediaAbilities
+              recipients={receivers}
+              body={draft.body}
+              onClose={() => setMediaOpen(false)}
+              onChoose={(body) => {
+                setDraft((current) => ({ ...current, body }));
+                setMediaOpen(false);
+                requestAnimationFrame(() => fieldRef.current?.focus());
+              }}
+            />
           )}
           <IconButton
             type="submit"

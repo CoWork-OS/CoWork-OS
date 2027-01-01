@@ -13,6 +13,8 @@ export interface MCPConnectorChoice {
   status: "disconnected" | "connecting" | "connected" | "reconnecting" | "error";
   enabled: boolean;
   blockedByPolicy: boolean;
+  /** Registry identity and enabled production tools, without server configuration. */
+  studioMedia?: { registryId: string; tools: string[] };
 }
 
 /** Union of lists, in first-seen order, without blanks or repeats. */

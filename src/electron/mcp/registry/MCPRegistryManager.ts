@@ -45,6 +45,27 @@ function sanitizeDataDirName(id: string): string {
 // browser, memory, and direct GitHub paths are preferred elsewhere in the app.
 const BASE_BUILTIN_SERVERS: MCPRegistryEntry[] = [
   {
+    id: "elevenlabs",
+    name: "ElevenLabs",
+    description:
+      "Studio narration, sound effects and transcription. Requires uvx and ELEVENLABS_API_KEY. Set ELEVENLABS_MCP_BASE_PATH to a dedicated media folder. This local server is deprecated by ElevenLabs.",
+    version: "0.12.2",
+    author: "ElevenLabs",
+    homepage: "https://github.com/elevenlabs/elevenlabs-mcp",
+    installMethod: "manual",
+    transport: "stdio",
+    defaultCommand: "uvx",
+    defaultArgs: ["elevenlabs-mcp==0.12.2"],
+    defaultEnv: { ELEVENLABS_API_KEY: "", ELEVENLABS_MCP_BASE_PATH: "." },
+    useDataDirAsCwd: true,
+    defaultToolsApprovalMode: "prompt",
+    defaultRequestTimeout: 180_000,
+    tools: [],
+    tags: ["elevenlabs", "studio", "speech", "audio", "voice", "transcription"],
+    category: "productivity",
+    verified: true,
+  },
+  {
     id: "postgres",
     name: "PostgreSQL",
     description: "PostgreSQL database read-only queries. Requires POSTGRES_CONNECTION_STRING.",

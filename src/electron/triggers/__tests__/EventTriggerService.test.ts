@@ -692,6 +692,69 @@ describe("EventTriggerService", () => {
     expect(deps.createTask).toHaveBeenCalledTimes(1);
   });
 
+  (nativeSqliteAvailable ? it : it.skip)(
+    "saves events that arrive together one at a time and misses none",
+    async () => {
+      const Database = (await import("better-sqlite3")).default;
+      const db = new Database(":memory:");
+      const localService = new EventTriggerService(
+        makeDeps({ getActiveTaskCount: () => 4, createTask: vi.fn() }),
+        db,
+      );
+      const trigger = await localService.addTrigger({
+        name: "Every source file",
+        enabled: true,
+        source: "file_change",
+        conditions: [{ field: "path", operator: "contains", value: "src/" }],
+        action: { type: "create_task", config: { prompt: "look at it" } },
+        workspaceId: "ws-1",
+        cooldownMs: 0,
+      });
+      const sql = (
+        localService as unknown as {
+          sql: { unit: (name: string, args: unknown[]) => Promise<unknown> };
+        }
+      ).sql;
+      const unit = sql.unit.bind(sql);
+      let open = 0;
+      let mostOpen = 0;
+      let failed = false;
+      vi.spyOn(sql, "unit").mockImplementation(async (name, args) => {
+        open += 1;
+        mostOpen = Math.max(mostOpen, open);
+        try {
+          await Promise.resolve();
+          if (name === "eventTrigger_acceptOccurrence" && !failed) {
+            failed = true;
+            throw new Error("database busy");
+          }
+          return await unit(name, args);
+        } finally {
+          open -= 1;
+        }
+      });
+      const events = Array.from({ length: 300 }, (_, i): TriggerEvent => ({
+        source: "file_change",
+        timestamp: 1710000000000,
+        fields: { path: `${i % 3 === 0 ? "docs" : "src"}/${i}.ts`, eventType: "file_modified" },
+      }));
+      try {
+        await localService.start();
+        await expect(localService.evaluateEvents(events)).rejects.toThrow("database busy");
+        expect(mostOpen).toBe(1);
+        // 200 match; the one that could not be saved stops none of the others.
+        expect(
+          db
+            .prepare("SELECT COUNT(*) AS count FROM event_trigger_occurrences WHERE trigger_id = ?")
+            .get(trigger.id),
+        ).toEqual({ count: 199 });
+      } finally {
+        await localService.stop();
+        db.close();
+      }
+    },
+  );
+
   it("does not fire when service is stopped", async () => {
     await service.addTrigger({
       name: "Active",

@@ -25,16 +25,18 @@ function setup(isLocalOwner = true) {
     trackAccess: vi.fn(async () => undefined),
     getAvailableSources: vi.fn(() => ["local", "artifacts"]),
   };
+  const thumbnail = vi.fn(async () => null);
   setupFileHubHandlers(service as unknown as FileHubService, {
     isLocalOwner: () => isLocalOwner,
     visibleTaskIds: async () => (isLocalOwner ? undefined : ["visible"]),
+    thumbnail,
   });
   const invoke = (channel: string, ...args: unknown[]) => {
     const handler = registeredHandlers.get(channel);
     if (!handler) throw new Error(`No handler for ${channel}`);
     return handler({}, ...args);
   };
-  return { service, invoke };
+  return { service, thumbnail, invoke };
 }
 
 describe("file hub IPC handlers", () => {
@@ -63,6 +65,14 @@ describe("file hub IPC handlers", () => {
       workspaceId: "ws-1",
     });
     expect(service.searchFiles).toHaveBeenCalledWith("plan", ["local"], "ws-1", undefined);
+  });
+
+  it("asks for the small view of one file, by its record or its folder", async () => {
+    const { thumbnail, invoke } = setup();
+    await invoke(IPC_CHANNELS.FILEHUB_THUMBNAIL, { path: "/a.mp4", artifactId: "a", width: 9 });
+    expect(thumbnail).toHaveBeenCalledWith(expect.anything(), { path: "/a.mp4", artifactId: "a" });
+    await expect(invoke(IPC_CHANNELS.FILEHUB_THUMBNAIL, { artifactId: "a" })).rejects.toThrow();
+    await expect(invoke(IPC_CHANNELS.FILEHUB_ARTIFACTS, { kind: "films" })).rejects.toThrow();
   });
 
   it("rejects a workspace id that is not a short string", async () => {

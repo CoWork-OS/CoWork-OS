@@ -211,6 +211,47 @@ describeWithSqlite("MemorySourceRecheckService", () => {
     expect(recheck.flagForRepoEntry("workspaces/acme.md", "abc123")).toBeUndefined();
   });
 
+  it("finds the sources among thousands of changed files with a few queries", async () => {
+    const files = ["docs/first.md", "docs/last.md", "docs/same.md"];
+    const queries: string[] = [];
+    const recheck = new MemorySourceRecheckService({
+      run: async (name, args) => {
+        queries.push(name);
+        const unit = MEMORY_SOURCE_UNITS[name as keyof typeof MEMORY_SOURCE_UNITS];
+        return db.transaction(() => unit.run(db, unit.validate(args) as never))();
+      },
+      now: () => clock,
+      resolveSourceRoot: async () => fs.realpath(workspace),
+    });
+    for (const file of files) {
+      await fs.writeFile(path.join(workspace, file), "before");
+      await recheck.trackFile({
+        workspaceId: "ws-1",
+        workspaceRoot: workspace,
+        file,
+        memoryRef: repoEntrySourceRef("me.md", file),
+      });
+    }
+    await fs.writeFile(path.join(workspace, files[0]), "after");
+    await fs.writeFile(path.join(workspace, files[1]), "after");
+    const others = Array.from({ length: 2_998 }, (_, i) => path.join("src", `${i}.ts`));
+    const input = {
+      workspacePath: workspace,
+      // Longer than any saved source: left out, not an error for the rest.
+      relPaths: [files[0], "x".repeat(3_000), ...others, files[2], files[1]],
+    };
+
+    queries.length = 0;
+    expect(await recheck.onFilesChanged({ ...input, workspaceId: "ws-2" })).toBe(0);
+    expect(queries).toEqual(Array(4).fill("memorySources_listTrackedFiles"));
+    queries.length = 0;
+    expect(await recheck.onFilesChanged({ ...input, workspaceId: "ws-1" })).toBe(2);
+    expect(queries.length).toBeLessThan(15);
+    expect(recheck.flagForRepoEntry("me.md", files[0])).toBeDefined();
+    expect(recheck.flagForRepoEntry("me.md", files[1])).toBeDefined();
+    expect(recheck.flagForRepoEntry("me.md", files[2])).toBeUndefined();
+  });
+
   it("flags when the file is deleted, and keeps flags across a reload", async () => {
     await fs.writeFile(path.join(workspace, "docs/a.md"), "a");
     const recheck = service();

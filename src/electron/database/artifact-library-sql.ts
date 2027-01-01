@@ -1,7 +1,9 @@
 import type Database from "better-sqlite3";
 import * as path from "node:path";
+import { libraryKindOf } from "../../shared/library-kinds";
 import type { LibraryArtifact, LibraryArtifactFilter } from "../file-hub/types";
 
+/** Databases that know the two functions below. */
 const filenameFunctions = new WeakSet<Database.Database>();
 
 type LibraryArtifactRow = {
@@ -58,15 +60,22 @@ export function listRecentArtifacts(
     params.push(filter.cursor.createdAt, filter.cursor.id);
   }
   const query = filter.query?.trim().toLowerCase();
+  if ((query || filter.kind) && !filenameFunctions.has(db)) {
+    db.function("cowork_artifact_filename", { deterministic: true }, (filePath: string) =>
+      path.basename(filePath || "artifact").toLowerCase(),
+    );
+    db.function("cowork_artifact_kind", { deterministic: true }, (filePath: string) =>
+      libraryKindOf(filePath || ""),
+    );
+    filenameFunctions.add(db);
+  }
+  if (filter.kind) {
+    conditions.push("cowork_artifact_kind(artifacts.path) = ?");
+    params.push(filter.kind);
+  }
   if (query) {
     // SQLite's built-in lower() only case-folds ASCII. Match the filename exactly as
     // the desktop displays it, including Unicode and literal SQL wildcard characters.
-    if (!filenameFunctions.has(db)) {
-      db.function("cowork_artifact_filename", { deterministic: true }, (filePath: string) =>
-        path.basename(filePath || "artifact").toLowerCase(),
-      );
-      filenameFunctions.add(db);
-    }
     conditions.push("instr(cowork_artifact_filename(artifacts.path), ?) > 0");
     params.push(query);
   }

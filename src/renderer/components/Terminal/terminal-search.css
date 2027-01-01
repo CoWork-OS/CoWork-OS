@@ -1,0 +1,40 @@
+.terminal-search {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  /* Keeps the search's own cross apart from the one that closes the terminal. */
+  margin-right: 4px;
+  padding-right: 6px;
+  border-right: 1px solid var(--color-border-subtle);
+}
+
+.terminal-search input {
+  box-sizing: border-box;
+  width: 200px;
+  min-width: 90px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 6px;
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font-size: 12px;
+}
+
+.terminal-search input:focus-visible {
+  border-color: var(--color-accent);
+  outline: none;
+}
+
+.terminal-search-count {
+  flex: none;
+  min-width: 68px;
+  padding: 0 6px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}

@@ -1286,6 +1286,11 @@ html:root .calm-library .calm-view-header {
   margin-bottom: 8px;
 }
 
+/* Room for one more column of thumbnails. */
+html:root .calm-library .calm-view-inner {
+  max-width: 1160px;
+}
+
 html:root .calm-build-inner {
   display: flex;
   flex-direction: column;

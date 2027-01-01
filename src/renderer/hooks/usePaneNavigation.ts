@@ -1,4 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import type { LibraryKind } from "../../shared/library-kinds";
 import type { FileHubSource, UnifiedFile } from "../../shared/file-hub";
 import type { SessionTabsStore } from "./useSessionTabs";
 import { NAVIGATION_HISTORY_LIMIT } from "../utils/navigation-history";
@@ -11,6 +12,7 @@ export interface LibraryPosition {
   /** Lists only what this project's sessions made; every project without it. */
   project?: { id: string; name: string };
   query: string;
+  kind?: LibraryKind;
   recent: boolean;
   folders: UnifiedFile[];
   output?: { id: string; control: string; index: number };

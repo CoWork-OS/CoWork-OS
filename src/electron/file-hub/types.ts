@@ -12,6 +12,8 @@ export type {
   LibraryArtifactFile,
   LibraryArtifactPage,
   LibraryArtifactRequest,
+  LibraryThumbnail,
+  LibraryThumbnailRequest,
   UnifiedFile,
 } from "../../shared/file-hub";
 

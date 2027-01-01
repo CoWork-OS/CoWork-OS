@@ -48,6 +48,7 @@ The rest are fixed:
 | Toggle changes beside the conversation | Cmd+Shift+D | Ctrl+Shift+D |
 | Move between branches in Branch review | Option+↑ / Option+↓ | Alt+↑ / Alt+↓ |
 | Find text or a file in a patch | Cmd+F | Ctrl+F |
+| Find text in the terminal, with the cursor in it | Cmd+F | Ctrl+Shift+F |
 
 ## Tabs
 

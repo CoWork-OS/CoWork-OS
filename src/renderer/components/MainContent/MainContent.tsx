@@ -320,6 +320,9 @@ import {
   isTurnAwaitingAnswer,
 } from "../../utils/task-working-state";
 import { normalizeEventsForTimelineUi } from "../../utils/timeline-projection";
+import { useSessionCrew } from "../film-studio/use-session-crew";
+import { CrewBackButton } from "./CrewBackButton";
+import { CrewPausedNotice } from "./CrewPausedNotice";
 import { useTitleBarContextSlot } from "../../utils/title-bar-slot";
 import { AssistantMessageContent } from "../AssistantMessageContent";
 import { BotGlyph } from "../BotGlyph";
@@ -2752,6 +2755,7 @@ function MainContentComponent({
     () => !remoteOffline && isTaskActivelyWorking(task, events, hasActiveChildren),
     [task, events, hasActiveChildren, remoteOffline],
   );
+  const studioCrew = useSessionCrew(task && !task.parentTaskId && !remoteSession ? task.id : null);
   // A turn that waits for an answer goes on after it, so the feed keeps it open.
   const isTurnOpen = useMemo(
     () => isTaskWorking || isTurnAwaitingAnswer(task, events),
@@ -9728,6 +9732,7 @@ function MainContentComponent({
               <span>Parent thread</span>
             </button>
           )}
+          <CrewBackButton crew={studioCrew} />
           <div className="main-header-title-group">
             {isBotConversation && (
               <button
@@ -10830,6 +10835,7 @@ function MainContentComponent({
           )}
           {voiceNotice}
           {claudeCodeNotice}
+          <CrewPausedNotice key={`crew:${task.id}`} crew={studioCrew} working={isTurnOpen} />
           {!remoteSession && !isReplayMode && (
             <RunRecoveryPanel
               // Not by revision: each saved decision raises it, and the open list must stay.

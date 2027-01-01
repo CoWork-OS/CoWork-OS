@@ -274,6 +274,9 @@ export const STUDIO_REQUEST_SCHEMAS: Schemas = {
   "seats.startOver": z.object({ ...inFilm, seatId: id }).strict(),
   "seats.deliver": z.object({ ...inFilm, seatIds: seatIds.min(1) }).strict(),
   "seats.turns": z.object({ ...inFilm, seatId: id }).strict(),
+  "seats.updates": z.object(inFilm).strict(),
+  "seats.picture": z.object({ ...inFilm, seatId: id, pictureId: id, width }).strict(),
+  "seats.ofSession": z.object({ taskId: id }).strict(),
   "seats.pushFiles": z
     .object({ ...inFilm, seatId: id, paths: z.array(relativePath).max(500) })
     .strict(),
@@ -441,6 +444,10 @@ const RATE_LIMITS: Partial<Record<StudioMethodName, RateLimit>> = {
   "shots.frame": perMinute(900),
   "shots.save": RATE_LIMIT_CONFIGS.frequent,
   "seats.turns": RATE_LIMIT_CONFIGS.frequent,
+  "seats.updates": RATE_LIMIT_CONFIGS.frequent,
+  "seats.picture": perMinute(900),
+  // Every session that is opened asks once.
+  "seats.ofSession": RATE_LIMIT_CONFIGS.frequent,
   "messages.older": RATE_LIMIT_CONFIGS.frequent,
   "notes.save": RATE_LIMIT_CONFIGS.frequent,
   "machines.get": RATE_LIMIT_CONFIGS.frequent,

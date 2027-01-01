@@ -1,0 +1,182 @@
+/**
+ * What an agent's session says and does, as the updates on the crew page. An update begins when
+ * the agent writes something and holds what it did until it writes again. Agents can work for a
+ * long time without a word, so a stretch of work without one becomes an update of its own.
+ */
+import { createHash } from "node:crypto";
+import * as path from "node:path";
+import type { StudioTurn } from "../../../shared/studio";
+import type { SessionUpdate } from "../contracts";
+
+/** Session events an update is made of. */
+export const UPDATE_EVENTS = [
+  "user_message",
+  "assistant_message",
+  "tool_result",
+  "file_created",
+  "file_modified",
+  "task_completed",
+] as const;
+export type UpdateEventType = (typeof UPDATE_EVENTS)[number];
+
+export interface UpdateEvent {
+  type: UpdateEventType;
+  id: string;
+  at: number;
+  payload: unknown;
+}
+
+/** Without a word of the agent, a new update begins after this. */
+const STRETCH_MS = 5 * 60_000;
+const UPDATES_KEPT = 40;
+const TEXT_LENGTH = 12_000;
+const PICTURE = /\.(png|jpe?g|webp|gif|bmp|tiff?|exr)$/i;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const textOf = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+
+const pictureId = (file: string, at: number) =>
+  createHash("sha256").update(`${file}\0${at}`).digest("hex").slice(0, 24);
+
+/** Counted for the line under an update. Files and pictures come with their own events. */
+function kindOfStep(tool: string): "commands" | "reads" | "pages" | null {
+  if (tool === "run_command") return "commands";
+  if (/^read_files?$/.test(tool)) return "reads";
+  if (/^(web_|browser_)/.test(tool)) return "pages";
+  return null;
+}
+
+/** Newest first. `events` may come in any order. */
+export function updatesOfSession(events: readonly UpdateEvent[]): SessionUpdate[] {
+  const updates: SessionUpdate[] = [];
+  let current: SessionUpdate | null = null;
+  /** Where the updates of the present turn begin. */
+  let turn = 0;
+
+  const begin = (event: UpdateEvent, text?: string): SessionUpdate => {
+    current = {
+      id: event.id,
+      at: event.at,
+      ...(text ? { text: text.slice(0, TEXT_LENGTH) } : {}),
+      commands: 0,
+      reads: 0,
+      pages: 0,
+      files: [],
+      pictures: [],
+    };
+    updates.push(current);
+    return current;
+  };
+  const during = (event: UpdateEvent): SessionUpdate =>
+    current && event.at - current.at < STRETCH_MS ? current : begin(event);
+  const addPicture = (event: UpdateEvent, file: string, name: string, seen: boolean) => {
+    const { pictures } = during(event);
+    // Looked at or written again: only its newest state is shown.
+    const before = pictures.findIndex((picture) => picture.name === name);
+    if (before >= 0) pictures.splice(before, 1);
+    pictures.push({ id: pictureId(file, event.at), name, seen, file });
+  };
+
+  const forget = (file: string) => {
+    for (const update of updates) {
+      update.pictures = update.pictures.filter((picture) => picture.name !== file);
+      update.files = update.files.filter((name) => name !== path.basename(file));
+    }
+  };
+
+  for (const event of [...events].sort((a, b) => a.at - b.at)) {
+    const payload = isRecord(event.payload) ? event.payload : {};
+    switch (event.type) {
+      case "user_message":
+        current = null;
+        turn = updates.length;
+        break;
+      case "assistant_message": {
+        const text = textOf(payload.message);
+        // CoWork's own agent also notes the result of each step, which its session hides too, and
+        // begins with a set phrase when the model wrote none.
+        if (text && payload.internal !== true && payload.kickoffSummary !== true)
+          begin(event, text);
+        break;
+      }
+      case "task_completed": {
+        const summary = textOf(payload.resultSummary).slice(0, TEXT_LENGTH);
+        // The end repeats the last answer, or says it in full for the first time.
+        const last = updates.slice(turn).findLast((update) => update.text !== undefined);
+        if (summary && !last?.text?.includes(summary)) {
+          if (last?.text && summary.includes(last.text)) last.text = summary;
+          else begin(event, summary);
+        }
+        current = null;
+        turn = updates.length;
+        break;
+      }
+      case "tool_result": {
+        const picture = textOf(payload.picturePath);
+        if (picture) {
+          addPicture(event, picture, textOf(payload.pictureSource) || picture, true);
+          break;
+        }
+        const kind = kindOfStep(textOf(payload.tool));
+        if (kind) during(event)[kind] += 1;
+        break;
+      }
+      case "file_created":
+      case "file_modified": {
+        // A rename has no path of its own. The old name leads nowhere from now on.
+        const renamed = payload.action === "rename" ? textOf(payload.from) : "";
+        const file = renamed ? textOf(payload.to) : textOf(payload.path);
+        if (!file || payload.type === "directory") break;
+        if (renamed) forget(renamed);
+        if (PICTURE.test(file)) addPicture(event, file, file, false);
+        else {
+          const { files } = during(event);
+          const name = path.basename(file);
+          if (!files.includes(name)) files.push(name);
+        }
+        break;
+      }
+    }
+  }
+  // A renamed picture can have been all there was to an update.
+  const filled = updates.filter(
+    ({ text, commands, reads, pages, files, pictures }) =>
+      text || commands + reads + pages + files.length + pictures.length > 0,
+  );
+  return filled.slice(-UPDATES_KEPT).reverse();
+}
+
+/**
+ * The same for an agent on a server. Its program reports no time for a line, so all of a turn
+ * carry the time at which the turn began. Its pictures are on the server.
+ */
+export function updatesOfTurns(turns: readonly StudioTurn[]): SessionUpdate[] {
+  const updates: SessionUpdate[] = [];
+  for (const turn of [...turns].sort((a, b) => a.startedAt - b.startedAt)) {
+    let current: SessionUpdate | null = null;
+    const begin = (index: number, text?: string): SessionUpdate => {
+      current = {
+        id: `${turn.id}:${index}`,
+        at: turn.startedAt,
+        ...(text ? { text: text.slice(0, TEXT_LENGTH) } : {}),
+        commands: 0,
+        reads: 0,
+        pages: 0,
+        files: [],
+        pictures: [],
+      };
+      updates.push(current);
+      return current;
+    };
+    turn.events.forEach((event, index) => {
+      if (event.type === "text" && event.text.trim()) begin(index, event.text.trim());
+      if (event.type !== "tool") return;
+      const update = current ?? begin(index);
+      if (/bash|command|shell/i.test(event.name)) update.commands += 1;
+      else if (/^read/i.test(event.name)) update.reads += 1;
+      else if (/web/i.test(event.name)) update.pages += 1;
+    });
+  }
+  return updates.slice(-UPDATES_KEPT).reverse();
+}

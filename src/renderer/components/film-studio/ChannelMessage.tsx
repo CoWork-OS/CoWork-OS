@@ -103,8 +103,8 @@ export interface ChannelMessageProps {
   answers?: StudioMessage;
   /** It waits for the person. */
   open: boolean;
-  /** Who has not got it yet (`describeWaiting`). */
-  waiting: string | null;
+  /** Who has it and who does not yet (`describeDelivery`). */
+  delivery: string | null;
   /** The entry that Tab reaches; the arrow keys reach the others. */
   current: boolean;
   onReply: (message: StudioMessage) => void;
@@ -121,7 +121,7 @@ export const ChannelMessage = memo(function ChannelMessage({
   shotCode,
   answers,
   open,
-  waiting,
+  delivery,
   current,
   onReply,
   onDone,
@@ -180,7 +180,7 @@ export const ChannelMessage = memo(function ChannelMessage({
           <Answered message={answers} seats={seats} tabIndex={tabIndex} onShow={onShow} />
         )}
         <LongText text={message.body} handles={handles} tabIndex={tabIndex} />
-        {waiting && <p className="fs-message-note">{waiting}</p>}
+        {delivery && <p className="fs-message-note">{delivery}</p>}
         {open && (
           <div className="fs-message-choices">
             {canReply && (

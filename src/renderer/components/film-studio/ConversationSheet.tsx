@@ -91,7 +91,7 @@ export function ConversationSheet({ snapshot, actions, seat, onClose }: Conversa
             {stopError && (
               <InlineError onDismiss={() => actions.clearError(stopKey)}>{stopError}</InlineError>
             )}
-            <AgentState seat={seat} stopping={actions.isPending(stopKey)} />
+            <AgentState seat={seat} stopping={actions.isPending(stopKey)} paused={film.paused} />
             <HandOver filmId={film.id} seats={[seat]} actions={actions} />
             <ChannelComposer
               filmId={film.id}

@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Follow a film crew from its own page.** In Studio, **Latest work** on the **Crew** page shows what each agent wrote and did in its own session, with the pictures it made or looked at. **Crew** at the top of an agent's session leads back. What agents write to one another is only in the channel now, where a line says who has read each message. While the crew is paused, every agent's card and session says so, and the page names the agents that still finish a turn. See [The crew](studio.md#the-crew).
 - With Full access, OpenCode 1.18 and later now asks CoWork before it changes a file. Your permission rules answer, usually without a card, and protected places such as `.git` are refused.
 - The start page gives each agent on your computer one row with one button, instead of paragraphs. **Use** says what applies to that agent, checks its account and starts new sessions in it. If you only have OpenCode, your first task can run in it with Ask for approval. Before, it needed a model or Claude Code.
 - When an agent asks to change a file, the card shows the lines it would remove and add, in color, with the buttons on top. A file that would be written whole is compared with the one you have, and a new file says so. While a card is open, nothing around it repeats that the task waits for you.

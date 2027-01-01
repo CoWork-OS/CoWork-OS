@@ -5,10 +5,10 @@ import type {
 } from "../../../shared/types";
 
 /**
- * Tools that need a person's consent even in Full access. Where nobody can give it (a
- * `cowork run`, a headless or scheduled task), every call is refused, so offering them only
- * sends the agent down a dead end. `browser_navigate` stands for the whole browser family:
- * the other browser tools have no page to act on without it.
+ * Tools that can need a person's consent: the pictures always, the browser unless Full access
+ * covers it. Where nobody can give it (a `cowork run`, a headless or scheduled task), every call
+ * is refused, so offering them only sends the agent down a dead end. `browser_navigate` stands
+ * for the whole browser family: the other browser tools have no page to act on without it.
  */
 const CONSENT_TOOLS: ReadonlyArray<{ toolName: string; approvalType: ApprovalType }> = [
   { toolName: "browser_navigate", approvalType: "network_access" },

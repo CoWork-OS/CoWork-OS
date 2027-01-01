@@ -236,14 +236,6 @@ export default async function run({ model, relaunch, seeded, shot, app, page }) 
   await capture("04-handover");
   console.log("Two models exchanged the assignment. Both had project tools. Saved version", digest);
   await tab("Crew").click();
-  const exchange = page
-    .locator("details.fs-exchange")
-    .filter({ hasText: "Editorial check" })
-    .first();
-  const summary = exchange.locator("summary");
-  await summary.waitFor();
-  assert(!(await summary.textContent()).includes("**"));
-  await summary.click();
   const formatted = async (container) => {
     const message = container
       .locator(".fs-markdown")
@@ -254,7 +246,6 @@ export default async function run({ model, relaunch, seeded, shot, app, page }) 
     assert.equal(await message.locator("code").first().textContent(), "chapter.md");
     assert(!(await message.textContent()).includes("**"));
   };
-  await formatted(exchange);
   const authorHolds = page
     .locator("li.fs-agent-card")
     .filter({ hasText: "@author" })
@@ -265,9 +256,7 @@ export default async function run({ model, relaunch, seeded, shot, app, page }) 
   if (await tab("Channel").isVisible()) await tab("Channel").click();
   await formatted(page.locator(".fs-channel-messages"));
   await capture("04b-message-format");
-  console.log(
-    "The crew and channel rendered the same saved Markdown as a list, bold text and code.",
-  );
+  console.log("The channel rendered the saved Markdown as a list, bold text and code.");
   await tab("Work").click();
   await button("1 submission").click();
   await button("Review file").click();

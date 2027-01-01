@@ -354,6 +354,41 @@ export interface StudioTurn {
   reconnecting?: boolean;
 }
 
+/** A picture of an agent's session. The window asks for it by its id, never by a path. */
+export interface StudioUpdatePicture {
+  id: string;
+  /** The file, such as `stills/ridge.png`. */
+  name: string;
+  /** The agent looked at it; otherwise it made it. */
+  seen: boolean;
+}
+
+/** The crew of one session, as its own screen shows it. */
+export interface StudioSessionCrew {
+  filmId: string;
+  filmName: string;
+  /** The agent whose session it is. */
+  handle: string;
+  paused: boolean;
+}
+
+/** What an agent wrote about its own work, and what it did until it wrote again. */
+export interface StudioUpdate {
+  id: string;
+  seatId: string;
+  at: number;
+  /** Missing while an agent works without a word. */
+  text?: string;
+  commands: number;
+  /** Files it read, without pictures. */
+  reads: number;
+  /** Steps on the web. */
+  pages: number;
+  /** Names of the files it wrote, without pictures. */
+  files: string[];
+  pictures: StudioUpdatePicture[];
+}
+
 /** A file that differs between the film's folder here and the one on a server. */
 export interface StudioRemoteFile {
   path: string;
@@ -842,6 +877,14 @@ export interface StudioMethods {
   /** Hands over the waiting messages. The person's click starts the turn. */
   "seats.deliver": Method<InFilm & { seatIds: string[] }, void>;
   "seats.turns": Method<InFilm & { seatId: string }, StudioTurn[]>;
+  /** What the agents wrote and did in their own sessions, newest first. */
+  "seats.updates": Method<InFilm, StudioUpdate[]>;
+  "seats.picture": Method<
+    InFilm & { seatId: string; pictureId: string; width: number },
+    { dataUrl: string } | { problem: string }
+  >;
+  /** The crew that a session on this computer is in, or null. */
+  "seats.ofSession": Method<{ taskId: string }, StudioSessionCrew | null>;
   "seats.pushFiles": Method<
     InFilm & { seatId: string; paths: string[] },
     { files: number; bytes: number; skipped: string[] }

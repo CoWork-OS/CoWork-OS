@@ -78,7 +78,7 @@ Choose how to power AI; [Getting Started](getting-started.md) walks through the 
 
 Quick check after installing:
 
-- [ ] CoWork OS should open by itself when the PowerShell installer finishes. If it doesn't, open it from the Start menu. Either way you should land on the **Welcome to CoWork** screen.
-- [ ] The installer prints the version it installed (`CoWork OS <version> installed.`). You can double-check it in **Settings > Apps > Installed apps**.
-- [ ] On the welcome screen you can connect an account, API or local model right away, or pick **Start without AI** and look around first. There's also an offline sample if you just want to see how it feels.
+- [ ] CoWork OS should open by itself when the PowerShell installer finishes. If it doesn't, open it from the Start menu. Either way you should land on the **Welcome to CoWork OS** screen.
+- [ ] The installer prints the version it installed (`[cowork-install] CoWork OS <version> installed.`). You can double-check it in **Settings > Apps > Installed apps**.
+- [ ] On the welcome screen you can connect an account, API or local model right away, or, if no AI is connected yet, pick **Start without AI** and look around first. There's also an offline sample if you just want to see how it feels.
 - [ ] You may get a security notice before the main window. Read it and click **I understand the risks** to get in; declining keeps the app unusable until you accept.

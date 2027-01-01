@@ -561,6 +561,9 @@ export class StudioSqlStore implements StudioStoreMethods {
       if (notice) rest.toSeatIds = rest.toSeatIds.filter((id) => active.has(id));
       const seq = Number(last?.seq ?? 0) + 1;
       this.insert("studio_messages", messageToRow({ ...rest, seq }));
+      for (const name of rest.pictures ?? []) {
+        this.insert("studio_message_pictures", { message_id: message.id, name });
+      }
       const deliveries: StudioDelivery[] = [];
       for (const seatId of active) {
         this.insert("studio_deliveries", {
@@ -1098,17 +1101,27 @@ export class StudioSqlStore implements StudioStoreMethods {
   private withDeliveries(rows: Row[]): UnreadMessage[] {
     if (rows.length === 0) return [];
     const byMessage = new Map<string, StudioDelivery[]>();
+    const ids = JSON.stringify(rows.map((row) => row.id));
+    const pictures = new Map<string, string[]>();
+    for (const row of this.all(
+      `SELECT message_id, name FROM studio_message_pictures
+       WHERE message_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`,
+      ids,
+    )) {
+      const id = String(row.message_id);
+      pictures.set(id, [...(pictures.get(id) ?? []), String(row.name)]);
+    }
     for (const row of this.all(
       `SELECT * FROM studio_deliveries
        WHERE message_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`,
-      JSON.stringify(rows.map((row) => row.id)),
+      ids,
     )) {
       const list = byMessage.get(String(row.message_id)) ?? [];
       list.push(deliveryFromRow(row));
       byMessage.set(String(row.message_id), list);
     }
     return rows.map((row) => ({
-      ...messageFromRow(row, byMessage.get(String(row.id)) ?? []),
+      ...messageFromRow(row, byMessage.get(String(row.id)) ?? [], pictures.get(String(row.id))),
       hop: Number(row.hop),
     }));
   }

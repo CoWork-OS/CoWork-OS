@@ -19,6 +19,55 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+describe("pictures in a message", () => {
+  const pictures = [{ data: "one" }, { data: "two" }];
+
+  it("tells an agent here where they are and one on a server that it can't open them", async () => {
+    const light = await f.seat("light", CLAUDE_CODE);
+    await f.seat("remote", SERVER);
+    const message = await f.crew.sendMessage(
+      { filmId: "film", body: "Like this", toSeatIds: [], toEveryone: true, pictures },
+      permitFor,
+    );
+    await pass(0);
+    expect(message.pictures).toEqual(["picture-1.png", "picture-2.png"]);
+    expect(f.sql.listMessages("film", null, 9)[0].pictures).toEqual(message.pictures);
+    expect(f.sent).toEqual([
+      expect.objectContaining({
+        taskId: light.taskId,
+        text: `Like this\n\nThe director put 2 pictures into this message. Open them to see them:\n- /films/uploads/${message.id}/picture-1.png\n- /films/uploads/${message.id}/picture-2.png`,
+      }),
+    ]);
+    expect(f.turns).toHaveLength(1);
+    expect(f.turns[0].prompt).toContain("Like this");
+    expect(f.turns[0].prompt).toContain("can't open them on this server");
+    expect(f.turns[0].prompt).not.toContain("/films/uploads/");
+  });
+
+  it("needs no words beside a picture, but one of the two", async () => {
+    const light = await f.seat("light", CLAUDE_CODE);
+    const input = { filmId: "film", body: " ", toSeatIds: [light.id], toEveryone: false };
+    await expect(f.crew.sendMessage(input, permitFor)).rejects.toThrow("Write a message");
+    await f.crew.sendMessage({ ...input, pictures: pictures.slice(1) }, permitFor);
+    await pass(0);
+    expect(f.sent[0].text).toMatch(/^The director put a picture into this message\. Open it/);
+  });
+
+  it("takes the files away again when the message could not be stored", async () => {
+    const light = await f.seat("light", CLAUDE_CODE);
+    f.deps.store.appendMessage = async () => {
+      throw new Error("The disk is full.");
+    };
+    await expect(
+      f.crew.sendMessage(
+        { filmId: "film", body: "", toSeatIds: [light.id], toEveryone: false, pictures },
+        permitFor,
+      ),
+    ).rejects.toThrow("disk is full");
+    expect(f.savedPictures.size).toBe(0);
+  });
+});
+
 describe("adding an agent", () => {
   it("keeps a stale add-agent form from following an edited sign-in", async () => {
     const runtime = { kind: "server", accountId: "acc", access: "full" } as const;

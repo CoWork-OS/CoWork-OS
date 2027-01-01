@@ -86,6 +86,11 @@ const serverFolder = line(STUDIO_LIMITS.path);
 const frame = z.number().int().min(0).max(99_999_999);
 const width = z.number().int().min(16).max(2_560);
 const inFilm = { filmId: id };
+/** Base64 has four characters for three bytes. */
+const pictureData = z
+  .string()
+  .min(1)
+  .max(Math.ceil(STUDIO_LIMITS.pictureBytes / 3) * 4);
 const nothing = z.object({}).strict();
 const seatIds = z.array(id).max(STUDIO_LIMITS.seatsPerFilm);
 const cloud = z.enum(STUDIO_CLOUDS);
@@ -292,9 +297,14 @@ export const STUDIO_REQUEST_SCHEMAS: Schemas = {
   "messages.send": z
     .object({
       ...inFilm,
-      body: text(STUDIO_LIMITS.message).refine((body) => body.trim().length > 0, "Write a message"),
+      body: text(STUDIO_LIMITS.message),
       toSeatIds: seatIds,
       toEveryone: z.boolean(),
+      pictures: z
+        .array(z.object({ data: pictureData }).strict())
+        .min(1)
+        .max(STUDIO_LIMITS.messagePictures)
+        .optional(),
       shotId: id.optional(),
       replyToId: id.optional(),
       handover: z
@@ -307,7 +317,9 @@ export const STUDIO_REQUEST_SCHEMAS: Schemas = {
         .strict()
         .optional(),
     })
-    .strict(),
+    .strict()
+    .refine(({ body, pictures }) => body.trim().length > 0 || pictures, "Write a message"),
+  "messages.picture": z.object({ ...inFilm, messageId: id, name: someLine(80), width }).strict(),
   "messages.older": z.object({ ...inFilm, beforeSeq: z.number().int().min(0).safe() }).strict(),
   "claims.release": z.object({ ...inFilm, claimId: id }).strict(),
 
@@ -458,6 +470,7 @@ const RATE_LIMITS: Partial<Record<StudioMethodName, RateLimit>> = {
   "seats.turns": RATE_LIMIT_CONFIGS.frequent,
   "seats.updates": RATE_LIMIT_CONFIGS.frequent,
   "seats.picture": perMinute(900),
+  "messages.picture": perMinute(900),
   // Every session that is opened asks once.
   "seats.ofSession": RATE_LIMIT_CONFIGS.frequent,
   "messages.older": RATE_LIMIT_CONFIGS.frequent,

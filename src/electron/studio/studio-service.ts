@@ -50,6 +50,7 @@ import { CrewService } from "./crew/crew-service";
 import { jobEndNotice } from "./crew/message-text";
 import { StudioMcpServer } from "./crew/mcp-server";
 import { createStudioBridge } from "./crew/studio-bridge";
+import { messagePicturePath } from "./projects/message-pictures";
 import { makeProjectFolder } from "./projects/new-folder";
 import { outputPath } from "./projects/output-files";
 import { ProjectWork } from "./projects/project-work";
@@ -615,6 +616,13 @@ export class StudioService implements StudioPart {
       },
 
       "messages.send": (input, request) => crew.sendMessage(input, request.permit),
+      "messages.picture": async ({ filmId, messageId, name, width }) => {
+        const message = await this.store.getMessage(messageId);
+        if (message?.filmId !== filmId || !message.pictures?.includes(name)) {
+          return { problem: "This picture is not there anymore." };
+        }
+        return films.workspacePicture(filmId, messagePicturePath(messageId, name), width);
+      },
       "messages.older": ({ filmId, beforeSeq }) => crew.olderMessages(filmId, beforeSeq),
       "claims.release": ({ filmId, claimId }) => crew.releaseClaim(filmId, claimId),
 

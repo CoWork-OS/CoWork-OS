@@ -400,6 +400,47 @@ describe("channel", () => {
     }
   });
 
+  it("shows pasted pictures, which can be sent without words", () => {
+    const { seats, shots, messages, film } = filmSnapshot();
+    const key = "draft-with-picture";
+    const draw = () =>
+      renderToStaticMarkup(
+        <ChannelComposer
+          filmId={film.id}
+          draftKey={key}
+          seats={seats}
+          shots={shots}
+          messages={messages}
+          actions={actions()}
+        />,
+      );
+    const send = () => draw().match(/<button[^>]*aria-label="Send \(Enter\)"[^>]*>/)?.[0];
+    const to = { everyone: true, seatIds: [] };
+    const picture = { id: "p", file: new File(["x"], "a.png"), url: "blob:picture" };
+    try {
+      messageBoxes.change(key, () => ({ body: "", to }));
+      expect(send()).toContain("disabled");
+      messageBoxes.change(key, () => ({ body: "", to, pictures: [picture] }));
+      expect(send()).not.toContain("disabled");
+      expect(draw()).toContain('src="blob:picture"');
+      expect(draw()).toContain("Remove picture 1");
+      const remote = seats.filter((seat) => seat.runtime.kind === "server");
+      expect(remote.length).toBeGreaterThan(0);
+      expect(words(draw())).toContain("on a server and can't see pictures.");
+    } finally {
+      messageBoxes.change(key, () => NO_DRAFT);
+    }
+  });
+
+  it("shows the pictures of a message, also of one without words", () => {
+    const snapshot = filmSnapshot();
+    const [first] = snapshot.messages;
+    const message = { ...first, fromSeatId: null, body: "", pictures: ["picture-1.png"] };
+    const html = channel(pageOf(filmSnapshot({ messages: [message] })));
+    expect(html).toContain('aria-label="Open picture-1.png"');
+    expect(html).not.toContain("fs-message-body");
+  });
+
   it("drafts provider-specific media requests without replacing the brief", () => {
     const [fal, cloud, eleven] = STUDIO_MEDIA;
     const brief = "A harbor at night";

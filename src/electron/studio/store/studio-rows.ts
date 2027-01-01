@@ -293,7 +293,11 @@ export function messageToRow(message: Omit<UnreadMessage, "deliveries">): Row {
   };
 }
 
-export function messageFromRow(row: Row, deliveries: StudioDelivery[]): StudioMessage {
+export function messageFromRow(
+  row: Row,
+  deliveries: StudioDelivery[],
+  pictures: string[] = [],
+): StudioMessage {
   return {
     id: text(row.id),
     filmId: text(row.film_id),
@@ -304,6 +308,7 @@ export function messageFromRow(row: Row, deliveries: StudioDelivery[]): StudioMe
     toEveryone: row.to_everyone !== 0,
     forDirector: row.for_director !== 0,
     body: text(row.body),
+    ...(pictures.length > 0 ? { pictures } : {}),
     ...optional<"shotId", string>("shotId", row.shot_id),
     ...optional<"replyToId", string>("replyToId", row.reply_to_id),
     createdAt: num(row.created_at),

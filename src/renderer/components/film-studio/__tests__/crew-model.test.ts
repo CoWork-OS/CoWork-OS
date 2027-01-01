@@ -18,7 +18,10 @@ import {
   addressedHandles,
   isAddress,
   lastReceivers,
+  describeLeftOut,
   mentionAt,
+  receiversAfterEdit,
+  receiversWithName,
   messagePieces,
   messagePreview,
   quoteMessage,
@@ -289,6 +292,70 @@ describe("the channel", () => {
 
 describe("turns on a server", () => {
   const [turn] = serverTurns();
+
+  describe("who gets a message", () => {
+    const crew = seats;
+    const to = (...agents: { id: string }[]) => ({
+      everyone: false,
+      seatIds: agents.map((agent) => agent.id),
+    });
+    const everyone = { everyone: true, seatIds: [] };
+    /** Types a text letter by letter. */
+    const type = (text: string, now = to(opus), chosen = false) => {
+      let receivers = now;
+      for (let end = 1; end <= text.length; end += 1) {
+        const choice = { now: receivers, chosen, seats: crew };
+        receivers = receiversAfterEdit(choice, text.slice(0, end - 1), text.slice(0, end), end);
+      }
+      return receivers;
+    };
+    const paste = (text: string, now = to(opus), chosen = false, before = "") =>
+      receiversAfterEdit({ now, chosen, seats: crew }, before, text, text.length);
+
+    it.each([
+      ["typed", type],
+      ["pasted", paste],
+    ])("keeps the agents chosen with the buttons: %s", (_, write) => {
+      expect(write("@light is drawing frame 200.", to(checker), true)).toEqual(to(checker, light));
+      expect(write("@light is drawing frame 200.", everyone, true)).toEqual(everyone);
+    });
+
+    it.each([
+      ["typed", type],
+      ["pasted", paste],
+    ])("adds an agent named later in the text: %s", (_, write) => {
+      expect(write("Go on. @checker: judge them only.")).toEqual(to(opus, checker));
+      expect(write("Read `@checker` in the log.")).toEqual(to(opus));
+    });
+
+    it.each([
+      ["typed", type],
+      ["pasted", paste],
+    ])("lets a name at the start replace whom the last message went to: %s", (_, write) => {
+      expect(write("@light look at s4")).toEqual(to(light));
+      expect(write("@light, @checker look at s4", everyone)).toEqual(to(light, checker));
+    });
+
+    it("does not add an agent again that was taken out, and picks follow the same rule", () => {
+      expect(paste("@light and so on", to(checker), true, "@light and")).toEqual(to(checker));
+      expect(paste("Ask @light", to(checker), true, "A longer text without names")).toEqual(
+        to(checker, light),
+      );
+      const choice = { now: to(checker), seats: crew };
+      expect(receiversWithName({ ...choice, chosen: true }, light, "")).toEqual(to(checker, light));
+      expect(receiversWithName({ ...choice, chosen: false }, light, "")).toEqual(to(light));
+    });
+
+    it("says who is named without getting it", () => {
+      expect(describeLeftOut("@light draws, @checker waits", crew, [checker])).toBe(
+        "@light is named, but does not get this message.",
+      );
+      expect(describeLeftOut("@light draws, @checker waits", crew, [opus])).toBe(
+        "@light and @checker are named, but do not get this message.",
+      );
+      expect(describeLeftOut("@light draws", crew, crew)).toBe("");
+    });
+  });
 
   it("puts tools that follow one another together, with their results", () => {
     const parts = turnParts([

@@ -1,8 +1,8 @@
 /**
  * The message box of the channel, and of the conversation with one agent (`only`).
  *
- * Who gets a message is chosen with the buttons above the text or by writing @name; the line
- * below always says whom it starts. At first that is whom the last message went to, and only
+ * Who gets a message is chosen with the buttons above the text or by writing @name, which never
+ * takes out an agent chosen with a button; the line below always says whom it starts. At first that is whom the last message went to, and only
  * sending from this box changes it: a message from elsewhere must not turn a line for one agent
  * into one for everyone. What is typed is kept until it is sent (message-drafts.ts), and so are
  * pictures that are pasted into the text.
@@ -32,13 +32,14 @@ import {
 } from "../../../shared/studio";
 import type { StudioActions } from "../../state/film-studio-store";
 import {
-  addressedHandles,
+  describeLeftOut,
   describeSend,
-  isAddress,
   lastReceivers,
   mentionAt,
   messagePreview,
   presentReceivers,
+  receiversAfterEdit,
+  receiversWithName,
   type Receivers,
 } from "./crew-model";
 import { shotsInOrder } from "./film-model";
@@ -123,6 +124,8 @@ export function ChannelComposer({
     receivers.length > 0 &&
     !missingAgent &&
     !missingShot;
+  // While a name is being picked from the list it is not settled yet.
+  const leftOut = only || mention ? "" : describeLeftOut(draft.body, seats, receivers);
   const onServers = receivers.filter((seat) => seat.runtime.kind === "server");
 
   useEffect(() => {
@@ -130,6 +133,7 @@ export function ChannelComposer({
     setDraft((current) => ({
       ...current,
       to: { everyone: target.seatIds.length === 0, seatIds: target.seatIds },
+      chosen: true,
       shotId: target.shotId,
       answers: target.answers,
     }));
@@ -172,17 +176,11 @@ export function ChannelComposer({
     onSent?.();
   };
 
-  /** A name at the start says who the message is for; one inside it adds its agent. */
-  const receiversWith = (current: Draft, seat: StudioSeat, before: string): Receivers => {
-    const now = current.to ?? last ?? NOBODY;
-    const known = [...before.matchAll(/@([a-z0-9-]+)/gi)].map((match) => match[1].toLowerCase());
-    if (isAddress(before)) {
-      const named = seats.filter((entry) => known.includes(entry.handle)).map((entry) => entry.id);
-      return { everyone: false, seatIds: [...new Set([...named, seat.id])] };
-    }
-    if (now.everyone || now.seatIds.includes(seat.id)) return now;
-    return { everyone: false, seatIds: [...now.seatIds, seat.id] };
-  };
+  const choiceOf = (current: Draft) => ({
+    now: current.to ?? last ?? NOBODY,
+    chosen: current.chosen === true,
+    seats,
+  });
 
   const pick = (seat: StudioSeat) => {
     if (!mention) return;
@@ -195,7 +193,7 @@ export function ChannelComposer({
       return {
         ...current,
         body: `${before}${name}${after}`.slice(0, STUDIO_LIMITS.message),
-        to: receiversWith(current, seat, before),
+        to: receiversWithName(choiceOf(current), seat, before),
       };
     });
     setMention(null);
@@ -203,23 +201,13 @@ export function ChannelComposer({
   };
 
   const change = (body: string, caret: number) => {
-    // A name typed to its end counts like one from the list.
-    const typed = !only && /\s/.test(body[caret - 1] ?? "") ? mentionAt(body, caret - 1) : null;
-    const seat = typed && seats.find((entry) => entry.handle === typed.query);
-    const added = body.length > draft.body.length;
-    // Text that comes in one piece, pasted or dictated, is addressed by the names it begins with.
-    const pasted = !only && body.length > draft.body.length + 1 ? addressedHandles(body) : [];
-    const named = seats.filter((entry) => pasted.includes(entry.handle)).map((entry) => entry.id);
     setDraft((current) => ({
       ...current,
       body,
-      to:
-        named.length > 0
-          ? { everyone: false, seatIds: named }
-          : typed && seat && added
-            ? receiversWith(current, seat, body.slice(0, typed.from))
-            : // Who it is for stays as it was when the first letter was typed.
-              (current.to ?? last ?? NOBODY),
+      // Without a name, who it is for stays as it was when the first letter was typed.
+      to: only
+        ? (current.to ?? last ?? NOBODY)
+        : receiversAfterEdit(choiceOf(current), current.body, body, caret),
     }));
     setMention(only ? null : mentionAt(body, caret));
     setCursor(0);
@@ -291,7 +279,7 @@ export function ChannelComposer({
       : to.seatIds.includes(seatId)
         ? to.seatIds.filter((entry) => entry !== seatId)
         : [...to.seatIds, seatId];
-    setDraft((current) => ({ ...current, to: { everyone: false, seatIds } }));
+    setDraft((current) => ({ ...current, to: { everyone: false, seatIds }, chosen: true }));
   };
 
   return (
@@ -312,7 +300,11 @@ export function ChannelComposer({
             disabled={pending}
             aria-pressed={to.everyone}
             onClick={() =>
-              setDraft((current) => ({ ...current, to: { everyone: true, seatIds: [] } }))
+              setDraft((current) => ({
+                ...current,
+                to: { everyone: true, seatIds: [] },
+                chosen: true,
+              }))
             }
           >
             Everyone
@@ -481,6 +473,11 @@ export function ChannelComposer({
           ? "Review the removed selections before sending."
           : seats.length > 0 && describeSend(receivers)}
       </p>
+      {leftOut && (
+        <p className="fs-composer-effect" role="status">
+          {leftOut}
+        </p>
+      )}
       {pictures.length > 0 && onServers.length > 0 && (
         <p className="fs-composer-effect">
           {`${onServers.map((seat) => `@${seat.handle}`).join(", ")} ${onServers.length === 1 ? "works" : "work"} on a server and can't see pictures.`}

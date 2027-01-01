@@ -262,6 +262,11 @@ export default async function ({ page, profile, seeded, shot, relaunch, model },
         );
       }
       assert.equal(await transcript.filter({ hasText: original }).count(), 0);
+      // The message that waited for the run stands below that run's answer.
+      const shown = await page.locator(".main-content").innerText();
+      const answers = shown.lastIndexOf("Local response number", shown.indexOf(later));
+      assert.ok(answers > shown.indexOf(steer), "Messages stand where they were read");
+      assert.ok(!/(Queued|Started) a follow-up/.test(shown), "No row repeats a message");
       assert.equal(new Set(rows.map((e) => e.payload.messageId)).size, 3);
       console.log(
         "Receipts",

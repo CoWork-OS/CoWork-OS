@@ -46,6 +46,7 @@ import {
 import { getEffectiveTaskEventType } from "./task-event-compat";
 import { formatUserFacingCompletionSummary } from "../../shared/task-completion";
 import { normalizeEventsForTimelineUi } from "./timeline-projection";
+import { isPersonFollowUpNotice } from "../../shared/person-follow-ups";
 import {
   classifyLiveTaskEvent,
   getLiveTaskEventCoalesceFingerprint,
@@ -1185,10 +1186,13 @@ export function deriveSharedTaskEventUiState(
     params.task?.agentConfig?.botConversation === true
       ? filterBotConversationTranscriptEvents(normalizedEvents)
       : normalizedEvents;
+  const conversationEvents = botConversationEvents.filter(
+    (event) => !isPersonFollowUpNotice(event),
+  );
   const candidateEvents = params.verboseSteps
-    ? filterVerboseTimelineNoise(botConversationEvents)
+    ? filterVerboseTimelineNoise(conversationEvents)
     : filterAdjacentDuplicateTimelineFailures(
-        filterResolvedApprovalNarration(botConversationEvents, params.rawEvents),
+        filterResolvedApprovalNarration(conversationEvents, params.rawEvents),
       );
 
   const liveEvents: TaskEvent[] = [];

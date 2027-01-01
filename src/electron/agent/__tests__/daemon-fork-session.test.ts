@@ -106,6 +106,47 @@ describe("AgentDaemon.forkTaskSession", () => {
     expect(createTaskRecord.mock.calls[1][0].promptProvenance).toBeUndefined();
   });
 
+  it("keeps what the agent did before it read a message that waited", async () => {
+    const cloneForkHistoryEvents = vi.fn();
+    const event = (id: string, timestamp: number, type: string, payload: object) => ({
+      id,
+      taskId: "task-1",
+      timestamp,
+      type,
+      payload,
+    });
+    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+      taskRepo: {
+        findById: vi.fn().mockReturnValue({ id: "task-1", title: "Task", prompt: "Start" }),
+      },
+      getTaskEventsForReplay: vi.fn().mockReturnValue([
+        event("waited", 10, "user_message", {
+          message: "And then this",
+          deliveryMode: "follow_up",
+          deliveryStatus: "accepted",
+          queuedAt: 10,
+          providerDispatchStartedAt: 30,
+        }),
+        event("earlier", 20, "assistant_message", { message: "First answer" }),
+        event("after", 40, "assistant_message", { message: "Second answer" }),
+      ]),
+      createTaskRecord: vi.fn().mockReturnValue({
+        task: { id: "fork" },
+        derived: { route: {}, strategy: {} },
+      }),
+      cloneForkHistoryEvents,
+      logEvent: vi.fn(),
+      logTaskIntentRouted: vi.fn(),
+    } as Any);
+    await AgentDaemon.prototype.forkTaskSession.call(daemonLike, {
+      taskId: "task-1",
+      fromEventId: "waited",
+    });
+    expect(cloneForkHistoryEvents.mock.calls[0][0].events.map(({ id }: Any) => id)).toEqual([
+      "earlier",
+    ]);
+  });
+
   it("backtracks before a selected user message and uses it as the branch prompt", async () => {
     const createTaskRecord = vi.fn().mockReturnValue({
       task: { id: "forked-task", title: "Original task (side-chat)" },
@@ -299,7 +340,8 @@ describe("AgentDaemon.forkTaskSession", () => {
           rawPrompt: "Original prompt",
           userPrompt: "Original prompt",
           workspaceId: "workspace-1",
-          agentConfig: sourceConfig,
+          // Dana asked for the original in a chat; she doesn't wait for a branch of it.
+          agentConfig: { ...sourceConfig, gatewayRequester: { name: "Dana", channel: "slack" } },
           source: "manual",
         }),
       },

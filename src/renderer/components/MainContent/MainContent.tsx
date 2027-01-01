@@ -349,12 +349,8 @@ import { Suspense } from "react";
 import type { SurfaceActionOrigin } from "../../../shared/answer-surfaces/actions";
 import type { BotConversationProjection } from "../../../shared/bot-lifecycle";
 import { BotGreetingTracker, toBotMessage, type BotMessage } from "../../../shared/bot-messages";
-import { isPactAuthorizationInputRequest } from "../../../shared/pact";
-import { isConnectorConnectInputRequest } from "../../../shared/connector-connect";
-import { ConnectorConnectCard } from "./ConnectorConnectCard";
+import { InputRequestCard } from "./InputRequestCard";
 import { NEEDS_INPUT_LABEL, NeedsInputStatus } from "../NeedsInputStatus";
-import { isProtectedCredentialInputRequest } from "../../../shared/protected-credential-card";
-import { ProtectedCredentialCard } from "./ProtectedCredentialCard";
 import { useHomeTodaySignals } from "../../hooks/useHomeTodaySignals";
 import { useTaskDisclosureIntents } from "../../hooks/useTaskDisclosureIntents";
 import type { TaskSurfaceKey } from "../../state/task-view-cache";
@@ -586,22 +582,13 @@ import {
 } from "./welcome-suggestions";
 export { AgentReasoningPanel } from "./AgentReasoningPanel";
 export { getAgentLifecycleRowRevision } from "./agent-lifecycle-row-revision";
+export { preloadPromptCards } from "./InputRequestCard";
 
 // A conversation is loaded only when a selected task needs its timeline. The composer
 // and its draft stay mounted while the history renderer is fetched.
-const StructuredInputPromptCard = preloadableLazy(() =>
-  import("./StructuredInputPromptCard").then((module) => module.StructuredInputPromptCard),
-);
-const PactAuthorizationCard = preloadableLazy(() =>
-  import("./PactAuthorizationCard").then((module) => module.PactAuthorizationCard),
-);
 const GenericLegalWorkflowPromptCard = preloadableLazy(() =>
   import("./legal-prompt-cards").then((module) => module.GenericLegalWorkflowPromptCard),
 );
-/** Loads the cards that open above the composer, so the first one is drawn at once. */
-export function preloadPromptCards(): Promise<unknown> {
-  return Promise.all([StructuredInputPromptCard.preload(), PactAuthorizationCard.preload()]);
-}
 const LegalDemandIntakePromptCard = preloadableLazy(() =>
   import("./legal-prompt-cards").then((module) => module.LegalDemandIntakePromptCard),
 );
@@ -11089,50 +11076,12 @@ function MainContentComponent({
               {!showTaskStrip && !approvalCardOpen && (
                 <NeedsInputStatus label={NEEDS_INPUT_LABEL} />
               )}
-              {isProtectedCredentialInputRequest(inputRequest) ? (
-                // A secret the task needs: saving it to the vault answers the card.
-                <ProtectedCredentialCard
-                  request={inputRequest}
-                  onDecline={() => onDismissInputRequest(inputRequest.id)}
-                />
-              ) : isConnectorConnectInputRequest(inputRequest) ? (
-                // An integration sign-in: the integration connecting answers it, so the card only
-                // starts the sign-in, opens Settings or declines.
-                <ConnectorConnectCard
-                  request={inputRequest}
-                  onDecline={() => onDismissInputRequest(inputRequest.id)}
-                  onOpenSettings={onOpenSettings ? () => onOpenSettings("mcp") : undefined}
-                />
-              ) : isPactAuthorizationInputRequest(inputRequest) ? (
-                // A business sign-in is answered on the business's own page; the card can only
-                // open that page or cancel.
-                <Suspense
-                  fallback={
-                    <div className="input-request-card" role="status">
-                      Loading questions…
-                    </div>
-                  }
-                >
-                  <PactAuthorizationCard
-                    request={inputRequest}
-                    onCancel={() => onDismissInputRequest(inputRequest.id)}
-                  />
-                </Suspense>
-              ) : (
-                <Suspense
-                  fallback={
-                    <div className="input-request-card" role="status">
-                      Loading questions…
-                    </div>
-                  }
-                >
-                  <StructuredInputPromptCard
-                    request={inputRequest}
-                    onSubmit={(answers) => onSubmitInputRequest(inputRequest.id, answers)}
-                    onDismiss={() => onDismissInputRequest(inputRequest.id)}
-                  />
-                </Suspense>
-              )}
+              <InputRequestCard
+                request={inputRequest}
+                onSubmit={(answers) => onSubmitInputRequest(inputRequest.id, answers)}
+                onDismiss={() => onDismissInputRequest(inputRequest.id)}
+                onOpenIntegrations={onOpenSettings ? () => onOpenSettings("mcp") : undefined}
+              />
             </div>
           )}
         <div

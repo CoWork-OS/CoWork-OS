@@ -117,7 +117,7 @@ describe("who starts", () => {
       "Starts @checker and @light.",
     );
     expect(describeSend([opus])).toBe("@opus is working and gets it next.");
-    expect(describeSend([light])).toBe("@light waits for your answer in its session first.");
+    expect(describeSend([light])).toBe("@light waits for your answer first.");
     expect(describeSend([codex])).toContain("waits until it is read or you hand it over");
     expect(describeSend([as(codex, { state: "offline" })])).toBe(
       "@codex can't be reached, so the message waits.",

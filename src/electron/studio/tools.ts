@@ -64,7 +64,7 @@ export const STUDIO_TOOLS: readonly StudioToolDefinition[] = [
   {
     name: "studio_send",
     description:
-      "Sends a message to other agents of the crew or to the director. Use it to hand over work, ask for something, report a result or warn about a problem. Name the shot, the files and what you need. Do not send thanks or confirmations.",
+      "Sends a message to other agents of the crew or to the director. Use it to hand over work, ask for something, report a result or warn about a problem. Name the shot, the files and what you need. When a program you started asks for the director's permission or an answer, send the director its exact words; never answer it yourself. Do not send thanks or confirmations.",
     inputSchema: {
       type: "object",
       properties: {
@@ -253,7 +253,7 @@ const PROJECT_DESCRIPTIONS: Partial<Record<StudioToolName, string>> = {
     "Read the project brief, work items, recent submissions, review feedback, messages waiting for you, agent roles, claims and machine jobs. For full details supply one item code or output ID.",
   studio_inbox: "Read and acknowledge waiting messages from the owner and other agents.",
   studio_send:
-    'Send a targeted handover with the item code, files, results and open questions. Use "director" for the human project owner.',
+    'Send a targeted handover with the item code, files, results and open questions. Use "director" for the human project owner. When a program you started asks for the owner\'s permission or an answer, send its exact words to "director"; never answer it yourself.',
   studio_claim:
     'Reserve a work item ("item:draft-1"), project file ("path:notes.md") or the local graphics card ("mac-gpu") before work. Respect other agents’ reservations.',
   studio_submit:

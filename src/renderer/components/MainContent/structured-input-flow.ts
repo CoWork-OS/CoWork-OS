@@ -232,6 +232,21 @@ export function keyEventFromModalDialog(target: EventTarget | null): boolean {
   return typeof element?.closest === "function" && element.closest('[aria-modal="true"]') !== null;
 }
 
+/**
+ * Where a card's keys count: anywhere in the window above a conversation's composer, or only
+ * with the focus in the card, on a page with other things to do.
+ */
+export type CardKeys = "window" | "card";
+
+/** True when a key pressed on this element is for the card. */
+export function keyEventIsForCard(
+  keys: CardKeys,
+  card: Pick<Node, "contains"> | null,
+  target: EventTarget | null,
+): boolean {
+  return keys === "window" || Boolean(card?.contains(target as Node | null));
+}
+
 /** True when keys pressed with this element focused are text, or a choice in its own list. */
 export function isTypingTarget(element: Element | null): boolean {
   if (!element) return false;

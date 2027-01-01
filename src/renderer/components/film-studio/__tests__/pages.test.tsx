@@ -6,6 +6,7 @@ import type { ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StudioFilmSnapshot, StudioMachinesSnapshot } from "../../../../shared/studio";
+import type { InputRequest } from "../../../../shared/types";
 import type { StudioActions, StudioRead } from "../../../state/film-studio-store";
 import { FilmHeader } from "../FilmHeader";
 import { FilmStrip } from "../FilmStrip";
@@ -45,6 +46,8 @@ vi.mock("react-dom", async (load) => ({
 }));
 
 const noop = () => undefined;
+/** What sessions ask the person; a test that needs some puts them in. */
+let pending: InputRequest[] = [];
 const quietActions: StudioActions = {
   request: async () => ({ ok: false, error: "" }),
   isPending: () => false,
@@ -121,6 +124,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  pending = [];
 });
 
 describe("projects", () => {
@@ -202,6 +206,7 @@ describe("projects", () => {
             : snapshot
         }
         context={context}
+        requests={{ pending, tasks: [], respond: async () => undefined }}
         error={null}
         onRetry={noop}
         place={{ route: { page: "film", filmId: "book" }, tab, shots: {}, channelOpen: true }}
@@ -374,6 +379,7 @@ describe("the parts around the tabs", () => {
       <FilmPage
         snapshot={snapshot}
         context={context}
+        requests={{ pending, tasks: [], respond: async () => undefined }}
         error={null}
         onRetry={noop}
         place={{
@@ -390,6 +396,24 @@ describe("the parts around the tabs", () => {
       />,
     );
   };
+
+  it.each<StudioTab>(["crew", "shots", "work", "machines", "review"])(
+    "shows what an agent asks the person on the %s tab",
+    (tab) => {
+      const asks = "asks for your permission";
+      expect(words(whole(tab, 1200))).not.toContain(asks);
+      pending = [
+        {
+          id: "request",
+          taskId: "task-light",
+          status: "pending",
+          requestedAt: STUDIO_NOW,
+          questions: [{ id: "approval_decision", header: "", question: "Run it?", options: [] }],
+        },
+      ];
+      expect(words(whole(tab, 1200))).toContain(`@light ${asks}`);
+    },
+  );
 
   it("has the crew first among its tabs", () => {
     const names = [...whole("shots", 1200).matchAll(/role="tab"[^>]*>([A-Za-z-]+)/g)];

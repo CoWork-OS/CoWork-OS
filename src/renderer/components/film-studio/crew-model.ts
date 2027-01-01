@@ -152,7 +152,7 @@ function arrivalOf(seat: StudioSeat): Arrival {
 const FOR_ONE: Record<Arrival, (name: string) => string> = {
   starts: (name) => `Starts ${name}.`,
   next: (name) => `${name} is working and gets it next.`,
-  answered: (name) => `${name} waits for your answer in its session first.`,
+  answered: (name) => `${name} waits for your answer first.`,
   busy: (name) => `${name} is in a turn. The message waits until it is read or you hand it over.`,
   away: (name) => `${name} can't be reached, so the message waits.`,
 };

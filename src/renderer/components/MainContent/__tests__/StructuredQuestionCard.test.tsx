@@ -1,6 +1,7 @@
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InputRequest } from "../../../../shared/types";
+import type { CardKeys } from "../structured-input-flow";
 import { StructuredQuestionCard } from "../StructuredQuestionCard";
 
 // The suite has no DOM, so keep hook state here and call the component directly; its state
@@ -73,7 +74,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function card(questionCount: number) {
+function card(questionCount: number, keys?: CardKeys) {
   const request: InputRequest = {
     id: "input-1",
     taskId: "task-1",
@@ -97,7 +98,7 @@ function card(questionCount: number) {
     hooks.cursor = 0;
     hooks.effects = [];
     const tree = nodes(
-      StructuredQuestionCard({ request, questions: request.questions, onSubmit, onDismiss }),
+      StructuredQuestionCard({ request, questions: request.questions, onSubmit, onDismiss, keys }),
     );
     cleanups = hooks.effects.map((effect) => effect());
     return tree;
@@ -271,6 +272,16 @@ describe("StructuredQuestionCard", () => {
     expect(view.onSubmit).not.toHaveBeenCalled();
     view.press("Escape");
     expect(view.onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves keys pressed outside it alone on a page with other things to do", () => {
+    const view = card(1, "card");
+    for (const key of ["Escape", "Enter", "b", "ArrowDown"]) {
+      expect(view.press(key)).not.toHaveBeenCalled();
+    }
+    expect(view.onDismiss).not.toHaveBeenCalled();
+    expect(view.onSubmit).not.toHaveBeenCalled();
+    expect(view.selectedRow()).toBe(0);
   });
 
   it("offers a filled button for a typed answer", () => {

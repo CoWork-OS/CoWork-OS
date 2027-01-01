@@ -276,12 +276,21 @@ provider's API key under **Machines > Clouds**; it is stored encrypted and is ne
 3. The button names the price per hour. CoWork checks the price once more before it orders. If it
    went up, nothing is ordered until you agree to the new one.
 
-Only you can rent or end a machine. Agents have no tool for it. A monthly limit covers all
+New machines are reached with CoWork OS's own SSH key. To use one you already have, open
+**SSH key for new machines** under the provider in **Clouds** and choose the key of a machine in
+Settings or a key file. CoWork OS derives its public half on this computer and looks for it among the
+keys your provider knows. If it is not there, nothing is uploaded and the choice is refused. Only the
+path is stored. The key must have no passphrase.
+
+Nothing is rented without your approval. In a normal session an agent can
+[ask you to rent a machine](cloud-gpu.md#let-a-session-rent-a-machine) for its work, and can end
+only that one. Agents of a Studio project can't rent or end machines. A monthly limit covers all
 rentals together, counting each open one at the most it may cost. Lambda stops at no limit by
 itself, so a machine there counts with all its planned hours, also when you set a lower cost.
 Keep CoWork open for alerts. It warns 20 minutes before the planned end, or halfway through
 a rental shorter than 40 minutes. A Lambda spending alert does not end a machine or move
-that reminder. Billing continues until termination.
+that reminder. Billing continues until termination. A machine that a session rented is
+different: CoWork OS ends it at its budget.
 If another window uses the remaining budget first, reopen the plan before increasing the limit.
 For a provider-managed stop, leave more than a minute when changing the plan. On Runpod a
 lower cost limit can bring that stop forward. If a provider refuses a reduction, the previous

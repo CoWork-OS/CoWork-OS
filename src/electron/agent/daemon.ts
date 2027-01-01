@@ -437,11 +437,16 @@ import {
   APPROVAL_REQUEST_TIMEOUT_MS,
   formatApprovalWindow,
 } from "./approval-timeouts";
-import { approvalPromptsDisabled, canAnswerInlineApproval } from "./approval-policy";
+import {
+  approvalPromptsDisabled,
+  canAnswerInlineApproval,
+  canAnswerRentalQuestion,
+} from "./approval-policy";
 import { buildAutoApproveRules } from "./tools/auto-approve-rules";
 import { ruleCouldAllowTool } from "./tools/unreachable-tools";
 import {
   isExplicitExportConsentRequest,
+  isGpuRentalSpendRequest,
   isVisualAnalysisConsentRequest,
 } from "./visual-consent-policy";
 import { PictureConsentCards } from "./picture-consent-cards";
@@ -450,6 +455,7 @@ import { rulesForTaskConsent } from "./runtime/task-consent-rules";
 import { isStandingVisualConsent } from "./runtime/visual-standing-consent";
 import { isHeadlessMode } from "../utils/runtime-mode";
 import type { AppAccessRequest } from "../../shared/approval-app-card";
+import type { ApprovalRentalCard } from "../../shared/approval-rental-card";
 import { normalizeApprovalActionCard } from "../../shared/approval-action-card";
 import {
   buildAssistantApprovalMessage,
@@ -6869,7 +6875,8 @@ export class AgentDaemon extends EventEmitter {
 
   /**
    * Whether a person can answer this request on an inline card: in the task's own chat, or, for a
-   * sub-agent's look at a picture, in the chat of its main task.
+   * sub-agent's look at a picture, in the chat of its main task. Paying for a GPU machine has a
+   * rule of its own.
    */
   canPersonAnswerApproval(
     task: Task | null | undefined,
@@ -6877,6 +6884,8 @@ export class AgentDaemon extends EventEmitter {
     approvalType: string,
   ): boolean {
     const runtime = { headless: isHeadlessMode() };
+    if (isGpuRentalSpendRequest(toolName, approvalType))
+      return canAnswerRentalQuestion(task, runtime);
     if (canAnswerInlineApproval(task, runtime)) return true;
     return mainTaskCanAnswerPictureQuestion(
       task,
@@ -12376,6 +12385,8 @@ export class AgentDaemon extends EventEmitter {
       onUnanswered?: () => void;
       /** The app this opens or controls, for the card to show. Never part of the decision. */
       appAccess?: AppAccessRequest;
+      /** The GPU machine this pays for, for the card to show. Never part of the decision. */
+      rentalCard?: ApprovalRentalCard;
     },
   ): Promise<boolean> {
     if (opts?.signal?.aborted) {
@@ -12402,6 +12413,7 @@ export class AgentDaemon extends EventEmitter {
     // Only this method marks a request as one the card may offer "Always allow <app>" for.
     delete enrichedDetails.alwaysAllowApp;
     delete enrichedDetails.appAccess;
+    delete enrichedDetails.rentalCard;
     // Likewise, only a caller's option lets a Full access task show and honor this card.
     delete enrichedDetails.askInFullAccess;
     delete enrichedDetails.allowOrdinaryDeletes;
@@ -12534,6 +12546,7 @@ export class AgentDaemon extends EventEmitter {
             },
           }
         : {}),
+      ...(opts?.rentalCard ? { rentalCard: opts.rentalCard } : {}),
       permissionPrompt: permission.promptDetails,
       ...(permission.authorizationKey
         ? { authorization: { version: 1, key: permission.authorizationKey } }

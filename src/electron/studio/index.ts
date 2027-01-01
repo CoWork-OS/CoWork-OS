@@ -4,6 +4,7 @@ import * as path from "node:path";
 import type Database from "better-sqlite3";
 import { nativeImage, powerMonitor, type BrowserWindow } from "electron";
 import { STUDIO_LIMITS } from "../../shared/studio";
+import { isTerminalTaskStatus } from "../../shared/task-status";
 import {
   DEFAULT_WORKSPACE_PERMISSIONS,
   isTempWorkspaceId,
@@ -34,6 +35,7 @@ export interface StudioOptions {
   /** `<user data>/studio`. */
   dataDir: string;
   getMainWindow: () => BrowserWindow | null;
+  notify?: (notification: { title: string; message: string; taskId: string }) => void;
 }
 
 /** The workspaces a person sees in the sidebar; temporary ones are cleaned up by the app. */
@@ -97,6 +99,16 @@ export function createStudio(options: StudioOptions): StudioService {
       powerMonitor.on("resume", listener);
       return () => powerMonitor.off("resume", listener);
     },
+    taskOver: async (taskId) => {
+      const task = await options.daemon.getTaskById(taskId);
+      if (!task) return true;
+      // A follow-up puts a finished session to work again.
+      return (
+        isTerminalTaskStatus(task.status) &&
+        !options.daemon.getWatchdogTaskRuntime(taskId).executorRunning
+      );
+    },
+    tellPerson: (taskId, { title, detail }) => options.notify?.({ title, message: detail, taskId }),
     imageThumbnail,
     findProgram: (name) => findProgram(name),
   });

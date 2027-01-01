@@ -53,6 +53,8 @@ import {
   uploadToMachine,
 } from "../../gpu-machines/transfer";
 import { evaluateNetworkPolicy } from "../../security/network-policy";
+import { getTaskRentals, type TaskRentals } from "../../studio/rentals/task-rentals";
+import { createLogger } from "../../utils/logger";
 import { isHeadlessMode } from "../../utils/runtime-mode";
 import { canAnswerInlineApproval } from "../approval-policy";
 import type { AgentDaemon } from "../daemon";
@@ -60,7 +62,10 @@ import { keepGpuPreviewImages, type GpuPreviewImage } from "../gpu-preview-image
 import type { LLMImageMimeType, LLMTool } from "../llm/types";
 import { COWORK_TASK_TMP_ROOT } from "../workspace-private-paths";
 import { downscaleImage } from "./image-utils";
+import { rentalBudgetResult } from "./gpu-rental-results";
 import { redactShellOutput } from "./shell-tools";
+
+const log = createLogger("GpuMachineTools");
 
 const DEFAULT_RUN_SECONDS = 120;
 const DEFAULT_JOB_HOURS = 8;
@@ -102,6 +107,8 @@ type Input = Record<string, unknown>;
 
 export interface GpuMachineToolDeps {
   run: RemoteRunner;
+  /** Machines sessions rented, with their budgets; null where nothing can be rented. */
+  rentals?: () => Pick<TaskRentals, "budgetOn" | "files"> | null;
   listMachines: () => GpuMachine[];
   resolveAddress: (machine: GpuMachine) => Promise<{ host: string }>;
   /** Resolves early when the signal aborts. */
@@ -135,6 +142,7 @@ export async function assertMachineAllowed(input: {
 
 const defaultDeps: GpuMachineToolDeps = {
   run: runRemote,
+  rentals: getTaskRentals,
   listMachines: () => GpuMachineSettingsManager.list(),
   resolveAddress: resolveSshAddress,
   sleep: (ms, signal) =>
@@ -244,7 +252,7 @@ export class GpuMachineTools {
           "List the GPU machines the user added (Lambda, RunPod, a workstation: anything reached over SSH). Use " +
           "first when work needs a GPU or more power than this computer has, such as rendering, simulation or " +
           "training. With machine set, reports its GPUs, free disk, installed tools and this task's jobs. Only " +
-          "the user can add, rent or shut down a machine.",
+          "the user can add a machine here or shut one down; gpu_rent, where it is offered, rents a new one.",
         input_schema: {
           type: "object",
           properties: {
@@ -299,7 +307,7 @@ export class GpuMachineTools {
         description:
           "Copy a file or folder from this task's folder on a GPU machine to the workspace. Use to bring back " +
           "results: a rendered video, test frames, a trained model, logs. Download what the user needs, not " +
-          "every frame, and do it before the user shuts the machine down: its disk is usually lost.",
+          "every frame, and do it before the machine is shut down or its budget ends it: its disk is usually lost.",
         input_schema: {
           type: "object",
           properties: {
@@ -563,10 +571,48 @@ export class GpuMachineTools {
       installed_tools: status.tools,
       folder: `${machine.baseFolder ?? "~"}/${workFolderFor(rootTaskId)}`,
       jobs_of_this_task: jobs,
+      ...this.rentalBudget(machine, rootTaskId),
       ...(status.gpus.length === 0
         ? { message: "This machine reports no NVIDIA GPU, so only its processors can be used." }
         : {}),
     };
+  }
+
+  /** For a machine this session rented: what its budget leaves, and a warning once it is close. */
+  private rentalBudget(machine: GpuMachine, rootTaskId: string): Record<string, unknown> {
+    const budget = this.deps.rentals?.()?.budgetOn(machine.id, rootTaskId);
+    return budget ? { rental: rentalBudgetResult(budget, Date.now()) } : {};
+  }
+
+  /**
+   * The files of this session on a machine it rented, to remember those that are copied: ending
+   * the machine then says which are only there. Not knowing costs one more question at the end,
+   * so it never fails a transfer. Null for every other machine.
+   */
+  private async lookAtFiles(
+    machine: GpuMachine,
+    rootTaskId: string,
+    signal?: AbortSignal,
+  ): Promise<{
+    has: (name: string) => boolean;
+    remember: (names: string[]) => Promise<void>;
+  } | null> {
+    const files = this.deps.rentals?.()?.files(machine, rootTaskId);
+    if (!files) return null;
+    try {
+      const snapshot = await files.look(".", signal);
+      return {
+        has: (name) => snapshot.has(name),
+        remember: (names) =>
+          files
+            .remember(snapshot, names)
+            .catch((error) => log.warn("Copied files could not be remembered:", error)),
+      };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      log.warn("The files on a rented machine could not be listed:", error);
+      return null;
+    }
   }
 
   private async runCommand(
@@ -613,13 +659,16 @@ export class GpuMachineTools {
     const localPath = textInput(input, "path");
     if (!localPath) throw new Error("path is required: the workspace file or folder to send.");
     const remoteFolder = assertRemotePath(input.to, "to");
+    const rootTaskId = await this.rootTaskId();
     const result = await uploadToMachine(this.deps.run, machine, {
       workspace: this.workspace,
       localPath,
-      workFolder: await this.workFolder(),
+      workFolder: workFolderFor(rootTaskId),
       remoteFolder,
       signal,
     });
+    const now = await this.lookAtFiles(machine, rootTaskId, signal);
+    await now?.remember(result.names.map((name) => path.posix.join(remoteFolder, name)));
     return {
       success: true,
       machine: machine.name,
@@ -640,16 +689,24 @@ export class GpuMachineTools {
     input: Input,
     signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
-    const remotePath = assertRemotePath(input.path, "path");
+    const remotePath = path.posix.normalize(assertRemotePath(input.path, "path"));
     const localFolder = textInput(input, "to") || ".";
+    const rootTaskId = await this.rootTaskId();
+    // As they are before the copy: a file the machine changes meanwhile does not count as saved.
+    const before = await this.lookAtFiles(machine, rootTaskId, signal);
     const result = await downloadFromMachine(this.deps.run, machine, {
       workspace: this.workspace,
       remotePath,
-      workFolder: await this.workFolder(),
+      workFolder: workFolderFor(rootTaskId),
       localFolder,
       overwrite: input.overwrite === true,
       signal,
     });
+    await before?.remember(
+      before.has(remotePath)
+        ? [remotePath]
+        : result.remoteNames.map((name) => path.posix.join(remotePath, name)),
+    );
     await this.showResults(result.absolutePaths, result.files);
     return {
       success: true,
@@ -806,6 +863,7 @@ export class GpuMachineTools {
       job_id: jobId,
       state: "running",
       ends_after_hours: hours,
+      ...this.rentalBudget(machine, rootTaskId),
       ...(highestCost === undefined ? {} : { highest_cost_usd: highestCost }),
       message: "Use gpu_job_wait to continue when it ends, or gpu_job_status to read its log.",
     };
@@ -886,6 +944,7 @@ export class GpuMachineTools {
       ...(status.elapsedSeconds === undefined ? {} : { elapsed_seconds: status.elapsedSeconds }),
       ...(status.limitSeconds === undefined ? {} : { limit_seconds: status.limitSeconds }),
       ...(cost === undefined ? {} : { machine_cost_usd: cost }),
+      ...this.rentalBudget(machine, await this.rootTaskId()),
       log_bytes: status.logBytes,
       // A failed result reaches the model as its error and output only, so the log goes there.
       ...(problem ? { error: `${gpuJobName(status.jobId)}: ${problem}`, stdout: log } : { log }),
@@ -940,10 +999,16 @@ export class GpuMachineTools {
     // The job ends by itself at its limit; the extra time covers noticing that.
     const untilLimitMs =
       ((status.limitSeconds ?? MAX_JOB_HOURS * 3600) - (status.elapsedSeconds ?? 0)) * 1000;
+    // A budget ends the machine whatever runs there, so the task wakes in time to save its files.
+    const budget = this.deps.rentals?.()?.budgetOn(machine.id, await this.rootTaskId());
+    const wakesForBudget = budget && Date.now() < budget.warnsAt;
+    const untilBudgetMs = budget
+      ? (wakesForBudget ? budget.warnsAt : budget.stopsAt - 3 * 60_000) - Date.now()
+      : Infinity;
     const { expiresAt } = await this.daemon.beginEventWait(this.taskId, {
       source: "gpu_job",
       conditions: gpuJobWaitConditions(machine.id, jobId),
-      timeoutMs: Math.max(60_000, Math.min(remainingMs, untilLimitMs + 15 * 60_000)),
+      timeoutMs: Math.max(60_000, Math.min(remainingMs, untilLimitMs + 15 * 60_000, untilBudgetMs)),
       reason: `GPU job ${gpuJobName(jobId)} on ${machine.name}`,
     });
     return {
@@ -952,7 +1017,10 @@ export class GpuMachineTools {
       expires_at: new Date(expiresAt).toISOString(),
       message:
         "Waiting is set up. Finish this turn now with a short note of what you are waiting for; " +
-        "the task continues when the job ends or when the wait times out.",
+        "the task continues when the job ends or when the wait times out." +
+        (budget
+          ? " The wait ends at the latest shortly before the budget ends the machine: download what is done then, or ask for more with gpu_rental_extend."
+          : ""),
     };
   }
 

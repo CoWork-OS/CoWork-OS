@@ -14,7 +14,7 @@
 
 import { createHash } from "crypto";
 import * as path from "path";
-import { isGpuJobId, isGpuToolName } from "../../shared/gpu-machines";
+import { isGpuJobId, isGpuRentalToolName, isGpuToolName } from "../../shared/gpu-machines";
 import { isStudioToolName } from "../studio/tools";
 import { classifyProviderError } from "./llm/provider-error-classifier";
 import { httpPermissionContext } from "./security/http-permission-context";
@@ -966,6 +966,9 @@ export class ToolCallDeduplicator {
       "gpu_preview",
       "gpu_job_status",
       "gpu_job_wait",
+      "gpu_rental_offers",
+      "gpu_rental_status",
+      "gpu_end_rental",
       // So do a film's shots, messages and jobs, while other agents work on it.
       "studio_status",
       "studio_inbox",
@@ -1366,6 +1369,8 @@ export class ToolFailureTracker {
     ) {
       return false;
     }
+    // A no from the person, an offer that is gone or files that are not saved are answers as well.
+    if (isGpuRentalToolName(toolName)) return false;
     // The Studio's refusals, such as a shot that another agent holds, are its answers.
     if (isStudioToolName(toolName)) return false;
     const browserHttpStatusFailure =

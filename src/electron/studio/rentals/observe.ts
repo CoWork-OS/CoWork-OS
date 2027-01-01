@@ -3,7 +3,12 @@
  * says what to write down. The careful reading always wins, because "ended" stops CoWork from
  * looking after a machine that may still cost money.
  */
-import { rentalCapMissing, rentalPriceUnknown, STUDIO_CLOUD_LABELS } from "../../../shared/studio";
+import {
+  rentalCapMissing,
+  rentalPriceUnknown,
+  STUDIO_CLOUD_LABELS,
+  type StudioRentalStartup,
+} from "../../../shared/studio";
 import type { RentalChange } from "./ledger";
 import {
   agreedEnd,
@@ -118,6 +123,7 @@ export function observe(
         rental: { ...known, state, error: undefined },
         notes: {
           ...seen,
+          startup: state === "ready" ? undefined : startupOf(found),
           providerEndsAt: typeof stop === "number" && stop < now - MINUTE_MS ? null : stop,
           periods: charged
             ? billFrom(periods, { at: wasStopped ? now : since, hourlyUsd })
@@ -197,6 +203,12 @@ function endGuess(entry: RentalEntry, cloud: Cloud, now: number): number {
     stop = agreedEnd(entry.rental, cloud.capsSpend);
   }
   return stop !== null && stop < now - MINUTE_MS ? stop : now;
+}
+
+/** An address comes some time before the machine can be used, so it is not a sign of that. */
+function startupOf({ phase, address }: ProviderInstance): StudioRentalStartup {
+  if (!address) return "address";
+  return phase === "active" ? "connecting" : "booting";
 }
 
 function openState(entry: RentalEntry) {

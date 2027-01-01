@@ -27,6 +27,7 @@ export function isPlainApprovalCard(request: InputRequest): boolean {
     question?.id === PERMISSION_CARD_QUESTION_ID &&
     more.length === 0 &&
     !question.appCard &&
+    !question.rentalCard &&
     !question.actionCard
   );
 }

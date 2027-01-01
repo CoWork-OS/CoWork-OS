@@ -713,7 +713,7 @@ import {
 import { NO_PICTURE_CONSENT_MESSAGE, startTimerWithoutWaits } from "./picture-consent-cards";
 import { PictureConsentRefusedError } from "./sub-agent-picture-question";
 import { inspectedExistingFile } from "./read-only-check-evidence";
-import { isGpuToolName } from "../../shared/gpu-machines";
+import { isGpuRentalToolName, isGpuToolName } from "../../shared/gpu-machines";
 import { requestsGpuMachine } from "../gpu-machines/request";
 import { studioPersonText } from "../../shared/runtime-notice-message";
 import { assertStudioDelivery, studioRoutes } from "../studio/provider-route";
@@ -12432,7 +12432,7 @@ ${transcript}
       return normalizedSettingsTimeout ?? 45 * 60 * 1000;
     }
 
-    if (isGpuToolName(toolName)) {
+    if (isGpuToolName(toolName) || isGpuRentalToolName(toolName)) {
       return (
         normalizedSettingsTimeout ??
         gpuToolTimeoutMs(toolName, toolInput, TaskExecutor.APPROVAL_GATED_TOOL_TIMEOUT_MS)
@@ -23219,7 +23219,7 @@ ${transcript}
       if (tool.runtime?.capabilityTags?.[0] === "business") return true;
       // GPU machine tools likewise: the task's own words admitted them, and a plan step such as
       // "Compile the renderer" does not say where it runs.
-      if (isGpuToolName(name)) return true;
+      if (isGpuToolName(name) || isGpuRentalToolName(name)) return true;
       // The Studio tools are offered only to an agent of a film's crew, for any step.
       if (isStudioToolName(name)) return true;
       return allowlist.has(name);
@@ -41903,6 +41903,7 @@ Return ONLY a JSON object:
                 (toolName) =>
                   toolName === "run_command" ||
                   isGpuToolName(toolName) ||
+                  isGpuRentalToolName(toolName) ||
                   toolName === "studio_job_start" ||
                   SUB_AGENT_TOOLS.has(toolName),
               )) &&

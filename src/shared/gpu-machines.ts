@@ -149,6 +149,29 @@ export function isGpuToolName(name: string): name is GpuToolName {
   return (GPU_TOOL_NAMES as readonly string[]).includes(name);
 }
 
+/**
+ * Renting a machine at a connected cloud account. A list of its own, because these never take the
+ * consent of one machine: renting and more money ask the person every time.
+ */
+export const GPU_RENTAL_TOOL_NAMES = [
+  "gpu_rental_offers",
+  "gpu_rent",
+  "gpu_rental_status",
+  "gpu_rental_extend",
+  "gpu_end_rental",
+] as const;
+
+export type GpuRentalToolName = (typeof GPU_RENTAL_TOOL_NAMES)[number];
+
+export function isGpuRentalToolName(name: string): name is GpuRentalToolName {
+  return (GPU_RENTAL_TOOL_NAMES as readonly string[]).includes(name);
+}
+
+/** The two that spend money the person has not agreed to yet. */
+export function spendsOnGpuRental(name: string): boolean {
+  return name === "gpu_rent" || name === "gpu_rental_extend";
+}
+
 export const MAX_GPU_MACHINES = 20;
 /** Longest a command may take while the agent waits for it; longer work is a job. */
 export const MAX_GPU_RUN_SECONDS = 600;

@@ -18,6 +18,7 @@ import { machineTitle } from "./lambda";
 import {
   ProviderError,
   type CloudProvider,
+  type CloudSshKey,
   type InstancePhase,
   type LaunchRequest,
   type ProviderInstance,
@@ -184,6 +185,11 @@ export class RunpodProvider implements CloudProvider {
   /** The key goes into each pod; the account's own list of keys is left alone. */
   async prepareKey(publicKey: string): Promise<string> {
     return publicKey.trim();
+  }
+
+  /** Every pod is given its key when it is made, so there is nothing to look up. */
+  async findKey(publicKey: string): Promise<CloudSshKey | null> {
+    return { id: publicKey.trim() };
   }
 
   async launch(request: LaunchRequest): Promise<{ instanceId: string }> {

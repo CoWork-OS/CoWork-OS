@@ -530,6 +530,8 @@ const READ_ONLY = new Set<StudioMethodName>([
   "jobs.log",
   "jobs.frame",
   "clouds.offers",
+  "clouds.sshKeys",
+  "rentals.ofTask",
   "machines.inClouds",
   "rentals.reviewEnd",
   "accounts.signIn",

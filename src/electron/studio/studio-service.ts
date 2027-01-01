@@ -61,6 +61,8 @@ import type { RunKeygen } from "./rentals/machine-key";
 import type { ProviderKeyStore } from "./rentals/provider-keys";
 import type { FetchLike } from "./rentals/providers/http";
 import { RentalService } from "./rentals/rental-service";
+import { TaskFiles } from "./rentals/task-files";
+import { createTaskRentals, setTaskRentals } from "./rentals/task-rentals";
 import type { RentalMachineSettings } from "./rentals/rented-machines";
 import { updatesOfTurns } from "./crew/session-updates";
 import { ServerAgentService } from "./servers/server-agent-service";
@@ -89,6 +91,8 @@ export interface StudioWindowRequest {
   permit: (seatId: string) => PersonPermit;
   /** The system's folder dialog; null when it was cancelled. */
   pickFolder: () => Promise<string | null>;
+  /** The system's dialog for a private key file; null when it was cancelled. */
+  pickKeyFile?: () => Promise<string | null>;
   /** The system's dialog for videos and pictures; empty when it was cancelled. */
   pickOutput?: (startIn: string) => Promise<string | null>;
   reveal?: (file: string) => void;
@@ -124,6 +128,10 @@ export interface StudioServiceDeps {
   keyStore: ProviderKeyStore;
   runKeygen: RunKeygen;
   onResume?: (listener: () => void) => () => void;
+  /** Whether a session is over: finished, failed, cancelled or deleted, and not at work again. */
+  taskOver?: (taskId: string) => Promise<boolean>;
+  /** Tells the person about a machine a session rented, outside of the Studio. */
+  tellPerson?: (taskId: string, alert: StudioAlert) => void;
   imageThumbnail: FilmServiceDeps["imageThumbnail"];
   findProgram: FilmServiceDeps["findProgram"];
 }
@@ -195,8 +203,17 @@ export class StudioService implements StudioPart {
       onJobEnded: (job) => this.crew.system(jobEndNotice(job)),
       onMachinesChanged: () => this.publish({ scope: "machines" }),
     });
+    const taskFiles = new TaskFiles(deps.store, deps.run);
     this.rentals = new RentalService({
       ...base,
+      taskOver: deps.taskOver,
+      tellPerson: deps.tellPerson,
+      taskLeft: async (rentalId, machineId, taskId) => {
+        const machine = this.machines.machine(machineId);
+        if (!machine) throw new Error("That GPU machine is no longer in the list.");
+        return taskFiles.left(rentalId, machine, taskId);
+      },
+      rentalEnded: (rentalId) => taskFiles.forget(rentalId),
       activity,
       fetch: deps.fetch,
       settings: deps.machineSettings,
@@ -217,6 +234,7 @@ export class StudioService implements StudioPart {
         await this.machines.check(machineId);
         return this.machines.machines().find((machine) => machine.id === machineId)?.reachable;
       },
+      hasBooted: (machineId) => this.machines.hasBooted(machineId),
       keyStore: deps.keyStore,
       runKeygen: deps.runKeygen,
       ...(deps.onResume ? { onResume: deps.onResume } : {}),
@@ -268,6 +286,20 @@ export class StudioService implements StudioPart {
         mcp: this.mcp,
       }),
     );
+    setTaskRentals(
+      createTaskRentals({
+        rentals: this.rentals,
+        files: taskFiles,
+        machine: (id) => this.machines.machine(id),
+        start: () => this.start(),
+        now: this.now,
+      }),
+    );
+  }
+
+  /** A session's machine on a cloud that ends nothing itself is open: the computer stays awake. */
+  rentalNeedsAwake(): boolean {
+    return this.rentals.needsAwake();
   }
 
   /** The window's own way of starting a session. Its handlers are set up after the Studio. */
@@ -329,6 +361,7 @@ export class StudioService implements StudioPart {
 
   private async closeParts(): Promise<void> {
     setStudioBridge(null);
+    setTaskRentals(null);
     clearTimeout(this.startTimer);
     // One request or drive without an answer must not hold up the end of the app. What it was
     // about is known again at the next start: rows are written before anything is asked for.
@@ -447,7 +480,7 @@ export class StudioService implements StudioPart {
   ): Promise<StudioMethods[K]["output"]> {
     // Asked for every session that is opened, and only reads the store: that must not start the
     // Studio's work in an app that runs without it.
-    if (method !== "seats.ofSession") await this.start();
+    if (method !== "seats.ofSession" && method !== "rentals.ofTask") await this.start();
     if (
       "filmId" in input &&
       typeof input.filmId === "string" &&
@@ -621,6 +654,18 @@ export class StudioService implements StudioPart {
       "clouds.saveKey": ({ cloud, key }) => rentals.saveKey(cloud, key),
       "clouds.removeKey": ({ cloud }) => rentals.removeKey(cloud),
       "clouds.offers": () => rentals.offers(),
+      "clouds.sshKeys": async () => rentals.sshKeyCandidates(),
+      "clouds.setSshKey": async ({ cloud, from }, request) => {
+        if (from === "own") return rentals.setSshKey(cloud, null);
+        if (from === "file") {
+          const file = await request.pickKeyFile?.();
+          return file ? rentals.setSshKey(cloud, file) : null;
+        }
+        const found = rentals.sshKeyCandidates().find((one) => one.machineId === from.machineId);
+        if (!found) throw new Error("That GPU machine has no key file any more.");
+        return rentals.setSshKey(cloud, found.file);
+      },
+      "rentals.ofTask": ({ taskId }) => rentals.ofTask(taskId),
       "rentals.rent": (input) => rentals.rent(input),
       "rentals.reviewEnd": ({ rentalId }) => rentals.reviewEnd(rentalId),
       "rentals.end": ({ rentalId, confirmation }) => rentals.end(rentalId, confirmation),

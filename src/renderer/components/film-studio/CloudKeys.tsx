@@ -3,19 +3,30 @@
  * pastes it here; it goes to the main process once and never comes back.
  *
  *   CloudKeys      the row of companies on the machines page
+ *   CloudSshKey    the SSH key that new machines of one company are reached with
  *   CloudKeyForm   link, field and button for one company; also in "Rent a GPU"
  */
-import { useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ChevronDown, ExternalLink } from "lucide-react";
 import {
   STUDIO_CLOUD_KEY_PAGES,
   STUDIO_CLOUD_LABELS,
   type StudioCloudAccount,
   type StudioCloudId,
+  type StudioSshKeyCandidate,
 } from "../../../shared/studio";
-import type { StudioActions } from "../../state/film-studio-store";
+import { studioRequest, type StudioActions } from "../../state/film-studio-store";
 import { ConfirmDialog } from "../ConfirmDialog";
-import { Button, Chip, CloudIcon, Field, InlineError, RelativeTime, Section } from "./primitives";
+import {
+  Button,
+  Chip,
+  CloudIcon,
+  Field,
+  InlineError,
+  Menu,
+  RelativeTime,
+  Section,
+} from "./primitives";
 import { openPage } from "./RentalRow";
 import { useFreshStart } from "./use-answer";
 
@@ -90,6 +101,76 @@ export function CloudKeyForm({
   );
 }
 
+const OWN_KEY = "CoWork OS's own key";
+const fileName = (file: string) => file.split(/[\\/]/).at(-1) || file;
+
+export function CloudSshKey({
+  account: { cloud, sshKey },
+  candidates,
+  actions,
+}: {
+  account: StudioCloudAccount;
+  /** Key files of the machines in Settings. */
+  candidates: readonly StudioSshKeyCandidate[];
+  actions: StudioActions;
+}) {
+  const label = STUDIO_CLOUD_LABELS[cloud];
+  const key = `cloud-ssh-key:${cloud}`;
+  const problem = actions.errorOf(key);
+  const pending = actions.isPending(key);
+  const choose = (from: "own" | "file" | { machineId: string }) =>
+    void actions.request(key, "clouds.setSshKey", { cloud, from });
+  const known = candidates.some(({ file }) => file === sshKey?.file);
+  return (
+    <>
+      <div className="fs-cloud-ssh-key">
+        <span className="fs-quiet">SSH key for new machines</span>
+        <Menu
+          label={`SSH key for new machines at ${label}`}
+          title={sshKey?.file ?? "Made by CoWork OS for rented machines"}
+          triggerClassName="fs-button quiet sm"
+          align="start"
+          disabled={pending}
+          items={[
+            {
+              id: "own",
+              label: OWN_KEY,
+              hint: `Registered at ${label} by CoWork OS`,
+              checked: !sshKey,
+              onSelect: () => choose("own"),
+            },
+            ...candidates.map(({ machineId, machineName, file }) => ({
+              id: machineId,
+              label: fileName(file),
+              hint: `The key of ${machineName}`,
+              checked: file === sshKey?.file,
+              onSelect: () => choose({ machineId }),
+            })),
+            {
+              id: "file",
+              label: "Choose a key file…",
+              hint: `${label} has to know it already`,
+              checked: sshKey !== undefined && !known,
+              separated: true,
+              onSelect: () => choose("file"),
+            },
+          ]}
+        >
+          {pending
+            ? "Checking…"
+            : sshKey
+              ? sshKey.name && sshKey.name !== fileName(sshKey.file)
+                ? `${fileName(sshKey.file)}, known there as ${sshKey.name}`
+                : fileName(sshKey.file)
+              : OWN_KEY}
+          <ChevronDown size={12} aria-hidden="true" />
+        </Menu>
+      </div>
+      {problem && <InlineError>{problem}</InlineError>}
+    </>
+  );
+}
+
 export function CloudKeys({
   clouds,
   actions,
@@ -99,6 +180,20 @@ export function CloudKeys({
 }) {
   const [editing, setEditing] = useState<StudioCloudId | null>(null);
   const [removing, setRemoving] = useState<StudioCloudId | null>(null);
+  const [candidates, setCandidates] = useState<readonly StudioSshKeyCandidate[]>([]);
+  const connected = clouds.some(({ hasKey }) => hasKey);
+  useEffect(() => {
+    if (!connected) return;
+    let current = true;
+    // Without the list a file can still be chosen.
+    studioRequest("clouds.sshKeys", {}).then(
+      (found) => current && setCandidates(found),
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [connected]);
   return (
     <Section title="Clouds">
       <ul className="fs-list">
@@ -149,6 +244,9 @@ export function CloudKeys({
                   </Button>
                 </span>
               </div>
+              {hasKey && (
+                <CloudSshKey account={account} candidates={candidates} actions={actions} />
+              )}
               {error && <p className="fs-plain-row-note">{error}</p>}
               {problem && <InlineError>{problem}</InlineError>}
               {editing === cloud && (

@@ -51,3 +51,28 @@ export function canAnswerInlineApproval(
   if (isAutomatedTaskLike(task)) return false;
   return allowsHardBlockerHumanInput(resolveHumanInputPolicy({ agentConfig }));
 }
+
+/**
+ * Who may be asked to pay for a GPU machine: the session the person started, in the app. Never a
+ * sub-agent or a team lane, and no work that a hook or an outside program started.
+ *
+ * Security: an Autonomous session asks nothing else, but renting spends the person's money, so it
+ * shows this one card. That needs proof that the person wrote the prompt: `source` also says
+ * "manual" for work that came by mail. The exception only adds a question. It answers none, and
+ * every other approval of an Autonomous session stays refused.
+ */
+export function canAnswerRentalQuestion(
+  task: Task | null | undefined,
+  runtime: { headless: boolean },
+): boolean {
+  if (!task || task.parentTaskId || task.source === "hook" || task.source === "api") return false;
+  if (canAnswerInlineApproval(task, runtime)) return true;
+  const agentConfig = task.agentConfig;
+  if (agentConfig?.autonomousMode !== true) return false;
+  if (task.promptProvenance !== "user_typed" && task.promptProvenance !== "user_spoken")
+    return false;
+  return canAnswerInlineApproval(
+    { ...task, agentConfig: { ...agentConfig, humanInputPolicy: "hard_blockers" } },
+    runtime,
+  );
+}

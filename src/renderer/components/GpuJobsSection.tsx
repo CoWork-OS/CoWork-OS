@@ -31,11 +31,14 @@ function tone(job: GpuJobView): string {
 export function GpuJobsSection({
   taskId,
   events,
+  rentedMachines = [],
   expanded,
   toggleSection,
 }: {
   taskId: string | undefined;
   events: readonly TaskEvent[];
+  /** Names of machines this session rented, which CoWork OS ends itself. */
+  rentedMachines?: readonly string[];
   expanded: boolean;
   toggleSection: () => void;
 }) {
@@ -215,7 +218,9 @@ export function GpuJobsSection({
             {cost === null
               ? ""
               : `${cost < 0.01 ? "Less than $0.01" : `About $${cost.toFixed(2)}`} of machine time for these jobs, at the hourly price you entered. `}
-            The machine keeps costing money until you shut it down with your provider.
+            {jobs.every((job) => rentedMachines.includes(job.machine))
+              ? "The machine costs money between jobs too, until it is ended."
+              : "The machine keeps costing money until you shut it down with your provider."}
           </p>
         </div>
       )}

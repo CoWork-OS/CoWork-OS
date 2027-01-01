@@ -560,6 +560,22 @@ export interface StudioCloudAccount {
   endsItself: boolean;
   error?: string;
   checkedAt?: number;
+  /** The private key file new machines of this account are reached with; absent: CoWork OS's own. */
+  sshKey?: StudioCloudSshKey;
+}
+
+export interface StudioCloudSshKey {
+  /** Path on this computer. The key itself is never read into the app. */
+  file: string;
+  /** The name under which the cloud knows its public half, where keys are registered there. */
+  name?: string;
+}
+
+/** A key file that one of the person's GPU machines uses already. */
+export interface StudioSshKeyCandidate {
+  machineId: string;
+  machineName: string;
+  file: string;
 }
 
 export interface StudioOffer {
@@ -629,6 +645,13 @@ export type StudioRentalState =
   /** The provider gave no clear answer; it is looked for by its tag and never asked twice. */
   | "unknown";
 
+/**
+ * address      the provider has not given it an address yet
+ * booting      it has one, and the provider still reports that it boots
+ * connecting   the provider reports it as running; CoWork OS waits for a steady connection
+ */
+export type StudioRentalStartup = "address" | "booting" | "connecting";
+
 export interface StudioRental {
   id: string;
   cloud: StudioCloudId;
@@ -641,6 +664,8 @@ export interface StudioRental {
   requestedAt: number;
   readyAt?: number;
   endedAt?: number;
+  /** While it is starting: how far it is. */
+  startup?: StudioRentalStartup;
   /** Planned end and most it may cost. */
   endsAt: number;
   capUsd: number;
@@ -652,6 +677,25 @@ export interface StudioRental {
   error?: string;
   /** Found at the provider with CoWork's tag, but not in CoWork's own list. */
   recovered?: boolean;
+  /** A session rented it, after the person agreed to a budget. */
+  task?: StudioRentalTask;
+  /** A disk of the person's account that was attached. It stays when the machine is ended. */
+  disk?: { name: string; mountPoint: string };
+}
+
+/** What the person agreed to when a session asked for a machine, and where that stands. */
+export interface StudioRentalTask {
+  taskId: string;
+  estimateUsd: number;
+  estimateMinutes: number;
+  /** CoWork OS ends it then, whatever still runs there; moves when the budget does. */
+  stopsAt: number;
+  /** From here on the session is told to bring its files back. */
+  warnsAt: number;
+  /** The session is over and nothing is left to save, so it ends then unless the person stops it. */
+  endingAt?: number;
+  /** The session is over and the machine was kept, and why. */
+  kept?: string;
 }
 
 /** Recovered rows have no agreed price to fall back on. Zero is also used by older ledgers. */
@@ -954,6 +998,15 @@ export interface StudioMethods {
 
   "clouds.saveKey": Method<{ cloud: StudioCloudId; key: string }, StudioCloudAccount>;
   "clouds.removeKey": Method<{ cloud: StudioCloudId }, void>;
+  "clouds.sshKeys": Method<Record<string, never>, StudioSshKeyCandidate[]>;
+  /**
+   * Which key new machines are reached with. The window names a machine whose key file is used, or
+   * has the system ask for a file; it never supplies a path. Null when that was cancelled.
+   */
+  "clouds.setSshKey": Method<
+    { cloud: StudioCloudId; from: "own" | "file" | { machineId: string } },
+    StudioCloudAccount | null
+  >;
   "clouds.offers": Method<
     Record<string, never>,
     {
@@ -962,6 +1015,8 @@ export interface StudioMethods {
       at: number;
     }
   >;
+  /** Machines a session rented, newest first, also those that are over. Only reads the list. */
+  "rentals.ofTask": Method<{ taskId: string }, StudioRental[]>;
   "rentals.rent": Method<
     StudioRentInput,
     { rental: StudioRental } | { priceChanged: { hourlyUsd: number } }

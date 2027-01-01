@@ -111,3 +111,7 @@
   font-size: 12px;
   line-height: 18px;
 }
+
+.gpu-job-detail[data-urgent="true"] {
+  color: var(--right-panel-text-primary, var(--color-text-primary));
+}

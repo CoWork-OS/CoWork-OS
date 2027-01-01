@@ -171,7 +171,9 @@ export function RentalPlanDialog({
       )}
       {rental.canEndWhenDone !== false || endWhenDone ? (
         <Checkbox checked={endWhenDone} onChange={setEndWhenDone}>
-          End it by itself when all renders are over and every frame is here
+          {rental.task
+            ? "End it by itself after its session is over, when nothing is left to save"
+            : "End it by itself when all renders are over and every frame is here"}
         </Checkbox>
       ) : (
         <p className="fs-quiet">
@@ -183,7 +185,9 @@ export function RentalPlanDialog({
       <p className="fs-quiet">
         {unknown
           ? "Check the provider for current charges and the scheduled stop."
-          : describePlannedEnd(rental.cloud, rental.hourlyUsd)}
+          : rental.task
+            ? "A session rented it, so CoWork OS ends it at the limit, whatever runs there. That needs CoWork OS open and this computer awake."
+            : describePlannedEnd(rental.cloud, rental.hourlyUsd)}
       </p>
     </Dialog>
   );

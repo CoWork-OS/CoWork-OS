@@ -34,6 +34,8 @@ export interface KeepAwakeDeps {
   hasWorkingTask: () => boolean;
   blocker: KeepAwakeBlocker;
   log?: (message: string) => void;
+  /** For the log, when something other than a running task keeps the computer awake. */
+  reason?: string;
 }
 
 /**
@@ -63,10 +65,10 @@ export class KeepAwakeController {
     try {
       if (wanted && this.blockerId === null) {
         this.blockerId = this.deps.blocker.start("prevent-app-suspension");
-        this.deps.log?.("Keeping the computer awake while a task runs");
+        this.deps.log?.(`Keeping the computer awake while ${this.deps.reason ?? "a task runs"}`);
       } else if (!wanted && this.blockerId !== null) {
         this.release();
-        this.deps.log?.("No task is running; the computer may sleep again");
+        this.deps.log?.("Nothing needs the computer awake any more; it may sleep again");
       }
     } catch {
       this.blockerId = null;

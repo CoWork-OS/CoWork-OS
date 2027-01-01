@@ -452,7 +452,7 @@ provider remains separate for compatibility.
 
 ## GPU machines over SSH
 
-`src/electron/gpu-machines/` runs work on a Linux machine the person added in Settings; the agent reaches it through the `gpu_*` tools in `src/electron/agent/tools/gpu-machine-tools.ts`. [Cloud GPU machines](cloud-gpu.md) is the user guide.
+`src/electron/gpu-machines/` runs work on a Linux machine the person added in Settings; the agent reaches it through the `gpu_*` tools in `src/electron/agent/tools/gpu-machine-tools.ts`. `src/electron/agent/tools/gpu-rental-tools.ts` adds the tools that rent one: they ask the person and then go through `src/electron/studio/rentals/task-rentals.ts` to the same rental engine as the Studio window. [Cloud GPU machines](cloud-gpu.md) is the user guide.
 
 - **Connection** (`ssh.ts`): the system `ssh`, in batch mode, accepting only a host key the person trusted, in Settings or in their own `known_hosts`.
 - **Jobs** (`remote.ts`): a job is a detached process group on the machine with its own folder, log, exit code and time limit, so it does not depend on the connection or the app.

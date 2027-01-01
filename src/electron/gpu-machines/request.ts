@@ -21,7 +21,29 @@ export function namesGpuMachine(text: string): boolean {
   });
 }
 
+const RENTS = /\b(?:rent(?:s|ed|ing|al)?|spin(?:ning)? up|hire)\b/gi;
+const GPU_MACHINE_WORDS =
+  /\b(?:gpus?|lambda|runpod|shadeform|(?:h|a|b|l)\d{2,3}s?|gh200|rtx|(?:cloud|remote|render) (?:machine|server|instance|box|computer)s?)\b/gi;
+const RENTS_BY_NAME = /\bgpu\b[^.!?\n]{0,40}\bkirala|\bgpu_rent/i;
+
+/** "Rent a Lambda GPU for this render": the person asks for a new machine, not for one they have. */
+export function asksToRentGpu(text: string): boolean {
+  if (RENTS_BY_NAME.test(text || "")) return true;
+  const near = (first: RegExpExecArray, second: RegExpExecArray, limit: number) => {
+    const gap = second.index - first.index - first[0].length;
+    return gap >= 0 && gap <= limit;
+  };
+  return (text || "").split(/[.!?\n]/).some((sentence) => {
+    const rents = [...sentence.matchAll(RENTS)];
+    if (rents.length === 0) return false;
+    const machines = [...sentence.matchAll(GPU_MACHINE_WORDS)];
+    return rents.some((rent) =>
+      machines.some((machine) => near(rent, machine, 80) || near(machine, rent, 40)),
+    );
+  });
+}
+
 /** Whether the person asks for work on a GPU machine, not for a picture from an image model. */
 export function requestsGpuMachine(text: string): boolean {
-  return RUNS_ON_GPU.test(text) || namesGpuMachine(text);
+  return RUNS_ON_GPU.test(text) || asksToRentGpu(text) || namesGpuMachine(text);
 }

@@ -23,6 +23,8 @@ import {
 } from "../../shared/types";
 import { DocumentAwareFileModal } from "./DocumentAwareFileModal";
 import { GpuJobsSection } from "./GpuJobsSection";
+import { GpuRentalSection } from "./GpuRentalSection";
+import { useTaskRentals } from "../hooks/use-task-rentals";
 import { repeatsFinalTurnFiles } from "./MainContent/turn-outputs";
 import {
   navigationModalOpen,
@@ -1418,6 +1420,7 @@ function RightPanelComponent({
     checklist: true,
     // The header says how the sub-agents are doing; the list opens on request.
     collaborativeAgents: subAgentsFocusRequest > 0,
+    gpuRental: true,
     gpuJobs: true,
     cost: true,
     context: true,
@@ -1501,6 +1504,7 @@ function RightPanelComponent({
     };
   }, []);
 
+  const taskRentals = useTaskRentals(task?.id);
   const toggleSection = useCallback((section: keyof typeof expandedSections) => {
     setExpandedSections((prev) => ({
       ...prev,
@@ -2276,9 +2280,16 @@ function RightPanelComponent({
         rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
       />
 
+      <GpuRentalSection
+        rentals={taskRentals}
+        expanded={expandedSections.gpuRental}
+        toggleSection={() => toggleSection("gpuRental")}
+      />
+
       <GpuJobsSection
         taskId={task?.id}
         events={events}
+        rentedMachines={taskRentals.map(({ name }) => name)}
         expanded={expandedSections.gpuJobs}
         toggleSection={() => toggleSection("gpuJobs")}
       />

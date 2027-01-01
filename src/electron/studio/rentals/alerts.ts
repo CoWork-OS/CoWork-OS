@@ -7,6 +7,8 @@ import {
 } from "../../../shared/studio";
 import {
   agreedEnd,
+  budgetStopAt,
+  budgetWarnAt,
   costOf,
   dollars,
   isClosed,
@@ -240,14 +242,25 @@ function openAlerts(entry: RentalEntry, input: AlertInput): Draft[] {
       level: "warning",
       kind: "safe_to_end",
       title: `${rental.name} ends in ${roughly(countdown.endsAt - now)}`,
-      detail:
-        "All jobs are over and their frames are here and the same. Turn off ending when done to keep the machine.",
+      detail: notes.task
+        ? "The session that rented it is over, nothing runs there and its files are saved. Dismiss this to keep the machine until its budget is used up."
+        : "All jobs are over and their frames are here and the same. Turn off ending when done to keep the machine.",
       at: countdown.endsAt,
     });
   }
 
+  const stopsAt = budgetStopAt(entry, now);
   const held = input.held.get(rental.id);
-  if (held) {
+  if (held && stopsAt !== undefined) {
+    drafts.push({
+      key: `kept:${held.since}:${Math.floor((now - held.since) / HOUR_MS)}`,
+      level: "urgent",
+      kind: "idle_machine",
+      title: `${rental.name} was kept after its session ended`,
+      detail: `${held.why} It costs ${dollars(rental.hourlyUsd)} an hour, and CoWork OS ends it in ${roughly(stopsAt - now)}, when its budget is used up. Save what you need before then, or end it now.`,
+      at: held.since,
+    });
+  } else if (held) {
     drafts.push({
       // It comes back every hour after it was dismissed, because the machine still costs money.
       key: `held:${held.since}:${Math.floor((now - held.since) / HOUR_MS)}`,
@@ -260,6 +273,23 @@ function openAlerts(entry: RentalEntry, input: AlertInput): Draft[] {
   }
 
   const cost = costOf(entry, now);
+  if (stopsAt !== undefined) {
+    const warnsAt = budgetWarnAt(rental, stopsAt);
+    if (now >= warnsAt) {
+      drafts.push({
+        key: `budget:${rental.capUsd}:${rental.endsAt}`,
+        level: "warning",
+        kind: "rental_ending",
+        title:
+          now >= stopsAt
+            ? `${rental.name} has used up its budget`
+            : `${rental.name} ends in ${roughly(stopsAt - now)}`,
+        detail: `${dollars(cost)} of the ${dollars(rental.capUsd)} its session may spend is used. CoWork OS then ends it, even if a job still runs.`,
+        at: warnsAt,
+      });
+    }
+    return drafts;
+  }
   // Lambda enforces neither the spending alert nor the requested end. A provider that
   // schedules an earlier stop must use that deadline for reminders as well.
   const end = endsItself ? agreedEnd(rental, capsSpend) : rental.endsAt;

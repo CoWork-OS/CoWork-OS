@@ -615,6 +615,7 @@ let detachTaskLifecycleSync: (() => void) | null = null;
 /** Stops the watchdog control loop and detaches its powerMonitor sleep recovery. */
 let stopWatchdog: (() => void) | null = null;
 let keepAwake: KeepAwakeController | null = null;
+let rentalKeepAwake: KeepAwakeController | null = null;
 /** Films made with code. Only in the desktop app: it needs a window for every paid step. */
 let studioService: StudioService | null = null;
 /** Set when the system is shutting down or restarting: nobody is asked about quitting. */
@@ -3056,9 +3057,21 @@ if (isMacSafeStorageMigrationWorker) {
             daemon: agentDaemon,
             dataDir: path.join(getUserDataDir(), "studio"),
             getMainWindow: () => mainWindow,
+            notify: (notification) =>
+              void getNotificationService()?.add({ type: "warning", ...notification }),
           });
           // Quitting asks about rented machines, also before the Studio itself has started.
           void studioService.readRentals();
+          // Whatever the setting for running tasks says: asleep, this computer can't end a
+          // machine whose budget is used up on a cloud that ends nothing itself.
+          rentalKeepAwake = new KeepAwakeController({
+            isEnabled: () => true,
+            hasWorkingTask: () => studioService?.rentalNeedsAwake() === true,
+            blocker: powerSaveBlocker,
+            log: (message) => logger.info(message),
+            reason: "a session's rented machine is open",
+          });
+          rentalKeepAwake.start();
         } catch (error) {
           logger.error("Failed to initialize the Studio:", error);
         }
@@ -5454,6 +5467,8 @@ if (isMacSafeStorageMigrationWorker) {
           run: () => {
             keepAwake?.stop();
             keepAwake = null;
+            rentalKeepAwake?.stop();
+            rentalKeepAwake = null;
           },
         },
         {

@@ -5,6 +5,7 @@
 import {
   rentalPriceUnknown,
   type StudioCloudId,
+  type StudioRentalStartup,
   type StudioRentalState,
 } from "../../../shared/studio";
 import type { StoredRental } from "../contracts";
@@ -69,12 +70,31 @@ export interface RentalNotes {
   reopenedAt?: number;
   /** Restore this machine once, only when its original provider instance came back. */
   restoreMachineId?: string;
+  /** Set when a session rented it: its budget then ends the machine. */
+  task?: RentalTask;
+  /** What that session could do when the person agreed: the yes covers the machine's use too. */
+  consent?: string;
+  /** The disk of the person's account that was attached at the start. */
+  disk?: { name: string; mountPoint: string };
+  /** The private key file it was rented with; absent: CoWork OS's own. */
+  identityFile?: string;
+  /** What the provider last said about a machine that is not ready yet. */
+  startup?: StudioRentalStartup;
+}
+
+/** What the person agreed to when a session asked for a machine. */
+export interface RentalTask {
+  /** The session the person started, also when one of its sub-agents does the work. */
+  taskId: string;
+  estimateMinutes: number;
+  estimateUsd: number;
 }
 
 /** Written on its own the moment a rental is to be ended, so no other writer can lose it. */
 export interface EndOrder {
   at: number;
-  reason: "person" | "done";
+  /** `budget`: what a session may spend is used up. `task`: the session that rented it asked. */
+  reason: "person" | "done" | "budget" | "task";
 }
 
 export interface RentalEntry {
@@ -213,6 +233,71 @@ export function agreedEnd(rental: StoredRental, capsSpend: boolean): number {
   if (capsSpend || rental.hourlyUsd <= 0) return rental.endsAt;
   const spentAt = rental.requestedAt + (rental.capUsd / rental.hourlyUsd) * HOUR_MS;
   return Math.min(rental.endsAt, Math.round(spentAt));
+}
+
+// ---- Machines a session rented -----------------------------------------------------------------
+
+/** Ending takes a moment and money is only looked at in rounds, so a budget ends a little early. */
+export const STOP_AHEAD_MS = 2 * MINUTE_MS;
+/** From the order to the first login, and to install what is missing and try one small piece. */
+export const START_ALLOWANCE_MINUTES = 5;
+export const SETUP_ALLOWANCE_MINUTES = 10;
+
+export function taskEstimate(
+  workMinutes: number,
+  hourlyUsd: number,
+): { minutes: number; usd: number } {
+  const minutes = Math.ceil(workMinutes) + START_ALLOWANCE_MINUTES + SETUP_ALLOWANCE_MINUTES;
+  return { minutes, usd: Math.ceil((minutes / 60) * hourlyUsd * 100 - 1e-6) / 100 };
+}
+
+/** The hours a budget pays for, counted from the order although billing starts later. */
+export function budgetHours(budgetUsd: number, hourlyUsd: number): number {
+  return hourlyUsd > 0 ? budgetUsd / hourlyUsd : 0;
+}
+
+/**
+ * When a machine that a session rented is ended, whatever still runs on it: shortly before its
+ * planned end, or before its real cost reaches the budget, which comes first when the provider
+ * charges more than was agreed. Undefined for a person's own rental, whose limits only warn.
+ */
+export function budgetStopAt(
+  { rental, notes }: Pick<RentalEntry, "rental" | "notes">,
+  now: number,
+): number | undefined {
+  if (!notes.task || rental.recovered) return undefined;
+  const last = notes.periods.at(-1);
+  const spent = costBetween(notes.periods, Number.NEGATIVE_INFINITY, now, now);
+  const rate =
+    last && last.to === undefined && !last.stopped
+      ? Math.max(last.hourlyUsd, rental.hourlyUsd)
+      : (last?.hourlyUsd ?? 0);
+  const left = rental.capUsd - spent;
+  let usedUpAt = Number.POSITIVE_INFINITY;
+  if (left <= 0) usedUpAt = now;
+  else if (rate > 0) usedUpAt = now + (left / rate) * HOUR_MS;
+  return Math.round(Math.min(rental.endsAt, usedUpAt)) - STOP_AHEAD_MS;
+}
+
+/** When the session is told to bring its files back: a quarter of the time before, 5 to 20 min. */
+export function budgetWarnAt(rental: Pick<StoredRental, "requestedAt">, stopAt: number): number {
+  const quarter = (stopAt - rental.requestedAt) / 4;
+  return Math.round(stopAt - Math.min(20 * MINUTE_MS, Math.max(5 * MINUTE_MS, quarter)));
+}
+
+/** True once the machine has to be ended. An hour asleep or a restart only makes it overdue. */
+export function budgetIsUsedUp(entry: RentalEntry, now: number): boolean {
+  if (isClosed(entry.rental.state) || entry.endOrder) return false;
+  const stopAt = budgetStopAt(entry, now);
+  return stopAt !== undefined && now >= stopAt;
+}
+
+/** Minutes that were paid for, without the time in which only a disk was. */
+export function billedMinutes(periods: readonly BillingPeriod[], now: number): number {
+  const ms = periods
+    .filter((period) => !period.stopped)
+    .reduce((sum, period) => sum + Math.max(0, (period.to ?? now) - period.from), 0);
+  return Math.ceil(ms / MINUTE_MS);
 }
 
 /** Starts, changes or closes the running period. Returns the same list when nothing changes. */

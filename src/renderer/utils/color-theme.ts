@@ -50,11 +50,13 @@ export function colorThemeVariables(theme: ColorTheme): Record<string, string> {
     "--calm-accent-subtle": withAlpha(accent, 0.14),
     "--calm-accent-contrast": onAccent,
     // The Modern style reads these directly; Calm maps them to the ones above.
+    "--color-bg": sidebar,
     "--color-bg-primary": background,
     "--color-bg-darker": sidebar,
     "--color-bg-sidebar": sidebar,
     "--color-bg-elevated": raised,
     "--color-bg-glass": raised,
+    "--color-bg-glass-hover": mix(text, raised, 0.07),
     "--color-bg-input": raised,
     "--color-bg-secondary": quiet,
     "--color-bg-tertiary": hover,
@@ -70,6 +72,7 @@ export function colorThemeVariables(theme: ColorTheme): Record<string, string> {
     "--color-accent-hover": accentHover,
     "--color-accent-subtle": withAlpha(accent, 0.14),
     "--color-accent-dark": accent,
+    "--color-on-accent": onAccent,
     "--dp-dropdown-bg": raised,
   };
 }

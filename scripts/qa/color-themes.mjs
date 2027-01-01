@@ -61,11 +61,35 @@ export default async function run({ page: firstPage, relaunch, shot, seeded }) {
   // Each mode keeps its own theme, also after a restart.
   await page.getByRole("button", { name: "Light", exact: true }).click();
   await shows("#fbf7ef", "Back in light mode");
+
+  // In Modern the theme sets the accent color, and the note follows light and dark.
+  const note = page.getByText("Your color theme sets this.");
+  const style = page.locator('.look-option[aria-pressed="true"]').filter({ hasText: /^(Calm|Modern)$/ });
+  const before = (await style.innerText()).trim();
+  await page.getByRole("button", { name: "Modern", exact: true }).click();
+  await note.waitFor();
+  await page.getByRole("button", { name: "Dark", exact: true }).click();
+  await shows("#16211c", "Dark in Modern");
+  await theme("Standard").click();
+  await note.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Light", exact: true }).click();
+  await note.waitFor();
+  await page.getByRole("button", { name: "Dark", exact: true }).click();
+  await note.waitFor({ state: "detached" });
+  await theme("Night Garden").click();
+  await page.getByRole("button", { name: before, exact: true }).click();
   await page.getByRole("button", { name: "Dark", exact: true }).click();
   await shows("#16211c", "Back in dark mode");
   ({ page } = await relaunch());
   await shows("#16211c", "After a restart");
   await openSession();
+  const box = page.locator(".input-container").first();
+  const border = () => box.evaluate((element) => getComputedStyle(element).borderTopColor);
+  await box.locator("textarea, [contenteditable]").first().blur();
+  const resting = await border();
+  await box.locator("textarea, [contenteditable]").first().focus();
+  await page.waitForTimeout(400);
+  assert.notEqual(await border(), resting, "The message box does not show the focus");
   await shot("4-session");
 
   await openSettings();

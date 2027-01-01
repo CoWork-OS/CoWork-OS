@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from "react";
 import { ColorThemePicker } from "./ColorThemePicker";
 import { LookWindow } from "./LookWindow";
-import { activeColorTheme, useColorThemes } from "../state/color-theme-store";
+import { useActiveColorTheme } from "../state/color-theme-store";
 import type { AccentColor, ThemeMode, UiDensity, VisualTheme } from "../../shared/types";
 import { ACCENT_COLORS } from "../../shared/types";
 import { useText } from "../i18n";
@@ -77,8 +77,8 @@ export function AppearanceSettings({
   onTypographyChange,
 }: AppearanceSettingsProps) {
   const t = useText(appearance);
-  useColorThemes();
-  const themeSetsAccent = visualTheme !== "calm" && activeColorTheme() !== null;
+  const colorTheme = useActiveColorTheme();
+  const themeSetsAccent = visualTheme !== "calm" && colorTheme !== null;
   const isMac = window.electronAPI?.getPlatform?.() === "darwin";
 
   return (

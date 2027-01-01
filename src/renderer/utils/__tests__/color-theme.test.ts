@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { BUILT_IN_COLOR_THEMES, type ColorTheme } from "../../../shared/color-themes";
 import { contrast } from "../color-math";
@@ -22,6 +23,13 @@ function expectReadable(theme: ColorTheme) {
   }
   expect(contrast(colors["--calm-accent-contrast"], colors["--calm-accent"])).toBeGreaterThan(4.5);
 }
+
+it("sets every background variable, so no standard gray is left behind", () => {
+  const colors = colorThemeVariables(BUILT_IN_COLOR_THEMES[0]);
+  const css = readFileSync(new URL("../../styles/index.css", import.meta.url), "utf8");
+  const names = new Set(css.match(/--color-bg(?:-[a-z-]+)?(?=:)/g));
+  expect([...names].filter((name) => !(name in colors))).toEqual([]);
+});
 
 const read = (text: string, name = "night-color-theme.json") => {
   const theme = readVsCodeTheme(text, name, "own-x");

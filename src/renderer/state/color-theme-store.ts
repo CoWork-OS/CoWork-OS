@@ -3,6 +3,7 @@ import {
   DEFAULT_COLOR_THEMES,
   findColorTheme,
   normalizeColorThemes,
+  type ColorTheme,
   type ColorThemeSettings,
 } from "../../shared/color-themes";
 import { colorThemeVariables } from "../utils/color-theme";
@@ -33,6 +34,7 @@ function apply(): void {
   for (const [name, value] of Object.entries(variables)) style.setProperty(name, value);
   applied = Object.keys(variables);
   classList.toggle("own-colors", Boolean(theme));
+  for (const listener of listeners) listener();
   window.dispatchEvent(new Event(COLOR_THEME_CHANGED));
 }
 
@@ -48,13 +50,20 @@ export function showColorThemes(value: unknown): void {
   for (const listener of listeners) listener();
 }
 
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
 export function useColorThemes(): ColorThemeSettings {
   return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+    subscribe,
     () => settings,
     () => settings,
   );
+}
+
+/** The theme on the page now, which also changes when light and dark switch. */
+export function useActiveColorTheme(): ColorTheme | null {
+  return useSyncExternalStore(subscribe, activeColorTheme, () => null);
 }

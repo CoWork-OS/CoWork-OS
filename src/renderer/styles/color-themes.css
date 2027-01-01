@@ -33,6 +33,43 @@ html.own-colors :is(.input-container, .cli-input-container, .welcome-input-conta
   background: var(--color-bg-elevated) !important;
 }
 
+html.own-colors :is(.input-container, .cli-input-container, .welcome-input-container):focus-within {
+  border-color: color-mix(in srgb, var(--color-text) 45%, transparent) !important;
+}
+
+html.own-colors :is(.input-container, .cli-input-container, .welcome-input-container).drag-over {
+  background: var(--color-bg-hover) !important;
+}
+
+/* White text on the accent color, which is pale in dark themes. */
+html.own-colors
+  :is(
+    .bubble-feedback-btn.retry:hover:not(:disabled),
+    .bubble-feedback-btn.drift:hover:not(:disabled),
+    .reply-retry-send,
+    .file-viewer-open-btn,
+    .web-element-edit-send,
+    .mc-v2-filter-btn.active,
+    .mc-v2-comment-submit,
+    .insights-period-btn.active,
+    .insights-awu-toggle-btn.active,
+    .browser-workbench-page-dialog-actions button.is-primary,
+    .browser-annotation-primary,
+    .browser-newtab-send,
+    .dp-primary-btn,
+    .dp-filter-chip.active,
+    .mcp-update-badge,
+    .builtin-tools-saving,
+    .registry-featured-badge,
+    .skill-param-modal-footer .button-primary,
+    .onboarding-btn-primary,
+    .provider-option .provider-badge,
+    .chatgpt-import-step-number,
+    .chatgpt-import-btn-primary
+  ) {
+  color: var(--color-on-accent);
+}
+
 html.own-colors .command-menu-input {
   background: transparent;
 }

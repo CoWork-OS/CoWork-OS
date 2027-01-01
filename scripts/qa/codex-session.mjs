@@ -155,6 +155,7 @@ wire_api = "responses"
     );
     assert.ok(Math.min(...places) >= 0, "The messages are in the conversation");
     assert.deepEqual(places, [...places].sort((a, b) => a - b), "They stand in the order sent");
+    assert.ok(!/(Queued|Started) a follow-up/.test(text), "No row repeats a message");
     await shot("2-read");
 
     await ring.click();

@@ -50,6 +50,18 @@ describe("finding the message that was sent", () => {
     expect(findSentMessage(events.slice(0, 1), "queued")).toBeNull();
   });
 
+  it("puts files back from when a waiting message was read", () => {
+    const sent = message("m", 10, "later", {
+      messageId: "m1",
+      deliveryMode: "follow_up",
+      deliveryStatus: "accepted",
+      queuedAt: 10,
+      startedAt: 49,
+      providerDispatchStartedAt: 50,
+    });
+    expect(findSentMessage([sent], "m")?.startedAt).toBe(50);
+  });
+
   it("knows a message by the id a window got while it was live, too", () => {
     const event = { ...message("row", 5, "hi"), eventId: "live" };
     for (const id of ["row", "live"])

@@ -15,6 +15,14 @@ runtime snapshot against that receipt only for complete, explicitly edited text.
 unedited or truncated timeline preview never replaces full checkpoint text. The renderer does not move text into the
 main composer to edit it, so an unrelated unsent draft stays intact.
 
+## Where a message stands
+
+While a follow-up waits it shows above the composer. In the conversation it then stands
+where the agent read it, not where it was sent, so the work and answers from before then
+come first. `placeFollowUpsWhereRead` in `src/shared/person-follow-ups.ts` decides this from
+the receipt. Undo, editing a message and branching use the same moment. The "Queued a
+follow-up" and "Started a follow-up" rows remain only for messages between agents.
+
 ## Acceptance
 
 `node scripts/qa/queued-input-runtime-acceptance.mjs` launches its own temporary `npm run dev`

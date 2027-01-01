@@ -415,6 +415,9 @@ describe("AgentDaemon follow-up turn-boundary drain", () => {
       get hasPendingFollowUps() {
         return queue.length > 0;
       },
+      get hasDeliverableFollowUp() {
+        return queue.length > 0;
+      },
       suppressNextUserMessageEvent: vi.fn(),
     };
     daemonLike.drainingFollowUps = new Set();
@@ -446,6 +449,9 @@ describe("AgentDaemon follow-up turn-boundary drain", () => {
       waitForIdle: vi.fn(() => idle),
       takeNextFollowUpAtTurnBoundary: vi.fn(() => queue.shift()),
       get hasPendingFollowUps() {
+        return queue.length > 0;
+      },
+      get hasDeliverableFollowUp() {
         return queue.length > 0;
       },
       suppressNextUserMessageEvent: vi.fn(),

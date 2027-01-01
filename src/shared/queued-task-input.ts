@@ -45,8 +45,24 @@ export interface EditQueuedTaskInput {
   expectedMessage: string;
   expectedRevision: number;
   message: string;
+  /** The open editor, whose hold ends with a successful save. */
+  editId?: string;
 }
 
-export type DeleteQueuedTaskInput = Omit<EditQueuedTaskInput, "message" | "kind"> & {
+/** Sent when an editor opens or closes, and repeated while it is open. */
+export interface HoldQueuedTaskInput {
+  taskId: string;
+  id: string;
+  kind: QueuedTaskInput["kind"];
+  /** One open editor. Two windows can edit the same message. */
+  editId: string;
+  /** False lets the queue send the message again. */
+  hold: boolean;
+}
+
+/** How often an open editor repeats its hold. Well within the lease, also in a hidden window. */
+export const QUEUED_EDIT_RENEW_MS = 20_000;
+
+export type DeleteQueuedTaskInput = Omit<EditQueuedTaskInput, "message" | "kind" | "editId"> & {
   kind: "follow_up";
 };

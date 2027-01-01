@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
-import type { QueuedTaskInput } from "../../shared/queued-task-input";
+import { QUEUED_EDIT_RENEW_MS, type QueuedTaskInput } from "../../shared/queued-task-input";
 import { Clock } from "lucide-react";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
 import "./queued-messages.css";
@@ -40,6 +40,9 @@ export function QueuedMessagesPanel({
   const returnToEdit = useRef<string | null>(null);
   const mac = window.electronAPI?.getPlatform?.() === "darwin";
   const editingId = edit?.item.id;
+  const editingKind = edit?.item.kind;
+  const [held, setHeld] = useState(false);
+  const openEditor = useRef<string | undefined>(undefined);
   const lastEditableId = items.filter((item) => !item.sending).at(-1)?.id;
   useImperativeHandle(
     ref,
@@ -132,6 +135,44 @@ export function QueuedMessagesPanel({
     };
   }, [taskId, refresh]);
 
+  // The queue must not send the old text while the new one is being written.
+  useEffect(() => {
+    const request = window.electronAPI.holdQueuedTaskInput;
+    if (!editingId || !editingKind || !request) return;
+    const editId = crypto.randomUUID();
+    openEditor.current = editId;
+    const send = (hold: boolean) =>
+      request({ taskId, id: editingId, kind: editingKind, editId, hold });
+    let open = true;
+    const hold = () =>
+      send(true).then(
+        () => {
+          if (open) setHeld(true);
+        },
+        () => {
+          // It started first, or this host cannot hold it. The fresh queue tells which.
+          if (!open) return;
+          setHeld(false);
+          void refresh();
+        },
+      );
+    // One after the other: a hold that arrives after its release would stop the queue.
+    let last = hold();
+    const renewal = setInterval(() => {
+      last = last.then(hold);
+    }, QUEUED_EDIT_RENEW_MS);
+    return () => {
+      open = false;
+      clearInterval(renewal);
+      openEditor.current = undefined;
+      setHeld(false);
+      void last
+        .then(() => send(false))
+        .then(() => (mounted.current ? refresh() : undefined))
+        .catch(() => undefined);
+    };
+  }, [editingId, editingKind, refresh, taskId]);
+
   const queuedVersion = edit
     ? items.find((item) => item.id === edit.item.id && item.kind === edit.item.kind)
     : undefined;
@@ -162,6 +203,7 @@ export function QueuedMessagesPanel({
         expectedMessage: submitted.item.message,
         expectedRevision: submitted.item.revision,
         message: submitted.text,
+        ...(openEditor.current ? { editId: openEditor.current } : {}),
       });
       if (!mounted.current) return;
       setEdit(null);
@@ -376,7 +418,10 @@ export function QueuedMessagesPanel({
             <div role="status">{editConflict} Copy your draft before closing this editor.</div>
           )}
           <div className="queued-message-edit-actions">
-            <span>{mac ? "⌘↵" : "Ctrl+Enter"} to save · Esc to cancel</span>
+            <span>
+              {held && !editConflict && "Not sent while you edit · "}
+              {mac ? "⌘↵" : "Ctrl+Enter"} to save · Esc to cancel
+            </span>
             <button
               type="button"
               className="queued-messages-btn"

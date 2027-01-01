@@ -30,15 +30,24 @@ function editableReceipts(events: TaskEvent[]): TaskEvent[] {
   );
 }
 
+/**
+ * A message still starts a new turn after a failed run. Normally that happens at once; one that
+ * is being edited waits, so it stays editable.
+ */
+export function acceptsQueueChanges(task: Task, beingEdited: boolean): boolean {
+  return task.status !== "cancelled" && (task.status !== "failed" || beingEdited);
+}
+
 export function listQueuedTaskInputs(
   task: Task,
   queued: boolean,
   events: TaskEvent[],
   runtime?: SessionRuntime,
+  beingEdited = false,
 ): QueuedTaskInput[] {
   if (task.status === "queued" && queued)
     return [{ id: task.id, kind: "initial", message: task.prompt, revision: task.updatedAt ?? 0 }];
-  if (["cancelled", "failed"].includes(task.status)) return [];
+  if (!acceptsQueueChanges(task, beingEdited)) return [];
   return editableReceipts(events)
     .filter(({ payload: p }) => !runtime?.isFollowUpMessageConsumed(p.messageId))
     .map(({ payload: p }) => ({

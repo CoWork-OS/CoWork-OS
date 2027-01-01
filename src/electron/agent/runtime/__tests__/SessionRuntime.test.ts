@@ -3,6 +3,7 @@ import { tmpdir } from "os";
 import * as path from "path";
 
 import { describe, expect, it, vi } from "vitest";
+import { queuedEditHolds } from "../../queued-edit-holds";
 
 import type { TaskEvent } from "../../../../shared/types";
 import { deleteQueuedFollowUp } from "../../queued-task-input";
@@ -622,6 +623,30 @@ describe("SessionRuntime", () => {
       message: "After this run",
       waitForTurn: true,
     });
+  });
+  it("keeps a message that is being edited, and what the person sent after it", () => {
+    const harness = createHarness();
+    const taskId = harness.runtime["deps"].getTask().id;
+    const pending = harness.runtime.state.queues.pendingFollowUps;
+    const item = { deliveryMode: "follow_up" as const, messageSource: "user" as const };
+    pending.push(
+      { ...item, message: "Edited", messageId: "edited" },
+      { ...item, message: "Later", messageId: "later" },
+      { ...item, message: "From an agent", messageId: "agent", messageSource: "agent" },
+    );
+    queuedEditHolds.hold(taskId, "edited", "editor", () => {});
+    try {
+      expect(harness.runtime.drainPendingFollowUp()?.message).toBe("From an agent");
+      expect(harness.runtime.takeNextFollowUpAtTurnBoundary()?.message).toBe("From an agent");
+      harness.runtime.removeFollowUpAtTurnBoundary("agent");
+      expect(harness.runtime.drainPendingFollowUp()).toBeUndefined();
+      expect(harness.runtime.takeNextFollowUpAtTurnBoundary()).toBeUndefined();
+      expect(harness.runtime.hasDeliverableFollowUp).toBe(false);
+      expect(harness.runtime.hasPendingFollowUps).toBe(true);
+    } finally {
+      queuedEditHolds.release(taskId, "edited", "editor");
+    }
+    expect(harness.runtime.takeNextFollowUpAtTurnBoundary()?.message).toBe("Edited");
   });
   it("preserves scoped Claude context and signed thinking through real snapshot save and restoration", () => {
     const source = createHarness();

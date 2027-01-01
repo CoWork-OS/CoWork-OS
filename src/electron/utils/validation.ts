@@ -731,6 +731,7 @@ export const EditQueuedTaskInputSchema = z
     expectedMessage: z.string().max(MAX_PROMPT_LENGTH),
     expectedRevision: z.number().int().nonnegative(),
     message: z.string().trim().min(1).max(MAX_PROMPT_LENGTH),
+    editId: z.string().uuid().optional(),
   })
   .strict();
 

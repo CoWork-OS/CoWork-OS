@@ -337,6 +337,7 @@ def refresh_all(cache_path: Path, fetched: dict[str, str] | None = None) -> dict
     """
     all_recs: list[dict] = []
     seen_domains: set[str] = set()
+    seen_ids: set[str] = set()
     per_source: dict[str, dict] = {}
     for key, src in SOURCES.items():
         if src["format"] == "portal":
@@ -365,10 +366,14 @@ def refresh_all(cache_path: Path, fetched: dict[str, str] | None = None) -> dict
         added = 0
         for r in recs:
             dom = _domain(r["search"]["url"])
-            if dom and dom in seen_domains:
+            key = f"{dom}|{slug(r['name'], r['search']['url'])}" if dom else r["id"]
+            if key in seen_domains:
                 continue
-            if dom:
-                seen_domains.add(dom)
+            seen_domains.add(key)
+            if r["id"] in seen_ids:
+                r["id"] = _unique_id(r["id"], seen_ids)
+            else:
+                seen_ids.add(r["id"])
             all_recs.append(r)
             added += 1
         entry = {"jurisdiction": src["jurisdiction"], "format": src["format"], "url": used_url,

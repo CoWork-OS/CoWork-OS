@@ -2810,7 +2810,8 @@ export interface AgentConfig {
   gatewaySenderRef?: string;
   /**
    * Set by the gateway router (never accepted from the renderer): who asked for this session
-   * in a chat, unless that is known to be the owner. For display and queue order only.
+   * in a chat, unless that is known to be the owner. For display and queue order only. It goes
+   * with the work to helpers and to another agent, and not to a branch.
    */
   gatewayRequester?: import("./gateway-requester").GatewayRequester;
   /** Trigger, gateway chat and thread identifiers of the task's origin (see TaskOriginRefs). */

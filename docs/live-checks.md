@@ -21,6 +21,15 @@ The checks run the compiled app, so an old build tests old code.
 
 Many of the `qa:` npm scripts build first. To run several checks, build once and call the scripts directly, as below.
 
+### Run them side by side, without a lock
+
+Checks need no lock and no turn. Each run has its own profile, its own ports on `127.0.0.1` and its own scripted model, so several sessions can build and run checks at the same time. Don't wait for another session's check, and don't write a script that does. Two things are still shared:
+
+- **The checkout.** A build replaces `dist/`, so use one checkout per session, and don't build in it while a check runs from it.
+- **The pictures.** Give each run its own `--shots` folder. The `/tmp/…` folders below are examples; two sessions that use the same one overwrite each other's pictures.
+
+Two rows need the computer to themselves and say so: the always-on inbox check, which opens the development app, and the speed measurements. Start long work that fills the processor, such as a local language model, with `nice -n 15`, so that checks beside it go first.
+
 ## 2. Run the check that covers it
 
 Pick the rows that match your change, not the whole table. Most take under a minute. A row can match by name and still never reach your code; then use step 3 as well.

@@ -5833,7 +5833,13 @@ export class AgentDaemon extends EventEmitter {
       : await planForkCheckout(this, sourceTask, params.rerun?.before);
     // A branch of a second opinion is a conversation of its own, not another review.
     // Nor was it started from the session this one was, unless it is this one run again.
-    const { secondOpinion: _review, startedFrom, ...copiedConfig } = sourceTask.agentConfig ?? {};
+    // And nobody in a chat waits for it: the person there asked for the original.
+    const {
+      secondOpinion: _review,
+      gatewayRequester: _requester,
+      startedFrom,
+      ...copiedConfig
+    } = sourceTask.agentConfig ?? {};
     const sourceAgentConfig = sourceTask.agentConfig && {
       ...copiedConfig,
       ...(params.rerun && startedFrom ? { startedFrom } : {}),

@@ -331,11 +331,8 @@ export function attentionActorForTask(task: Task, context: AttentionTaskContext)
 }
 
 export function attentionOriginForTask(task: Task): AttentionOrigin {
-  // First, so a helper's request names the person its session works for. A branch the user made
-  // copies the session's settings, but nobody in the chat waits for it.
-  const requester = task.branchFromTaskId
-    ? undefined
-    : parseGatewayRequester(task.agentConfig?.gatewayRequester);
+  // First, so a helper's request names the person its session works for.
+  const requester = parseGatewayRequester(task.agentConfig?.gatewayRequester);
   if (requester) {
     return { kind: "person", label: `Asked by ${describeGatewayRequester(requester)}` };
   }

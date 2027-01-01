@@ -1,4 +1,7 @@
 import { useId, type ReactNode } from "react";
+import { ColorThemePicker } from "./ColorThemePicker";
+import { LookWindow } from "./LookWindow";
+import { useActiveColorTheme } from "../state/color-theme-store";
 import type { AccentColor, ThemeMode, UiDensity, VisualTheme } from "../../shared/types";
 import { ACCENT_COLORS } from "../../shared/types";
 import { useText } from "../i18n";
@@ -28,24 +31,6 @@ function LookGroup({ title, children }: { title: string; children: ReactNode }) 
       <h3 id={titleId}>{title}</h3>
       <div className="look-options">{children}</div>
     </section>
-  );
-}
-
-/** A small drawing of the app window: rail, sidebar, and a conversation with its message box. */
-function LookWindow({ look }: { look: string }) {
-  return (
-    <span className={`look-window ${look}`}>
-      <span className="look-sidebar">
-        <i />
-        <i />
-        <i />
-      </span>
-      <span className="look-main">
-        <i />
-        <i />
-        <span className="look-composer" />
-      </span>
-    </span>
   );
 }
 
@@ -92,6 +77,8 @@ export function AppearanceSettings({
   onTypographyChange,
 }: AppearanceSettingsProps) {
   const t = useText(appearance);
+  const colorTheme = useActiveColorTheme();
+  const themeSetsAccent = visualTheme !== "calm" && colorTheme !== null;
   const isMac = window.electronAPI?.getPlatform?.() === "darwin";
 
   return (
@@ -133,8 +120,13 @@ export function AppearanceSettings({
         </LookGroup>
       </div>
 
+      <ColorThemePicker themeMode={themeMode} onThemeChange={onThemeChange} />
+
       <section className="settings-group">
-        <SettingsRow label={t("accentColor")} hint={t(`accent.${accentColor}`)}>
+        <SettingsRow
+          label={t("accentColor")}
+          hint={themeSetsAccent ? t("accentFromTheme") : t(`accent.${accentColor}`)}
+        >
           <div className="accent-swatches" role="group" aria-label={t("accentColor")}>
             {ACCENT_COLORS.map((color) => (
               <button

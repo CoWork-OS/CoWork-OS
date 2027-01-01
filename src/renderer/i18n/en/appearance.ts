@@ -12,6 +12,7 @@ export const appearance = defineMessages("appearance", {
   visualStyleModern: "Modern",
 
   accentColor: "Accent color",
+  accentFromTheme: "Your color theme sets this. Choose Standard to use an accent color.",
   "accent.cyan": "Cyan",
   "accent.blue": "Blue",
   "accent.purple": "Purple",
@@ -21,6 +22,28 @@ export const appearance = defineMessages("appearance", {
   "accent.green": "Green",
   "accent.teal": "Teal",
   "accent.coral": "Coral",
+
+  colorThemes: "Color themes",
+  colorThemesLight: "Color theme for light mode",
+  colorThemesDark: "Color theme for dark mode",
+  colorThemeStandard: "Standard",
+  "colorTheme.paper": "Paper",
+  "colorTheme.mist": "Mist",
+  "colorTheme.harbor": "Harbor",
+  "colorTheme.ember": "Ember",
+  "colorTheme.contrast-light": "High contrast",
+  "colorTheme.contrast-dark": "High contrast",
+  colorThemeImport: "Import a theme…",
+  colorThemeImportHint:
+    "Use a VS Code color theme file. In VS Code, run “Developer: Generate Color Theme From Current Settings” and save the result as a .json file.",
+  colorThemeRemove: "Remove {name}",
+  colorThemeAdded: "Added {name}.",
+  colorThemeNotATheme: "This file has no VS Code color theme in it.",
+  colorThemeNeedsAnotherFile:
+    "This theme builds on another file. Import a complete theme file instead.",
+  colorThemeTooLarge: "This file is too large for a color theme.",
+  colorThemeTooMany: "You have {count} imported themes. Remove one first.",
+  colorThemeSaveFailed: "Couldn’t save the color theme. Changes apply to this window only.",
 
   typography: "Typography",
   typographyReset: "Reset to defaults",

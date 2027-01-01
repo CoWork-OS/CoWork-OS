@@ -1,3 +1,4 @@
+import { normalizeColorThemes } from "../../shared/color-themes";
 import { normalizeTypography } from "../../shared/typography";
 import type { ElectronAPI } from "../../electron/preload";
 import type {
@@ -2464,6 +2465,9 @@ function sanitizeBrowserAppearance(value: Record<string, unknown>): Partial<Appe
     result.timelineVerbosity = value.timelineVerbosity;
   }
   if (value.typography !== undefined) result.typography = normalizeTypography(value.typography);
+  if (value.colorThemes !== undefined) {
+    result.colorThemes = normalizeColorThemes(value.colorThemes);
+  }
   if (value.commandOutputStyle === "terminal" || value.commandOutputStyle === "minimal") {
     result.commandOutputStyle = value.commandOutputStyle;
   }

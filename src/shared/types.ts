@@ -57,6 +57,7 @@ export type RunningSendMode = "steer" | "queue";
 
 export interface AppearanceSettings {
   typography?: import("./typography").Typography;
+  colorThemes?: import("./color-themes").ColorThemeSettings;
   themeMode: ThemeMode;
   visualTheme: VisualTheme;
   accentColor: AccentColor;

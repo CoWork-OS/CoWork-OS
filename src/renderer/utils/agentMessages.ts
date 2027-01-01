@@ -19,8 +19,7 @@ export type MessageKey =
   | "verifying"
   | "verifyPassed"
   | "verifyFailed"
-  | "retrying"
-  | "disclaimer";
+  | "retrying";
 
 /**
  * Context for generating personalized messages
@@ -404,7 +403,6 @@ const PERSONA_MESSAGE_OVERRIDES: Partial<Record<PersonaId, Partial<Record<Messag
     verifyPassed: "Looks good.",
     verifyFailed: "Not quite right yet.",
     retrying: "Trying again (attempt {n}).",
-    disclaimer: "CoWork OS can make mistakes. Please check anything important.",
   },
 };
 
@@ -429,7 +427,6 @@ const MESSAGES: Record<PersonalityId, Record<MessageKey, string>> = {
     verifyPassed: "Verification passed.",
     verifyFailed: "Verification failed.",
     retrying: "Retrying (attempt {n}).",
-    disclaimer: "CoWork OS can make mistakes. Please verify important information.",
   },
   friendly: {
     placeholder: "What's up?",
@@ -448,7 +445,6 @@ const MESSAGES: Record<PersonalityId, Record<MessageKey, string>> = {
     verifyPassed: "Looks good!",
     verifyFailed: "Not quite right.",
     retrying: "Trying again (#{n}).",
-    disclaimer: "{agentName} can make mistakes. Double-check anything important!",
   },
   concise: {
     placeholder: "Task?",
@@ -467,7 +463,6 @@ const MESSAGES: Record<PersonalityId, Record<MessageKey, string>> = {
     verifyPassed: "Passed.",
     verifyFailed: "Failed.",
     retrying: "Retry #{n}.",
-    disclaimer: "{agentName} may err. Verify.",
   },
   creative: {
     placeholder: "What shall we dream up?",
@@ -486,7 +481,6 @@ const MESSAGES: Record<PersonalityId, Record<MessageKey, string>> = {
     verifyPassed: "It shines!",
     verifyFailed: "Needs refinement.",
     retrying: "A fresh canvas (take {n}).",
-    disclaimer: "{agentName} is creative, not infallible. Verify the important bits.",
   },
   technical: {
     placeholder: "Enter command.",
@@ -505,7 +499,6 @@ const MESSAGES: Record<PersonalityId, Record<MessageKey, string>> = {
     verifyPassed: "Verification: PASS.",
     verifyFailed: "Verification: FAIL.",
     retrying: "Retry attempt {n}.",
-    disclaimer: "{agentName} output may contain errors. Validate critical data.",
   },
   casual: {
     placeholder: "So, what are we doing?",
@@ -524,7 +517,6 @@ const MESSAGES: Record<PersonalityId, Record<MessageKey, string>> = {
     verifyPassed: "We good.",
     verifyFailed: "Hmm, not quite.",
     retrying: "Round {n}, fight!",
-    disclaimer: "{agentName} isn't perfect. Double-check the important stuff.",
   },
   custom: {
     placeholder: "What should we work on?",
@@ -543,7 +535,6 @@ const MESSAGES: Record<PersonalityId, Record<MessageKey, string>> = {
     verifyPassed: "Passed.",
     verifyFailed: "Failed.",
     retrying: "Retrying ({n}).",
-    disclaimer: "CoWork OS can make mistakes. Please verify important information.",
   },
 };
 

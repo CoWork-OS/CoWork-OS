@@ -239,6 +239,7 @@ import { APPLICATION_DECISION_PREFIX, resolveApplicationInput } from "./tools/ap
 import { AnnotationResultService } from "../annotations/AnnotationResultService";
 import { RevisionSnapshotStore } from "../annotations/revision-snapshots";
 import { TurnChangeJournal, type TurnStart } from "../turn-changes/turn-change-journal";
+import { placeFollowUpsWhereRead, turnOpenedAt } from "../../shared/person-follow-ups";
 import { mayEndTurn, SessionOutputRecorder } from "../file-hub/SessionOutputRecorder";
 import type {
   TurnFileRevertResult,
@@ -5796,7 +5797,8 @@ export class AgentDaemon extends EventEmitter {
         "A second opinion from Claude Code can't be forked. Ask it more here, or open a side chat.",
       );
     }
-    const sourceEvents = this.getTaskEventsForReplay(sourceTask.id);
+    // As the conversation shows it: what was said while a message waited comes before it.
+    const sourceEvents = placeFollowUpsWhereRead(this.getTaskEventsForReplay(sourceTask.id));
     const explicitPrompt =
       typeof params.prompt === "string" && params.prompt.trim().length > 0
         ? params.prompt.trim()
@@ -21444,7 +21446,7 @@ export class AgentDaemon extends EventEmitter {
   private turnStartsFor(taskId: string): TurnStart[] {
     return this.eventRepo
       .findByTaskIdAndTypes(taskId, ["user_message"])
-      .map((event) => ({ key: event.id, at: event.timestamp }));
+      .map((event) => ({ key: event.id, at: turnOpenedAt(event) }));
   }
 
   private workspacePathForTask(taskId: string): string | undefined {

@@ -1,5 +1,6 @@
 import type { TaskEvent } from "../../shared/types";
 import { normalizeTaskEventToTimelineV2 } from "../../shared/timeline-v2";
+import { placeFollowUpsWhereRead } from "../../shared/person-follow-ups";
 
 /**
  * Build a canonical timeline v2 stream for renderer surfaces.
@@ -8,7 +9,7 @@ import { normalizeTaskEventToTimelineV2 } from "../../shared/timeline-v2";
 export function normalizeEventsForTimelineUi(events: TaskEvent[]): TaskEvent[] {
   const seqByTask = new Map<string, number>();
 
-  return events.map((event, index) => {
+  const normalizedEvents = events.map((event, index) => {
     const taskId =
       typeof event.taskId === "string" && event.taskId.trim().length > 0
         ? event.taskId
@@ -48,4 +49,5 @@ export function normalizeEventsForTimelineUi(events: TaskEvent[]): TaskEvent[] {
       id: typeof event.id === "string" && event.id.trim().length > 0 ? event.id : normalized.id,
     } as TaskEvent;
   });
+  return placeFollowUpsWhereRead(normalizedEvents);
 }

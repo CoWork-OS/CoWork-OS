@@ -4,6 +4,7 @@ import { ArrowUp } from "lucide-react";
 import type { QuotedAssistantMessage, RunningSendMode } from "../../../shared/types";
 import { isAlternateSendChord, runningSendHint } from "../../utils/running-send";
 import { createSelectionQuote, getSelectionReplySource } from "./selection-reply";
+import "./selection-reply.css";
 
 const HIGHLIGHT_NAME = "cowork-reply-quote";
 const POPOVER_GAP = 8;
@@ -11,6 +12,7 @@ const POPOVER_GAP = 8;
 interface SelectionReplyState {
   range: Range;
   quote: QuotedAssistantMessage;
+  source: HTMLElement;
 }
 
 interface PopoverPosition {
@@ -33,9 +35,20 @@ function computePosition(rect: DOMRect, menu: HTMLElement): PopoverPosition {
 interface SelectionReplyPopoverProps {
   /** Scroll container holding the conversation; selections outside it are ignored. */
   containerRef: React.RefObject<HTMLElement | null>;
-  agentName: string;
-  /** Sends the reply with its quote. Resolves false when the message was not accepted. */
-  onReply: (reply: string, quote: QuotedAssistantMessage, alternate: boolean) => Promise<boolean>;
+  /** Who wrote the text; asked for the selected one where several agents write. */
+  agentName: string | ((source: HTMLElement) => string);
+  /**
+   * Sends the reply with its quote. Resolves false, or the reason in words, when the message was
+   * not accepted.
+   */
+  onReply: (
+    reply: string,
+    quote: QuotedAssistantMessage,
+    alternate: boolean,
+    source: HTMLElement,
+  ) => Promise<boolean | string>;
+  /** What sending does, under the reply. */
+  note?: (source: HTMLElement) => string;
   onAskInSideChat?: (quote: QuotedAssistantMessage) => void;
   runningMode?: RunningSendMode;
   isMac?: boolean;
@@ -45,6 +58,7 @@ export function SelectionReplyPopover({
   containerRef,
   agentName,
   onReply,
+  note,
   onAskInSideChat,
   runningMode,
   isMac = false,
@@ -91,7 +105,11 @@ export function SelectionReplyPopover({
         setComposing(false);
         setReply("");
         setError(null);
-        setState({ range: found.range, quote: createSelectionQuote(found.text, found.source) });
+        setState({
+          range: found.range,
+          quote: createSelectionQuote(found.text, found.source),
+          source: found.source,
+        });
       }, 0);
     };
     document.addEventListener("contextmenu", cancelSelection, true);
@@ -148,7 +166,7 @@ export function SelectionReplyPopover({
     };
   }, [state, composing]);
 
-  // Follow the selection while the conversation scrolls or the window resizes.
+  // Follow the selection while its container scrolls or changes, or the window resizes.
   useLayoutEffect(() => {
     if (!state) return;
     const update = () => {
@@ -158,6 +176,8 @@ export function SelectionReplyPopover({
       const container = containerRef.current?.getBoundingClientRect();
       // Hide while the quoted text is scrolled out of view (or its row was virtualized away).
       const detached = rect.width === 0 && rect.height === 0;
+      // A reply being written stays where it is when its text leaves the page for good.
+      if (detached && composing) return;
       const scrolledOut =
         container !== undefined && (rect.bottom < container.top || rect.top > container.bottom);
       setPosition(detached || scrolledOut ? null : computePosition(rect, menu));
@@ -166,6 +186,8 @@ export function SelectionReplyPopover({
     const observer = new ResizeObserver(update);
     if (popoverRef.current) observer.observe(popoverRef.current);
     const container = containerRef.current;
+    // Text can come in above the selection and push it down.
+    for (const content of container?.children ?? []) observer.observe(content);
     container?.addEventListener("scroll", update, { passive: true });
     window.addEventListener("resize", update);
     return () => {
@@ -184,12 +206,12 @@ export function SelectionReplyPopover({
       setIsSending(true);
       setError(null);
       try {
-        const accepted = await onReply(text, state.quote, alternate);
-        if (accepted) {
+        const accepted = await onReply(text, state.quote, alternate, state.source);
+        if (accepted === true) {
           window.getSelection()?.removeAllRanges();
           close();
         } else {
-          setError("Couldn't send the reply. Try again.");
+          setError(accepted || "Couldn't send the reply. Try again.");
         }
       } catch {
         setError("Couldn't send the reply. Try again.");
@@ -202,15 +224,14 @@ export function SelectionReplyPopover({
   );
 
   if (!state) return null;
+  const name = typeof agentName === "string" ? agentName : agentName(state.source);
   return createPortal(
     <div
       ref={popoverRef}
       className={`selection-reply-popover ${composing ? "is-composing" : "is-choosing"}`}
       style={position ? { top: position.top, left: position.left } : { visibility: "hidden" }}
       role={composing ? "dialog" : "group"}
-      aria-label={
-        composing ? `Reply to ${agentName} about the selected text` : "Selected text actions"
-      }
+      aria-label={composing ? `Reply to ${name} about the selected text` : "Selected text actions"}
       onMouseDown={composing ? undefined : (event) => event.preventDefault()}
     >
       {!composing ? (
@@ -242,8 +263,8 @@ export function SelectionReplyPopover({
               className="selection-reply-input"
               rows={1}
               value={reply}
-              placeholder={`Reply to ${agentName}`}
-              aria-label={`Reply to ${agentName}`}
+              placeholder={`Reply to ${name}`}
+              aria-label={`Reply to ${name}`}
               disabled={isSending}
               onChange={(event) => setReply(event.target.value)}
               onKeyDown={(event) => {
@@ -267,6 +288,7 @@ export function SelectionReplyPopover({
           {runningMode && (
             <div className="running-send-hint">{runningSendHint(runningMode, isMac)}</div>
           )}
+          {note && <div className="selection-reply-note">{note(state.source)}</div>}
           {error ? (
             <div role="alert" className="selection-reply-error">
               {error}

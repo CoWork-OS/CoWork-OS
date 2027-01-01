@@ -21,6 +21,7 @@ import {
   mentionAt,
   messagePieces,
   messagePreview,
+  quoteMessage,
   openQuestions,
   seatsToHandOver,
   shortModelName,
@@ -82,6 +83,12 @@ describe("names", () => {
     expect(claimName("path:", "research")).toBe("The whole project folder");
     expect(claimName("path:", "general")).toBe("The whole project folder");
     expect(claimName("mac-gpu")).toBe("This computer's graphics card");
+  });
+});
+
+describe("a quote", () => {
+  it("marks every line of the agent's words and leaves the person's own after them", () => {
+    expect(quoteMessage("One.\n\nTwo.", "Why two?")).toBe("> One.\n>\n> Two.\n\nWhy two?");
   });
 });
 

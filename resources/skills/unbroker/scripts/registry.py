@@ -148,7 +148,7 @@ def _build(row: list[str], cm: dict[str, int], jurisdiction: str = "US-CA",
         notes += (" FCRA-regulated: some data is credit-reporting data with separate rules -- deletion "
                   "may be limited; a consumer report dispute/security-freeze may apply instead.")
     return {
-        "id": slug(name, website),
+        "id": _unique_id(slug(name, website), seen_ids),
         "name": name or _domain(website),
         "dba": dba or None,
         "category": "data_broker",
@@ -212,6 +212,14 @@ def parse(csv_text: str, jurisdiction: str = "US-CA", has_drop: bool = True) -> 
     return out
 
 
+def _unique_id(base: str, seen_ids: set[str]) -> str:
+    cand, n = base, 2
+    while cand in seen_ids:
+        cand = f"{base}-{n}"; n += 1
+    seen_ids.add(cand)
+    return cand
+
+
 def parse_snapshot(json_text: str, state: str) -> list[dict]:
     """Parse the OR/TX records out of the F*ck Data Brokers snapshot (pure, offline).
 
@@ -226,6 +234,7 @@ def parse_snapshot(json_text: str, state: str) -> list[dict]:
     jurisdiction = f"US-{state.upper()}"
     out: list[dict] = []
     seen: set[str] = set()
+    seen_ids: set[str] = set()
     for key, row in brokers.items():
         if not key.startswith(f"{state}-"):
             continue
@@ -240,17 +249,17 @@ def parse_snapshot(json_text: str, state: str) -> list[dict]:
         email = _norm(row.get("email") or "")
         rights = _norm(row.get("rights_url") or "")
         dom = _domain(website)
-        if dom and dom in seen:
+        dedupe_key = f"{dom}|{slug(name, website)}" if dom else slug(name, website)
+        if dedupe_key in seen:
             continue
-        if dom:
-            seen.add(dom)
+        seen.add(dedupe_key)
         notes = (f"Registered {state.upper()} data broker, from a dated third-party snapshot "
                  f"(captured {meta.get('captured') or 'unknown'}; official registry: "
                  f"{meta.get('page') or ''}). No one-shot delete portal in {state.upper()}; "
                  "send a state-law deletion request to the contact email. The snapshot is "
                  "not a live official export, so verify the route before relying on it.")
         out.append({
-            "id": slug(name, website),
+            "id": _unique_id(slug(name, website), seen_ids),
             "name": name or dom,
             "dba": None,
             "category": "data_broker",

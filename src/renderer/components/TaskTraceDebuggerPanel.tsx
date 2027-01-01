@@ -11,7 +11,7 @@ import "./task-trace-debugger.css";
 import ReactMarkdown, { type Components } from "react-markdown";
 import { Copy, ExternalLink, RefreshCw, Search } from "lucide-react";
 import remarkBreaks from "remark-breaks";
-import remarkGfm from "remark-gfm";
+import { remarkGfm } from "../utils/remark-gfm";
 import type {
   ListTaskTraceRunsRequest,
   TaskTraceRunDetail,

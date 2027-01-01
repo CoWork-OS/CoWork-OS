@@ -3,7 +3,7 @@ import { NoticeActions, NoticeMessage } from "./TaskNotice/TaskNotice";
 import { useEffect, useId, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { remarkGfm } from "../utils/remark-gfm";
 
 import { AWAITING_EVENT_REASON } from "../../shared/run-outcome";
 import { fixUnclosedBold } from "../utils/markdown-inline-lists";

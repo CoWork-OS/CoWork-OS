@@ -815,8 +815,11 @@ export function buildUnlinkedSourceCellsFinding(cells: UnlinkedSourceCell[]): st
 /** Link targets of the Markdown links in a text, without any sandbox: or file:// prefix. */
 export function extractMarkdownLinkTargets(text: string): string[] {
   const targets: string[] = [];
-  for (const match of String(text || "").matchAll(/\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)) {
-    let target = match[1];
+  // A path may have spaces, with or without the angle brackets Markdown asks for.
+  for (const match of String(text || "").matchAll(
+    /\]\([ \t]*(?:<([^<>\n]+)>|([^)\s<>](?:[^)\n<>]*?[^)\s<>])??))(?:[ \t]+"[^"\n]*")?[ \t]*\)/g,
+  )) {
+    let target = match[1] ?? match[2];
     try {
       target = decodeURI(target);
     } catch {

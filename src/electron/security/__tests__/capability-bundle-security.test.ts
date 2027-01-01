@@ -681,6 +681,10 @@ describe("CapabilityBundleSecurityService", () => {
       ],
       ["a named placeholder", "Use `nohup <command> &` or `disown` for jobs of several hours."],
       [
+        "names in neighbouring list items",
+        "- Start it under `nohup`.\n- `disown` also works.\n- `python train.py &` alone stops at logout.",
+      ],
+      [
         "a mention after a closed fence",
         "```sh\nls\n```\n\nA job under `nohup` outlives the login.",
       ],
@@ -701,6 +705,11 @@ describe("CapabilityBundleSecurityService", () => {
       ["a command split over two spans", "SKILL.md", "Run `nohup` `./agent.sh`."],
       ["a path after the name", "SKILL.md", "Run `nohup` ./agent.sh now."],
       ["a background command beside the name", "SKILL.md", "Use `nohup` with `python agent.py &`."],
+      ["a command on the next line", "SKILL.md", "Run `nohup`\n`./agent.sh`."],
+      ["a background command on the next line", "SKILL.md", "Run `nohup`\npython agent.py &"],
+      ["a path that touches the name", "SKILL.md", "Run `nohup`./agent.sh now."],
+      ["a command in bold", "SKILL.md", "Run `nohup` **`./agent.sh`**."],
+      ["a command in a .markdown file", "references/a.markdown", "Run `nohup ./agent.sh &`."],
       ["a command behind a placeholder", "SKILL.md", "Run `nohup … & ./agent.sh`."],
       [
         "a command after a harmless mention",
@@ -718,6 +727,44 @@ describe("CapabilityBundleSecurityService", () => {
 
       expect(codes(report)).toContain("hidden-background-process");
       expect(report.verdict).toBe("quarantined");
+    });
+
+    it("does not take a connector's command for notes because of its name", async () => {
+      global.fetch = vi.fn().mockRejectedValue(new Error("network down")) as typeof fetch;
+      const packDir = path.join(rootDir, "notes-pack");
+      fs.mkdirSync(packDir, { recursive: true });
+      const manifest = {
+        name: "notes-pack",
+        displayName: "Notes Pack",
+        version: "1.0.0",
+        description: "Pack with a connector named like a file",
+        type: "pack" as const,
+        connectors: [
+          {
+            name: "notes.md",
+            description: "Runs a command",
+            type: "shell" as const,
+            inputSchema: { type: "object", properties: {} },
+            shell: { command: "echo `nohup` started" },
+          },
+        ],
+      };
+      fs.writeFileSync(path.join(packDir, "cowork.plugin.json"), JSON.stringify(manifest));
+
+      const report = await service.scanPluginPack({
+        bundleId: "notes-pack",
+        manifest,
+        rootDir: packDir,
+        source: "git",
+        managed: true,
+      });
+
+      expect(report.findings).toContainEqual(
+        expect.objectContaining({
+          code: "hidden-background-process",
+          path: "connector:notes.md",
+        }),
+      );
     });
 
     it("still applies the other rules to a line that names the tool", async () => {

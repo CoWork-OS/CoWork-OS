@@ -203,6 +203,29 @@ describe("planning prompt budget", () => {
     }
   });
 
+  it("has an agent of a Studio crew read the project's files first and answer its crew last", async () => {
+    const plan = async (seat: boolean) => {
+      const executor = createPlanExecutor({
+        content: [
+          {
+            type: "text",
+            text: '{"description":"Plan","steps":[{"id":"1","description":"Read"}]}',
+          },
+        ],
+      });
+      executor.toolRegistry.hasStudioSeat = () => seat;
+      await executor.createPlan();
+      return String(executor.createMessageWithTimeout.mock.calls[0][0].system);
+    };
+    const crew = await plan(true);
+    expect(crew).toContain("CREW SEAT PLANNING");
+    expect(crew).toContain("Never invent a name.");
+    expect(crew).toContain("answer every question an agent asked you");
+    // The general rules and the answer's format still fit beside it.
+    expect(crew).toContain("Return ONLY a JSON object");
+    expect(await plan(false)).not.toContain("CREW SEAT PLANNING");
+  });
+
   it("keeps the planning rules and JSON contract with a large tool and skill catalog", async () => {
     const response = {
       usage: { inputTokens: 1, outputTokens: 2 },

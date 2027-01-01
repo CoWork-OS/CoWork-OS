@@ -21,7 +21,7 @@ import {
 } from "../../../shared/studio";
 import type { CrewRental } from "../contracts";
 import { doubtOf, fitLines } from "./briefing";
-import { clipText, clockTime, oneLine } from "./message-text";
+import { clipText, clockTime, oneLine, pickedFrames } from "./message-text";
 
 export const TOOL_TEXT_LIMIT = 6_000;
 const LOG_TAIL = 2_000;
@@ -112,6 +112,8 @@ function shotLines(input: StatusInput, room: number): string[] {
 
 export function jobFramesText(job: StudioJob): string {
   if (!job.frames) return "";
+  const picked = pickedFrames(job);
+  if (picked) return `${picked.done} of the frames ${picked.start}-${picked.end}`;
   const total = Math.max(0, job.frames.end - job.frames.start + 1);
   return `${job.framesDone ?? "?"}/${total} frames`;
 }

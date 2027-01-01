@@ -80,10 +80,29 @@ export function jobEndNotice(job: StudioJob): Parameters<CrewPort["system"]>[0] 
   };
 }
 
+/**
+ * A finished job with only some frames of its range. Only the first and the last frame are known, so
+ * a job for frames 125, 165 and 250 looks like one that stopped early; its command ended well.
+ */
+export function pickedFrames(
+  job: StudioJob,
+): { done: number; start: number; end: number } | undefined {
+  const { frames, framesDone: done } = job;
+  if (job.state !== "finished" || !frames || !done) return undefined;
+  return done < frames.end - frames.start + 1
+    ? { done, start: frames.start, end: frames.end }
+    : undefined;
+}
+
 function describeEndedJob(job: StudioJob): string {
   const name = `The ${job.frames ? "render" : "job"} "${job.name}" on ${job.machineName}`;
   const total = job.frames ? job.frames.end - job.frames.start + 1 : 0;
-  const frames = total > 0 ? ` ${job.framesDone ?? 0} of ${total} frames are done.` : "";
+  const picked = pickedFrames(job);
+  const frames = picked
+    ? ` ${picked.done} of the frames ${picked.start} to ${picked.end} ${picked.done === 1 ? "is" : "are"} there. That is complete if the job was to draw only some of them.`
+    : total > 0
+      ? ` ${job.framesDone ?? 0} of ${total} frames are done.`
+      : "";
   switch (job.state) {
     case "finished":
       return `${name} is over.${frames}`;

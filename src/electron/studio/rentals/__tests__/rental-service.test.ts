@@ -189,6 +189,42 @@ describe("renting", () => {
     expect(await startup()).toBe("ready");
   });
 
+  it("tells the crew's side how far a machine is, without an address, and once that it is ready", async () => {
+    const ready: string[] = [];
+    const service = world.window({ machineReady: async (id) => void ready.push(id) });
+    await service.rent(rentInput);
+    world.now += 20_000;
+    await service.tick();
+    expect(service.forCrew("film", [])).toEqual([
+      {
+        name: "Render box",
+        state: "starting",
+        startup: "address",
+        endsAt: T0 + 5 * HOUR,
+        // Lambda keeps no end, so the planned one is only a plan.
+        endedBy: "nobody",
+      },
+    ]);
+    world.now += 5 * MINUTE;
+    world.lambda.boot();
+    await service.tick(true);
+    await service.tick(true);
+    const [machine] = world.settings.machines;
+    expect(ready).toEqual([machine.id]);
+    const shown = service.forCrew("film", []);
+    expect(shown).toMatchObject([{ state: "ready", machineId: machine.id }]);
+    expect(JSON.stringify(shown)).not.toMatch(/198\.51|i-1|cowork-|ed25519/);
+  });
+
+  it("keeps the rental of another project from a crew it was not opened to", async () => {
+    world.store.api.getFilm = async (id) => ({ id, kind: "film", name: id }) as never;
+    const { service } = await readyMachine({ filmId: "other" });
+    const [machine] = world.settings.machines;
+    expect(service.forCrew("film", [])).toEqual([]);
+    expect(service.forCrew("film", [machine.id])).toHaveLength(1);
+    expect(service.forCrew("other", [])).toHaveLength(1);
+  });
+
   it("does not wait for a steady connection for ever, since the machine costs money", async () => {
     const service = world.window();
     await service.rent(rentInput);

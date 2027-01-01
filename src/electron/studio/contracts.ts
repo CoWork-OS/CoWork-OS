@@ -35,6 +35,7 @@ import type {
   StudioRemoteFiles,
   StudioPullResult,
   StudioRental,
+  StudioRentalStartup,
   StudioRentInput,
   StudioRuntime,
   StudioSeat,
@@ -366,7 +367,21 @@ export interface MachinePort {
   alerts(): StudioAlert[];
 }
 
+/** A rented machine as the agents of a project may know it: no address, key or cost. */
+export interface CrewRental {
+  name: string;
+  /** Once it was saved as a GPU machine. */
+  machineId?: string;
+  state: "starting" | "ready" | "ending";
+  startup?: StudioRentalStartup;
+  endsAt: number;
+  /** What ends it then: nothing at all where the provider keeps no end and a person rented it. */
+  endedBy: "time" | "cost" | "nobody";
+}
+
 export interface RentalPort {
+  /** Open rentals for a project, and those of machines that were opened to its crew. */
+  forCrew(projectId: string, machineIds: readonly string[]): CrewRental[];
   rentals(): Promise<StudioRental[]>;
   rentalOfMachine(machineId: string): StoredRental | undefined;
   clouds(): Promise<StudioCloudAccount[]>;

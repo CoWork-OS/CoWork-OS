@@ -35,6 +35,7 @@ import {
 import { NamedMutexManager } from "../../security/concurrency";
 import { createLogger } from "../../utils/logger";
 import type {
+  CrewRental,
   FilmPort,
   MachinePort,
   RentalPort,
@@ -241,6 +242,8 @@ export interface RentalServiceDeps extends StudioBase {
   rentalEnded?: (rentalId: string) => Promise<void>;
   /** Tells the person about a machine a session rented, wherever they are in the app. */
   tellPerson?: (taskId: string, alert: StudioAlert) => void;
+  /** A machine finished starting and can take work. */
+  machineReady?: (machineId: string) => Promise<void>;
   /** Called when the computer woke up. */
   onResume?: (listener: () => void) => () => void;
   /** Waits between requests to one provider. */
@@ -810,14 +813,20 @@ export class RentalService implements RentalPort, StudioPart {
     if (answers === "yes" && !entry.rental.recovered && !(await this.isSteady(id, machineId)))
       return;
     this.answeredSince.delete(id);
-    await this.ledger.change(id, (fresh) =>
-      fresh.rental.state === "starting"
+    let started = false;
+    await this.ledger.change(id, (fresh) => {
+      started = fresh.rental.state === "starting";
+      return started
         ? {
             notes: { startup: undefined },
             rental: { state: "ready", readyAt: fresh.rental.readyAt ?? this.deps.now() },
           }
-        : null,
-    );
+        : null;
+    });
+    if (!started) return;
+    await this.deps.machineReady?.(machineId).catch((error) => {
+      log.warn("The crew could not be told about a machine that is ready:", error);
+    });
   }
 
   /**
@@ -1952,6 +1961,33 @@ export class RentalService implements RentalPort, StudioPart {
   }
 
   // ---- The list ------------------------------------------------------------------------------------
+
+  forCrew(projectId: string, machineIds: readonly string[]): CrewRental[] {
+    return this.ledger.open().flatMap((entry) => {
+      const { rental, notes, endOrder } = entry;
+      const isOpen = rental.machineId !== undefined && machineIds.includes(rental.machineId);
+      // One for another project, or one a session rented for itself, is no business of this crew.
+      const isTheirs = !notes.task && (!rental.filmId || rental.filmId === projectId);
+      if (rental.state === "stopped" || !(isOpen || isTheirs)) return [];
+      const endsItself = this.endsItself(rental.cloud);
+      const budgetEnd = budgetStopAt(entry, this.deps.now());
+      // Also where the provider watches the cost by itself, the money can be used up first.
+      const endsAt = budgetEnd ?? (endsItself ? agreedEnd(rental, false) : rental.endsAt);
+      // A budget stops a moment ahead of either limit, so that alone means nothing.
+      const isCost = endsAt < rental.endsAt - (budgetEnd === undefined ? 0 : STOP_AHEAD_MS);
+      const isEnding = rental.state === "ending" || endOrder !== undefined;
+      return [
+        {
+          name: rental.name,
+          ...(rental.machineId ? { machineId: rental.machineId } : {}),
+          state: isEnding ? "ending" : rental.state === "ready" ? "ready" : "starting",
+          ...(notes.startup ? { startup: notes.startup } : {}),
+          endsAt,
+          endedBy: budgetEnd === undefined && !endsItself ? "nobody" : isCost ? "cost" : "time",
+        },
+      ];
+    });
+  }
 
   async rentals(): Promise<StudioRental[]> {
     const since = this.deps.now() - SHOWN_MS;

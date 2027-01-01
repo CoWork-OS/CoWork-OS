@@ -37,6 +37,7 @@ import type {
   LocalRuntime,
   MachinePort,
   PersonPermit,
+  RentalPort,
   ServerAgentPort,
   SessionPort,
   StoredSeat,
@@ -57,6 +58,7 @@ import {
   formatMessages,
   handoverId,
   includesOutsideText,
+  machineOpenedText,
   oneLine,
 } from "./message-text";
 import { GO_ON_MESSAGE, goesOnAfterPause, inATurn, PAUSE_NOTE, type PauseAsk } from "./pause";
@@ -112,6 +114,7 @@ export interface CrewDeps extends StudioBase {
   machines: MachinePort;
   servers: ServerAgentPort;
   sessions: SessionPort;
+  rentals: Pick<RentalPort, "forCrew">;
   /** Sends the open notes of a cut as one text and marks them. `FilmService` fits. */
   notes: {
     sendOpenNotes(filmId: string, cutId: string, send: SendNotes): Promise<StudioMessage>;
@@ -184,6 +187,7 @@ export class CrewService implements CrewPort, StudioPart {
       store: deps.store,
       films: deps.films,
       machines: deps.machines,
+      rentals: deps.rentals,
       now: deps.now,
       seats: (filmId) => this.seats(filmId),
       post: (input) => this.postFromSeat(input),
@@ -972,6 +976,19 @@ export class CrewService implements CrewPort, StudioPart {
       ...(input.shotId ? { shotId: input.shotId } : {}),
     });
     for (const seatId of toSeatIds) await this.tryMoveOn(seatId);
+  }
+
+  /**
+   * The person opened a machine to the crew and it can take work. Every agent that has worked here
+   * hears of it: nothing says which one asked for the machine. It moves on like the end of a
+   * render, so a pause, the hourly limit and `planStarts` hold. One that was never started stays
+   * so; its briefing names the machine.
+   */
+  async machineOpened(filmId: string, machineName: string): Promise<void> {
+    const toSeatIds = (await this.seats(filmId))
+      .filter((seat) => seat.state !== "new")
+      .map((seat) => seat.id);
+    await this.system({ filmId, toSeatIds, body: machineOpenedText(machineName) });
   }
 
   /**

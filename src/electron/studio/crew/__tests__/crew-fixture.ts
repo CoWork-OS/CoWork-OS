@@ -14,6 +14,7 @@ import type {
   StudioServerAccount,
 } from "../../../../shared/studio";
 import {
+  type CrewRental,
   type FilmPort,
   type MachinePort,
   PersonPermit,
@@ -247,6 +248,8 @@ export function createCrew(overrides: Partial<CrewDeps> = {}) {
     jobLog: async () => ({ log: "Fra:1", bytes: 5 }),
   } as unknown as MachinePort;
 
+  /** Machines rented for the film, as the crew may know them. */
+  const rentals: CrewRental[] = [];
   const changes: StudioChange[] = [];
   /** The messages the open notes were marked with. */
   const marked: string[] = [];
@@ -260,6 +263,7 @@ export function createCrew(overrides: Partial<CrewDeps> = {}) {
     machines,
     servers,
     sessions,
+    rentals: { forCrew: () => rentals },
     notes: {
       sendOpenNotes: (filmId, _cutId, send) =>
         filmLocks.withLock(filmId, async () => {
@@ -291,6 +295,7 @@ export function createCrew(overrides: Partial<CrewDeps> = {}) {
     started,
     stopped,
     jobs,
+    rentals,
     marked,
     changes,
     changed: (taskId: string) => listeners.forEach((listener) => listener(taskId)),

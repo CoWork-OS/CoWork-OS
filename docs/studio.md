@@ -320,6 +320,11 @@ that writes to the folder can still replace a file. Use separate filenames for p
 readings for load, memory, temperature, free disk, running jobs and cost. A
 reading the machine does not give is shown as "–".
 
+When you open a machine to the crew, each agent that has worked in the project gets a message, or
+gets it once the machine is ready if it still starts. The message follows the same rules as those
+between agents: a paused crew, the hourly limit and your plans hold it back. Agents can also see
+which rented machines still start or are not open to them yet, and when a rental ends.
+
 ### When a server you added is replaced
 
 Rented servers often come back with another address. When a machine you added by hand does not

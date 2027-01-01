@@ -80,6 +80,7 @@ Pick the rows that match your change, not the whole table. Most take under a min
 | Projects, teams, agent mentions | `node scripts/qa/workspace-project-restart-smoke.mjs`, then again with `--team` or `--agent-mentions` | Work continues after a restart and nothing runs twice |
 | Task outcomes and completion | `node scripts/qa/smoke-desktop-outcomes.cjs` | The desktop shows how a task really ended |
 | Personal apps (`src/electron/personal-apps/`) | `node scripts/qa/personal-apps-smoke.mjs` | An app can be made, opened and used |
+| Links in Full access (`isCoveredByFullAccess` in `src/electron/agent/runtime/PermissionEngine.ts`) | `node scripts/qa/drive-desktop.mjs scripts/qa/full-access-browser.mjs --sessions=1 --theme=calm --shots=/tmp/cowork-full-access-browser` | A session with Full access opens a page and reads it, with no card and no refused tool. Needs Playwright's Chromium on this computer |
 | Saved logins in the browser | `node scripts/qa/private-browser-vault-smoke.mjs` | Logins are filled only after approval |
 | Approvals, permissions, tool policy (`src/electron/security/`) | `node scripts/qa/approval-boundary-smoke.cjs` and `npm run qa:security:harness` | Nothing runs without the approval it needs |
 | New project in Studio | `node scripts/qa/drive-desktop.mjs scripts/qa/studio-start.mjs --sessions=1 --theme=calm --size=1440x900 --shots=/tmp/cowork-studio-start` | One sentence makes the folder and the project, its lead agent plans the work items, and the full form keeps what was typed |

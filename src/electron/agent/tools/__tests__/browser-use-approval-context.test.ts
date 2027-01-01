@@ -18,6 +18,21 @@ describe("Browser Use approval context", () => {
     });
   });
 
+  it("says when a call wants the person's own signed-in browser", () => {
+    const permissionInput = (input: object) =>
+      buildBrowserUseDomainApprovalDetails({
+        toolName: "browser_navigate",
+        input: { url: "https://github.com/", ...input },
+      })?.permissionInput;
+    const personal = { url: "https://github.com/", personalBrowser: true };
+
+    expect(permissionInput({ profile: " User ", confirm_real_browser_control: true })).toEqual(
+      personal,
+    );
+    expect(permissionInput({ debugger_url: "http://localhost:9222" })).toEqual(personal);
+    expect(permissionInput({ profile: "workspace" })).toEqual({ url: "https://github.com/" });
+  });
+
   it("uses the visible Browser Workbench URL for later browser actions", () => {
     const details = buildBrowserUseDomainApprovalDetails({
       toolName: "browser_click",

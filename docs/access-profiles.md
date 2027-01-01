@@ -68,6 +68,14 @@ terminal tabs (`read_terminal`, once per tab for the task; see
 per machine for the task; see [Cloud GPU machines](cloud-gpu.md#use-it-in-a-task)).
 Full access is not a promise that every native operation will be allowed.
 
+Agents in Full access use the [in-app browser](browser-workbench.md) and [computer use](computer-use.md)
+without asking, and can open a link or an app. What the browser asks for on its own stays as it is:
+your rules for single sites, uploads, saved logins and cards, developer tools and browsing history.
+Your own signed-in Chrome is not included. Controlling an app that holds passwords, runs commands,
+reaches your files or changes system settings, or using your real mouse and keyboard, shows a card
+when you can answer and is refused when nobody can. Tests: `PermissionEngine.test.ts`,
+`daemon-approval.test.ts`.
+
 A shell command that deletes files asks for consent, with one exception. In Full access, a session
 that runs in Claude Code uses `rm` for everyday work without asking. It still asks when a delete
 reaches far, for example the home folder, a whole project or a Git repository; see

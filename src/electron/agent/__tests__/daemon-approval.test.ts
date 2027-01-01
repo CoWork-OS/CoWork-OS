@@ -1872,6 +1872,41 @@ describe("inline approval card routing (legacy approval queue off)", () => {
     },
   );
 
+  it.each([
+    ["an ordinary app runs without a card", "com.example.editor", {}, "0", 0, true],
+    ["a password manager shows a card", "com.1password.1password", {}, "0", 1, undefined],
+    ["a terminal is refused with nobody there", "com.apple.Terminal", {}, "1", 0, false],
+    [
+      "the mouse and keyboard show a card",
+      "com.example.editor",
+      { allowAutoApprove: false },
+      "0",
+      1,
+    ],
+  ] as Array<[string, string, object, string, number, boolean?]>)(
+    "controls apps in Full access: %s",
+    async (_label, bundleId, opts, headless, cards, answer) => {
+      useInlineCardRuntime();
+      if (headless === "1") process.env.COWORK_HEADLESS = "1";
+      const daemon = buildDaemon({ agentConfig: { accessProfileId: "full_access" } });
+      const evaluate = (daemon as Any).evaluatePermissionRequest;
+      (daemon as Any).evaluatePermissionRequest = vi.fn(async (...args: Any[]) => ({
+        ...(await evaluate.apply(daemon, args)),
+        evaluation: { decision: "allow", reason: { type: "other", summary: "Full access." } },
+      }));
+      const allowed = await AgentDaemon.prototype.requestApproval.call(
+        daemon,
+        "task-inline",
+        "computer_use",
+        "Control an app?",
+        { tool: "native_app", bundleId },
+        { askInFullAccess: true, appAccess: { name: "App", bundleId, level: "visible" }, ...opts },
+      );
+      expect(daemon.requestAssistantApproval).toHaveBeenCalledTimes(cards);
+      if (answer !== undefined) expect(allowed).toBe(answer);
+    },
+  );
+
   it("answers an external runtime by the Full access rules, without a card", async () => {
     useInlineCardRuntime();
     const daemon = buildDaemon({ agentConfig: { accessProfileId: "full_access" } });

@@ -512,6 +512,7 @@ export class ComputerUseTools {
       },
       {
         allowAutoApprove: false,
+        askInFullAccess: true,
         appAccess: {
           name: target.appName,
           bundleId: target.bundleId,

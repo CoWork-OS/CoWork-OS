@@ -310,6 +310,7 @@ export class LinuxComputerUseActions<
         : `Control ${app.name} in the background for this task.`,
       { ...details, requestedBy: toolName, targetApp: app.name },
       {
+        askInFullAccess: true,
         appAccess: {
           name: app.name,
           ...(app.bundleId ? { bundleId: app.bundleId } : {}),

@@ -1,4 +1,5 @@
 import { normalizeBrowserUrl } from "../../browser/browser-session-manager";
+import { wantsPersonalBrowser } from "../../browser/personal-browser";
 
 type AnyRecord = Record<string, unknown>;
 
@@ -11,6 +12,8 @@ export interface BrowserUseDomainApprovalDetails {
   domain: string;
   permissionInput: {
     url: string;
+    /** The call wants the person's own signed-in browser, not one of CoWork OS. */
+    personalBrowser?: true;
   };
   browserSessionId?: string;
 }
@@ -88,6 +91,7 @@ export function buildBrowserUseDomainApprovalDetails(
     domain: target.domain,
     permissionInput: {
       url: target.url,
+      ...(wantsPersonalBrowser(args.toolName, args.input) ? { personalBrowser: true } : {}),
     },
     ...(sessionId ? { browserSessionId: sessionId } : {}),
   };

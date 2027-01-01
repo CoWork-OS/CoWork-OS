@@ -13,7 +13,8 @@ export const HOSTED_MCP_SERVERS: MCPRegistryEntry[] = [
   {
     id: "fal",
     name: "fal.ai",
-    description: "Find models, check pricing and generate images, video and audio with fal credits.",
+    description:
+      "Find models, check pricing and generate images, video and audio with fal credits.",
     version: "1.0.0",
     author: "fal",
     homepage: "https://fal.ai/docs/documentation/setting-up/mcp",

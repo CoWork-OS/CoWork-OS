@@ -21,6 +21,24 @@ export interface WebSearchBudgetCheck {
   stepRemaining: number;
 }
 
+/**
+ * Says that only the allowance of this step is used. With the bare counts a model took the
+ * refusal for the end of all searching and looked nothing up in later steps. The words up to the
+ * colon are matched elsewhere (`OWN_ERROR_TEXT`, budget-constrained steps).
+ */
+export function stepSearchLimitReason(count: {
+  stepUsed: number;
+  stepLimit: number;
+  taskRemaining: number;
+  taskLimit: number;
+}): string {
+  return (
+    `web_search step budget exhausted: ${count.stepUsed}/${count.stepLimit}. ` +
+    `This limit is for the current step only. ${count.taskRemaining} of ${count.taskLimit} searches ` +
+    "remain for the task, and a later step can use them. Go on here with what was found."
+  );
+}
+
 export interface WebToolLimitsHost {
   /** The step the calls belong to, for the log events. */
   stepId: string;

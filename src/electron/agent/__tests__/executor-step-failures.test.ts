@@ -8400,6 +8400,40 @@ relationship_memory:
     );
   });
 
+  it("says that a used step limit leaves searches for later steps", async () => {
+    const search = (query: string) => toolUseResponse("web_search", { query });
+    executor = createExecutorWithStubs(
+      [
+        search("a"),
+        search("b"),
+        textResponse("Completed from the first search."),
+        search("c"),
+        textResponse("Completed from the second search."),
+      ],
+      { web_search: { success: true, results: [] } },
+    );
+    (executor as Any).webSearchMaxUsesPerTask = 25;
+    (executor as Any).webSearchMaxUsesPerStep = 1;
+    const run = (id: string) =>
+      (executor as Any).executeStep({
+        id,
+        description: "Research and summarize",
+        status: "pending",
+      });
+
+    await run("first");
+    const refused = (executor.daemon.logEvent as Any).mock.calls.find(
+      ([, type, payload]: Any[]) => type === "tool_error" && payload?.blocked,
+    )?.[2];
+    expect(refused.scope).toBe("step");
+    expect(refused.error).toMatch(/^web_search step budget exhausted: 1\/1\./);
+    expect(refused.error).toContain("current step only");
+    expect(refused.error).toContain("24 of 25 searches remain for the task");
+
+    await run("second");
+    expect((executor as Any).toolRegistry.executeTool).toHaveBeenCalledTimes(2);
+  });
+
   it("holds the task limit when one reply asks for several searches at once", async () => {
     executor = createExecutorWithStubs(
       [

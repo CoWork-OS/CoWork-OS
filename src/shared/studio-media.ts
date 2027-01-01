@@ -56,3 +56,11 @@ export const STUDIO_MEDIA = [
     ],
   },
 ] as const;
+
+// Native API calls don't require a connected MCP server.
+export const GEMINI_MEDIA = {
+  image: { label: "Image", model: "gemini-nano-banana-3" },
+  video: { label: "Video", model: "gemini-omni-1.2-flash" },
+  audio: { label: "Speech", model: "gemini-3.8-flash-tts" },
+} as const;
+export type GeminiMediaKind = keyof typeof GEMINI_MEDIA;

@@ -240,6 +240,7 @@ const EXACT_CLASSES: Readonly<Record<string, ToolBoundaryClass>> = {
   write_file: "workspace_files",
   // The internet, through the network policy
   cancel_video_generation_job: "web",
+  gemini_create_media: "web",
   generate_image: "web",
   generate_narration_audio: "web",
   get_video_generation_job: "web",

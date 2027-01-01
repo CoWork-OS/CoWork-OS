@@ -9,7 +9,7 @@ import { AddAgentDialog, describeWaking } from "../AddAgentDialog";
 import { NEW_RUNTIME } from "../agent-runtime";
 import { AgentCard } from "../AgentCard";
 import { STUDIO_MEDIA } from "../../../../shared/studio-media";
-import { mediaRequest } from "../MediaAbilities";
+import { geminiMediaRequest, mediaRequest } from "../MediaAbilities";
 import { ChannelComposer } from "../ChannelComposer";
 import { ChannelPanel } from "../ChannelPanel";
 import { messageBoxes, NO_DRAFT } from "../message-drafts";
@@ -457,6 +457,16 @@ describe("channel", () => {
       }
     }
   });
+
+  it.each(["audio", "image", "video"] as const)(
+    "drafts a native Gemini %s request with the brief",
+    (kind) => {
+      const draft = geminiMediaRequest(kind, "My brief");
+      expect(draft).toContain(`gemini_create_media (kind="${kind}")`);
+      expect(draft).toContain("wait for approval");
+      expect(draft.endsWith("My brief")).toBe(true);
+    },
+  );
 
   it("drafts provider-specific media requests without replacing the brief", () => {
     const [fal, cloud, eleven] = STUDIO_MEDIA;

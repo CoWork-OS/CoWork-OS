@@ -308,6 +308,7 @@ const FILESYSTEM_WRITE_TOOLS = new Set([
   "generate_narration_audio",
   "compile_latex",
   "organize_folder",
+  "gemini_create_media",
   "generate_image",
   "generate_video",
   "edit_document",

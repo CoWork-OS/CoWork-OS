@@ -1950,6 +1950,7 @@ export const TOOL_GROUPS = {
   // Write operations - medium risk
   "group:write": [
     "proof_lab_verify",
+    "gemini_create_media",
     "generate_video",
     "get_video_generation_job",
     "cancel_video_generation_job",
@@ -2017,6 +2018,7 @@ export const TOOL_GROUPS = {
     "http_request",
     "desktop_open_url",
     "generate_image",
+    "gemini_create_media",
     "generate_video",
     "get_video_generation_job",
     "cancel_video_generation_job",
@@ -2447,6 +2449,7 @@ export const CONTEXT_TOOL_RESTRICTIONS: Record<
       ...GPU_RENTAL_TOOL_NAMES,
       // The owner's film crew can start jobs on those machines and holds private messages.
       ...STUDIO_CREW_TOOLS,
+      "gemini_create_media",
     ],
     requireApprovalFor: ["delete_file"],
   },
@@ -2466,6 +2469,7 @@ export const CONTEXT_TOOL_RESTRICTIONS: Record<
       ...GPU_RENTAL_TOOL_NAMES,
       // The owner's film crew can start jobs on those machines and holds private messages.
       ...STUDIO_CREW_TOOLS,
+      "gemini_create_media",
     ],
     requireApprovalFor: ["delete_file"],
   },

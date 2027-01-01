@@ -256,12 +256,21 @@ was reached. The steps count from the beginning when you write to an agent, in t
 its own session. **Pause crew** stops automatic starts and asks the agents that are in a turn to end it after their present step. Claude Code and Codex hear it at once, and their cards say **Pausing** until they stopped. Another agent hears it with its next Studio tool, and otherwise finishes its turn. To end a turn without waiting, choose **Stop** in the menu on the card. When you end the pause, the agents it stopped go on where they were; an agent that you stopped yourself does not. While the crew is paused, each card has a pause icon and each agent's session says **Paused by the director** above the message box, with a button that ends the pause. A waiting agent’s card shows when
 a limit, pause or failed start is holding its messages and when **Hand over** is available.
 
-### Create media with fal.ai, ElevenLabs and Muse
+### Create media with Gemini, fal.ai, ElevenLabs and Muse
 
 In the desktop channel, select one agent running a CoWork OS provider model. Write your brief,
 attach a shot if needed and choose **Media**. The same button appears in a conversation with
 one agent. Added programs, Claude Code and server agents have separate tool connections.
 
+- **Google Gemini** uses the Gemini API directly. In **Media → Google Gemini**, choose
+  **Set up** and save a Gemini API key in model settings. Choose **Image** for
+  [Nano Banana](https://ai.google.dev/gemini-api/docs/image-generation), **Video** for
+  [Omni](https://ai.google.dev/gemini-api/docs/omni) or **Speech** for
+  [Flash TTS](https://ai.google.dev/gemini-api/docs/speech-generation). For speech, include
+  the exact script and optional voice and delivery directions. Review the draft, then send it.
+  The native `gemini_create_media` tool asks for approval before sending text to Google.
+  Each call can cost credits. It saves one image, MP4 or WAV in the workspace and registers
+  the file as a task artifact. Availability depends on your API project and quota.
 - **fal.ai** uses the [generation relay](https://fal.ai/docs/documentation/setting-up/mcp).
   Choose **Sign in** to authorize it in your browser. Choose Image, Video or Audio.
 - **ElevenLabs Cloud** is the recommended [hosted connection](https://elevenlabs.io/mcp).
@@ -293,7 +302,7 @@ Restarting resets that limit. The default output directory is `musectl-output` u
 `mcp-data/musectl` directory. Restore `--no-spend`, set the variable to `false` and reconnect to
 disable generation again.
 
-Only connected, enabled tools are selectable. Choosing an ability adds instructions to your
+For MCP providers, only connected, enabled tools are selectable. Choosing an ability adds instructions to your
 draft and keeps the brief. Review it before sending. The agent uses normal connector permissions
 and approvals. The draft asks the agent to confirm costs and uploads. This is a request to the
 agent, not a spending limit. Generation can consume provider credits.

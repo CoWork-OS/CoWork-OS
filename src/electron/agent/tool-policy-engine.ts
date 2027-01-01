@@ -271,6 +271,7 @@ const ALWAYS_VISIBLE_TOOLS = new Set([
   "team_room",
   // Agents of a film's crew only, likewise.
   ...STUDIO_TOOL_NAMES,
+  "gemini_create_media",
   "system_info",
   "Skill",
 ]);
@@ -838,6 +839,7 @@ const ALWAYS_MUTATING = new Set([
   "gpu_job_wait",
   // Change the film's shared state, reach other agents or run on a machine. Reading and waiting
   // for messages stays possible in plan mode.
+  "gemini_create_media",
   "studio_send",
   "studio_claim",
   "studio_release",

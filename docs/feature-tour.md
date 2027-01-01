@@ -52,6 +52,8 @@ See [Workflow Intelligence](workflow-intelligence.md), [Dreaming](dreaming.md), 
 
 ## Latest Release
 
+**`0.5.71`** lets a [Studio](studio.md) crew make pictures, video and speech with your fal.ai, ElevenLabs or Gemini account, and shows what every agent does on one page, where you also answer its questions. It runs the Codex you installed without an adapter, downloads and runs a model on your Mac with one button, and brings computer use to Linux. See [Release Notes 0.5.71](release-notes-0.5.71.md) and read the upgrade notes before updating.
+
 **`0.5.70`** brings agents together in [Studio](studio.md) for shared projects on your computer and Linux servers. Continue a chat from another agent, review and merge pull requests in CoWork, or run GPU jobs over SSH. This release also brings a Linux desktop app, team rooms across computers and simpler Settings, Library and message controls. See [Release Notes 0.5.70](release-notes-0.5.70.md) and read the upgrade notes before updating.
 
 **`0.5.66`** lets one long step run to the end with `cowork run --no-step-limit`. See [Release Notes 0.5.66](release-notes-0.5.66.md).

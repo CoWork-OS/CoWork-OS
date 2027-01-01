@@ -86,7 +86,12 @@ esac
   const start = async (text) => {
     await page.getByRole("button", { name: "New session" }).first().click();
     const box = page.getByRole("textbox").filter({ visible: true }).last();
-    await box.fill(text);
+    // A new session gets its own folder a moment after the click, and the box starts empty then.
+    for (let tries = 0; tries < 5; tries += 1) {
+      await box.fill(text);
+      await page.waitForTimeout(250);
+      if ((await box.evaluate((node) => node.value ?? node.innerText)).trim() === text) break;
+    }
     await box.press("Enter");
   };
   try {

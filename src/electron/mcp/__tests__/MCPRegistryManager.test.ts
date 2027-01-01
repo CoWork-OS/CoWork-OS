@@ -208,6 +208,28 @@ describe("MCPRegistryManager install defaults", () => {
     expect(config.defaultToolsApprovalMode).toBeUndefined();
   });
 
+  it("installs experimental musectl disabled with no quota or content access by default", async () => {
+    const server = await MCPRegistryManager.installServer("musectl");
+    expect(server).toMatchObject({
+      enabled: false,
+      transport: "stdio",
+      command: "uvx",
+      args: [
+        "musectl==0.5.1",
+        "mcp",
+        "run",
+        "--no-spend",
+        "--no-content-reads",
+        "--max-generations",
+        "1",
+      ],
+      cwd: "/tmp/cowork-user-data/mcp-data/musectl",
+      env: { MUSECTL_MCP_SPEND: "false" },
+      defaultToolsApprovalMode: "prompt",
+    });
+    expect(server.auth).toBeUndefined();
+  });
+
   it("installs the fal generation relay and the ElevenLabs audio server", async () => {
     expect(await MCPRegistryManager.installServer("fal")).toMatchObject({
       transport: "streamable-http",

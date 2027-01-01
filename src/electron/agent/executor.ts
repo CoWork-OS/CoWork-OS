@@ -719,7 +719,7 @@ import {
   buildSavedSkillTurnHint,
   selectSavedSkills,
 } from "./executor-saved-skills";
-import { type SkillDraftTurn, TypedMessageLog, toolWork } from "./executor-skill-drafts";
+import { type SkillDraftTurn, TypedMessageLog, workFromEvents } from "./executor-skill-drafts";
 import { SkillDraftService, type SkillDraftOutcome } from "./skills/SkillDraftService";
 import { userTypedWords } from "./user-typed-words";
 import { buildWorkspaceRequest } from "../../shared/build-task";
@@ -19705,13 +19705,12 @@ ${transcript}
    */
   private takeSkillDraftTurn(): SkillDraftTurn | undefined {
     try {
-      const { correction, messages } = this.typedMessages.takeTurn();
+      const { messages, ...corrected } = this.typedMessages.takeTurn();
       return {
         runId: this.task.runId,
-        correction,
+        ...corrected,
         messages: [this.userAuthoredTaskText, ...messages].filter(Boolean),
-        steps: (this.plan?.steps ?? []).map(({ description, status }) => ({ description, status })),
-        ...toolWork(this.conversationHistory),
+        endedAt: Date.now(),
         usedSkill: this.appliedSkills.length > 0,
       };
     } catch (error) {
@@ -19725,10 +19724,12 @@ ${transcript}
    * (skills/SkillDraftService.ts). Background learning: a failure is logged and nothing else.
    */
   private async offerSkillDraft(turn: SkillDraftTurn): Promise<SkillDraftOutcome | undefined> {
-    const { runId, usedSkill, ...work } = turn;
+    const { runId, usedSkill, correction, messages } = turn;
     try {
       const outcome = await new SkillDraftService(this.daemon).offer({
-        ...work,
+        correction,
+        messages,
+        readWork: () => workFromEvents(this.daemon.getWorkEvents(this.task.id), turn),
         taskId: this.task.id,
         usedSkill:
           usedSkill ||

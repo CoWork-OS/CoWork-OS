@@ -1,7 +1,8 @@
 // node scripts/qa/drive-desktop.mjs scripts/qa/skill-drafts.mjs --sessions=1 --theme=calm --size=1200x900 --shots=/tmp/cowork-skill-drafts
 //
-// A person corrects the agent, and the session offers what it learned as a skill. Nothing is
-// saved before Save, which writes one skill with the words the person typed on the card. The card
+// A person corrects the agent, and the session offers what it learned as a skill. The model that
+// writes it sees the tool calls of every plan step, not what they returned. Nothing is saved before
+// Save, which writes one skill with the words the person typed on the card. The card
 // stays under the turn it came from, after its files line, when the conversation goes on. Not now
 // takes a card away. Both answers are still there after a restart. The switch in Settings stops
 // the offers and the extra model call.
@@ -12,6 +13,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const WRITER = "You write skills for CoWork OS";
 const ONE_DAY = "Keep it to one day";
+const READ_SALES = "Read sales.csv";
 const SLOW_DRAFT_MS = 6_000;
 const REPORT = {
   save: true,
@@ -52,6 +54,19 @@ export default async function skillDrafts(context) {
   const skillsFolder = path.join(seeded.workspace.path, "skills");
   const skills = () => (fs.existsSync(skillsFolder) ? fs.readdirSync(skillsFolder) : []);
 
+  fs.writeFileSync(path.join(seeded.workspace.path, "sales.csv"), "region,sales\nNorth,120\n");
+  const call = (tool, input) => ({
+    role: "assistant",
+    content: "",
+    tool_calls: [
+      {
+        id: `call-${model.requests.length}`,
+        type: "function",
+        function: { name: tool, arguments: JSON.stringify(input) },
+      },
+    ],
+  });
+
   const written = [];
   model.reply = ({ messages }) => {
     const all = JSON.stringify(messages);
@@ -66,21 +81,10 @@ export default async function skillDrafts(context) {
     }
     const asked = messages.findLastIndex((message) => message.role === "user");
     const request = JSON.stringify(messages[asked]?.content ?? "");
-    if (request.includes(ONE_DAY) && !messages.slice(asked).some(({ role }) => role === "tool")) {
-      return {
-        role: "assistant",
-        content: "",
-        tool_calls: [
-          {
-            id: `write-${model.requests.length}`,
-            type: "function",
-            function: {
-              name: "write_file",
-              arguments: JSON.stringify({ path: "agenda.md", content: "# Workshop\n\nOne day.\n" }),
-            },
-          },
-        ],
-      };
+    if (!messages.slice(asked).some(({ role }) => role === "tool")) {
+      if (request.includes(READ_SALES)) return call("read_file", { path: "sales.csv" });
+      if (request.includes(ONE_DAY))
+        return call("write_file", { path: "agenda.md", content: "# Workshop\n\nOne day.\n" });
     }
     return all.includes("agenda")
       ? "Two topics before lunch, one after it, and a break between them."
@@ -142,12 +146,18 @@ export default async function skillDrafts(context) {
     );
 
   await open(seeded.task.id);
+  model.plan = [READ_SALES, "Suggest the outline"];
   const report = await start("Suggest an outline for the weekly sales report");
+  model.plan = undefined;
   assert.equal(written.length, 0, "A first request is no reason for a draft");
   await send("No, please use day.month.year dates in the report");
   await card().waitFor();
   assert.equal(written.length, 1);
   assert(written[0].includes("No, please use day.month.year dates in the report"));
+  const [before, after] = JSON.parse(written[0]).at(-1).content.split(">>> The person typed");
+  assert(after, "The record says where the correction came");
+  assert(before.includes(`Step: ${READ_SALES}\n- read_file: sales.csv\n`), "The first step's call");
+  assert(!written[0].includes("North,120"), "What a tool returned stays out");
   await card()
     .getByText("From your correction: “No, please use day.month.year dates in the report”")
     .waitFor();

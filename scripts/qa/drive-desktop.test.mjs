@@ -23,12 +23,20 @@ test("reads the steps file and options, and explains a wrong one", () => {
   assert.throws(() => readOptions(["steps.mjs", "--size=big"]), /looks like/);
 });
 
-test("answers a planning request with one step and scripts every other reply", () => {
+test("answers a planning request and scripts every other reply", () => {
   const planning = { messages: [{ role: "user", content: "Create an execution plan." }] };
   const plan = JSON.parse(answer(planning, () => assert.fail("not a scripted reply")).content);
   assert.equal(plan.steps.length, 1);
   const named = JSON.parse(answer(planning, () => "", "Edit a.js").content);
   assert.equal(named.steps[0].description, "Edit a.js");
+  const { steps } = JSON.parse(answer(planning, () => "", ["Read", "Write"]).content);
+  assert.deepEqual(
+    steps.map(({ id, description }) => [id, description]),
+    [
+      ["1", "Read"],
+      ["2", "Write"],
+    ],
+  );
 
   const work = {
     messages: [{ role: "user", content: "Hello" }],

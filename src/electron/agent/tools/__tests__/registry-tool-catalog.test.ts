@@ -322,16 +322,23 @@ describe("ToolRegistry tool catalog versioning", () => {
     // node scripts/qa/local-model-tool-use.mjs
     const file = path.join(process.cwd(), "scripts/qa/local-model-tools.json");
     const tested = JSON.parse(await fs.readFile(file, "utf8")) as LLMTool[];
-    const offered = new Map(
-      new ToolRegistry(createWorkspace(), createDaemon(), "task")
-        .getTools()
-        .map((tool) => [tool.name, tool.input_schema]),
-    );
-    for (const { name, input_schema } of tested) {
-      expect(offered.get(name)?.required ?? [], name).toEqual(input_schema.required ?? []);
-      expect(Object.keys(offered.get(name)?.properties ?? {}), name).toEqual(
-        expect.arrayContaining(input_schema.required ?? []),
+    // The models were tested on a Mac, which has tools that other computers lack.
+    const platform = process.platform;
+    Object.defineProperty(process, "platform", { configurable: true, value: "darwin" });
+    try {
+      const offered = new Map(
+        new ToolRegistry(createWorkspace(), createDaemon(), "task")
+          .getTools()
+          .map((tool) => [tool.name, tool.input_schema]),
       );
+      for (const { name, input_schema } of tested) {
+        expect(offered.get(name)?.required ?? [], name).toEqual(input_schema.required ?? []);
+        expect(Object.keys(offered.get(name)?.properties ?? {}), name).toEqual(
+          expect.arrayContaining(input_schema.required ?? []),
+        );
+      }
+    } finally {
+      Object.defineProperty(process, "platform", { configurable: true, value: platform });
     }
   });
 

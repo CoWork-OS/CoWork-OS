@@ -168,15 +168,17 @@ export class LocalModelEngine {
   /** Ends the server now, also during a request, and waits until it is gone. */
   stop(): Promise<void> {
     clearTimeout(this.idle);
-    // Not in order: what is waiting for its answer, or for it to load, would hold this up.
-    if (this.running) this.kill(this.running, "SIGTERM");
-    return this.inOrder(() => this.end());
+    // Not in order: what is waiting for its answer, or for it to load, would hold this up, and
+    // the model that starts after it belongs to another task.
+    return this.end();
   }
 
   /** For quitting: nothing starts after this. */
-  close(): Promise<void> {
+  async close(): Promise<void> {
     this.closed = true;
-    return this.stop();
+    await this.stop();
+    // Also one that was just about to start.
+    await this.inOrder(() => this.end());
   }
 
   /** Forgets earlier crashes, because a person asked for another try. */

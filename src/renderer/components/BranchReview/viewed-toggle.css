@@ -1,0 +1,84 @@
+/* The heading stays in view while its file scrolls, so the tick is there when you reach the end. */
+.branch-review .br-file > summary,
+html:root .prr .br-file > summary {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  /* The soft colour is see-through, and code passes behind. */
+  background: linear-gradient(var(--br-soft), var(--br-soft)) var(--br-bg);
+}
+
+.br-viewed-group {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin: -3px -4px -3px 0;
+}
+
+.br-local-file summary > .br-viewed-group {
+  margin-left: auto;
+}
+
+.br-local-file summary > .br-review-file ~ .br-viewed-group {
+  margin-left: 0;
+}
+
+html:root .br-viewed {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--br-dim);
+  font: 500 12px/1.35 var(--font-ui, system-ui);
+  cursor: pointer;
+}
+
+html:root .br-viewed:hover,
+html:root .br-viewed[aria-checked="true"] {
+  color: var(--br-text);
+}
+
+html:root .br-viewed > span {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--br-dim);
+  border-radius: 4px;
+}
+
+html:root .br-viewed[aria-checked="true"] > span {
+  border-color: var(--br-accent);
+  background: var(--br-accent);
+  color: var(--br-bg);
+}
+
+.br-viewed-changed,
+.br-viewed-count {
+  flex: none;
+  color: var(--br-dim);
+  font: 500 12px/1.35 var(--font-ui, system-ui);
+  white-space: nowrap;
+}
+
+.br-viewed-changed {
+  color: var(--br-accent);
+}
+
+/* In Branch review the heading is a line of text with its buttons on the right. */
+.br-patch .br-viewed-group {
+  float: right;
+  margin: -3px -4px 0 8px;
+}
+
+@container (max-width: 380px) {
+  .br-pane .br-viewed-changed {
+    font-size: 11px;
+  }
+}

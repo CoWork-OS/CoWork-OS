@@ -803,6 +803,9 @@ const AUTO_APPROVAL_BARRED_COMMAND_NAMES = new Set([
   "killall",
 ]);
 
+const REMOVE_COMMAND_NAMES = new Set(["rm"]);
+const REMOVE_COMMAND_WORD = /(?:^|[\s;&|()\x60'"/\\])rm\b/i;
+
 /**
  * Commands that never run their arguments, so a sensitive name among them is text, not a
  * command: a message, a pattern, or a line written to a file. Every other command — an
@@ -856,6 +859,24 @@ export function runsAutoApprovalBarredCommand(command: string): boolean {
     AUTO_APPROVAL_BARRED_COMMAND_NAMES,
     AUTO_APPROVAL_BARRED_COMMAND_WORD,
   );
+}
+
+/** True when the command runs `rm`, read the same conservative way. */
+export function runsRemoveCommand(command: string): boolean {
+  return runsListedCommand(command, REMOVE_COMMAND_NAMES, REMOVE_COMMAND_WORD);
+}
+
+/**
+ * True when a line break ends one command and starts another. One inside quotes, as in a commit
+ * message, or after a backslash doesn't. Text this can't read for sure counts as several lines.
+ */
+export function startsCommandOnNewLine(command: string): boolean {
+  if (!/[\n\r]/.test(command)) return false;
+  // `$'…'` has escapes of its own, and the Windows shells read quotes in another way.
+  if (/\$'|\r(?!\n)/.test(command)) return true;
+  if (typeof process === "undefined" || process.platform === "win32") return true;
+  const tokens = tokenizeShell(command);
+  return !tokens || tokens.some(({ kind, text }) => kind === "separator" && text === "\n");
 }
 
 /** Shared walk: does `command` run one of `names`, rather than only mentioning one? */

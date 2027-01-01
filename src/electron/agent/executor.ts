@@ -10296,7 +10296,7 @@ ${transcript}
         if (!this.isCurrentProviderRun(expectedRunId)) throw new Error("Request cancelled");
         this.assertProviderTurnOpen();
         this.recordProviderStop(this.requireUsableProviderResponse(response));
-        this.reportUsageLimit();
+        this.reportUsageLimit(undefined, "", attemptStart);
         const elapsedMs = Date.now() - attemptStart;
         const stopReason = response?.stopReason;
         const contentBlocks = Array.isArray(response?.content) ? response.content.length : 0;
@@ -10461,7 +10461,11 @@ ${transcript}
    * Another failure in the refused run says nothing new; in a later run, it is what the person
    * has to see now.
    */
-  private reportUsageLimit(failure?: ProviderErrorClassification, message = ""): void {
+  private reportUsageLimit(
+    failure?: ProviderErrorClassification,
+    message = "",
+    askedAt = Date.now(),
+  ): void {
     const runId = this.task.runId ?? this.task.id;
     const route = JSON.stringify([this.provider?.type, this.modelId]);
     if (failure?.reason === "usage_limit") {
@@ -10487,7 +10491,12 @@ ${transcript}
     // While a refused turn winds down, another model may still write its summary.
     if (this.usageLimitHit?.runId === runId && this.usageLimitHit.route !== route) return;
     this.usageLimitHit = undefined;
-    this.daemon.reportUsageLimit?.(this.task.id, null);
+    this.daemon.reportUsageLimit?.(this.task.id, {
+      answered: true,
+      provider: this.provider.type,
+      modelKey: this.modelKey || this.modelId,
+      askedAt,
+    });
   }
 
   private normalizePositiveTokenLimit(value: unknown): number | null {

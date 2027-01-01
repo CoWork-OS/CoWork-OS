@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WatchedSession } from "../../../shared/pull-request-watch";
 import { AFTER_RESET_MS, type UsageLimitState } from "../../../shared/usage-limit-wait";
-import { setUsageLimitService, usageLimitAlert, UsageLimitService } from "../usage-limit-service";
+import type { ClaudeCodeLimits } from "../../../shared/claude-code-runtime";
+import {
+  READ_FIGURES_MS,
+  setUsageLimitService,
+  usageLimitAlert,
+  UsageLimitService,
+} from "../usage-limit-service";
 
 const NOW = Date.UTC(2027, 0, 14, 12, 0, 0);
 const HOUR = 60 * 60_000;
@@ -23,6 +29,7 @@ function setup(options: { stored?: UsageLimitState; canAsk?: boolean } = {}) {
     continue: vi.fn(async () => undefined),
     tell: vi.fn(),
     changed: vi.fn(),
+    readClaudeCodeFigures: vi.fn(async () => undefined),
   };
   const service = new UsageLimitService(deps);
   service.start();
@@ -211,6 +218,104 @@ describe("UsageLimitService", () => {
     service.wait("a", NOW + HOUR);
     expect(service.find("a")?.next).toEqual({ at: NOW + HOUR, how: "continue" });
     expect(() => service.wait("other")).toThrow(/isn't stopped/);
+  });
+
+  describe("when the limit ends before the stated time", () => {
+    const answer = (change = {}) => ({
+      answered: true as const,
+      provider: "openai",
+      modelKey: "gpt-5",
+      askedAt: NOW + 60_000,
+      ...change,
+    });
+    const figures = (
+      percent: number,
+      change: Partial<ClaudeCodeLimits> = {},
+    ): ClaudeCodeLimits => ({
+      state: "available",
+      windows: [
+        { kind: "session", percent, severity: "normal" },
+        { kind: "weekly_all", percent: 30, severity: "normal" },
+      ],
+      checkedAt: NOW + 60_000,
+      ...change,
+    });
+
+    it("continues once another session gets an answer from the same model", async () => {
+      const { service, deps } = setup();
+      service.report("a", hit);
+      service.wait("a");
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+      service.report("b", answer({ modelKey: "gpt-5-mini" }));
+      service.report("b", answer({ provider: "anthropic" }));
+      service.report("b", answer({ askedAt: NOW - 1 }));
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(deps.continue).not.toHaveBeenCalled();
+      service.report("b", answer());
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(deps.continue).toHaveBeenCalledTimes(1);
+    });
+
+    it("trusts the stated time again after an early try was refused", async () => {
+      const { service, deps } = setup();
+      const later = { ...hit, resetsAt: NOW + 3 * HOUR };
+      deps.continue.mockImplementation(async () => service.report("a", later));
+      service.report("a", later);
+      service.wait("a");
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+      for (let i = 0; i < 5; i += 1) {
+        service.report("b", answer({ askedAt: Date.now() }));
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+      }
+      expect(deps.continue).toHaveBeenCalledTimes(1);
+      expect(service.find("a")?.next?.at).toBe(later.resetsAt + AFTER_RESET_MS);
+    });
+
+    it("keeps a time the person picked, and only offers to go on without a wait", async () => {
+      const { service, deps } = setup();
+      service.report("a", { provider: "chatgpt", modelKey: "gpt-5" });
+      service.wait("a", NOW + 2 * HOUR);
+      service.report("c", hit);
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+      service.report("b", answer());
+      await vi.advanceTimersByTimeAsync(HOUR);
+      expect(deps.continue).not.toHaveBeenCalled();
+      expect(service.find("a")?.next?.at).toBe(NOW + 2 * HOUR);
+      expect(service.find("c")?.resetsAt).toBe(NOW + 2 * 60_000);
+    });
+
+    it("reminds the person once the plan's own figures show room on every limit", async () => {
+      const { service, deps } = setup({ canAsk: false });
+      service.report("a", { provider: "claude-code", resetsAt: NOW + 3 * HOUR });
+      service.wait("a");
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+      service.figures("claude-code", figures(99));
+      service.figures("claude-code", figures(5, { unreadable: 1 }));
+      service.figures("claude-code", figures(5, { checkedAt: NOW - 1 }));
+      service.figures("agent:Codex", figures(5));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(deps.tell).not.toHaveBeenCalled();
+      service.figures("claude-code", figures(5));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(deps.continue).not.toHaveBeenCalled();
+      expect(deps.tell).toHaveBeenCalledWith("a", {
+        title: "The Claude Code limit has reset",
+        message: expect.any(String),
+      });
+    });
+
+    it("reads Claude Code's figures now and then only while a reminder is set", async () => {
+      const { service, deps } = setup({ canAsk: false });
+      service.report("a", { provider: "claude-code", resetsAt: NOW + 10 * HOUR });
+      await vi.advanceTimersByTimeAsync(HOUR);
+      expect(deps.readClaudeCodeFigures).not.toHaveBeenCalled();
+      service.wait("a");
+      await vi.advanceTimersByTimeAsync(3 * READ_FIGURES_MS + 1_000);
+      expect(deps.readClaudeCodeFigures).toHaveBeenCalledTimes(3);
+      service.cancel("a");
+      await vi.advanceTimersByTimeAsync(HOUR);
+      expect(deps.readClaudeCodeFigures).toHaveBeenCalledTimes(3);
+    });
   });
 
   it("gives the notification its words", () => {

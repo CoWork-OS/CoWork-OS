@@ -18,6 +18,8 @@ import type { Task } from "../../shared/types";
 import { checkAgent } from "../agent/connected-agents/check";
 import { closeAgentConnections } from "../agent/connected-agents/connection";
 import { agentPlanLimits } from "../agent/connected-agents/plan-limits";
+import { reportPlanFigures } from "../agent/usage-limit-service";
+import { agentPlan } from "../../shared/usage-limit-wait";
 import { agentSearch, locateAgent } from "../agent/connected-agents/programs";
 import { registryAgentToAdd, searchRegistry } from "../agent/connected-agents/registry";
 import { ConnectedAgentsStore, toView } from "../agent/connected-agents/settings";
@@ -150,9 +152,11 @@ export function setupConnectedAgentHandlers(deps: ConnectedAgentIpcDeps): void {
     });
   };
 
-  agentPlanLimits.setListener((agentId, limits) => {
+  agentPlanLimits.setListener((agentId, limits, all) => {
     const update: ConnectedAgentLimitsUpdate = { agentId, limits };
     sendToSessionViews(deps.getMainWindow(), CHANNELS.LIMITS_UPDATED, update);
+    const agent = all && limits && ConnectedAgentsStore.list().find(({ id }) => id === agentId);
+    if (agent) reportPlanFigures(agentPlan(agent.name), limits);
   });
 
   handle(CHANNELS.GET_STATE, RATE_LIMIT_CONFIGS.frequent, state);

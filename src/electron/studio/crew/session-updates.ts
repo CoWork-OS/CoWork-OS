@@ -96,6 +96,8 @@ export function updatesOfSession(events: readonly UpdateEvent[]): SessionUpdate[
         // "Choose Allow once below" stands over the card in the session. The page has that card
         // above its tabs (AgentRequests), so here the line would lead nowhere.
         if (payload.source === "assistant_approval_request") break;
+        // "You chose: ..." is the person's answer to a card, not something the agent wrote.
+        if (payload.source === "structured_input_selection") break;
         const text = textOf(payload.message);
         // CoWork's own agent also notes the result of each step, which its session hides too, and
         // begins with a set phrase when the model wrote none.

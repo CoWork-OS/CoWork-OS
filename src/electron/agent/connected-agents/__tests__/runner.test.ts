@@ -541,6 +541,20 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
       expect(answers()).toEqual(forms.map(() => ({ outcome: "selected", optionId: "once" })));
     });
 
+    it("keeps them in the history by their own names, not with the server's", async () => {
+      const done = forms.map((form, index) =>
+        tool("tool_call", { ...form, toolCallId: `s${index}`, status: "completed" }),
+      );
+      const names = ["studio_send", "studio_send", "studio_send", "studio_submit"];
+      plan({ turns: [[...done, say("Done")]] });
+      await run("Go", crew());
+      expect(said("tool_call").map((call) => call.tool)).toEqual([...names, "studio_job_start"]);
+      expect(said("tool_call")[2].input).toEqual(input);
+      expect(said("tool_result").map((call) => call.tool)).toEqual([...names, "studio_job_start"]);
+      // The command of a job runs on its machine, so the session shows no output of its own for it.
+      expect(said("command_output")).toEqual([]);
+    });
+
     it("asks about them as before in a session that was not given the Studio", async () => {
       plan({ turns: [forms.map((form) => permission(form))] });
       await run("Go");

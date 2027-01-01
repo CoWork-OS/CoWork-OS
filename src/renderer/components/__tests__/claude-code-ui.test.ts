@@ -181,6 +181,9 @@ describe("Claude Code plan limits", () => {
     const billed = { ...notice, status: "allowed" as const, usingExtraUsage: true };
     expect(view({ ...available, notice: billed })).toContain("bills it separately");
     expect(summarizeClaudeCodeLimits({ ...available, notice: billed }, NOW)?.tone).toBe("warning");
+    // Newer figures show that the limit ended early.
+    const early = { ...available, checkedAt: NOW, notice: { ...rejected, observedAt: NOW - HOUR } };
+    expect(summarizeClaudeCodeLimits(early, NOW)?.text).toBe("5-hour limit 42% used");
     // The notice is about a window that has reset by now.
     const old = { ...available, notice: { ...rejected, resetsAt: NOW - 1 } };
     expect(summarizeClaudeCodeLimits(old, NOW)).toEqual({

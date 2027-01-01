@@ -2,12 +2,13 @@
  * What CoWork does about a session that stopped because a plan's usage limit was reached.
  *
  * - A session continues without the person only if they asked for it, in the session or for every
- *   session, and only at a time that the provider stated or the person picked.
+ *   session, and only at a time that the provider stated or the person picked, or as soon as the
+ *   plan is seen to work again before the stated time.
  * - Agents that take messages only from the person are never started: they get a reminder.
  * - Continuing never changes the model. Sending the conversation elsewhere is the person's choice.
  */
 
-import { isClaudeCodeRuntime } from "./claude-code-runtime";
+import { isClaudeCodeRuntime, type ClaudeCodeLimits } from "./claude-code-runtime";
 import { isPersonalRuntime, personalRuntimeName } from "./connected-agents";
 import { formatUsageLimitNoticeMessage } from "./runtime-notice-message";
 import type { Task } from "./types";
@@ -69,6 +70,16 @@ export interface OtherFailure {
   modelKey?: string;
 }
 
+/** The model answered, so its plan isn't used up, whatever an earlier refusal said. */
+export interface ModelAnswer {
+  answered: true;
+  /** A provider type. */
+  provider: string;
+  modelKey?: string;
+  /** When the answered request was sent. */
+  askedAt: number;
+}
+
 export interface UsageLimitWait extends UsageLimitHit {
   taskId: string;
   hitAt: number;
@@ -101,6 +112,48 @@ export function planWait(
     ...rest,
     next: { at: Math.max(when, now), how: canContinue ? "continue" : "remind" },
   };
+}
+
+/**
+ * Whether an answer in some session shows that this limit is over. The plan alone isn't enough:
+ * many plans have a limit of their own for a single model.
+ */
+export function answerEndsLimit(wait: UsageLimitWait, answer: ModelAnswer): boolean {
+  return (
+    (wait.provider === CHATGPT_PLAN ? "openai" : wait.provider) === answer.provider &&
+    wait.modelKey !== undefined &&
+    wait.modelKey === answer.modelKey &&
+    answer.askedAt > wait.hitAt
+  );
+}
+
+/** A plan that lets work through again has room on every limit, not a rounded-off last percent. */
+const ROOM_BELOW_PERCENT = 90;
+
+/** Whether all figures of a plan, read after a refusal, show that its limit is over. */
+export function figuresEndLimit(refusedAt: number, limits: ClaudeCodeLimits): boolean {
+  return (
+    limits.state === "available" &&
+    !limits.unreadable &&
+    limits.failedAt === undefined &&
+    limits.checkedAt !== undefined &&
+    limits.checkedAt > refusedAt &&
+    limits.windows.length > 0 &&
+    limits.windows.every(({ percent }) => percent < ROOM_BELOW_PERCENT)
+  );
+}
+
+/**
+ * The limit ended before the stated time. A wait for that time ends now; a time the person picked
+ * stays. Undefined when nothing changes: CoWork goes on early only once, because a refusal after
+ * that shows that the sign was wrong.
+ */
+export function liftEarly(wait: UsageLimitWait, now: number): UsageLimitWait | undefined {
+  const { resetsAt, next } = wait;
+  if (wait.continued > 0 || (resetsAt !== undefined && resetsAt <= now)) return undefined;
+  if (resetsAt === undefined && next) return undefined;
+  const picked = next !== undefined && next.at !== (resetsAt ?? 0) + AFTER_RESET_MS;
+  return { ...wait, resetsAt: now, ...(next && !picked ? { next: { ...next, at: now } } : {}) };
 }
 
 /** A session was refused at a limit: for the first time, or again after it continued. */

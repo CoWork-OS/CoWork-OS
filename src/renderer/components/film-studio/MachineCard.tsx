@@ -384,7 +384,7 @@ export function RentalPlan({ rental }: { rental: StudioRental }) {
         rental.state !== "ending" && (
           <span>
             Ends when all frames are here
-            {rental.notDoneBecause && `. Not yet: ${rental.notDoneBecause}`}
+            {rental.notDoneBecause && !rental.lateBecause && `. Not yet: ${rental.notDoneBecause}`}
           </span>
         )}
       {rental.lateBecause && !isRentalClosed(rental) && rental.state !== "ending" && (

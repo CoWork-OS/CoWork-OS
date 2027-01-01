@@ -510,7 +510,11 @@ function MachineList({
 }) {
   const open = data.rentals.filter((rental) => !isRentalClosed(rental));
   // Keep the provider's end status and price visible without suggesting a failed SSH retry.
-  const available = data.machines.filter((machine) => !machine.startBlocked);
+  // One that only waits for its last work still answers, so it keeps its card.
+  const ready = new Set(open.filter(({ state }) => state === "ready").map(({ id }) => id));
+  const available = data.machines.filter(
+    (machine) => !machine.startBlocked || (machine.rentalId && ready.has(machine.rentalId)),
+  );
   const machineIds = new Set(available.map((machine) => machine.id));
   const loose = open.filter((rental) => !rental.machineId || !machineIds.has(rental.machineId));
   const empty = available.length === 0 && loose.length === 0;

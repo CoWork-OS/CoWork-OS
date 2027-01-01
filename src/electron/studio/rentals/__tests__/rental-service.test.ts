@@ -1400,6 +1400,19 @@ describe("ending at the planned end", () => {
     expect(world.lambda.count(TERMINATE)).toBe(1);
   });
 
+  it("does not end it while the person copies files from it, however long that takes", async () => {
+    const { service } = await pastEnd();
+    await world.activity.read("m1", async () => {
+      await service.tick();
+      world.now += HOUR;
+      await service.tick();
+    });
+    expect(world.lambda.count(TERMINATE)).toBe(0);
+    expect(await late(service)).toMatch(/copied from it/);
+    await service.tick();
+    expect(world.lambda.count(TERMINATE)).toBe(1);
+  });
+
   it("waits for frames while they arrive, and half an hour after the last one", async () => {
     const { service } = await pastEnd();
     const missing = (same: number) => {

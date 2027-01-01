@@ -566,7 +566,7 @@ export class RentalService implements RentalPort, StudioPart {
       log.info(`Rental ${id} is at its planned end. Ending it as agreed.`);
       await this.orderEnd(id, "time", rental);
     });
-    if (!checked) this.setLate(id, { why: "Files are being copied or compared there." });
+    if (!checked) this.setLate(id, { why: "Files are being copied to it or compared." });
   }
 
   /** Writes down what the end waits for. True when it waits for nothing, or has waited enough. */
@@ -605,6 +605,8 @@ export class RentalService implements RentalPort, StudioPart {
    */
   private async stillNeeded({ machineId, state }: StoredRental): Promise<LateReason | null> {
     if (!machineId || state !== "ready") return null;
+    const copying = { why: "Files are being copied from it." };
+    if (this.deps.activity.isReading(machineId)) return copying;
     const { running, unsaved } = await this.deps
       .unfinishedOn(machineId)
       .catch(() => this.unfinishedInLedger(machineId));
@@ -628,8 +630,10 @@ export class RentalService implements RentalPort, StudioPart {
         stuck: JSON.stringify(unsaved.map(({ id, sync }) => [id, sync.same])),
       };
     }
-    if (await this.isAtRest(machineId)) return null;
-    return { why: "CoWork OS can't tell whether something still works there.", stuck: "unsure" };
+    if (!(await this.isAtRest(machineId)))
+      return { why: "CoWork OS can't tell whether something still works there.", stuck: "unsure" };
+    // Last, because everything above takes a while in which the person can begin to copy.
+    return this.deps.activity.isReading(machineId) ? copying : null;
   }
 
   /** For new work: a machine that only waits for its last job must not get another one. */

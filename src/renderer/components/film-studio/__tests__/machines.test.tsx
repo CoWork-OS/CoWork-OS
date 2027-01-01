@@ -310,6 +310,18 @@ describe("machines page", () => {
     preview("machines", page(html));
   });
 
+  it("keeps the card of a machine that is past its end but still works", () => {
+    const data = machinesSnapshot();
+    data.machines = data.machines.map((machine) =>
+      machine.rentalId ? { ...machine, startBlocked: "It is past its planned end." } : machine,
+    );
+    data.rentals = [{ ...data.rentals[0], endOnTime: true, lateBecause: "render s1 still runs." }];
+    const text = words(view(live(data)));
+    expect(text).toContain("Mean load");
+    expect(text).toContain("Not ended yet: render s1 still runs.");
+    expect(text).not.toContain("Not yet:");
+  });
+
   it("shows the unknown hourly price in the job picker", () => {
     const rental = rentalWith({ recovered: true, hourlyUsd: 0, capUsd: 0, costUsd: 0 });
     const [lambda] = machinesSnapshot().machines;

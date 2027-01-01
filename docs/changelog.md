@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A web page shows its own pictures, sound and video in the preview.** Files saved beside the page, or elsewhere in the workspace, now load whatever their size, and its fonts do too. Before, only stylesheets and scripts did, and pictures showed as broken. The agent sees the same when it checks a page, and is told which files are missing. The page still can't read those files or go online. See [Web page artifacts](web-page-artifacts.md#preview-model).
 - Answers show ranges such as 1~3 and 4~9 as written. Before, two single tildes in a line crossed out the words between them. Two tildes on each side still cross out.
 - Pictures and file links in answers work when the path has a space, as in `My Docs/report.docx`, and links to Windows paths such as `C:\Users` open. Before, the first showed as raw text and the second did nothing.
 - A permission rule for a command with `rm` covers only that exact command. Before, a rule for `rm notes.txt` also let your own agents, such as Codex, run `rm notes.txt -rf src` in Full access without asking. To allow other files too, write the rule for `rm` or `rm -f`.

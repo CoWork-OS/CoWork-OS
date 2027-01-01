@@ -146,4 +146,47 @@ describe("inlineLocalHtmlPreviewAssets", () => {
     expect(result).toBe(html);
     expect(result).not.toContain("background: secret");
   });
+
+  it("keeps a stylesheet's pictures findable and puts its fonts in the page", async () => {
+    const site = path.join(tempRoot, "site");
+    await fs.mkdir(path.join(site, "css"), { recursive: true });
+    await fs.mkdir(path.join(site, "fonts"));
+    await fs.writeFile(path.join(site, "fonts", "title.woff2"), "font bytes");
+    await fs.writeFile(
+      path.join(site, "css", "page.css"),
+      [
+        "@font-face { font-family: Title; src: url('../fonts/title.woff2?v=1') format('woff2'); }",
+        "@font-face { font-family: Gone; src: url(../fonts/gone.woff2); }",
+        "@font-face { font-family: Out; src: url(../../outside.woff2); }",
+        "body { background: url(../images/sea%20view.png); }",
+        "nav { background: url(#shade); } main { background: url(https://example.com/a.png); }",
+      ].join("\n"),
+    );
+    await fs.writeFile(path.join(tempRoot, "outside.woff2"), "outside");
+
+    const result = await inlineLocalHtmlPreviewAssets({
+      htmlContent: '<link rel="stylesheet" href="css/page.css">',
+      htmlFilePath: path.join(site, "index.html"),
+      workspaceRoot: site,
+    });
+
+    const font = Buffer.from("font bytes").toString("base64");
+    expect(result).toContain(`src: url("data:font/woff2;base64,${font}") format('woff2')`);
+    expect(result).toContain('url("fonts/gone.woff2")');
+    expect(result).not.toContain(Buffer.from("outside").toString("base64"));
+    expect(result).toContain('body { background: url("images/sea%20view.png"); }');
+    expect(result).toContain("url(#shade)");
+    expect(result).toContain("url(https://example.com/a.png)");
+  });
+
+  it("puts a script in the page as written, dollar signs included", async () => {
+    const script = "const escape = (text) => text.replace(/[.*]/g, '\\\\$&') + \"$'\" + '$`';";
+    await fs.writeFile(path.join(tempRoot, "app.js"), script);
+    const result = await inlineLocalHtmlPreviewAssets({
+      htmlContent: '<p>before</p><script src="app.js"></script><p>after</p>',
+      htmlFilePath: path.join(tempRoot, "index.html"),
+      workspaceRoot: tempRoot,
+    });
+    expect(result).toContain(script);
+  });
 });

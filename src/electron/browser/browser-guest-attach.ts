@@ -16,6 +16,7 @@
  * denied target is reported as a blocked navigation on the opener tab.
  */
 
+import { getBrowserPageSignIn } from "./browser-page-sign-in";
 import { matchBrowserShortcut } from "../../shared/browser-shortcuts";
 import { buildBrowserContextMenuTemplate } from "./browser-context-menu";
 import type { BrowserSessionManager, BrowserTabOwner } from "./browser-session-manager";
@@ -201,6 +202,7 @@ export function attachBrowserGuest(
     attachHistoryRecording(guest, deps);
   }
   attachContextMenu(guest, deps, isPopup);
+  getBrowserPageSignIn()?.attach(guest);
   deps.unloadGuard?.attach(guest);
   guest.setWindowOpenHandler((details: Any) => {
     const url = String(details?.url || "");

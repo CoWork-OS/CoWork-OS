@@ -6,6 +6,7 @@ import {
   configureBrowserCredentialService,
   getBrowserCredentialService,
 } from "./browser/credentials/browser-credential-service";
+import { configureBrowserPageSignIn } from "./browser/browser-page-sign-in";
 import { registerBrowserVaultIpc } from "./browser/credentials/browser-vault-ipc";
 import { installGuestEventGate } from "./security/guest-event-gate";
 import { installGuestIpcGate } from "./security/guest-ipc-gate";
@@ -6002,6 +6003,26 @@ if (isMacSafeStorageMigrationWorker) {
       audit: (taskId, data) => agentDaemon?.logEvent(taskId, "log", data),
     });
     registerBrowserVaultIpc(ipcMain, credentialService, isVaultOwner);
+    configureBrowserPageSignIn({
+      findOwner: (contentsId) => getBrowserSessionManager().findTabOwner(contentsId),
+      ask: (request) => credentialService.askForPage(request),
+      cancel: (promptId) => void credentialService.respond(promptId, null),
+      isAgentActing: (owner) => {
+        const service = getBrowserWorkbenchService();
+        return (
+          !service.isPausedByUser(owner.taskId, owner.sessionId) &&
+          service.wasRecentlyDriven(owner.taskId, owner.sessionId)
+        );
+      },
+      setPopupHidden: (contents, hidden) => {
+        const live = webContents.fromId(contents.id);
+        const popup = live ? BrowserWindow.fromWebContents(live) : null;
+        if (!popup || popup.isDestroyed() || popup === mainWindow) return;
+        if (!hidden) return popup.show();
+        popup.hide();
+        mainWindow?.focus();
+      },
+    });
     // Settings > System & Security > Password Managers (vault references for keys).
     registerSecretSourcesIpc(ipcMain, isVaultOwner);
     registerBrowserCredentialsIpc({

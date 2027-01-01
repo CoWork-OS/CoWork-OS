@@ -36,9 +36,14 @@ export interface BrowserVaultPrompt {
   taskId: string;
   sessionId: string;
   origin: string;
-  kind: BrowserVaultKind | "code" | "card_code" | "unlock";
+  /** page_login: the web server itself asks for a name and password (HTTP authentication). */
+  kind: BrowserVaultKind | "code" | "card_code" | "unlock" | "page_login";
   source?: BrowserVaultSource;
   canRemember?: boolean;
+  /** page_login: the answer would travel unencrypted. */
+  insecure?: boolean;
+  /** page_login: the site refused the previous name or password. */
+  retry?: boolean;
   expiresAt: number;
 }
 export interface BrowserVaultAnswer {

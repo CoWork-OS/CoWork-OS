@@ -6,7 +6,7 @@ import { savedVerificationCodeCommand } from "../BrowserWorkbench/SavedLoginsMen
 import type { BrowserVaultItem } from "../../../shared/browser-vault";
 
 describe("private browser prompt", () => {
-  it.each(["login", "payment", "code", "card_code", "unlock"] as const)(
+  it.each(["login", "payment", "code", "card_code", "unlock", "page_login"] as const)(
     "renders %s as a dedicated masked dialog",
     (kind) => {
       const html = renderToStaticMarkup(
@@ -31,6 +31,31 @@ describe("private browser prompt", () => {
       expect(html).not.toContain("textarea");
     },
   );
+  it("asks for a page's own name and password without offering to save them", () => {
+    const render = (extra: { insecure?: boolean; retry?: boolean }) =>
+      renderToStaticMarkup(
+        React.createElement(PrivateBrowserPromptDialog, {
+          prompt: {
+            id: "r",
+            taskId: "t",
+            sessionId: "default",
+            origin: "http://staging.example",
+            kind: "page_login",
+            canRemember: false,
+            expiresAt: 1000,
+            ...extra,
+          },
+          onRespond: vi.fn(),
+        }),
+      );
+    const first = render({});
+    expect(first).toContain("before it shows the page");
+    expect(first).not.toContain('type="checkbox"');
+    expect(first).not.toContain("not encrypted");
+    expect(first).not.toContain("did not accept");
+    expect(render({ insecure: true })).toContain("not encrypted");
+    expect(render({ retry: true })).toContain("did not accept");
+  });
   it.each(["login", "payment", "address"] as const)(
     "offers one-use %s input when encrypted storage is unavailable",
     (kind) => {

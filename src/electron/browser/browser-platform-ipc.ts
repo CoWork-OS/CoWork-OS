@@ -246,6 +246,9 @@ export function registerBrowserPlatformIpc(deps: BrowserPlatformIpcDeps): void {
         await browserSession.clearStorageData({ storages: ["cachestorage", "shadercache"] });
       }
     }
+    // Names and passwords given to password-protected pages are kept in memory until the app
+    // quits. Chromium can only forget all of them, so a time range does not apply.
+    if (types.includes("cookies")) await browserSession.clearAuthCache();
     if (types.includes("cache")) await browserSession.clearCache();
     if (types.includes("history")) {
       await history().clear({ profileKey, since });

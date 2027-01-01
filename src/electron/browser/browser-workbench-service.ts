@@ -3,6 +3,7 @@ import * as fs from "fs/promises";
 import { PAGE_PUBLICATION_LABEL_EXPRESSION } from "./browser-publication-label";
 import { forgetFilledPasswords, passwordRecentlyFilled } from "./credentials/autofill";
 import { privateCaptureGuard } from "./credentials/private-capture-guard";
+import { getBrowserPageSignIn } from "./browser-page-sign-in";
 import * as path from "path";
 import type { AccessDomainRule } from "../../shared/access-profiles";
 import type { WorkspacePermissions } from "../../shared/types";
@@ -212,6 +213,37 @@ export async function detectSignInWall(contents: Any, url: string): Promise<bool
     )
     .catch(() => false);
   return hasPassword === true && (AUTH_PATH.test(parsed.pathname) || parsed.pathname === "/");
+}
+
+const PAGE_SIGN_IN_HINTS = {
+  waiting:
+    "This site asks for a name and password before it shows the page. A private window in CoWork OS is asking the user. " +
+    "Tell the user, then stop until they say they have signed in. Never ask for the password in chat.",
+  declined:
+    "This site asks for a name and password before it shows the page, and the user did not give them. " +
+    "Do not open it again unless the user asks. Never ask for the password in chat.",
+  unavailable:
+    "This site asks for a name and password before it shows the page, and no one could be asked now. " +
+    "Tell the user to open the page in the CoWork OS browser and sign in there. Never ask for the password in chat.",
+} as const;
+
+/** How long a navigation waits for the person; the tool's own time limit is two minutes. */
+const PAGE_SIGN_IN_WAIT_MS = 85_000;
+
+/** Resolves once the time is up while the private window is open; never otherwise. */
+function waitForOpenSignIn(isAsking: () => boolean): {
+  stillOpen: Promise<boolean>;
+  stop: () => void;
+} {
+  const until = Date.now() + PAGE_SIGN_IN_WAIT_MS;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const stillOpen = new Promise<boolean>((resolve) => {
+    timer = setInterval(() => {
+      if (Date.now() >= until && isAsking()) resolve(true);
+    }, 1_000);
+    timer.unref?.();
+  });
+  return { stillOpen, stop: () => clearInterval(timer) };
 }
 
 /** CSS properties annotation "Adjust" may preview. */
@@ -865,18 +897,43 @@ export class BrowserWorkbenchService {
         ? this.browserSessionManager.beginAgentNavigation?.(contents.id)
         : undefined;
     let signed: Array<{ keyid: string; authority: string }> = [];
-    try {
+    const pageSignIn = getBrowserPageSignIn();
+    const load = async () => {
       try {
         await dispatchExternal(() => contents.loadURL(url));
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        if (!message.includes("ERR_ABORTED")) {
+        // A server may refuse an unanswered sign-in without sending any page to show.
+        if (!message.includes("ERR_ABORTED") && !pageSignIn?.outcome(contents.id)) {
           throw error;
         }
       }
       await loadPromise.catch(() => undefined);
+    };
+    const signInWait = waitForOpenSignIn(() => pageSignIn?.isAsking(contents.id) === true);
+    let stillAsking = false;
+    try {
+      const loading = load().then(() => false);
+      // When the wait wins, nobody is left to hear about the load.
+      loading.catch(() => undefined);
+      stillAsking = await Promise.race([loading, signInWait.stillOpen]);
     } finally {
+      signInWait.stop();
       signed = agentNavigation?.end() ?? [];
+    }
+    const unanswered = stillAsking ? "waiting" : pageSignIn?.outcome(contents.id);
+    if (unanswered) {
+      if (unanswered !== "declined") this.emitSignInRequired(input.taskId, input.sessionId, url);
+      return {
+        success: true,
+        url: stillAsking ? url : contents.getURL?.() || url,
+        title: stillAsking ? "" : contents.getTitle?.() || "",
+        status: null,
+        visible: true,
+        needs_user_sign_in: true,
+        page_sign_in: unanswered,
+        hint: PAGE_SIGN_IN_HINTS[unanswered],
+      };
     }
     const landedUrl = contents.getURL?.() || url;
     const signIn = await detectSignInWall(contents, landedUrl).catch(() => false);

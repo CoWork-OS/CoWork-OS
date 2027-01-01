@@ -45,6 +45,7 @@ import { ClaudeCodeError, claudeCodeErrors } from "./errors";
 import { knownWorkspaceRoots, locateClaude } from "./locate";
 import {
   checkHardLimits,
+  CLAUDE_CODE_PLAN_TOOLS,
   CLAUDE_CODE_REVIEW_TOOLS,
   CLAUDE_CODE_TOOLS,
   credentialStoreDenyRules,
@@ -161,6 +162,21 @@ const WINDOW_NOTE = [
   "If the working folder is a temporary one, say so in one short sentence and offer to copy the result to a folder they choose.",
 ].join(" ");
 
+/** Its plan mode asks for a plan file, which needs a tool that this turn doesn't have. */
+const PLAN_NOTE =
+  "The user asked for a plan first. No tool in this turn writes files, so don't keep a plan file: put the whole plan in your reply. They start the work with a button or tell you what to change, so don't ask whether to begin.";
+
+const systemNote = (planning?: boolean): string =>
+  planning ? `${WINDOW_NOTE}\n\n${PLAN_NOTE}` : WINDOW_NOTE;
+
+/** The tools a turn is started with, before those CoWork adds. */
+const ownTools = (turn: { review?: boolean; planning?: boolean }): readonly string[] =>
+  turn.review
+    ? CLAUDE_CODE_REVIEW_TOOLS
+    : turn.planning
+      ? CLAUDE_CODE_PLAN_TOOLS
+      : CLAUDE_CODE_TOOLS;
+
 export function buildClaudeArgs(input: {
   mcpConfigPath: string;
   /** Holds the window note and the project's instructions: they don't belong in the process list. */
@@ -171,6 +187,8 @@ export function buildClaudeArgs(input: {
   options?: ClaudeCodeOptions;
   /** Only reads: a second opinion. */
   review?: boolean;
+  /** Only plans: its own plan mode, without the tools that change something. */
+  planning?: boolean;
   /** Bedrock and the like name models their own way; Claude Code translates only the family. */
   cloud?: boolean;
   /** Tools CoWork offers and checks itself: the Studio's (`true`: all of them), or the shared ones. */
@@ -190,7 +208,7 @@ export function buildClaudeArgs(input: {
     // Reports each message once it is read, so one sent during a turn is known to have arrived.
     "--replay-user-messages",
     "--permission-mode",
-    input.autoSettingsPath ? "auto" : "manual",
+    input.planning ? "plan" : input.autoSettingsPath ? "auto" : "manual",
     "--setting-sources",
     "user",
     "--strict-mcp-config",
@@ -203,13 +221,13 @@ export function buildClaudeArgs(input: {
       ? []
       : input.systemPromptPath
         ? ["--append-system-prompt-file", input.systemPromptPath]
-        : ["--append-system-prompt", WINDOW_NOTE]),
+        : ["--append-system-prompt", systemNote(input.planning)]),
     "--disable-slash-commands",
     "--no-chrome",
     "--tools",
-    (input.review ? CLAUDE_CODE_REVIEW_TOOLS : CLAUDE_CODE_TOOLS).join(","),
+    ownTools(input).join(","),
     // "--tools" names only the program's own tools; those of a connection are allowed by name.
-    ...(input.studio && !input.review
+    ...(input.studio && !input.review && !input.planning
       ? [
           "--allowedTools",
           [...(input.studio === true ? CLAUDE_CODE_STUDIO_TOOLS : input.studio)].join(","),
@@ -232,8 +250,8 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
  * It reports the "manual" mode it was started with as "default". Auto mode falls back to that
  * one when it isn't available; the hook then asks the person for every action.
  */
-const isExpectedMode = (mode: unknown, auto: boolean): boolean =>
-  mode === "default" || mode === "manual" || (auto && mode === "auto");
+const isExpectedMode = (mode: unknown, auto: boolean, planning: boolean): boolean =>
+  planning ? mode === "plan" : mode === "default" || mode === "manual" || (auto && mode === "auto");
 
 /** Why this start is unsafe, or null when every check CoWork relies on is in place. */
 export function findUnsafeStart(
@@ -242,16 +260,17 @@ export function findUnsafeStart(
   review = false,
   /** Only for a turn that was given tools of CoWork's own. */
   studio: boolean | ReadonlySet<string> = false,
+  planning = false,
 ): string | null {
   const servers = Array.isArray(init.mcp_servers) ? init.mcp_servers.filter(isRecord) : [];
   const ours = servers.find((server) => server.name === APPROVAL_SERVER_NAME);
   if (ours?.status !== "connected") return "the approval connection is missing";
   if (servers.length !== 1) return "another tool server is loaded";
-  if (!isExpectedMode(init.permissionMode, auto)) {
+  if (!isExpectedMode(init.permissionMode, auto, planning)) {
     return "the permission mode is different";
   }
-  const allowed = new Set<string>(review ? CLAUDE_CODE_REVIEW_TOOLS : CLAUDE_CODE_TOOLS);
-  if (studio && !review)
+  const allowed = new Set<string>(ownTools({ review, planning }));
+  if (studio && !review && !planning)
     for (const name of studio === true ? CLAUDE_CODE_STUDIO_TOOLS : studio) allowed.add(name);
   if (!Array.isArray(init.tools) || init.tools.some((tool) => !allowed.has(String(tool)))) {
     return "unexpected tools are available";
@@ -363,6 +382,8 @@ export interface ClaudeCodeRunnerInput {
   delegated: boolean;
   /** A second opinion: started with reading tools only, and held to them like a delegated run. */
   review?: boolean;
+  /** Whether the turn that starts now only plans. */
+  isPlanning?: () => boolean;
   emitEvent: (type: string, payload: Record<string, unknown>) => void;
   /** In Full access the answer may come from CoWork's own rules, without a card. */
   ask: (
@@ -559,9 +580,9 @@ export class ClaudeCodeRunner {
   }
 
   /** The Studio tools for this turn. Without an answer the turn still runs, and says so. */
-  private async studioForTurn(): Promise<StudioTurnTools | "no answer" | null> {
-    // A second opinion and a brief of another agent only read.
-    if (this.input.review || this.input.delegated) return null;
+  private async studioForTurn(planning: boolean): Promise<StudioTurnTools | "no answer" | null> {
+    // A second opinion, a plan and a brief of another agent only read.
+    if (this.input.review || this.input.delegated || planning) return null;
     try {
       return (await this.input.getStudio?.()) ?? null;
     } catch (error) {
@@ -624,14 +645,16 @@ export class ClaudeCodeRunner {
       onAllowed(id);
     };
     const review = this.input.review === true;
+    const planning = !review && this.input.isPlanning?.() === true;
     const readsOnly = this.input.delegated || review;
     // A brief from another agent keeps its own, narrower rules in every profile.
     const currentAccess = (): ClaudeCodeAccess => {
       const access = this.input.getAccess();
-      return readsOnly ? "ask" : access;
+      // In plan mode Claude Code can't decide itself, so the person is asked what it may look at.
+      return readsOnly || (planning && access === "auto") ? "ask" : access;
     };
     const auto = currentAccess() === "auto";
-    const asked = await this.studioForTurn();
+    const asked = await this.studioForTurn(planning);
     const studio = asked === "no answer" ? null : asked;
     if (restoreContext && studio?.briefing) {
       prompt = `Current Studio project context:\n${await studio.briefing()}\n\n${prompt}`;
@@ -639,7 +662,9 @@ export class ClaudeCodeRunner {
     // A crew works with the project's own tools only, also when the Studio could not say whether
     // this session is in one. What only reads gets none.
     const shared =
-      asked || readsOnly ? null : ((await this.input.getShared?.({ oneAtATime })) ?? null);
+      asked || readsOnly || planning
+        ? null
+        : ((await this.input.getShared?.({ oneAtATime })) ?? null);
     const studioTools = studio
       ? allowedStudioTools(studio)
       : shared
@@ -666,6 +691,10 @@ export class ClaudeCodeRunner {
       openRequests += 1;
       try {
         const access = currentAccess();
+        // It was started without the others, so this only holds if a start let one through.
+        if (planning && !ownTools({ planning }).includes(tool)) {
+          return { behavior: "deny", message: "This turn only plans. The user starts the work." };
+        }
         const decision = await decidePermission(tool, input, {
           workspace: this.input.getWorkspace(),
           delegated: readsOnly,
@@ -745,7 +774,7 @@ export class ClaudeCodeRunner {
       const instructions = review ? null : readProjectInstructions(workspace);
       const systemPromptPath = instructions ? path.join(directory, "instructions.md") : undefined;
       if (instructions && systemPromptPath) {
-        const text = `${WINDOW_NOTE}\n\n${instructions.text}\n`;
+        const text = `${systemNote(planning)}\n\n${instructions.text}\n`;
         await fs.writeFile(systemPromptPath, text, { mode: 0o600, flag: "wx" });
       }
       if (signal.aborted) return { result: { assistantText: "", stopReason: "cancelled" } };
@@ -775,6 +804,7 @@ export class ClaudeCodeRunner {
           systemPromptPath,
           autoSettingsPath,
           review,
+          planning,
           resume,
           options: this.input.getOptions?.(),
           cloud: usesCloudProvider(env),
@@ -802,6 +832,7 @@ export class ClaudeCodeRunner {
         },
         auto,
         review,
+        planning,
         studio: studioTools ?? false,
         checksMissing: () => auto && !hookSeen,
         promptId,
@@ -814,8 +845,8 @@ export class ClaudeCodeRunner {
       child.stdin.write(userMessage(prompt, images, workspace, promptId, review));
       const outcome = await reading;
       const { result } = outcome;
-      // Files that appear meanwhile are the reviewed session's work.
-      if (!review && !outcome.missingSession && !active.abort.signal.aborted) {
+      // Files that appear meanwhile are the work of somebody else.
+      if (!review && !planning && !outcome.missingSession && !active.abort.signal.aborted) {
         const made = await files.finish(result.assistantText).catch((error: unknown) => {
           log.warn("Could not look for the files this turn made:", error);
           return [];
@@ -850,6 +881,7 @@ export class ClaudeCodeRunner {
       onAllowed: (callback: (id: string) => void) => void;
       auto: boolean;
       review: boolean;
+      planning: boolean;
       studio: boolean | ReadonlySet<string>;
       /** The hook reports before the first model call, so it is in place or the turn ends. */
       checksMissing: () => boolean;
@@ -941,7 +973,8 @@ export class ClaudeCodeRunner {
     };
 
     const onInit = (message: Message) => {
-      const problem = findUnsafeStart(message, options.auto, options.review, options.studio);
+      const { auto, review, studio, planning } = options;
+      const problem = findUnsafeStart(message, auto, review, studio, planning);
       if (problem) return fail(claudeCodeErrors.unsafeStart(problem));
       if (started) return;
       started = true;
@@ -1100,7 +1133,7 @@ export class ClaudeCodeRunner {
           log.warn("Could not follow a background command:", error),
         );
         const mode = message.permissionMode;
-        if (mode !== undefined && !isExpectedMode(mode, options.auto)) {
+        if (mode !== undefined && !isExpectedMode(mode, options.auto, options.planning)) {
           return fail(claudeCodeErrors.unsafeStart("the permission mode changed"));
         }
         return;

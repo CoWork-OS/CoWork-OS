@@ -8,7 +8,8 @@ agent loop or permission model.
 The profile is opt-in through `COWORK_LOCAL_MODEL_PROFILE=local-balanced-v1`.
 When enabled, the runtime records the profile ID/version alongside the resolved
 output budget so a task can be compared with the legacy path. The profile does
-not install, start, stop, or configure a local model server.
+not install, start, stop, or configure a local model server. The
+[models that CoWork OS runs itself](providers.md#run-a-model-on-this-computer) can use it too.
 
 The initial profile is intentionally conservative:
 

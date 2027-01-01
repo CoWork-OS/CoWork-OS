@@ -10185,6 +10185,7 @@ export const CUSTOM_LLM_PROVIDER_TYPES = [
   "mlx",
   "omlx",
   "rapid-mlx",
+  "this-computer",
 ] as const;
 
 export const LLM_PROVIDER_TYPES = [
@@ -10222,6 +10223,7 @@ export const LLM_PROVIDER_DISPLAY: Record<string, { name: string; icon: string; 
     icon: "\u{1F517}",
     color: "#64748b",
   },
+  "this-computer": { name: "On this computer", icon: "\u{1F4BB}", color: "#0f766e" },
   "atomic-chat": { name: "Atomic Chat", icon: "\u{269B}\uFE0F", color: "#0f766e" },
   moa: { name: "Mixture of Agents", icon: "\u{2699}\uFE0F", color: "#0f766e" },
   "nano-gpt": { name: "NanoGPT", icon: "\u{2728}", color: "#22c55e" },

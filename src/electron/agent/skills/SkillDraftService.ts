@@ -9,7 +9,12 @@ import type {
   SkillDraftReason,
   SkillDraftResult,
 } from "../../../shared/skill-drafts";
-import { isTempWorkspaceId, type Task, type Workspace } from "../../../shared/types";
+import {
+  type CustomSkill,
+  isTempWorkspaceId,
+  type Task,
+  type Workspace,
+} from "../../../shared/types";
 import { MemoryService } from "../../memory/MemoryService";
 import { PlaybookService } from "../../memory/PlaybookService";
 import {
@@ -46,10 +51,12 @@ import {
 import {
   buildSkillDraftPrompt,
   describeToolCall,
+  type DraftToolCall,
   parseSkillDraftAnswer,
   renderSkillDraftTrace,
   renderSkillInstructions,
   SKILL_DRAFT_SYSTEM_PROMPT,
+  type WorkPart,
 } from "./skill-draft-writer";
 
 const logger = createLogger("SkillDrafts");
@@ -58,7 +65,7 @@ const PROPOSALS_FOLDER = path.join(".cowork", "skills", "proposals");
 const CORRECTION_ON_CARD_MAX = 160;
 const REQUEST_KEPT_MAX = 600;
 /** Skills most like this work, for the model to say that one already covers it. */
-const EXISTING_SKILLS_SHOWN = 20;
+const EXISTING_SKILLS_SHOWN = 8;
 
 /** What the service needs from the agent daemon. */
 export type SkillDraftHost = Pick<
@@ -70,7 +77,7 @@ export type SkillDraftLoader = SkillSaveLoader & {
   initialize: () => Promise<void>;
   rankModelInvocableSkillsForQuery: (
     query: string,
-  ) => Array<{ skill: { name: string; description: string } }>;
+  ) => Array<{ skill: Pick<CustomSkill, "name" | "description" | "prompt" | "source"> }>;
 };
 
 export interface SkillDraftServiceOptions {
@@ -91,9 +98,8 @@ export interface SkillDraftOpportunity {
   correction?: string;
   /** What the person typed in this task, oldest first, without the correction. */
   messages: string[];
-  steps: Array<{ description: string; status?: string }>;
-  toolCalls: Array<{ tool: string; input: unknown }>;
-  toolErrors: string[];
+  /** The work of the whole session up to the end of this turn. Read only when it is needed. */
+  readWork: () => Array<WorkPart<DraftToolCall>>;
   /** The task already ran with a skill. */
   usedSkill: boolean;
   /** Another program runs the session with its own model. */
@@ -386,29 +392,31 @@ export class SkillDraftService {
       correction,
       messages: opportunity.messages.map(clean),
       earlierRequests: repeats.map((repeat) => clean(repeat.request)),
-      steps: opportunity.steps.map((step) => ({ ...step, description: clean(step.description) })),
-      // Each field is cleaned before it is clipped, so half a key cannot slip through.
-      toolCalls: opportunity.toolCalls.map(({ tool, input }) =>
-        describeToolCall(tool, cleanFields(input, clean)),
-      ),
-      toolErrors: opportunity.toolErrors.map(clean),
+      work: opportunity.readWork().map((part) => ({
+        ...part,
+        step: part.step && clean(part.step),
+        calls: part.calls.map((call) => describeToolCall(call, clean)),
+      })),
     });
     // The same gate as every other memory of this task: off, private or excluded means no draft.
     const record = await this.prepareText(task.workspaceId, trace);
     if (!record) return skip("memory settings do not allow it");
 
-    const prompt = buildSkillDraftPrompt({
-      kind,
-      record,
-      existingSkills: (await this.skillsOf(project))
-        .rankModelInvocableSkillsForQuery(topic)
-        .slice(0, EXISTING_SKILLS_SHOWN)
-        .map(({ skill }) => ({ name: skill.name, description: skill.description })),
-    });
+    // A bundled skill can't hold the person's own rule, so a correction isn't compared with those.
+    // The others come with their text, or the model could only guess what they say.
+    const existingSkills = (await this.skillsOf(project))
+      .rankModelInvocableSkillsForQuery(topic)
+      .filter(({ skill }) => kind === "repeated" || skill.source !== "bundled")
+      .slice(0, EXISTING_SKILLS_SHOWN)
+      .map(({ skill: { name, description, prompt, source } }) => ({
+        name,
+        text: clean(source === "bundled" ? description : `${description} ${prompt}`),
+      }));
+    const prompt = buildSkillDraftPrompt({ kind, record, existingSkills });
     // Nothing is awaited between this check and the request, so none is made for a new turn.
     if (!opportunity.stillCurrent()) return skip("the task moved on");
     const answer = await opportunity.askModel({ system: SKILL_DRAFT_SYSTEM_PROMPT, prompt });
-    const parsed = parseSkillDraftAnswer(answer, kind);
+    const parsed = parseSkillDraftAnswer(answer, existingSkills);
     if ("rejected" in parsed) return skip(parsed.rejected);
     if (!opportunity.stillCurrent()) return skip("the task moved on");
     // The name may give away a duplicate that the request did not, and time has passed.
@@ -521,16 +529,6 @@ function readsUntrusted(task: Task | undefined): boolean {
 
 function mayAccess(workspace: Workspace, target: string, operation: "read" | "write"): boolean {
   return evaluateWorkspaceFilesystemAccess(workspace, target, operation).decision === "allow";
-}
-
-function cleanFields(input: unknown, clean: (text: string) => string): unknown {
-  if (!input || typeof input !== "object") return input;
-  return Object.fromEntries(
-    Object.entries(input).map(([key, value]) => [
-      key,
-      typeof value === "string" ? clean(value.slice(0, 4_000)) : value,
-    ]),
-  );
 }
 
 async function playbookSuccesses(workspaceId: string): Promise<PastSuccess[]> {

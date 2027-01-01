@@ -125,6 +125,39 @@ describe("the arguments Claude Code is started with", () => {
     expect(start(["Read", "Bash"])).toBe("unexpected tools are available");
   });
 
+  it("plans in its own plan mode, without a tool that changes something", () => {
+    const args = buildClaudeArgs({
+      mcpConfigPath: "/tmp/mcp.json",
+      planning: true,
+      studio: new Set(["mcp__cowork__use_connector"]),
+    });
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe("plan");
+    expect(args[args.indexOf("--tools") + 1]).toBe(
+      "AskUserQuestion,Glob,Grep,Read,WebFetch,WebSearch",
+    );
+    expect(args).not.toContain("--allowedTools");
+    expect(args[args.indexOf("--append-system-prompt") + 1]).toContain("don't keep a plan file");
+    const start = (more: object, planning = true) =>
+      findUnsafeStart(
+        {
+          session_id: SESSION,
+          claude_code_version: "2.1.358",
+          permissionMode: "plan",
+          mcp_servers: [{ name: "cowork", status: "connected" }],
+          tools: ["Read", "WebFetch"],
+          ...more,
+        },
+        false,
+        false,
+        false,
+        planning,
+      );
+    expect(start({})).toBeNull();
+    expect(start({ permissionMode: "default" })).toBe("the permission mode is different");
+    expect(start({ tools: ["Read", "Write"] })).toBe("unexpected tools are available");
+    expect(start({}, false)).toBe("the permission mode is different");
+  });
+
   it("recognizes a start without the checks in place", () => {
     const good = {
       session_id: SESSION,
@@ -259,6 +292,49 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
       "run_command",
       "read_file",
     ]);
+  });
+
+  it("changes nothing in a turn that only plans, and does the work in the next one", async () => {
+    const tools = ["Glob", "Grep", "Read", "WebFetch"];
+    const request = (tool_name: string, input: object) => ({
+      approve: { tool_use_id: tool_name, tool_name, input },
+    });
+    const write = request("Write", { file_path: path.join(root, "b.ts"), content: "x" });
+    const getShared = vi.fn(async () => null);
+    let planning = true;
+    getAccess.mockReturnValue("auto");
+    fs.writeFileSync(path.join(root, "AGENTS.md"), "Use tabs.");
+    steps(
+      { init: { permissionMode: "plan", tools } },
+      request("WebFetch", { url: "https://example.com", prompt: "x" }),
+      write,
+      request("Bash", { command: "ls" }),
+      done(),
+    );
+    const runner = create({ isPlanning: () => planning, getShared });
+    await runner.prompt("Plan it");
+    // What it may look at is asked, also where it usually decides itself.
+    expect(ask.mock.calls.map(([question]) => question.type)).toEqual(["network_access"]);
+    const failed = () =>
+      events
+        .filter(({ type, payload }) => type === "tool_result" && payload.success === false)
+        .map(({ payload }) => payload.tool);
+    expect(failed()).toEqual(["write_file", "run_command"]);
+    expect(getShared).not.toHaveBeenCalled();
+
+    planning = false;
+    getAccess.mockReturnValue("full");
+    steps({ init: {} }, write, done());
+    runner.admitTurn();
+    await runner.prompt("Go ahead");
+    expect(failed()).toHaveLength(2);
+    expect(getShared).toHaveBeenCalledOnce();
+    const [first, second] = starts();
+    const modeOf = ({ args }: { args: string[] }) => args[args.indexOf("--permission-mode") + 1];
+    expect([modeOf(first), modeOf(second)]).toEqual(["plan", "manual"]);
+    expect(first.promptText).toContain("put the whole plan in your reply");
+    expect(second.promptText).not.toContain("put the whole plan in your reply");
+    expect(second.args).toContain("--resume");
   });
 
   it("gives Claude Code the project's instructions in a private file, and says so once", async () => {

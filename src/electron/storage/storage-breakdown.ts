@@ -84,6 +84,7 @@ const NAMED_CATEGORIES: Record<string, StorageCategoryId> = {
   agents: "skills_tools",
   bots: "skills_tools",
   "memory-repo": "memory",
+  "local-models": "local_models",
 };
 
 const LIVE_DATABASE_NAMES = new Set(

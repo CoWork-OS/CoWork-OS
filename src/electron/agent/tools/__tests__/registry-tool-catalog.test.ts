@@ -11,6 +11,7 @@ import { mcpReadReviewRoute } from "../../../mcp/configuration-authority";
 import { evaluateToolPolicy } from "../../tool-policy-engine";
 import { ruleCouldAllowTool } from "../unreachable-tools";
 import type { MCPServerConfig } from "../../../mcp/types";
+import type { LLMTool } from "../../llm/types";
 import { resolveWorkerRoleAgentConfig } from "../../runtime/worker-role-registry";
 import {
   applyAccessProfileToWorkspace,
@@ -316,6 +317,31 @@ async function assertResearcherDispatchBoundary(task: Any): Promise<void> {
 }
 
 describe("ToolRegistry tool catalog versioning", () => {
+  it("still has the tools that local models are tested with", async () => {
+    // After a change here, copy the tool to the file and test the models again:
+    // node scripts/qa/local-model-tool-use.mjs
+    const file = path.join(process.cwd(), "scripts/qa/local-model-tools.json");
+    const tested = JSON.parse(await fs.readFile(file, "utf8")) as LLMTool[];
+    // The models were tested on a Mac, which has tools that other computers lack.
+    const platform = process.platform;
+    Object.defineProperty(process, "platform", { configurable: true, value: "darwin" });
+    try {
+      const offered = new Map(
+        new ToolRegistry(createWorkspace(), createDaemon(), "task")
+          .getTools()
+          .map((tool) => [tool.name, tool.input_schema]),
+      );
+      for (const { name, input_schema } of tested) {
+        expect(offered.get(name)?.required ?? [], name).toEqual(input_schema.required ?? []);
+        expect(Object.keys(offered.get(name)?.properties ?? {}), name).toEqual(
+          expect.arrayContaining(input_schema.required ?? []),
+        );
+      }
+    } finally {
+      Object.defineProperty(process, "platform", { configurable: true, value: platform });
+    }
+  });
+
   it("reads the role environment once per catalog request and sees changes immediately", () => {
     const daemon = createDaemon();
     daemon.getTask = vi.fn(() => ({ id: "task", assignedAgentRoleId: "role" }));

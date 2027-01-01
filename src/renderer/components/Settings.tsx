@@ -97,6 +97,8 @@ import {
 import { getLlmModelReasoningEfforts } from "../../shared/llm-model-selection";
 import { secretFieldInputType } from "../../shared/secret-references";
 import { LLMProviderIcon } from "./llm-provider-icons";
+import { LOCAL_MODELS_PROVIDER } from "../../shared/local-models";
+import { LocalModels } from "../local-models/LocalModels";
 import { RetiredGroqModelNotice } from "./RetiredGroqModelNotice";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { providerBaseUrlProblem } from "../utils/provider-base-url";
@@ -4439,6 +4441,8 @@ export function Settings({
   const resolvedProviderType = resolveCustomProviderId(currentProviderType);
   const mlxRuntimeReady = hfStatus?.isAppleSilicon === true && hfStatus.mlxInstalled === "ok";
   const selectedCustomProvider = CUSTOM_PROVIDER_MAP.get(resolvedProviderType);
+  // It has no address or key to fill in, and its own buttons save the choice.
+  const isLocalModels = resolvedProviderType === LOCAL_MODELS_PROVIDER;
   const selectedCustomConfig = selectedCustomProvider
     ? customProviders[resolvedProviderType] || {}
     : {};
@@ -5467,11 +5471,13 @@ export function Settings({
         })()}
       </div>
       <div className="llm-provider-content">
-        <p className="settings-description">
-          API key fields also accept a password manager reference, such as{" "}
-          <code>op://Private/OpenAI/credential</code>. Set that up in Security &gt; Secrets &gt;
-          Password Managers.
-        </p>
+        {!isLocalModels && (
+          <p className="settings-description">
+            API key fields also accept a password manager reference, such as{" "}
+            <code>op://Private/OpenAI/credential</code>. Set that up in Security &gt; Secrets &gt;
+            Password Managers.
+          </p>
+        )}
         {settings.providerType === "anthropic" && (
           <>
             <div className="settings-section">
@@ -7178,7 +7184,14 @@ export function Settings({
           </>
         )}
 
-        {selectedCustomProvider && (
+        {isLocalModels && (
+          <div className="settings-section">
+            <h3>Run a model on this computer</h3>
+            <LocalModels place="settings" />
+          </div>
+        )}
+
+        {selectedCustomProvider && !isLocalModels && (
           <>
             <div className="settings-section">
               <h3>{selectedCustomProvider.apiKeyLabel}</h3>
@@ -8188,7 +8201,7 @@ export function Settings({
           </>
         )}
 
-        <div className="settings-section profile-routing-section">
+        <div className="settings-section profile-routing-section" hidden={isLocalModels}>
           <h3>Profile-Based Routing</h3>
           <p className="settings-description">
             Route strong tasks (planning/verification) and cheap execution tasks to different models
@@ -8666,7 +8679,7 @@ export function Settings({
           </p>
         </div>
 
-        {renderModelSettingsActions({ includeProviderActions: true })}
+        {renderModelSettingsActions({ includeProviderActions: !isLocalModels })}
       </div>
     </div>
   );

@@ -10,6 +10,11 @@ export type InteractionModeSelection =
   | { mode: "smart"; executionOverride?: AdvancedExecutionMode }
   | { mode: "chat" };
 
+export const PLAN_MODE: InteractionModeSelection = { mode: "smart", executionOverride: "plan" };
+
+export const isPlanMode = (selection?: InteractionModeSelection): boolean =>
+  selection?.mode === "smart" && selection.executionOverride === "plan";
+
 export function isChatActionShortcut(
   selection: InteractionModeSelection | undefined,
   prompt: string,
@@ -41,6 +46,13 @@ function foldLegacyOverride(selection: InteractionModeSelection): InteractionMod
     ? { mode: "smart", executionOverride: "plan" }
     : { mode: "smart" };
 }
+
+/**
+ * Whether the turn only plans. CoWork's own guess from the wording of a prompt is a way to work,
+ * not a limit the person set.
+ */
+export const isPlanning = (config?: AgentConfig): boolean =>
+  config?.executionMode === "plan" && config.executionModeSource !== "strategy";
 
 /** Clear previous routing decisions; policy and permission fields remain untouched. */
 export function prepareInteractionMode(

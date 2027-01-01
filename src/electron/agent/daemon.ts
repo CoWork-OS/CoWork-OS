@@ -274,7 +274,7 @@ import { assertConnectedAgentMode } from "./connected-agents/admission";
 import { closeTaskConnection } from "./connected-agents/connection";
 import { ENTERED_AGENT_FIELD } from "./connected-agents/history";
 import type { NewSessionFromChat } from "../outside-chats/OutsideChats";
-import { connectedAgentRuntime } from "./connected-agents/settings";
+import { ConnectedAgentsStore, connectedAgentRuntime } from "./connected-agents/settings";
 import {
   getConnectedAgentRuntime,
   isPersonalRuntime,
@@ -430,6 +430,7 @@ import { sanitizeTimelinePayloadForStorage } from "./timeline-payload-sanitizer"
 import { deriveCanonicalTaskStatus, isTerminalTaskStatus } from "../../shared/task-status";
 import { createTimelineEmitter } from "./timeline-emitter";
 import { TaskExecutor } from "./executor";
+import { WORK_EVENT_TYPES, WORK_EVENTS_READ } from "./executor-skill-drafts";
 import {
   APPROVAL_GRANT_TTL_MS,
   APPROVAL_REQUEST_TIMEOUT_MS,
@@ -17565,6 +17566,11 @@ export class AgentDaemon extends EventEmitter {
     );
   }
 
+  /** What a task did, for the record of a skill draft: plan steps, tool calls and failures. */
+  getWorkEvents(taskId: string): TaskEvent[] {
+    return this.eventRepo.findByTaskIdAndTypes(taskId, [...WORK_EVENT_TYPES], WORK_EVENTS_READ);
+  }
+
   /** Handoffs need the original delivery receipts and session markers. The compact work-session
    * projection can omit both, as well as messages copied from a fork. Keep timeline order. */
   getAgentReplayEvents(taskId: string, kind: "messages" | "log"): TaskEvent[] {
@@ -18358,7 +18364,7 @@ export class AgentDaemon extends EventEmitter {
       if ((stored && stored.kind !== "agent") || task.source === "side_chat") {
         throw new Error(`This session can't move to ${name}. Start a new one for it.`);
       }
-      assertConnectedAgentMode(task, name);
+      assertConnectedAgentMode(task, name, ConnectedAgentsStore.get(agentId)?.program);
       this.dropIdleExecutor(taskId);
     }
     // The agent has its own model; the one the session leaves must not linger.

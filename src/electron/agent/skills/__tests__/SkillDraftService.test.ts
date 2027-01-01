@@ -30,6 +30,7 @@ import {
 } from "../SkillDraftService";
 import { SkillProposalService } from "../SkillProposalService";
 import type { PastSuccess } from "../skill-draft-triggers";
+import type { DraftToolCall } from "../skill-draft-writer";
 
 const TASK_ID = "11111111-1111-4111-8111-111111111111";
 const NOW = 1_800_000_000_000;
@@ -114,13 +115,22 @@ function service(options: SkillDraftServiceOptions = {}): SkillDraftService {
   });
 }
 
+const work = (step: string, calls: DraftToolCall[]) => ({
+  step,
+  calls,
+  afterCorrection: false,
+  leftOut: 0,
+});
+
 const opportunity = (change: Partial<SkillDraftOpportunity> = {}): SkillDraftOpportunity => ({
   taskId: TASK_ID,
   correction: CORRECTION,
   messages: ["Write the weekly sales report"],
-  steps: [{ description: "Read the sheet", status: "completed" }],
-  toolCalls: [{ tool: "read_file", input: { path: path.join(project, "sales.csv") } }],
-  toolErrors: [],
+  readWork: () => [
+    work("Read the sheet", [
+      { tool: "read_file", input: { path: path.join(project, "sales.csv") } },
+    ]),
+  ],
   usedSkill: false,
   externalRuntime: false,
   askModel,
@@ -356,23 +366,60 @@ describe("offering a skill draft", () => {
       opportunity({
         correction: `${CORRECTION} <private>salary 90000</private>`,
         messages: [`Read ${os.homedir()}/notes.md, password=hunter2-correct-horse`],
-        toolCalls: [
-          { tool: "write_file", input: { path: `${project}/out.md`, content: "whole file" } },
-          {
-            tool: "run_command",
-            input: { command: `${"x".repeat(100)} API_KEY=sk-${"a1".repeat(20)}` },
-          },
+        readWork: () => [
+          work(`Look in ${project}/data`, [
+            { tool: "write_file", input: { path: `${project}/out.md`, content: "whole file" } },
+            {
+              tool: "run_command",
+              input: { command: `${"x".repeat(100)} API_KEY=sk-${"a1".repeat(20)}` },
+            },
+            {
+              tool: "read_file",
+              input: { path: "b.csv" },
+              failed: true,
+              error: `no such file ${project}/b.csv`,
+            },
+          ]),
         ],
-        toolErrors: [`read_file: no such file ${project}/b.csv`],
       }),
     );
     const prompt = promptOf();
     expect(prompt).toContain(CORRECTION);
-    expect(prompt).toContain("write_file: ./out.md");
+    expect(prompt).toContain("Step: Look in ./data\n- write_file: ./out.md");
+    expect(prompt).toContain("- read_file: b.csv (failed: no such file ./b.csv)");
     expect(prompt).toContain("~/notes.md");
     for (const hidden of ["salary", "hunter2", "a1a1a1", "whole file", project, os.homedir()]) {
       expect(prompt).not.toContain(hidden);
     }
+  });
+
+  it("compares a correction with the text of the person's own skills, never with bundled ones", async () => {
+    const skill = { name: "Weekly sales report", description: "Weekly sales report", icon: "" };
+    const save = (folder: string, id: string, change: object) => {
+      fs.mkdirSync(folder, { recursive: true });
+      const file = path.join(folder, `${id}.json`);
+      fs.writeFileSync(file, JSON.stringify({ ...skill, id, enabled: true, ...change }));
+    };
+    save(path.join(root, "bundled"), "sales", { name: "Bundled sales", prompt: "Be bundled." });
+    save(path.join(project, "skills"), "mine", { prompt: "Totals first, password=hunter2-horse" });
+    askModel.mockResolvedValueOnce('{"save": false}');
+    await service().offer(opportunity());
+    expect(promptOf()).toContain("- Weekly sales report: Weekly sales report Totals first");
+    expect(promptOf()).not.toMatch(/Bundled|hunter2/);
+
+    askModel.mockClear();
+    await service().offer(repeatedThreeTimes());
+    expect(promptOf()).toContain("- Bundled sales: Weekly sales report\n");
+    expect(promptOf()).not.toContain("Be bundled.");
+  });
+
+  it("reads the work only when a model is going to be asked", async () => {
+    const readWork = vi.fn(() => []);
+    await service().offer(opportunity({ readWork, usedSkill: true }));
+    await service().offer(opportunity({ readWork, correction: undefined }));
+    expect(readWork).not.toHaveBeenCalled();
+    await service().offer(opportunity({ readWork }));
+    expect(readWork).toHaveBeenCalledTimes(1);
   });
 
   it("says when the task read content from outside", async () => {

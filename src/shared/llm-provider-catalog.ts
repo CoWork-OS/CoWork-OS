@@ -643,6 +643,18 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
       "Use an already-running Atomic Chat local API for inference. CoWork OS keeps its own tools, permissions, approvals, and task runtime.",
   },
   {
+    // CoWork OS starts and stops the server itself (src/electron/local-models/), so its address
+    // and key are not settings. The base URL only says that the provider is on this computer.
+    id: "this-computer",
+    name: "On this computer",
+    compatibility: "openai",
+    baseUrl: "http://127.0.0.1",
+    defaultModel: "",
+    apiKeyLabel: "API Key (not needed)",
+    apiKeyOptional: true,
+    description: "Downloads a model and runs it on this computer. Nothing else to install.",
+  },
+  {
     id: "hf-agents",
     name: "HuggingFace Local AI",
     compatibility: "openai",

@@ -121,6 +121,8 @@ import {
 } from "./secret-reference-provider";
 import { resolveSecretValue } from "../../security/secret-references/resolver";
 import { isLocalInferenceProvider } from "../runtime/local-model-execution-profile";
+import { localModels } from "../../local-models";
+import { LocalModelProvider } from "../../local-models/provider";
 import { PROVIDER_DEFAULT_BASE_URLS, resolveEndpointCredential } from "./credential-binding";
 
 const LEGACY_SETTINGS_FILE = "llm-settings.json";
@@ -689,6 +691,14 @@ function createCustomProvider(
   const model = config.model || entry.defaultModel;
   if (!model) {
     throw new Error(`${entry.name} model is required. Configure it in Settings.`);
+  }
+
+  if (resolvedType === "this-computer") {
+    return new LocalModelProvider({
+      diagnosticFetch: config.diagnosticFetch,
+      model,
+      use: (id, signal) => localModels().use(id, signal),
+    });
   }
 
   if (resolvedType === "atomic-chat") {
@@ -2462,6 +2472,11 @@ export class LLMProviderFactory {
       if (replacement === DEFAULT_SETTINGS.providerType)
         settings.modelKey = DEFAULT_SETTINGS.modelKey;
     }
+  }
+
+  /** A provider that is ready to use, for when the selected one is gone. */
+  static findConfiguredProvider(settings: LLMSettings): LLMProviderType | null {
+    return this.detectProviderFromSettings(settings);
   }
 
   /**
@@ -5193,6 +5208,8 @@ export class LLMProviderFactory {
     const existingConfig =
       getCustomProviderConfig(settings.customProviders, resolvedProviderType) || {};
     const baseUrl = overrides?.baseUrl?.trim() || existingConfig.baseUrl || entry.baseUrl || "";
+    // Downloading and removing keep this list; there is no server to ask while none is needed.
+    if (resolvedProviderType === "this-computer") return existingConfig.cachedModels ?? [];
     const documentedModels = getKnownCustomProviderModels(entry);
     const selectedModel = existingConfig.model?.trim();
     const defaultModel = entry.defaultModel?.trim();

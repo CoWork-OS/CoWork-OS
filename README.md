@@ -77,7 +77,7 @@ The app is not signed with an Apple or Microsoft certificate. The macOS and Wind
 ### Your first task
 
 1. **Open CoWork OS.** On macOS the first start may ask for the `CoWork OS Safe Storage` keychain item, which protects your saved keys. Enter your Mac password and click **Always Allow**.
-2. **Connect an AI.** Sign in to OpenRouter, ChatGPT or Grok, use a running Ollama or LM Studio, paste an API key, or turn on your own Claude Code ([read this first](docs/claude-code-runtime.md#read-this-first)). New to this? OpenRouter starts on free models and needs no API key.
+2. **Connect an AI.** Sign in to OpenRouter, ChatGPT or Grok, [run a model on your Mac](docs/providers.md#run-a-model-on-this-computer), use a running Ollama or LM Studio, paste an API key, or turn on your own Claude Code ([read this first](docs/claude-code-runtime.md#read-this-first)). New to this? OpenRouter starts on free models and needs no API key.
 3. **Choose a folder.** If you use Claude Code or Codex, **Find my projects** on the first page brings in the folders you worked in. Press **Start**, then pick **Work in a folder** below the message box.
 4. **Describe a task**, for example "Make a spreadsheet of the invoices in this folder, with a total per vendor". You see each step, and the ones that need your answer wait for you.
 
@@ -130,7 +130,7 @@ In **Machines**, send just `chapter.md` to a Linux machine over SSH and run `wc 
 </p>
 
 - **CoWork's own agent, with the model you choose.** Sign in with ChatGPT, OpenRouter or Grok, add an API key for Claude, OpenAI, Gemini, DeepSeek and others, or run a local model. You can switch the model of a session and keep its history. [Models & Access](docs/providers.md)
-- **Your own Claude Code.** Run a session in the Claude Code installed on your computer, with its own sign-in. With **Ask for approval** you see each change, command and web request first, and you can follow how much of your plan's limits is used. [Set it up](docs/claude-code-runtime.md#set-it-up)
+- **Your own Claude Code.** Run a session in the Claude Code installed on your computer, with its own sign-in. With **Ask for approval** you see each change, command and web request first, and you can follow how much of your plan's limits is used. In **Plan** it shows you a plan and changes nothing until you start the work. [Set it up](docs/claude-code-runtime.md#set-it-up)
 - **Other agents.** The command-line programs of GitHub Copilot, Cursor, OpenCode, Hermes Agent, Factory Droid, Codex, Grok Build, Kiro and Antigravity run sessions too, and so does Pi through a separate adapter. Muse Code is experimental. Search the public registry in **Settings > AI & Models > Agents** for more. Each agent uses its own sign-in and models. [Set them up](docs/connected-agents.md#set-it-up)
 - **Continue a chat.** A chat you began in Claude Code, or in an agent you added, goes on in CoWork in the same folder. [How it works](docs/outside-chats.md)
 - **Second opinion.** Another model reads a reply and lists its points, and you send back the ones you agree with. [How to ask](docs/second-opinion.md)

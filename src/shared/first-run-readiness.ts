@@ -137,6 +137,8 @@ function hasConfiguredApiKeyProvider(
         hasText(settings.ollama?.model) ||
         (settings.providerType === "ollama" && hasText(settings.modelKey))
       );
+    case "this-computer":
+      return hasText(settings.customProviders?.[providerType]?.model);
     case "hf-agents":
     case "mlx":
     case "omlx":

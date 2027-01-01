@@ -34,6 +34,7 @@ const LOCAL_MODEL_PROVIDERS = new Set([
   "rapid-mlx",
   "hf-agents",
   "atomic-chat",
+  "this-computer",
 ]);
 
 export function isTextToolCallFallbackEnabledByDefault(providerType: string): boolean {

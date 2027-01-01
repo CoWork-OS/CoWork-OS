@@ -7,6 +7,7 @@ import {
   type ConnectedAgentStatus,
   type ConnectedAgentView,
 } from "../../../shared/connected-agents";
+import { PLAN_MODE } from "../../../shared/interaction-mode";
 import { describeUnsupportedDraft } from "../../claude-code/composer";
 import {
   describeAgentAccess,
@@ -313,7 +314,13 @@ describe("added agents in the model menu", () => {
     expect(codex).toContain("can read files, also outside the workspace, without asking");
     expect(access("approve_for_me", "opencode")).toContain("only with Ask for approval or Full");
     expect(access("full_access", "opencode")).toContain("decides itself what to ask");
-    expect(describeUnsupportedDraft("Work agent", {})).toBeNull();
-    expect(describeUnsupportedDraft("Work agent", { mentions: true })).toMatch(/^Work agent can't/);
+    expect(describeUnsupportedDraft("Work agent", {}, false)).toBeNull();
+    expect(describeUnsupportedDraft("Work agent", { mentions: true }, true)).toMatch(
+      /^Work agent can't/,
+    );
+    const plans = (canPlan: boolean) =>
+      describeUnsupportedDraft("Work agent", { mode: PLAN_MODE }, canPlan);
+    expect(plans(true)).toBeNull();
+    expect(plans(false)).toContain("can't plan first");
   });
 });

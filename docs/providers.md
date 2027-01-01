@@ -96,6 +96,9 @@ let organizations use existing routing infrastructure while keeping the CoWork w
 
 ### Local models
 
+On a Mac with Apple silicon, CoWork OS can download and run a model itself: see
+[Run a model on this computer](#run-a-model-on-this-computer).
+
 Ollama, MLX-LM, oMLX, Rapid-MLX, Hugging Face local routes, and the optional Atomic Chat adapter can keep inference on the machine. Cloud routes send
 prompts and authentication data to the configured provider as required to complete requests. See
 the dedicated [MLX-LM Local Inference guide](mlx-lm.md) for Apple Silicon setup, runtime details,
@@ -154,6 +157,7 @@ keys and messaging channel tokens, still need the key itself.
 | AWS Bedrock            | AWS credentials in Settings (auto-resolves inference profiles) | Pay-per-token via AWS                                                                                              |
 | Azure OpenAI           | API key + endpoint in Settings                                 | Pay-per-token via Azure                                                                                            |
 | Mixture of Agents      | Presets composed from already-configured providers             | No separate billing; each selected provider bills normally                                                         |
+| On this computer       | One button in Settings or on the first screen (Apple silicon)  | No hosted-model usage charge; compute runs locally                                                                 |
 | Ollama (Local)         | Install Ollama and pull models                                 | No hosted-model usage charge; compute runs locally                                                                 |
 | HuggingFace Local AI   | Install `hf-agents` and run `llama.cpp` locally                | No hosted-model usage charge; compute runs locally                                                                 |
 | oMLX                  | Start oMLX, refresh models, and select a chat model           | No hosted-model usage charge; inference runs on your oMLX server                                                    |
@@ -327,7 +331,7 @@ Cost estimates, cost budgets and context-window sizes come from a price list gen
 - **Live provider data.** When CoWork lists OpenRouter models, OpenRouter's reported prices and context lengths take precedence.
 - **Optional daily refresh (off by default).** Enable **Refresh model prices and context limits daily** in **Settings > AI & Models > Model Access** to download the models.dev catalogue once a day between releases. It is one anonymous `GET https://models.dev/api.json` with no prompts, usage data or identifiers; set `COWORK_DISABLE_MODEL_METADATA_REFRESH=1` to block it entirely.
 - **Unknown models are not free.** A model without a price shows cost as **Unknown** (or `$x+` when some usage was priced). Usage Insights counts these calls separately, and cost budgets cannot account for them. A task with its own cost budget refuses such a model. A bot responsibility runs on it, limited only by its token budget; if the provider reports no token use, CoWork counts an estimate.
-- **Local models** (Ollama, MLX, oMLX, Rapid-MLX, Atomic Chat) and OpenRouter `:free` routes are counted as $0.
+- **Local models** (On this computer, Ollama, MLX, oMLX, Rapid-MLX, Atomic Chat) and OpenRouter `:free` routes are counted as $0.
 - **Per-task cost:** the task panel's **Cost** section shows spend so far, the cap that applies (the task's own budget or **Settings > Security > Safety Limits**), and token counts; on a finished task it is the receipt. Before any usage it shows the typical cost of a task on the selected model, from your own last 30 tasks (computed locally).
 - **Newer Claude tokenizer:** Opus 4.7 and later (including Opus 5.x and Fable) produce up to ~1.35x as many tokens for the same text. Costs use the provider's reported token counts, so they are unaffected; CoWork's own context estimate is scaled so compaction runs early enough.
 
@@ -415,6 +419,83 @@ Use Azure-hosted Claude models through your Azure subscription.
 - Uses the Anthropic messages API format, not the Azure OpenAI format.
 - Separate from the existing **Azure OpenAI** provider — use this for Claude models, Azure OpenAI for GPT models.
 - All billing goes through your Azure subscription.
+
+---
+
+## Run a model on this computer
+
+CoWork OS downloads a model and runs it on your computer. You need no account, no API key and no
+other program. It works on Macs with Apple silicon; on other computers, use
+[Ollama](#ollama-local-llms) or [LM Studio](#lm-studio-local).
+
+### Setup
+
+1. On the first screen, or in **Settings > AI & Models > On this computer**, find **Run a model on
+   this computer**. It shows the model that suits your computer and the size of the download.
+2. Press **Download**. You can pause, resume or cancel it, and a download that was cut off goes on
+   where it stopped.
+3. When it says **Ready**, new sessions use the model.
+
+**Options** lists the other models, with what each needs, its licence and its source. **Remove**
+deletes a model from the disk.
+
+An update of CoWork OS can bring a newer engine. The button then says **Update**, and tasks with the
+model wait for that small download: CoWork OS never starts a download by itself. If an update no
+longer offers a model you have, the same page shows how much disk space it takes and removes it.
+
+### Which models are offered
+
+Only models that passed CoWork OS's own tool-use test with the exact file and engine you get. The
+test gives a model 14 small jobs, three times each: reading, changing and writing files, running a
+command, looking something up, recovering from an error, keeping a checklist, and saying so when no
+tool can do what was asked. A model passes with nine of ten runs right and no job that fails more
+than one time in three. The list is in `src/electron/local-models/reviewed-models.ts`, the recorded
+results are in `tool-use-results.json` beside it, and `scripts/qa/local-model-tool-use.mjs` repeats
+the test.
+
+| Model | Download | Result, 31 December 2026 | Offered |
+| --- | --- | --- | --- |
+| Qwen4 35B A3B | 37.3 GB | 41 of 42 | From 48 GB of memory |
+| Ornith 1.5 9B | 5.8 GB | 41 of 42 | From 16 GB |
+| Muse Glimmer 1.5 30B | 15.7 GB | 42 of 42, about five times slower than Ornith | From 24 GB, under **Options** |
+| Qwen3.5 4B | 3.0 GB | 42 of 42 | From 16 GB, under **Options** |
+| MiniCPM5 15B A2.5B | 9.1 GB | 38 of 42: it doesn't say when something can't be done | No |
+
+The test ran on an Apple M3 Max with 128 GB of memory. From which memory a model is offered is
+calculated from what it took there; it was not tried on a smaller Mac.
+
+A pass means that the model can work with tools. It is still smaller than the models of the large
+providers: expect it to be slower and to need clearer requests, above all for long work.
+
+### What fits
+
+CoWork OS looks at the memory of your computer. macOS lets the graphics processor use about two
+thirds of it, or three quarters above 36 GB, and CoWork OS leaves at least 4 GB for everything
+else. A model is offered when it fits there with a context of 32,768 tokens or more; with more
+memory it gets up to 131,072. The recommended one is the best that fits with 65,536 tokens or more,
+so on a Mac with 48 GB it is Ornith 1.5 9B. If nothing fits, as on a Mac with 8 GB, CoWork OS says
+so.
+
+### How it runs
+
+- The engine is the server of [llama.cpp](https://github.com/ggml-org/llama.cpp), from its official
+  release, in one version that CoWork OS names. The SHA-256 checksums of the engine and of every
+  model are part of CoWork OS, and a file that doesn't match is deleted before it is used.
+- The server listens on `127.0.0.1` only, on a free port and with a new random key each time. It
+  makes no connections itself.
+- One model is in memory at a time. It leaves memory after 15 minutes without a request, and
+  comes back with the next one, which then takes a little longer. **Options > Free the memory**
+  does it at once.
+- A task starts with a request of about 27,000 tokens. The model reads all of it before it
+  answers, so on a slower Mac the first step can take some minutes. CoWork OS waits up to ten
+  minutes for an answer.
+- It ends with CoWork OS, also if CoWork OS crashes. If the server itself crashes, it is started
+  again; after three crashes in ten minutes CoWork OS stops trying and tells you.
+- Files are in the `local-models` folder of the app's data folder. **Settings > Storage** shows
+  their size as **AI models**.
+
+What you write goes to the model on your computer and not to an AI provider. Tools and connectors
+still use the network as before.
 
 ---
 
@@ -871,6 +952,7 @@ Open **Settings > AI & Models > Model Access**:
 | OpenAI (API Key)    | Enter API key from [platform.openai.com](https://platform.openai.com/api-keys)                                                                                                                                                 |
 | OpenAI (ChatGPT)    | Click **Sign in with ChatGPT** to connect an eligible account; available models, limits, and charges depend on OpenAI and the account plan                                                                                     |
 | AWS Bedrock         | Enter AWS Access Key, Secret Key, and Region                                                                                                                                                                                   |
+| On this computer    | Press **Download**; see [Run a model on this computer](#run-a-model-on-this-computer)                                                                                                                                          |
 | Ollama              | Install Ollama, pull a model, select it                                                                                                                                                                                        |
 | MLX (Apple Silicon) | Install `mlx-lm`, select a compatible quantized model, start the MLX server                                                                                                                                                    |
 | Groq                | Enter API key in Settings; free usage may be available subject to current limits                                                                                                                                               |

@@ -83,9 +83,8 @@ export function findUnsupportedMode(task: Task, review = false): string | null {
   if (config?.interactionMode?.mode === "chat" || chosenMode === "chat") {
     return "a chat-only session";
   }
-  if (chosenMode === "plan" || (chosenMode === "analyze" && !review)) {
-    return "a planning or analysis session";
-  }
+  // Planning is allowed: it starts with what reads only (docs/interaction-modes.md).
+  if (chosenMode === "analyze" && !review) return "an analysis session";
   if ((config?.readOnlyExecution && !review) || isReadOnlyWorkerRole(task.workerRole, config)) {
     return "a read-only task";
   }

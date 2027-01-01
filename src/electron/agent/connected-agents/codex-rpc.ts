@@ -13,12 +13,16 @@
  * Full access. With Full access Codex still asks about every command and changed file, so that
  * CoWork's blocked commands and the person's rules count. CoWork answers those without a card.
  * What a rule saved in Codex allows is the exception: Codex runs it there without a question.
+ *
+ * A turn that only plans runs in Codex's own Plan mode and always with Ask for approval, whose
+ * questions are then all answered with no. Codex stays in that mode until it is told otherwise.
  */
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as os from "node:os";
 import * as path from "node:path";
 import { isPathStrictlyInside } from "../../utils/path-containment";
+import { readQuestions, repliesTo, type AgentAnswers } from "../agent-questions";
 import type { OnMessageRead } from "../claude-code/runner";
 import {
   earlierUpdates,
@@ -86,11 +90,19 @@ const effortName = (effort: string): string =>
 
 /** CoWork's own update, beside those of the protocol: `addMessage` works from here on. */
 export const TAKES_MESSAGES = "takes_messages";
+/** And its own request: questions for the person, answered with what they chose, or with nothing. */
+export const ASK_PERSON = "cowork/ask_person";
 
-export function codexAskProblem(version: string | undefined): string | undefined {
+const ASK_IN_REPLY = "(CoWork OS can't show this question. Ask it in your reply instead.)";
+const NO_ANSWER = "(The user didn't answer. Go on with a safe default, or ask in your reply.)";
+
+export function codexAskProblem(
+  version: string | undefined,
+  otherwise = "choose Full access",
+): string | undefined {
   const [, major, minor] = /^(\d+)\.(\d+)\./.exec(version ?? "") ?? [];
   if (Number(major) === 0 && Number(minor) >= ASKS_SINCE) return undefined;
-  return `CoWork OS knows how to make it ask in version 0.${ASKS_SINCE} and later 0.x versions, not in ${version || "one without a number"}. Update it, or choose Full access.`;
+  return `CoWork OS knows how to make it ask in version 0.${ASKS_SINCE} and later 0.x versions, not in ${version || "one without a number"}. Update it, or ${otherwise}.`;
 }
 
 const shownPath = (file: string): string =>
@@ -110,6 +122,10 @@ export class CodexRpc implements AgentRpc {
   /** What was chosen here, sent with every message. */
   private readonly chosen: { model?: string; effort?: string; serviceTierForTurn?: string } = {};
 
+  /** The next message is for a plan only. Set before the conversation is opened. */
+  planning = false;
+  /** Whether the conversation is in Codex's Plan mode. */
+  private inPlanMode = false;
   private running: { resolve: (turn: Fields) => void; reject: (error: Error) => void } | undefined;
   private turnId = "";
   private stopping = false;
@@ -187,7 +203,12 @@ export class CodexRpc implements AgentRpc {
   private async initialize(timeoutMs?: number): Promise<unknown> {
     const clientInfo = { name: "cowork_os", title: "CoWork OS", version: "1" };
     const answer = fields(
-      await this.rpc.request("initialize", { clientInfo, capabilities: null }, timeoutMs),
+      await this.rpc.request(
+        "initialize",
+        // Codex takes its Plan mode only from a client that says this.
+        { clientInfo, capabilities: { experimentalApi: true } },
+        timeoutMs,
+      ),
     );
     this.rpc.notify("initialized", {});
     this.codexHome = text(answer.codexHome);
@@ -240,6 +261,7 @@ export class CodexRpc implements AgentRpc {
     );
     if (this.ask) this.requireAsking(result);
     this.thread = text(fields(result.thread).id);
+    this.inPlanMode = fields(result.collaborationMode).mode === "plan";
     this.using = {
       model: text(result.model),
       effort: text(result.reasoningEffort),
@@ -302,17 +324,24 @@ export class CodexRpc implements AgentRpc {
 
   /** Why Codex can't keep to Ask for approval in the folder of the last conversation. */
   async askProblem(): Promise<string | undefined> {
-    const problem = codexAskProblem(this.version);
+    const otherwise = this.planning ? "choose Do" : "choose Full access";
+    const problem = codexAskProblem(this.version, otherwise);
     if (problem) return problem;
     const file = await findAllowingRules(this.ruleFolders);
     return file
-      ? `rules saved in ${shownPath(file)} let commands run without asking. Remove them from that file, or choose Full access.`
+      ? `rules saved in ${shownPath(file)} let commands run without asking. Remove them from that file, or ${otherwise}.`
       : undefined;
   }
 
   private async requireNoAllowingRules(): Promise<void> {
     const problem = await this.askProblem();
-    if (problem) throw connectedAgentErrors.cannotAskFirst(this.name, problem);
+    if (problem) throw this.cannotAsk(problem);
+  }
+
+  private cannotAsk(why: string): Error {
+    return this.planning
+      ? connectedAgentErrors.cannotPlanHere(this.name, why)
+      : connectedAgentErrors.cannotAskFirst(this.name, why);
   }
 
   /** What it answers has to say that it will ask. Without that, nothing is sent to it. */
@@ -326,9 +355,8 @@ export class CodexRpc implements AgentRpc {
     ) {
       return;
     }
-    throw connectedAgentErrors.cannotAskFirst(
-      this.name,
-      "it did not confirm that it will ask before every change. Choose Full access, or pick another model.",
+    throw this.cannotAsk(
+      `it did not confirm that it will ask before every change. Choose ${this.planning ? "Do" : "Full access"}, or pick another model.`,
     );
   }
 
@@ -491,8 +519,10 @@ export class CodexRpc implements AgentRpc {
             ? { type: "readOnly", networkAccess: false }
             : { type: "dangerFullAccess" },
           ...this.chosen,
+          ...this.modeForTurn(),
         }),
       );
+      this.inPlanMode = this.planning;
       this.turnId = text(fields(started.turn).id);
       if (this.stopping) this.interrupt(this.thread, this.turnId);
       else this.report({ sessionUpdate: TAKES_MESSAGES });
@@ -506,6 +536,14 @@ export class CodexRpc implements AgentRpc {
       for (const [thread, turn] of this.helpers) this.interrupt(thread, turn);
       this.helpers.clear();
     }
+  }
+
+  /** Its settings count instead of those beside it. Without a mode Codex stays in the last one. */
+  private modeForTurn(): Fields {
+    if (!this.planning && !this.inPlanMode) return {};
+    const { model, effort } = this.using;
+    const settings = { model, reasoning_effort: effort || null, developer_instructions: null };
+    return { collaborationMode: { mode: this.planning ? "plan" : "default", settings } };
   }
 
   /**
@@ -575,6 +613,7 @@ export class CodexRpc implements AgentRpc {
       }
       // Only the conversation itself speaks to the person. A helper's steps are shown, not its words.
       case "item/agentMessage/delta":
+      case "item/plan/delta":
         if (own) this.say("agent_message_chunk", itemId, text(params.delta));
         return;
       case "item/reasoning/summaryTextDelta":
@@ -596,7 +635,7 @@ export class CodexRpc implements AgentRpc {
       if (own) this.settleMessage(text(item.clientId), true);
       return;
     }
-    if (item.type === "agentMessage") {
+    if (item.type === "agentMessage" || item.type === "plan") {
       if (own && done && !this.streamed.has(id))
         this.say("agent_message_chunk", id, text(item.text));
       return;
@@ -621,7 +660,9 @@ export class CodexRpc implements AgentRpc {
     const what = file
       ? `changed ${text(records(item.changes)[0]?.path) || "a file"}`
       : `used ${text(item.tool)} of ${text(item.server)}`;
-    this.running?.reject(connectedAgentErrors.askedTooLate(this.name, `${what} without asking`));
+    this.running?.reject(
+      connectedAgentErrors.askedTooLate(this.name, `${what} without asking`, this.planning),
+    );
     this.stop();
   }
 
@@ -662,10 +703,20 @@ export class CodexRpc implements AgentRpc {
         // More rights for everything that follows. CoWork says yes to one action at a time.
         return { permissions: {}, scope: "turn" };
       case "item/tool/requestUserInput":
-        return { answers: {} };
+        return { answers: await this.askPerson(records(params.questions)) };
       default:
         throw new RpcError(METHOD_NOT_FOUND, "CoWork OS does not offer this.");
     }
+  }
+
+  private async askPerson(asked: Fields[]): Promise<Fields> {
+    const questions = readQuestions(asked, "codex_question_");
+    const answers = questions && (await this.handlers.onRequest(ASK_PERSON, { questions }));
+    const replies = questions && repliesTo(questions, fields(answers) as AgentAnswers);
+    const instead = questions ? NO_ANSWER : ASK_IN_REPLY;
+    return Object.fromEntries(
+      asked.map(({ id }, index) => [text(id), { answers: [replies?.[index] || instead] }]),
+    );
   }
 
   private commandOf(params: RpcParams): Fields {

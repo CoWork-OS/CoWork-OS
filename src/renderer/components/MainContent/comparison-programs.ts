@@ -5,6 +5,7 @@ import {
   type ClaudeCodeState,
 } from "../../../shared/claude-code-runtime";
 import {
+  canPlanFirst,
   connectedAgentAccessFor,
   connectedAgentAccessMessage,
   optionsForModel,
@@ -94,7 +95,9 @@ export function comparisonProgramProblem(
     if (!agent) return `${label}’s agent is unavailable. Reconnect it or choose another source.`;
     if (!connectedAgentAccessFor(access, agent.program))
       return `${label} · ${connectedAgentAccessMessage(agent.name, agent.program)}`;
-    const problem = describeAgentProblem(agent) || describeUnsupportedDraft(agent.name, draft);
+    const problem =
+      describeAgentProblem(agent) ||
+      describeUnsupportedDraft(agent.name, draft, canPlanFirst(agent.program));
     if (problem) return `${label} · ${problem}`;
     if (
       agent.status.state !== "ready" ||

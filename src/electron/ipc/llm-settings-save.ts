@@ -1,3 +1,4 @@
+import { LOCAL_MODELS_PROVIDER } from "../../shared/local-models";
 import type { LLMSettingsData } from "../../shared/types";
 import {
   assertSettingsCredentialDestinations,
@@ -84,6 +85,24 @@ function cleanCustomProviders(
     cleaned[providerId] = cleanProviderSettings(providerConfig) ?? {};
   }
   return cleaned;
+}
+
+/**
+ * The models on this computer have their own buttons, which save their entry at once. A form that
+ * was opened before that would bring back an older choice, so only its backup providers count.
+ */
+function keepLocalModels(
+  incoming: LLMSettingsData["customProviders"],
+  existing: LLMSettingsData["customProviders"],
+): LLMSettingsData["customProviders"] {
+  if (!incoming) return existing;
+  const { [LOCAL_MODELS_PROVIDER]: form, ...others } = incoming;
+  const entry = { ...existing?.[LOCAL_MODELS_PROVIDER] };
+  if (form?.fallbackProviders) entry.fallbackProviders = form.fallbackProviders;
+  if (form && "failoverPrimaryRetryCooldownSeconds" in form) {
+    entry.failoverPrimaryRetryCooldownSeconds = form.failoverPrimaryRetryCooldownSeconds;
+  }
+  return Object.keys(entry).length > 0 ? { ...others, [LOCAL_MODELS_PROVIDER]: entry } : others;
 }
 
 function normalizeAzureSettings(
@@ -219,8 +238,15 @@ export function buildSavedLLMSettings(
     };
   }
 
+  const customProviders = cleanCustomProviders(
+    keepLocalModels(validated.customProviders, existingSettings.customProviders),
+  );
+  // Without a downloaded model there is nothing to select.
+  const hasNoLocalModel =
+    validated.providerType === LOCAL_MODELS_PROVIDER &&
+    !customProviders?.[LOCAL_MODELS_PROVIDER]?.model;
   const next: LLMSettingsData = {
-    providerType: validated.providerType,
+    providerType: hasNoLocalModel ? existingSettings.providerType : validated.providerType,
     modelKey: validated.modelKey,
     fallbackProviders: Object.prototype.hasOwnProperty.call(validated, "fallbackProviders")
       ? validated.fallbackProviders
@@ -263,9 +289,7 @@ export function buildSavedLLMSettings(
       mergeProviderSettings(validated.openaiCompatible, existingSettings.openaiCompatible),
     ),
     moa: cleanProviderSettings(mergeProviderSettings(validated.moa, existingSettings.moa)),
-    customProviders: cleanCustomProviders(
-      validated.customProviders ?? existingSettings.customProviders,
-    ),
+    customProviders,
     imageGeneration: validated.imageGeneration ?? existingSettings.imageGeneration,
     videoGeneration: validated.videoGeneration ?? existingSettings.videoGeneration,
     cachedAnthropicModels: existingSettings.cachedAnthropicModels,

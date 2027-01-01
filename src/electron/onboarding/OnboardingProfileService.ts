@@ -168,6 +168,8 @@ function providerLabel(data: OnboardingProfileData): string {
       return "AWS Bedrock";
     case "ollama":
       return "Ollama";
+    case "this-computer":
+      return "A model on this computer";
     default:
       return data.selectedProvider;
   }

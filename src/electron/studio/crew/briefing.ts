@@ -4,6 +4,7 @@
  * changing, one heavy job at a time, renders that can go on, honest handovers, few messages.
  */
 import {
+  filmFrameCount,
   formatFrameTime,
   shotFrameCount,
   type StudioProject,
@@ -174,7 +175,7 @@ function toolLines(input: BriefingInput): string[] {
 export function buildBriefing(input: BriefingInput): string {
   const { film } = input;
   if (!isFilmProject(film)) return projectBriefing(input);
-  const total = input.shots.reduce((sum, shot) => sum + shotFrameCount(shot), 0);
+  const total = filmFrameCount(input.shots);
   const length = total > 0 ? `, ${formatFrameTime(total, film.fps)} long` : "";
   const write = (brief: string) =>
     [

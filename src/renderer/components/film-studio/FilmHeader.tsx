@@ -1,9 +1,9 @@
 /** One line above a film: back, name with its menu, facts, what goes on now, and the pause. */
 import { useState } from "react";
-import { isFilmProject, STUDIO_PROFILES } from "../../../shared/studio";
+import { filmFrameCount, isFilmProject, STUDIO_PROFILES } from "../../../shared/studio";
 import { Archive, ArrowLeft, ChevronDown, FolderOpen, Pencil } from "lucide-react";
 import { formatCount } from "../../utils/plural";
-import { filmNeedsYou, filmTotals, isJobOpen } from "./film-model";
+import { filmNeedsYou, isJobOpen } from "./film-model";
 import { formatFilmFacts } from "./format";
 import { ADDED_PRICE_NOTE, addedHourlyUsd, describeHourly } from "./machine-model";
 import { NewFilmDialog } from "./NewFilmDialog";
@@ -82,7 +82,7 @@ export function FilmHeader({
       </h1>
       <span className="fs-film-facts fs-num">
         {movie
-          ? formatFilmFacts(film, filmTotals(snapshot).frames)
+          ? formatFilmFacts(film, filmFrameCount(snapshot.shots))
           : STUDIO_PROFILES[film.kind].label +
             " · " +
             formatCount(snapshot.items?.length ?? 0, "to-do")}

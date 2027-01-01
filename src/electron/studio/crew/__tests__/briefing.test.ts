@@ -52,6 +52,20 @@ describe("the briefing", () => {
     expect(briefWasCut(text, film)).toBe(false);
   });
 
+  it("leaves a try of a part of a shot out of the film's length", () => {
+    const shot = (code: string, frameStart: number, frameEnd: number) =>
+      ({ id: code, code, title: "", frameStart, frameEnd, status: "todo" }) as StudioShot;
+    const length = (...shots: StudioShot[]) =>
+      /24 fps, (\S+) long/.exec(buildBriefing(input({ shots })))?.[1];
+    // 0-335 are 14 seconds at 24 fps.
+    expect(length(shot("s1", 0, 335), shot("s1-test", 120, 239))).toBe("0:14.00");
+    expect(length(shot("s1_test", 0, 47), shot("s1", 0, 335))).toBe("0:14.00");
+    // Each shot of this film starts at its own frame 0, so every one of them adds time.
+    expect(length(shot("s1", 0, 47), shot("s2", 0, 335), shot("s10", 0, 23))).toBe("0:17.00");
+    // It goes on past the end of s1, so it is no part of it.
+    expect(length(shot("s1", 0, 335), shot("s1-b", 336, 383))).toBe("0:16.00");
+  });
+
   it("does not call a shot whole while newer frames in another file type are left out", () => {
     const uncounted = "20 newer EXR frames in this folder are not counted.";
     const progress = { shotId: "1", done: 48, total: 48, gaps: [], gapCount: 0, empty: 0 };

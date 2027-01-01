@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { IDecoration, IMarker, Terminal } from "@xterm/xterm";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
-import { findInTerminal, matchNear, type TerminalMatch } from "./terminal-search";
+import { findInTerminal, matchNear, shiftMatches, type TerminalMatch } from "./terminal-search";
 import "./terminal-search.css";
 
 /** How long output may settle before it is searched again. */
@@ -83,6 +83,9 @@ export function TerminalSearch({
     let at = -1;
     /** Follows its line when older output is dropped above it. */
     let anchor: { marker: IMarker; col: number } | undefined;
+    /** Stood at `baseRow` when `matches` was last right, and moves with the lines. */
+    let base: IMarker | undefined;
+    let baseRow = 0;
     let painted: Array<IMarker | IDecoration> = [];
     let paintedFor = "";
     let version = 0;
@@ -96,8 +99,24 @@ export function TerminalSearch({
       for (const item of painted) item.dispose();
       painted = [];
     };
+    const setBase = () => {
+      base?.dispose();
+      // Above the screen, where a program can't erase the line and the marker with it.
+      base = markRow(Math.max(0, terminal.buffer.active.baseY - 1));
+      baseRow = base?.line ?? 0;
+    };
+    /** A full terminal drops a line for each new one, which moves every match up. */
+    const follow = () => {
+      if (!base || base.isDisposed || base.line === baseRow) return;
+      const before = matches.length;
+      matches = shiftMatches(matches, base.line - baseRow);
+      baseRow = base.line;
+      at = Math.max(at - (before - matches.length), matches.length > 0 ? 0 : -1);
+      version++;
+    };
     /** Only what is on screen is colored, so the number of matches doesn't matter. */
     const paint = () => {
+      follow();
       const { viewportY, type } = terminal.buffer.active;
       const view = [type, viewportY, terminal.rows, terminal.cols, version, at].join();
       if (view === paintedFor) return;
@@ -146,6 +165,7 @@ export function TerminalSearch({
           ? { row: anchor.marker.line, col: anchor.col }
           : undefined;
       ({ matches, more } = findInTerminal(terminal.buffer.active, query));
+      setBase();
       version++;
       settle(matchNear(matches, place), show);
     };
@@ -153,9 +173,11 @@ export function TerminalSearch({
       timer ??= window.setTimeout(() => search(false), SETTLE_MS);
     };
     step.current = (by) => {
+      follow();
       if (matches.length > 0) settle((at + by + matches.length) % matches.length, true);
     };
     finish.current = () => {
+      follow();
       const match = matches[at];
       if (!match) return;
       const last = match[match.length - 1];
@@ -182,6 +204,7 @@ export function TerminalSearch({
       window.clearTimeout(timer);
       for (const listener of listeners) listener.dispose();
       clear();
+      base?.dispose();
       anchor?.marker.dispose();
       step.current = () => {};
       finish.current = () => {};

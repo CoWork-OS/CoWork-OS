@@ -672,6 +672,11 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
     };
   }, [disposeTerminal]);
 
+  // The next tab starts without the search of the last one that closed.
+  useEffect(() => {
+    if (!shownTabId) setSearchRequest(0);
+  }, [shownTabId]);
+
   const closeSearch = useCallback(() => {
     setSearchRequest(0);
     const tabId = activeTabIdRef.current;

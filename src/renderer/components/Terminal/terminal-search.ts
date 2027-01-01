@@ -64,10 +64,14 @@ export function findInTerminal(
     }
     end = start;
     const here: TerminalMatch[] = [];
+    // Matches come in order, so a very long line is gone through once and not once for each.
+    let at = 0;
     for (const match of text.matchAll(search)) {
       const until = match.index + match[0].length;
       const parts: MatchPart[] = [];
-      for (const item of rows) {
+      while (at < rows.length - 1 && rows[at].from + rows[at].text.length <= match.index) at++;
+      for (let next = at; next < rows.length && rows[next].from < until; next++) {
+        const item = rows[next];
         const { row, line, text: part, from } = item;
         const first = Math.max(match.index - from, 0);
         const last = Math.min(until - from, part.length) - 1;
@@ -87,6 +91,13 @@ export function findInTerminal(
     }
   }
   return { matches: found.reverse(), more: false };
+}
+
+/** The same matches after lines above them were dropped or added. Those that are gone stay out. */
+export function shiftMatches(matches: readonly TerminalMatch[], by: number): TerminalMatch[] {
+  return matches
+    .map((match) => match.map((part) => ({ ...part, row: part.row + by })))
+    .filter((match): match is [MatchPart, ...MatchPart[]] => match[0].row >= 0);
 }
 
 /** The match at this place, or the nearest one when it is gone. -1 when there is none. */

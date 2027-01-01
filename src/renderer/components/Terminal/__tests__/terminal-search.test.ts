@@ -1,6 +1,6 @@
 import { Terminal } from "@xterm/xterm";
 import { describe, expect, it } from "vitest";
-import { findInTerminal, matchNear } from "../terminal-search";
+import { findInTerminal, matchNear, shiftMatches } from "../terminal-search";
 import { isTerminalSearchChord } from "../TerminalSearch";
 
 /** The terminal keeps its lines without being shown, so this is the real library. */
@@ -59,6 +59,47 @@ describe("finding text in a terminal", () => {
       more: true,
     });
     expect(findInTerminal(await buffer("x1\nx2\n"), "x", 2).more).toBe(false);
+  });
+
+  it("goes through a very long line once", async () => {
+    const held = await buffer("ab".repeat(20_000), { cols: 10, scrollback: 10_000 });
+    let read = 0;
+    const counted = {
+      length: held.length,
+      getLine: (row: number) => {
+        const line = held.getLine(row);
+        if (!line) return undefined;
+        return new Proxy(line, {
+          get: (target, key) => {
+            if (key === "getCell") read++;
+            const value = Reflect.get(target, key, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      },
+    };
+    const { matches, more } = findInTerminal(counted, "ba");
+    expect(matches).toHaveLength(5_000);
+    expect(more).toBe(true);
+    expect(matches.at(-1)).toEqual([{ row: 3_999, col: 7, cells: 2 }]);
+    expect(matches.some((match) => match.length === 2)).toBe(true);
+    expect(read).toBeLessThan(200_000);
+  });
+
+  it("moves with its lines when a full terminal drops the oldest", async () => {
+    const terminal = new Terminal({ cols: 20, rows: 4, scrollback: 6, allowProposedApi: true });
+    const write = (text: string) =>
+      new Promise<void>((done) => terminal.write(text.replaceAll("\n", "\r\n"), done));
+    await write("x1\n\n\n\n\nx2\n\n\nx3\n");
+    const before = findInTerminal(terminal.buffer.active, "x").matches;
+    const base = terminal.registerMarker(0);
+    const row = base.line;
+    await write("\n\n\n");
+    expect(base.line).toBeLessThan(row);
+    expect(shiftMatches(before, base.line - row)).toEqual(
+      findInTerminal(terminal.buffer.active, "x").matches,
+    );
+    expect(before).toHaveLength(3);
   });
 
   it("starts at the newest match, and then stays where it was", async () => {

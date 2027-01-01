@@ -93,5 +93,13 @@ export default async function terminalSearch({ page, seeded, shot }) {
   await field.fill("typed_again");
   await says("2 of 2");
   await shot("5-button");
+
+  // A new tab starts without the search of the last one.
+  await dock.locator(".terminal-dock-tab-close").first().click();
+  await field.waitFor({ state: "detached" });
+  await dock.getByRole("button", { name: "New terminal tab" }).click();
+  await screen.locator("textarea").waitFor({ state: "attached" });
+  await page.waitForTimeout(500);
+  assert.equal(await field.count(), 0, "The search came back in a new tab");
   console.log("Found in the scrollback, kept its place, and sent the shell nothing.");
 }

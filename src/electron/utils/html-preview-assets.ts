@@ -137,7 +137,9 @@ function rebaseStyleAddresses(css: string, stylesheetPath: string, baseDir: stri
     if (!address || /^([a-z][a-z0-9+.-]*:|[/\\])/i.test(address)) return whole;
     const target = path.resolve(path.dirname(stylesheetPath), decodeAddress(address));
     const relative = path.relative(baseDir, target).split(path.sep).map(encodeURIComponent);
-    return `url("${relative.join("/")}")`;
+    // A fragment picks one picture out of an SVG, so what follows the path stays.
+    const suffix = rawUrl.trim().slice(address.length);
+    return `url("${relative.join("/")}${suffix}")`;
   });
 }
 

@@ -159,7 +159,7 @@ describe("inlineLocalHtmlPreviewAssets", () => {
         "@font-face { font-family: Gone; src: url(../fonts/gone.woff2); }",
         "@font-face { font-family: Out; src: url(../../outside.woff2); }",
         "body { background: url(../images/sea%20view.png); }",
-        "nav { background: url(#shade); } main { background: url(https://example.com/a.png); }",
+        "i { background: url(../icons.svg?v=2#star); } nav { background: url(#shade); } main { background: url(https://example.com/a.png); }",
       ].join("\n"),
     );
     await fs.writeFile(path.join(tempRoot, "outside.woff2"), "outside");
@@ -175,6 +175,7 @@ describe("inlineLocalHtmlPreviewAssets", () => {
     expect(result).toContain('url("fonts/gone.woff2")');
     expect(result).not.toContain(Buffer.from("outside").toString("base64"));
     expect(result).toContain('body { background: url("images/sea%20view.png"); }');
+    expect(result).toContain('url("icons.svg?v=2#star")');
     expect(result).toContain("url(#shade)");
     expect(result).toContain("url(https://example.com/a.png)");
   });

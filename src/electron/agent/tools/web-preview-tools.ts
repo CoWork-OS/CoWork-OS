@@ -23,6 +23,7 @@ import { WebPageMedia } from "../../media/web-page-media";
 import { webPageCsp } from "../../media/web-preview-protocol";
 
 const PREVIEW_SCHEME = "cowork-preview";
+const VIEWER_SANDBOX = "sandbox allow-scripts allow-forms allow-pointer-lock";
 const DEFAULT_WIDTH = 1280;
 const DEFAULT_HEIGHT = 800;
 const LOAD_TIMEOUT_MS = 15_000;
@@ -155,7 +156,9 @@ function getPreviewSession(): Any {
       status: 200,
       headers: {
         "Content-Type": "text/html; charset=utf-8",
-        "Content-Security-Policy": webPageCsp(`${PREVIEW_SCHEME}://${hostname}`),
+        // The viewer frames pages with this sandbox. Without it the page would share an origin
+        // with its pictures and could read them, and would work here but not for the user.
+        "Content-Security-Policy": `${webPageCsp(`${PREVIEW_SCHEME}://${hostname}`)}; ${VIEWER_SANDBOX}`,
         "Cache-Control": "no-store",
       },
     });

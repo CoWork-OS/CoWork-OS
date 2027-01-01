@@ -139,12 +139,26 @@ export default async function run({ page, app, shot, seeded, model }) {
 
   // The agent's own check of a page shows the same, and names a picture that is not there.
   save("broken.html", '<h1>Broken</h1><img src="images/none.png">');
+  save(
+    "pixels.html",
+    `<img src="images/gulls.svg"><p></p><script>onload = () => {
+      const pen = document.createElement("canvas").getContext("2d");
+      pen.drawImage(document.images[0], 0, 0);
+      let result = "pixels read";
+      try { pen.getImageData(0, 0, 1, 1); } catch (error) { result = error.name; }
+      document.querySelector("p").textContent = result;
+    };</script>`,
+  );
   const notes = await app.evaluate(
     async (_electron, { file, workspace }) => {
       const load = process.getBuiltinModule("module").createRequire(file);
       const tools = new (load(file).WebPreviewTools)(workspace);
       const check = async (page) => (await tools.execute("preview_web_page", { path: page })).note;
-      return [await check("harbour/index.html"), await check("harbour/broken.html")];
+      return [
+        await check("harbour/index.html"),
+        await check("harbour/broken.html"),
+        await check("harbour/pixels.html"),
+      ];
     },
     {
       file: path.resolve("dist/electron/electron/agent/tools/web-preview-tools.js"),
@@ -153,6 +167,7 @@ export default async function run({ page, app, shot, seeded, model }) {
   );
   assert.match(notes[0], /No console errors/);
   assert.doesNotMatch(notes[0], /not found/);
+  assert.match(notes[2], /SecurityError/, "the page can't read its pictures in the agent's check");
   assert.match(notes[1], /not found: \/harbour\/images\/none\.png/);
   console.log("The page shows its own pictures, film and font, and can read none of them.");
 }

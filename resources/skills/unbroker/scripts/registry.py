@@ -249,7 +249,7 @@ def parse_snapshot(json_text: str, state: str) -> list[dict]:
         email = _norm(row.get("email") or "")
         rights = _norm(row.get("rights_url") or "")
         dom = _domain(website)
-        dedupe_dedupe_key = f"{dom}|{slug(name, website)}" if dom else slug(name, website)
+        dedupe_key = f"{dom}|{slug(name, website)}" if dom else slug(name, website)
         if dedupe_key in seen:
             continue
         seen.add(dedupe_key)

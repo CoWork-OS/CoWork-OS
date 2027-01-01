@@ -119,7 +119,7 @@ export function FilmHeader({
           <Switch
             checked={film.paused}
             pending={actions.isPending(`film-pause:${film.id}`)}
-            title="While the crew is paused, messages between agents wait and start nothing"
+            title="Agents stop after their present step, and messages between them wait. When you turn this off, they go on where they stopped."
             onChange={(paused) =>
               void actions.request(`film-pause:${film.id}`, "films.pause", {
                 filmId: film.id,

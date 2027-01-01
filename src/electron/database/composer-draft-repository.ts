@@ -76,8 +76,9 @@ export class ComposerDraftStore {
         normalized.workspaceId,
         normalized.taskId,
         // The existing index distinguishes the main composer from a side chat.
-        // Build is another main composer. Its distinct key and payload own it.
-        normalized.surface === "build" ? "main" : normalized.surface,
+        // Build is another main composer, and a kept message belongs to one. Their distinct
+        // keys and payloads own them.
+        normalized.surface === "side-chat" ? "side-chat" : "main",
         normalized.remoteDeviceId ?? null,
         payloadJson,
         normalized.revision,

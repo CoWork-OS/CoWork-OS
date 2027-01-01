@@ -286,6 +286,7 @@ import {
 import type {
   ComposerAgentMention,
   ComposerDraft,
+  ComposerDraftKeyInput,
   ComposerDraftPatch,
   DraftAttachmentRef,
 } from "../shared/composer-drafts";
@@ -1158,6 +1159,7 @@ type SelectedTaskWorkspaceViewProps = {
     submittedDraft?: ComposerDraft | null,
   ) => void | boolean | Promise<void | boolean>;
   draftSnapshot: ComposerDraft | null;
+  draftOwner: ComposerDraftKeyInput | undefined;
   onReadDraftForSubmission: () => Promise<ComposerDraft | null>;
   onDraftPatch: (patch: Omit<ComposerDraftPatch, "text">) => ComposerDraft | void;
   onStageDraftAttachment: (attachment: {
@@ -1393,6 +1395,7 @@ const SelectedTaskWorkspaceView = memo(
     onDraftValueChange,
     onDraftAccepted,
     draftSnapshot,
+    draftOwner,
     onReadDraftForSubmission,
     onDraftPatch,
     onStageDraftAttachment,
@@ -2436,6 +2439,7 @@ const SelectedTaskWorkspaceView = memo(
                   onDraftValueChange={onDraftValueChange}
                   onDraftAccepted={onDraftAccepted}
                   draftSnapshot={draftSnapshot}
+                  draftOwner={draftOwner}
                   onReadDraftForSubmission={onReadDraftForSubmission}
                   onDraftPatch={onDraftPatch}
                   onStageDraftAttachment={onStageDraftAttachment}
@@ -2787,6 +2791,7 @@ const SelectedTaskWorkspaceView = memo(
     prev.onDraftValueChange === next.onDraftValueChange &&
     prev.onDraftAccepted === next.onDraftAccepted &&
     prev.draftSnapshot === next.draftSnapshot &&
+    prev.draftOwner === next.draftOwner &&
     prev.onReadDraftForSubmission === next.onReadDraftForSubmission &&
     prev.onDraftPatch === next.onDraftPatch &&
     prev.onStageDraftAttachment === next.onStageDraftAttachment &&
@@ -7428,6 +7433,13 @@ export function App() {
             { scope: "local", workspaceId: previousWorkspaceId, taskId: null, surface: "main" },
             { scope: "local", workspaceId: workspace.id, taskId: null, surface: "main" },
           );
+          // Best effort: a kept draft that can't move stays with the folder it was kept in.
+          await composerDraftStore
+            .carryKept(
+              { scope: "local", workspaceId: previousWorkspaceId, taskId: null },
+              { scope: "local", workspaceId: workspace.id, taskId: null },
+            )
+            .catch(() => undefined);
         } catch {
           addToast({
             type: "error",
@@ -11464,6 +11476,7 @@ export function App() {
                     onDraftValueChange={handleComposerDraftValueChange}
                     onDraftAccepted={handleComposerDraftAccepted}
                     draftSnapshot={composerDraft.draft}
+                    draftOwner={composerDraftReady ? composerDraft.owner : undefined}
                     onReadDraftForSubmission={composerDraft.readForSubmission}
                     onDraftPatch={handleComposerDraftPatch}
                     onStageDraftAttachment={handleStageDraftAttachment}

@@ -86,6 +86,10 @@ export function createCrew(overrides: Partial<CrewDeps> = {}) {
   const admitted = new Set<string>();
   const sent: Handed[] = [];
   const woken: Handed[] = [];
+  /** What running turns were told; `read` says whether one read it before its end. */
+  const told: Array<{ taskId: string; text: string; read: (read: boolean) => void }> = [];
+  /** Sessions whose program takes no message during a turn. */
+  const deaf = new Set<string>();
   // Pending and running sessions both look busy, but only a real start leaves a receipt.
   const linkSession = async (input: Parameters<SessionPort["create"]>[0]) => {
     input.permit?.spend(input.seatId);
@@ -118,6 +122,8 @@ export function createCrew(overrides: Partial<CrewDeps> = {}) {
     async stop(taskId) {
       states.set(taskId, "stopped");
     },
+    tellTurn: (taskId, text) =>
+      deaf.has(taskId) ? null : new Promise((read) => void told.push({ taskId, text, read })),
     onChanged(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -267,6 +273,8 @@ export function createCrew(overrides: Partial<CrewDeps> = {}) {
     linkSession,
     sent,
     woken,
+    told,
+    deaf,
     turns,
     cuts,
     started,

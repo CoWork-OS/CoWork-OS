@@ -631,7 +631,9 @@ describe("sessions of a film's agents", () => {
       ["executing", "working"],
     ] as const) {
       task({ status });
-      await expect(sessions.state("task-1"), status).resolves.toMatchObject({ state });
+      const reading = await sessions.state("task-1");
+      expect(reading, status).toMatchObject({ state });
+      expect(reading?.interrupted, status).toBe(status === "interrupted" ? true : undefined);
     }
     task({ sessionArchived: true });
     await expect(sessions.state("task-1")).resolves.toMatchObject({ state: "stopped" });

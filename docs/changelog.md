@@ -53,6 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Answers show ranges such as 1~3 and 4~9 as written. Before, two single tildes in a line crossed out the words between them. Two tildes on each side still cross out.
+- Pictures and file links in answers work when the path has a space, as in `My Docs/report.docx`, and links to Windows paths such as `C:\Users` open. Before, the first showed as raw text and the second did nothing.
 - A permission rule for a command with `rm` covers only that exact command. Before, a rule for `rm notes.txt` also let your own agents, such as Codex, run `rm notes.txt -rf src` in Full access without asking. To allow other files too, write the rule for `rm` or `rm -f`.
 - A permission rule for a command no longer covers a second command on the next line. Before, a rule for `git status` also let an agent in Full access run `git status` with `killall Finder` below it, without asking.
 - The progress bar in Studio's **Review** moves while a cut that is only sound plays. It stood still at 0:00, because the player counted pictures.

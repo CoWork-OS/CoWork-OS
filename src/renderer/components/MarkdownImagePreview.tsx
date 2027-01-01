@@ -40,6 +40,8 @@ function normalizeFileSrc(src: string): string {
 function isLocalImageSrc(src: string): boolean {
   if (!src || src.startsWith("#")) return false;
   if (DATA_IMAGE_RE.test(src) || REMOTE_IMAGE_RE.test(src)) return false;
+  // "C:\\Users" is a path, not a scheme.
+  if (/^[a-zA-Z]:[\\/]/.test(src)) return true;
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(src) && !src.startsWith("file://")) return false;
   return true;
 }

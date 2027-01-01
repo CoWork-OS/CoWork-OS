@@ -134,16 +134,18 @@ function matchFencedCodeEnd(text: string, start: number): number {
 function transformOutsideProtectedMarkdown(
   text: string,
   transform: (unprotected: string) => string,
+  rewriteLink: (link: string) => string = (link) => link,
 ): string {
   if (!/[`~<[]/.test(text)) return transform(text);
   const spans: string[] = [];
   let plainStart = 0;
   let output = "";
   let index = 0;
-  const protect = (end: number) => {
+  const protect = (end: number, rewrite?: (span: string) => string) => {
     output += text.slice(plainStart, index);
     plainStart = end;
-    spans.push(text.slice(index, end));
+    const span = text.slice(index, end);
+    spans.push(rewrite ? rewrite(span) : span);
     output += `${PLACEHOLDER_OPEN}${spans.length - 1}${PLACEHOLDER_CLOSE}`;
     index = end;
   };
@@ -188,7 +190,7 @@ function transformOutsideProtectedMarkdown(
     if (char === "[" || (char === "!" && text[index + 1] === "[")) {
       const linkEnd = matchMarkdownLinkEnd(text, index);
       if (linkEnd > index) {
-        protect(linkEnd);
+        protect(linkEnd, rewriteLink);
         continue;
       }
     }
@@ -200,6 +202,45 @@ function transformOutsideProtectedMarkdown(
     PLACEHOLDER_REGEX,
     (match, spanIndex: string) => spans[Number(spanIndex)] ?? match,
   );
+}
+
+const WINDOWS_PATH_REGEX = /^[a-z]:[\\/]/i;
+const ROOTED_PATH_REGEX = /^(?:\/(?![/\s])|~\/|\.{1,2}\/|[a-z]:[\\/]|(?:file:\/\/|sandbox:)\/)/i;
+
+/** A file or folder on this computer, as opposed to a web address or words in parentheses. */
+function looksLikePathTarget(target: string): boolean {
+  if (ROOTED_PATH_REGEX.test(target)) return true;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return false;
+  const extension = /\.([a-z0-9]{1,8})(?::\d+){0,2}$/i.exec(target)?.[1];
+  return Boolean(extension && KNOWN_FILE_EXTENSIONS.has(extension.toLowerCase()));
+}
+
+function bracketLinkTarget(link: string): string {
+  const labelStart = link.startsWith("!") ? 1 : 0;
+  const labelEnd = findClosingBracket(link, labelStart, "[", "]");
+  if (labelEnd < 0 || link[labelEnd] !== "(") return link;
+  // A linked picture has a target of its own in the label.
+  const label = `${link.slice(0, labelStart + 1)}${bracketPathTargets(link.slice(labelStart + 1, labelEnd - 1))}]`;
+  const inside = link.slice(labelEnd + 1, -1);
+  const [, target, title = ""] = /^\s*(.*?)(\s+(?:"[^"]*"|'[^']*'))?\s*$/s.exec(inside) ?? [];
+  if (!target || /[<>\n]/.test(target) || !looksLikePathTarget(target)) {
+    return `${label}(${inside})`;
+  }
+  const windows = WINDOWS_PATH_REGEX.test(target);
+  if (!/\s/.test(target) && !(windows && target.includes("\\"))) return `${label}(${inside})`;
+  // Markdown reads a backslash before punctuation as an escape, and a shell's "\ " as two
+  // characters.
+  const path = windows ? target.replace(/\\+/g, "\\\\") : target.replace(/\\(?=\s)/g, "");
+  return `${label}(<${path}>${title})`;
+}
+
+/**
+ * Agents write paths as they are, but a Markdown link or picture ends at the first space in its
+ * target and would show as raw text. Puts such a path in the angle brackets Markdown asks for.
+ */
+export function bracketPathTargets(text: string): string {
+  if (!/\]\([^\n]*[\s\\]/.test(text)) return text;
+  return transformOutsideProtectedMarkdown(text, (segment) => segment, bracketLinkTarget);
 }
 
 export function autolinkBareDomains(text: string): string {

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { remarkGfm } from "../../utils/remark-gfm";
 import { X } from "lucide-react";
 import type { ProjectPreview, ProjectRevision } from "../../../shared/project-delivery";
 import { PDFDocumentSurface } from "../PDFDocumentSurface";

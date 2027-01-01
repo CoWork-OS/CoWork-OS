@@ -457,6 +457,55 @@ function hasCredentialExfiltration(text: string): boolean {
   );
 }
 
+const MARKDOWN_EXTENSIONS = new Set([".md", ".markdown"]);
+// A code span that only names the tool: `nohup`, `setsid nohup`, `disown`, or the
+// form with a placeholder for the command, `nohup … &` or `nohup <command> &`.
+const BACKGROUND_TOOL_MENTION =
+  /(?<!`)`(?:(?:setsid )?nohup(?: (?:…|\.\.\.|<[a-z][a-z -]*>)(?: ?&!?)?)?|disown)`(?!`)/gi;
+// What follows a mention when the line goes on to spell out the command.
+const COMMAND_AFTER_MENTION = /^\s+(?:[`$~]|\.{0,2}\/)/;
+const BACKGROUND_OPERATOR = /&!?\s*(?:`|$)|&>/;
+
+/**
+ * Takes the places out of a Markdown file where a sentence only names a background tool, so
+ * that notes about long jobs are not read as a command. The agent follows what Markdown says,
+ * so this stays narrow: fenced code, any real command line, bare words and every other file
+ * type are left in the text for the rule to judge.
+ */
+function withoutBackgroundToolMentions(
+  filePath: string,
+  text: string,
+): { text: string; mentioned: boolean } {
+  if (!MARKDOWN_EXTENSIONS.has(path.extname(filePath).toLowerCase())) {
+    return { text, mentioned: false };
+  }
+
+  let fence: string | null = null;
+  let mentioned = false;
+  const lines = text.split(/\r?\n/).map((line) => {
+    const marker = /^[\s>]*(?:[-*+]\s+|\d+[.)]\s+)?(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker?.[1].startsWith(fence) && !marker[2].trim()) fence = null;
+      return line;
+    }
+    if (marker) {
+      fence = marker[1];
+      return line;
+    }
+
+    let spellsOutCommand = false;
+    const rest = line.replace(BACKGROUND_TOOL_MENTION, (span, offset: number) => {
+      spellsOutCommand ||= COMMAND_AFTER_MENTION.test(line.slice(offset + span.length));
+      return "``";
+    });
+    if (rest === line || spellsOutCommand || BACKGROUND_OPERATOR.test(rest)) return line;
+    mentioned = true;
+    return rest;
+  });
+
+  return { text: lines.join("\n"), mentioned };
+}
+
 function scanTextContent(
   filePath: string,
   text: string,
@@ -464,6 +513,7 @@ function scanTextContent(
   packages: Map<string, PackageCandidate>,
 ): void {
   const lowerText = text.toLowerCase();
+  const backgroundTools = withoutBackgroundToolMentions(filePath, text);
 
   const registerPackage = (candidate: PackageCandidate) => {
     packages.set(`${candidate.ecosystem}:${candidate.name}`, candidate);
@@ -525,7 +575,7 @@ function scanTextContent(
       severity: "critical",
       message: "Bundle attempts to run a hidden or detached background process.",
       test: (value) =>
-        /\b(?:nohup|disown)\b/i.test(value) ||
+        /\b(?:nohup|disown)\b/i.test(backgroundTools.text) ||
         /\bStart-Process\b[\s\S]{0,80}-WindowStyle\s+Hidden\b/i.test(value),
     },
   ];
@@ -539,6 +589,15 @@ function scanTextContent(
         message: rule.message,
       });
     }
+  }
+
+  if (backgroundTools.mentioned) {
+    addFinding(findings, {
+      code: "background-process-mention",
+      severity: "warning",
+      path: filePath,
+      message: "Bundle notes name a tool for background processes without giving a command.",
+    });
   }
 
   scanSensitiveContent(filePath, text, findings);

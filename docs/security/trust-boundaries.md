@@ -147,6 +147,7 @@ For imported skills and imported packs that CoWork installs into managed storage
 - the bundle is staged in a temp location before activation
 - structural checks reject path escapes, unsafe manifest references, and unexpected executable/binary payloads
 - content heuristics inspect imported text and script surfaces for high-confidence malicious behavior
+- Markdown notes that only name a background tool, such as `nohup`, get a warning. A command line, fenced code or a script that uses one is still blocked (tests in `src/electron/security/__tests__/capability-bundle-security.test.ts`)
 - inferred `npx` and `uvx` package executions can be checked against package-malware intelligence
 - blocking findings move the bundle into quarantine instead of registering it
 - warning-only findings still allow install, but the UI shows a persisted report and warning badge

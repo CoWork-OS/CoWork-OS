@@ -7,8 +7,10 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
  * A small ring in the composer showing how full the session's context is. CoWork compacts
  * it on its own near 90%, so this only tells the reader where things stand.
  */
-export function ContextMeter({ usage }: { usage: ContextUsage }) {
-  const label = `Context ${usage.percent}% used: ${formatTokenCount(usage.promptTokens)} of ${formatTokenCount(usage.windowTokens)} tokens. Older turns are summarized automatically near 90%.`;
+export function ContextMeter({ usage, agent }: { usage: ContextUsage; agent?: string | null }) {
+  const label = `Context ${usage.percent}% used: ${formatTokenCount(usage.promptTokens)} of ${formatTokenCount(usage.windowTokens)} tokens${
+    agent ? `, as ${agent} reported` : ". Older turns are summarized automatically near 90%"
+  }.`;
   const level = usage.percent >= 85 ? "high" : usage.percent >= 60 ? "medium" : "low";
   return (
     <span

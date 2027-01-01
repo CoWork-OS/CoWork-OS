@@ -160,8 +160,10 @@ function getLatestUsageEventsByTask(events: TaskEvent[]): Set<TaskEvent> {
   const latestByTask = new Map<string, TaskEvent>();
   const latestContextByTask = new Map<string, TaskEvent>();
   for (const event of events) {
-    if (getEffectiveTaskEventType(event) !== "llm_usage") continue;
-    latestByTask.set(event.taskId, event);
+    const type = getEffectiveTaskEventType(event);
+    // An added agent reports only the size of its conversation (connected-agents/runner.ts).
+    if (type !== "llm_usage" && !(type === "log" && event.payload?.context)) continue;
+    if (type === "llm_usage") latestByTask.set(event.taskId, event);
     if (event.payload?.context) latestContextByTask.set(event.taskId, event);
   }
   return new Set([...latestByTask.values(), ...latestContextByTask.values()]);

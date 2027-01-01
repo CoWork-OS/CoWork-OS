@@ -21,6 +21,9 @@ const ask = (method, params) =>
 const THREAD = "thread-1";
 const TURN = "turn-1";
 let interrupted = () => {};
+/** Added to the turn and not read yet. */
+const added = [];
+let onAdded = () => {};
 
 /** A step is an item that starts or ends, a question about one, or anything else as it is sent. */
 async function play() {
@@ -38,6 +41,12 @@ async function play() {
     if (step.remove) fs.rmSync(step.remove);
     if (step.fail) return { status: "failed", error: step.fail };
     if (step.exit) process.exit(3);
+    // Codex reads what was added before its next step, and gives it back with its id.
+    if (step.read) {
+      while (added.length === 0) await new Promise((resolve) => (onAdded = resolve));
+      const { clientUserMessageId: clientId, input: content } = added.shift();
+      tell("item/started", { ...at, item: { type: "userMessage", id: "u1", clientId, content } });
+    }
     if (step.hang) return stopped;
   }
   return { status: "completed", error: null };
@@ -90,7 +99,7 @@ const handlers = {
     codexHome: process.env.CODEX_HOME,
   }),
   "account/read": () => ({
-    account: plan.signedOut ? null : { type: "chatgpt" },
+    account: plan.signedOut ? null : { type: plan.accountType ?? "chatgpt" },
     requiresOpenaiAuth: plan.requiresOpenaiAuth ?? true,
   }),
   "model/list": ({ cursor }) =>
@@ -113,13 +122,29 @@ const handlers = {
   "thread/read": () => ({ thread: { turns: plan.earlier ?? [] } }),
   "turn/start": () => {
     if (plan.refuseTurn) throw { code: -32600, message: plan.refuseTurn };
-    void play().then((turn) =>
+    void play().then((turn) => {
       setTimeout(
         () => tell("turn/completed", { threadId: THREAD, turn: { id: TURN, ...turn } }),
         5,
-      ),
-    );
+      );
+      // A script that the turn left running can still want something.
+      if (!plan.asksLater) return;
+      setTimeout(async () => {
+        const params = { threadId: THREAD, turnId: TURN, ...plan.asksLater.params };
+        note({ answer: await ask(plan.asksLater.ask, params) });
+      }, 200);
+    });
     return { turn: { id: TURN } };
+  },
+  "turn/steer": (params) => {
+    if (plan.refuseSteer) throw { code: -32600, message: "no active turn to steer" };
+    added.push(params);
+    onAdded();
+    return { turnId: TURN };
+  },
+  "account/rateLimits/read": () => {
+    if (!plan.limits) throw { code: -32600, message: "usage unavailable" };
+    return plan.limits;
   },
   "turn/interrupt": ({ threadId }) => {
     if (threadId === THREAD) interrupted();

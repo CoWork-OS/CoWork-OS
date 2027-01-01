@@ -4,6 +4,7 @@ import { hasHostMethods } from "../host/browser-capabilities";
 import { DesktopOnlyCard } from "./DesktopOnlyCard";
 import { AndroidPhoneSettings } from "./AndroidPhoneSettings";
 import { CuaSpaceSettings } from "./CuaSpaceSettings";
+import type { LinuxDesktopState } from "../../shared/linux-computer-use";
 
 type ScreenStatus = "granted" | "denied" | "not-determined" | "unknown";
 
@@ -16,6 +17,7 @@ interface ComputerUseStatus {
   accessibilityTrusted: boolean;
   screenCaptureStatus: ScreenStatus;
   error: string | null;
+  linux: LinuxDesktopState | null;
 }
 
 function statusLabel(ok: boolean): string {
@@ -44,6 +46,36 @@ const COMPUTER_USE_METHODS = [
   "endComputerUseSession",
 ] as const;
 
+const SESSION_NAMES: Record<LinuxDesktopState["session"], string> = {
+  x11: "X11",
+  wayland: "Wayland",
+  none: "None",
+};
+
+/** What computer use can do on this Linux desktop, and what to do when it can't. */
+export function LinuxDesktopCards({ state }: { state: LinuxDesktopState }) {
+  return (
+    <div className="computer-use-status-grid computer-use-linux-desktop">
+      <div className="computer-use-status-card computer-use-status-card-wide" role="status">
+        <div className="computer-use-status-title">Apps on this computer</div>
+        <div className={`computer-use-status-value ${state.kind === "ready" ? "ok" : "bad"}`}>
+          {state.title}
+        </div>
+        <p className="computer-use-status-text">{state.detail}</p>
+        {state.fix ? (
+          <p className="computer-use-status-text">
+            <strong>What to do:</strong> {state.fix}
+          </p>
+        ) : null}
+      </div>
+      <div className="computer-use-status-card">
+        <div className="computer-use-status-title">Desktop session</div>
+        <div className="computer-use-status-value">{SESSION_NAMES[state.session]}</div>
+      </div>
+    </div>
+  );
+}
+
 /** Computer use controls this machine, so a browser session shows a note instead. */
 export function ComputerUseSettings() {
   if (!hasHostMethods(...COMPUTER_USE_METHODS)) {
@@ -68,7 +100,9 @@ function ComputerUseSettingsPanel() {
 
   const isMac = platform === "darwin";
   const isWindows = platform === "win32";
-  const hasLocalControl = isMac || isWindows;
+  const linux = platform === "linux" ? (status?.linux ?? null) : null;
+  const hasHelper = isMac || isWindows;
+  const hasLocalControl = hasHelper || linux?.kind === "ready" || linux?.kind === "limited";
 
   const refresh = useCallback(async () => {
     try {
@@ -151,7 +185,9 @@ function ComputerUseSettingsPanel() {
         {cuaSpaceEnabled
           ? "Computer use runs in the Cua Space below. The permissions on this computer are not used while it is on."
           : hasLocalControl
-            ? "Computer use runs on this computer with its local permissions unless you turn on a Cua Space below."
+            ? linux
+              ? "Computer use runs on this computer unless you turn on a Cua Space below."
+              : "Computer use runs on this computer with its local permissions unless you turn on a Cua Space below."
             : "Computer use is off on this computer unless you turn on a Cua Space below."}
       </div>
 
@@ -159,10 +195,13 @@ function ComputerUseSettingsPanel() {
 
       {error ? <div className="settings-error">{error}</div> : null}
 
+      {linux ? <LinuxDesktopCards state={linux} /> : null}
+
       {!hasLocalControl ? (
         <div className="computer-use-platform-note">
-          CoWork OS can control apps on this computer only on macOS and Windows. Browser tasks work
-          here, and a Cua Space gives the agent a separate desktop to control.
+          {linux
+            ? "Browser tasks still work, and a Cua Space gives the agent a separate desktop to control."
+            : "CoWork OS can control apps on this computer only on macOS, Windows and Linux. Browser tasks work here, and a Cua Space gives the agent a separate desktop to control."}
         </div>
       ) : null}
 
@@ -173,7 +212,7 @@ function ComputerUseSettingsPanel() {
         </div>
       ) : null}
 
-      {hasLocalControl ? (
+      {hasHelper ? (
         <div className="computer-use-status-grid">
           <div className="computer-use-status-card">
             <div className="computer-use-status-title">Helper</div>

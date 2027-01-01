@@ -70,11 +70,12 @@ export interface ClaudeCodeStatus {
   checkedAt: number;
 }
 
-export type ClaudeCodeLimitKind = "session" | "weekly_all" | "weekly_scoped";
+/** "named": a limit of an added agent, which `scope` names in full. */
+export type ClaudeCodeLimitKind = "session" | "weekly_all" | "weekly_scoped" | "named";
 
 export interface ClaudeCodeLimitWindow {
   kind: ClaudeCodeLimitKind;
-  /** What a scoped weekly limit covers, as Claude Code names it. */
+  /** What a scoped weekly limit covers, as Claude Code names it, or the name of a named one. */
   scope?: string;
   /** Used share, 0 to 100. */
   percent: number;
@@ -244,12 +245,14 @@ export const CLAUDE_CODE_REVIEW_ACCESS_MESSAGE =
   "This session's access has folder or site rules, or your administrator limits it, and Claude Code can't be held to that. Ask another model.";
 
 const LIMIT_LABELS: Record<ClaudeCodeLimitKind, string> = {
+  named: "Plan limit",
   session: "5-hour limit",
   weekly_all: "Weekly limit",
   weekly_scoped: "Weekly limit",
 };
 
 export function claudeCodeLimitLabel(window: ClaudeCodeLimitWindow): string {
+  if (window.kind === "named" && window.scope) return window.scope;
   return window.scope
     ? `${LIMIT_LABELS[window.kind]} (${window.scope})`
     : LIMIT_LABELS[window.kind];

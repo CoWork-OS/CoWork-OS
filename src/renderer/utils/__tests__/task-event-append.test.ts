@@ -476,6 +476,26 @@ describe("capTaskEvents", () => {
     expect(usageIds).toEqual(["task:llm_usage:1", "task:llm_usage:2"]);
   });
 
+  it("keeps the newest size an added agent reported, and no other log entry", () => {
+    const size = (timestamp: number) =>
+      makeEvent({
+        taskId: "task",
+        type: "log",
+        timestamp,
+        payload: { agentId: "a1", context: { promptTokens: timestamp, windowTokens: 100 } },
+      });
+    const events: TaskEvent[] = [
+      size(1),
+      size(2),
+      makeEvent({ taskId: "task", type: "log", timestamp: 3, payload: { message: "x" } }),
+      ...Array.from({ length: 8 }, (_, i) =>
+        makeEvent({ taskId: "task", type: "tool_call", timestamp: 10 + i }),
+      ),
+    ];
+    const kept = capTaskEvents(events, 5).filter((event) => event.type === "log");
+    expect(kept.map((event) => event.id)).toEqual(["task:log:2"]);
+  });
+
   it("keeps canonical usage events pinned when noise is evicted", () => {
     const canonicalUsage = makeEvent({
       taskId: "child-a",

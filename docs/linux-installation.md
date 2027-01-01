@@ -68,7 +68,7 @@ Sessions, files, documents, the built-in browser, the terminal, channels, connec
 | Current location | Needs GeoClue |
 | Screen context (Chronicle) | X11 sessions only. Wayland asks you before every single capture, so it stays off there |
 | Meeting recorder | Records the microphone. Recording the computer's sound is not tested on Linux |
-| Computer use | Can't control apps on this computer. Browser tasks work, and a [Cua Space](computer-use.md) gives the agent a separate desktop |
+| Computer use | Full control in X11 sessions. In a Wayland session only buttons, menus and text fields work, without keys, scrolling or dragging. **Settings > Tools & Integrations > Built-in Tools > Computer use** says what your desktop allows. See [Linux behavior](computer-use.md#linux-behavior) |
 | Live session, dictation, voice tasks, capturing the window in front | macOS only |
 | iMessage, Apple Notes, Reminders and other Mac apps, MLX models | macOS only |
 

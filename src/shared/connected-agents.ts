@@ -5,7 +5,11 @@
  */
 import type { AccessProfileDefinition } from "./access-profiles";
 import { hasAccessProfileScope } from "./access-profiles";
-import { claudeCodeAccessFor, isClaudeCodeRuntime } from "./claude-code-runtime";
+import {
+  claudeCodeAccessFor,
+  isClaudeCodeRuntime,
+  type ClaudeCodeLimits,
+} from "./claude-code-runtime";
 import type { AgentConfig, ConnectedAgentRuntimeConfig } from "./types";
 
 export const CONNECTED_AGENT_IPC_CHANNELS = {
@@ -18,6 +22,8 @@ export const CONNECTED_AGENT_IPC_CHANNELS = {
   SET_NEW_SESSION: "connectedAgents:setNewSession",
   SET_TASK_AGENT: "connectedAgents:setTaskAgent",
   SEARCH_REGISTRY: "connectedAgents:searchRegistry",
+  /** To the window: an agent reported its plan limits. */
+  LIMITS_UPDATED: "connectedAgents:limitsUpdated",
 } as const;
 
 /** The programs CoWork knows how to start. The main process alone knows their commands. */
@@ -166,6 +172,15 @@ export interface ConnectedAgentStatus {
   checkedAt?: number;
 }
 
+/** What an agent reported about the plan behind it, in the form Claude Code's limits have. */
+export type PlanLimits = ClaudeCodeLimits;
+
+export interface ConnectedAgentLimitsUpdate {
+  agentId: string;
+  /** Undefined when what was known no longer counts. */
+  limits?: PlanLimits;
+}
+
 /** One added agent, as the window sees it: never the value of a variable. */
 export interface ConnectedAgentView {
   id: string;
@@ -182,6 +197,8 @@ export interface ConnectedAgentView {
   modelOptions?: ConnectedAgentModelOptions[];
   /** The last choices, for the next new session. */
   choices: ConnectedAgentChoices;
+  /** Set once the agent reported them; only Codex does. */
+  limits?: PlanLimits;
 }
 
 export interface ConnectedAgentsState {

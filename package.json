@@ -106,6 +106,7 @@
     "tunnel-relay:test": "npm run build:electron && node scripts/smoke-secure-mcp-tunnel.mjs",
     "build": "node scripts/clean-build-output.mjs retired && npm run qa:docs-versions && npm run build:react && npm run build:web && npm run build:location-helper-macos && npm run build:location-helpers && concurrently -n electron,daemon,cli \"npm run build:electron\" \"npm run build:daemon\" \"npm run build:cli\" && npm run build:connectors",
     "build:with-numbat": "npm run numbat:build && npm run build",
+    "linux-driver:fetch": "node scripts/fetch_linux_desktop_driver.mjs",
     "numbat:build": "node scripts/build_numbat_runtime.mjs",
     "numbat:verify": "node scripts/build_numbat_runtime.mjs --verify-only",
     "build:react": "vite build && node scripts/qa/check-renderer-bundles.mjs renderer",
@@ -123,7 +124,7 @@
     "adoption:collect": "node scripts/collect-public-adoption-stats.mjs",
     "adoption:render": "node scripts/render-public-adoption-summary.mjs",
     "adoption:update": "npm run adoption:collect && npm run adoption:render",
-    "package": "npm run build:with-numbat && node scripts/run_electron_builder.mjs --publish never && node scripts/release-artifact-names.mjs && node scripts/release-artifact-names.mjs --check",
+    "package": "npm run build:with-numbat && npm run linux-driver:fetch && node scripts/run_electron_builder.mjs --publish never && node scripts/release-artifact-names.mjs && node scripts/release-artifact-names.mjs --check",
     "package:win:x64": "node scripts/clean-build-output.mjs retired && npm run numbat:build -- --target=win32-x64 && node scripts/run_electron_builder.mjs --win --x64 --publish never && node scripts/release-artifact-names.mjs && node scripts/release-artifact-names.mjs --check",
     "package:mac": "node scripts/package-mac-with-env.mjs",
     "package:mac:unsigned": "cross-env COWORK_MAC_UNSIGNED=1 node scripts/package-mac-with-env.mjs",
@@ -545,7 +546,13 @@
       "category": "Office",
       "icon": "build/icon.icns",
       "maintainer": "CoWork OS Contributors <CoWork-OS@users.noreply.github.com>",
-      "syncDesktopName": true
+      "syncDesktopName": true,
+      "extraResources": [
+        {
+          "from": "build/linux-desktop-driver",
+          "to": "linux-desktop-driver"
+        }
+      ]
     },
     "deb": {
       "depends": [
@@ -556,6 +563,7 @@
         "libxtst6",
         "xdg-utils",
         "libatspi2.0-0",
+        "at-spi2-core",
         "libuuid1",
         "libsecret-1-0",
         "libgbm1",

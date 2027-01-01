@@ -8,6 +8,7 @@ import {
   type ConnectedAgentKind,
   type ConnectedAgentsState,
   type ConnectedAgentView,
+  type PlanLimits,
 } from "../../shared/connected-agents";
 import type { AccessProfileDefinition } from "../../shared/access-profiles";
 import type { ConnectedAgentRuntimeConfig, Task } from "../../shared/types";
@@ -36,7 +37,21 @@ export function useConnectedAgents(enabled = true): ConnectedAgentsState | null 
     const onChanged = (event: Event) =>
       setState((event as CustomEvent<ConnectedAgentsState>).detail);
     window.addEventListener(CHANGED_EVENT, onChanged);
-    return () => window.removeEventListener(CHANGED_EVENT, onChanged);
+    const stopLimits = window.electronAPI.onConnectedAgentLimits?.(({ agentId, limits }) =>
+      setState(
+        (current) =>
+          current && {
+            ...current,
+            agents: current.agents.map((agent) =>
+              agent.id === agentId ? { ...agent, limits } : agent,
+            ),
+          },
+      ),
+    );
+    return () => {
+      window.removeEventListener(CHANGED_EVENT, onChanged);
+      stopLimits?.();
+    };
   }, [enabled]);
   return state;
 }
@@ -64,6 +79,8 @@ export interface AgentSessions {
   running: ConnectedAgentRuntimeConfig | null;
   /** Which program that is; undefined while it isn't known. */
   runningProgram?: ConnectedAgentKind;
+  /** Its plan limits, once it reported them. */
+  runningLimits?: PlanLimits;
   forNewSession?: AgentChoice;
   forSession?: AgentChoice;
 }
@@ -122,6 +139,7 @@ export function useAgentSessions(input: {
       : null,
     running,
     runningProgram: runningAgent?.program,
+    runningLimits: runningAgent?.limits,
     forNewSession:
       offerNew && agents.length > 0
         ? {

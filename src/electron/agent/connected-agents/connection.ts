@@ -12,6 +12,7 @@ import type { ConnectedAgentAccess, ConnectedAgentSignIn } from "../../../shared
 import type { StudioMcpAccess } from "../../studio/crew/bridge";
 import { createLogger } from "../../utils/logger";
 import type { LocateOptions } from "../claude-code/locate";
+import type { OnMessageRead } from "../claude-code/runner";
 import { redactForHistory, redactForLog, spawnClaude, stopClaude } from "../claude-code/process";
 import {
   askFirstStart,
@@ -24,6 +25,7 @@ import { askBeforeFiles } from "./ask-before-files";
 import { CodexRpc } from "./codex-rpc";
 import { ConnectedAgentError, connectedAgentErrors } from "./errors";
 import { readSessionOptions, type SessionOption } from "./options";
+import { agentPlanLimits } from "./plan-limits";
 import { buildAgentEnvironment, locateAgent, programOf } from "./programs";
 import {
   AUTH_REQUIRED,
@@ -177,7 +179,14 @@ export class AgentConnection {
     const stop = () => void this.stop();
     this.rpc =
       programOf(agent).protocol === "codex"
-        ? new CodexRpc(child, handlers, stop, agent.name, access === "ask")
+        ? new CodexRpc(
+            child,
+            handlers,
+            stop,
+            agent.name,
+            access === "ask",
+            agentPlanLimits.reporter(agent.id),
+          )
         : new RpcConnection(child, handlers, stop);
   }
 
@@ -519,6 +528,16 @@ export class AgentConnection {
   /** Why it can't keep to Ask for approval on this computer, when it says so before a turn. */
   async askProblem(): Promise<string | undefined> {
     return this.rpc instanceof CodexRpc ? this.rpc.askProblem() : undefined;
+  }
+
+  /** Adds a message to the running turn. False when the agent can't take one now, or never can. */
+  addMessage(content: Array<Record<string, unknown>>, onRead: OnMessageRead): boolean {
+    return this.rpc instanceof CodexRpc && this.rpc.addMessage(content, onRead);
+  }
+
+  /** Settled once the agent was asked for its plan limits, where it reports any. */
+  async limitsRead(): Promise<void> {
+    if (this.rpc instanceof CodexRpc) await this.rpc.limitsRead;
   }
 
   /** Drops the conversation that a check made, where the agent can do that. */

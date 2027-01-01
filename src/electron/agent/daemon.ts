@@ -12393,12 +12393,9 @@ export class AgentDaemon extends EventEmitter {
     if (opts?.allowOrdinaryDeletes === true) enrichedDetails.allowOrdinaryDeletes = true;
     if (opts?.answerWithinMs) enrichedDetails.answerWithinMs = opts.answerWithinMs;
     if (opts?.askInFullAccess === true) enrichedDetails.askInFullAccess = true;
-    const alwaysAllowApp = computerUseAlwaysAllowCandidate(
-      this.taskRepo,
-      taskId,
-      type,
-      enrichedDetails,
-    );
+    const alwaysAllowApp = opts?.appAccess?.sensitive
+      ? null
+      : computerUseAlwaysAllowCandidate(this.taskRepo, taskId, type, enrichedDetails);
     const acceptCreatedApproval = (approval: ApprovalRequest): boolean => {
       try {
         return opts?.onApprovalCreated?.(approval) !== false;
@@ -12508,7 +12505,7 @@ export class AgentDaemon extends EventEmitter {
         ? {
             appAccess: {
               ...opts.appAccess,
-              sensitive: sensitiveAppCategory(opts.appAccess.bundleId),
+              sensitive: sensitiveAppCategory(opts.appAccess.bundleId) ?? opts.appAccess.sensitive,
             },
           }
         : {}),
@@ -22260,13 +22257,14 @@ export class AgentDaemon extends EventEmitter {
         effectiveOptions?.notificationKind,
         waitForTurn,
       );
-      // CoWork's own agent takes it from the queue at its next step. Claude Code has to be told.
+      // CoWork's own agent takes it from the queue at its next step. An outside program has to be
+      // told; for one that takes no messages during a turn this does nothing.
       if (
         !waitForTurn &&
         effectiveOptions?.messageId &&
-        isClaudeCodeRuntime(effectiveTask.agentConfig)
+        isPersonalRuntime(effectiveTask.agentConfig)
       ) {
-        executor.steerClaudeCodeTurn(effectiveOptions.messageId);
+        executor.steerOutsideTurn(effectiveOptions.messageId);
       }
       // queueFollowUp snapshots the pending item; include that row in the return
       // boundary so the accepted queue item survives an immediate restart.

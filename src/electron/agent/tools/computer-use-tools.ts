@@ -8,6 +8,9 @@ import { ComputerViewService } from "../../computer-use/computer-view-service";
 import { getComputerUseProvider, type ComputerUseProvider } from "../../computer-use/provider";
 import { CuaSpaceProvider } from "../../computer-use/cua-space/provider";
 import { CuaSpaceSettingsManager } from "../../computer-use/cua-space/settings";
+import { LinuxDesktopProvider } from "../../computer-use/linux/provider";
+import { LinuxComputerUseActions, forgetLinuxConsents } from "./computer-use-linux-actions";
+import type { SensitiveAppCategory } from "../../../shared/approval-app-card";
 import {
   type ComputerUseHelperApp,
   type ComputerUseHelperKeypressSpec,
@@ -312,6 +315,8 @@ function parseWindowsKeypressSpec(pid: number, keys: string[]): ComputerUseHelpe
 export class ComputerUseTools {
   private static persistedState = new Map<string, PersistedComputerUseState>();
   private static visibleControlGrants = new Map<string, Set<string>>();
+  /** Linux: the session manager whose stops take a task's answers back. */
+  private static linuxStops: ComputerUseSessionManager | null = null;
 
   private currentTarget: ComputerUseTargetState | null = null;
   private currentCapture: ComputerUseCaptureState | null = null;
@@ -334,6 +339,41 @@ export class ComputerUseTools {
   static resetForTesting(): void {
     ComputerUseTools.persistedState.clear();
     ComputerUseTools.visibleControlGrants.clear();
+    ComputerUseTools.linuxStops = null;
+    forgetLinuxConsents();
+  }
+
+  private static watchLinuxStops(): void {
+    const sessions = ComputerUseSessionManager.getInstance();
+    if (ComputerUseTools.linuxStops === sessions) return;
+    ComputerUseTools.linuxStops = sessions;
+    sessions.onSessionEnded((taskId, reason) => {
+      if (reason === "completed") return;
+      ComputerUseTools.visibleControlGrants.delete(taskId);
+      forgetLinuxConsents(taskId);
+    });
+  }
+
+  /** The person's own Linux desktop has its own order of steps; every other system has none. */
+  private linux(): LinuxComputerUseActions<ComputerUseTargetState, ComputerUseToolResult> | null {
+    const provider = this.helper();
+    if (!(provider instanceof LinuxDesktopProvider)) return null;
+    ComputerUseTools.watchLinuxStops();
+    return new LinuxComputerUseActions(
+      {
+        taskId: this.taskId,
+        daemon: this.daemon,
+        mode: () => this.resolveNativeControlMode(),
+        ensureReady: () => this.ensureReady(),
+        refreshTarget: () => this.refreshCurrentTarget(),
+        requireCapture: (captureId) => this.requireCurrentCapture(captureId),
+        currentCapture: () => this.currentCapture,
+        capture: (assertAllowed, toolName) => this.captureTarget(assertAllowed, toolName),
+        allowVisible: (toolName, target, reason, sensitive) =>
+          this.ensureVisibleControlAllowed(toolName, target, reason, sensitive),
+      },
+      provider,
+    );
   }
 
   private helper(): ComputerUseProvider {
@@ -370,14 +410,19 @@ export class ComputerUseTools {
 
   private async ensureReady(): Promise<() => void> {
     const assertPrivateCaptureAllowed = privateCaptureGuard();
-    if (process.platform !== "darwin" && process.platform !== "win32") {
-      throw new Error("Computer use is only supported on macOS and Windows desktop builds.");
+    if (!["darwin", "win32", "linux"].includes(process.platform)) {
+      throw new Error(
+        "Computer use is only supported in the desktop app on macOS, Windows and Linux.",
+      );
     }
     this.checkProviderUnchanged();
     // While the person has taken over, the bot's computer actions are refused, not queued.
     ComputerViewService.getInstance().assertNotHeld(this.taskId);
     await this.session().acquireOrWait(this.taskId, this.daemon, {
-      background: this.resolveNativeControlMode() === "background",
+      background:
+        this.resolveNativeControlMode() === "background" ||
+        // Wayland never uses the person's keyboard and mouse, so Esc stays theirs.
+        (this.provider instanceof LinuxDesktopProvider && this.provider.session === "wayland"),
     });
     ComputerViewService.getInstance().assertNotHeld(this.taskId);
     this.session().checkNotAborted();
@@ -444,6 +489,7 @@ export class ComputerUseTools {
     toolName: string,
     target: ComputerUseTargetState,
     reason: string,
+    sensitive?: SensitiveAppCategory,
   ): Promise<boolean> {
     const requester = (this.daemon as Any)?.requestApproval;
     if (typeof requester !== "function") return false;
@@ -466,7 +512,12 @@ export class ComputerUseTools {
       },
       {
         allowAutoApprove: false,
-        appAccess: { name: target.appName, bundleId: target.bundleId, level: "visible" },
+        appAccess: {
+          name: target.appName,
+          bundleId: target.bundleId,
+          level: "visible",
+          ...(sensitive ? { sensitive } : {}),
+        },
       },
     );
   }
@@ -475,13 +526,14 @@ export class ComputerUseTools {
     toolName: string,
     target: ComputerUseTargetState,
     reason: string,
+    sensitive?: SensitiveAppCategory,
   ): Promise<void> {
     if (this.resolveNativeControlMode() === "background")
       throw new Error(
         `${toolName}: background_unavailable. Use native_app with an exact window/element; foreground fallback is disabled.`,
       );
     if (this.isVisibleControlAllowed(target)) return;
-    const approved = await this.requestVisibleControlApproval(toolName, target, reason);
+    const approved = await this.requestVisibleControlApproval(toolName, target, reason, sensitive);
     if (!approved) {
       throw new Error(this.visibleControlRequiredMessage(toolName, target));
     }
@@ -554,6 +606,8 @@ export class ComputerUseTools {
         const message = error instanceof Error ? error.message : String(error);
         if (
           attempt > 0 ||
+          // Linux brings a window to the front in its own steps, before the picture.
+          this.provider instanceof LinuxDesktopProvider ||
           (!isRecoverableScreenshotError(error) && !/audio\/video capture failure/i.test(message))
         ) {
           throw error;
@@ -603,7 +657,7 @@ export class ComputerUseTools {
       windowId: this.currentTarget.windowId,
       windowTitle: this.currentTarget.windowTitle,
     });
-    return this.buildResult(toolName, note);
+    return this.buildResult(toolName, [note, payload.note].filter(Boolean).join(" ") || undefined);
   }
 
   private toTargetState(
@@ -815,7 +869,12 @@ export class ComputerUseTools {
       : apps;
 
     if (candidateApps.length === 0) {
-      throw new Error(`No running app matches "${selection.app}".`);
+      // Linux has no other tool that lists the open apps.
+      const open =
+        this.provider instanceof LinuxDesktopProvider
+          ? ` Open apps: ${[...new Set(apps.map((app) => app.appName))].join(", ") || "none"}.`
+          : "";
+      throw new Error(`No running app matches "${selection.app}".${open}`);
     }
 
     const scoredCandidates: Array<{
@@ -942,7 +1001,15 @@ export class ComputerUseTools {
           : await this.resolveFrontmostTarget();
 
     this.persistState();
-    if (this.isVisibleControlAllowed(this.currentTarget)) {
+    const linux = this.linux();
+    if (linux) {
+      this.currentTarget = await linux.admitPicture(
+        "screenshot",
+        this.currentTarget,
+        assertPrivateCaptureAllowed,
+      );
+      this.persistState();
+    } else if (this.isVisibleControlAllowed(this.currentTarget)) {
       await this.bringTargetToFront(this.currentTarget, assertPrivateCaptureAllowed);
     }
     return await this.captureTarget(assertPrivateCaptureAllowed, "screenshot");
@@ -954,6 +1021,11 @@ export class ComputerUseTools {
     button: ComputerUseMouseButton = "left",
     captureId?: string,
   ): Promise<ComputerUseToolResult> {
+    const linux = this.linux();
+    if (linux) {
+      validatePointInCapture(x, y, this.requireCurrentCapture(captureId));
+      return await linux.click("click", { x, y }, button, captureId);
+    }
     const { target, capture, visibleControl, assertPrivateCaptureAllowed } =
       await this.prepareAction("click", captureId);
     validatePointInCapture(x, y, capture);
@@ -1031,6 +1103,11 @@ export class ComputerUseTools {
   }
 
   async doubleClick(x: number, y: number, captureId?: string): Promise<ComputerUseToolResult> {
+    const linux = this.linux();
+    if (linux) {
+      validatePointInCapture(x, y, this.requireCurrentCapture(captureId));
+      return await linux.click("double_click", { x, y }, "left", captureId);
+    }
     const { target, capture, visibleControl, assertPrivateCaptureAllowed } =
       await this.prepareAction("double_click", captureId);
     validatePointInCapture(x, y, capture);
@@ -1062,6 +1139,11 @@ export class ComputerUseTools {
   }
 
   async moveMouse(x: number, y: number, captureId?: string): Promise<ComputerUseToolResult> {
+    const linux = this.linux();
+    if (linux) {
+      validatePointInCapture(x, y, this.requireCurrentCapture(captureId));
+      return await linux.move({ x, y }, captureId);
+    }
     const { target, capture, visibleControl, assertPrivateCaptureAllowed } =
       await this.prepareAction("move_mouse", captureId);
     validatePointInCapture(x, y, capture);
@@ -1096,6 +1178,12 @@ export class ComputerUseTools {
   ): Promise<ComputerUseToolResult> {
     if (!Array.isArray(path) || path.length < 2) {
       throw new Error("drag requires a path with at least two points.");
+    }
+    const linux = this.linux();
+    if (linux) {
+      const seen = this.requireCurrentCapture(captureId);
+      path.forEach(({ x, y }, index) => validatePointInCapture(x, y, seen, `path[${index}]`));
+      return await linux.drag(path, captureId);
     }
     const { target, capture, visibleControl, assertPrivateCaptureAllowed } =
       await this.prepareAction("drag", captureId);
@@ -1136,6 +1224,19 @@ export class ComputerUseTools {
     scrollY: number,
     captureId?: string,
   ): Promise<ComputerUseToolResult> {
+    const linux = this.linux();
+    if (linux) {
+      validatePointInCapture(x, y, this.requireCurrentCapture(captureId));
+      return await linux.scroll(
+        {
+          x,
+          y,
+          scrollX: requireIntegerInRange("scrollX", scrollX, -10_000, 10_000),
+          scrollY: requireIntegerInRange("scrollY", scrollY, -10_000, 10_000),
+        },
+        captureId,
+      );
+    }
     const { target, capture, visibleControl, assertPrivateCaptureAllowed } =
       await this.prepareAction("scroll", captureId);
     validatePointInCapture(x, y, capture);
@@ -1169,6 +1270,13 @@ export class ComputerUseTools {
   }
 
   async typeText(text: string): Promise<ComputerUseToolResult> {
+    const linux = this.linux();
+    if (linux) {
+      if (typeof text !== "string" || text.length === 0) {
+        throw new Error("type_text requires a non-empty text string.");
+      }
+      return await linux.type(text);
+    }
     if (this.resolveNativeControlMode() === "background")
       throw new Error(
         "Use native_app with an exact window and element for background text; no focus fallback.",
@@ -1241,6 +1349,13 @@ export class ComputerUseTools {
   }
 
   async pressKeys(keys: string[]): Promise<ComputerUseToolResult> {
+    const linux = this.linux();
+    if (linux) {
+      if (!Array.isArray(keys) || keys.length === 0) {
+        throw new Error("keypress requires a non-empty keys array.");
+      }
+      return await linux.press(keys);
+    }
     if (this.resolveNativeControlMode() === "background")
       throw new Error("Use native_app exact-window background keypress; no foreground fallback.");
     if (!Array.isArray(keys) || keys.length === 0) {
@@ -1289,22 +1404,36 @@ export class ComputerUseTools {
       ms: delayMs,
     });
     await sleep(delayMs);
+    const linux = this.linux();
+    if (linux && this.currentTarget) {
+      this.currentTarget = await linux.admitPicture(
+        "wait",
+        this.currentTarget,
+        assertPrivateCaptureAllowed,
+      );
+      this.persistState();
+    }
     return await this.captureTarget(assertPrivateCaptureAllowed, "wait");
   }
 
   static getToolDefinitions(options?: { headless?: boolean }): LLMTool[] {
-    if (options?.headless || (process.platform !== "darwin" && process.platform !== "win32")) {
+    if (options?.headless || !["darwin", "win32", "linux"].includes(process.platform)) {
       return [];
     }
     const inCuaSpace = CuaSpaceSettingsManager.load().enabled;
+    const onLinux = process.platform === "linux" && !inCuaSpace;
     return [
       {
         name: "screenshot",
         description: inCuaSpace
           ? "Capture the current controlled window in the configured Cua Space, an isolated computer the person can watch. screenshot, click, type_text, keypress, scroll and drag act in the Space; other tools such as native_app still act on this computer. Call this first. " +
             "Passing app and/or windowTitle retargets control to that window in the Space."
-          : "Capture the current controlled window in a native desktop app. Call this first. " +
-            "Passing app and/or windowTitle retargets control to that window. Defaults to background window capture; visible control is a fallback only when approved.",
+          : onLinux
+            ? "Take a picture of a window of an app on the person's Linux desktop and choose it for the next actions. Call this first. " +
+              "Pass app and/or windowTitle to choose a window. The person is asked before the first use of each app. Actions run in the background when the app allows it. " +
+              "When a result has a note, the desktop didn't confirm the action: check the picture before going on."
+            : "Capture the current controlled window in a native desktop app. Call this first. " +
+              "Passing app and/or windowTitle retargets control to that window. Defaults to background window capture; visible control is a fallback only when approved.",
         input_schema: {
           type: "object",
           properties: {
@@ -1464,15 +1593,18 @@ export class ComputerUseTools {
       },
       {
         name: "keypress",
-        description:
-          "Send a key or key chord to the current controlled window. Modifier keys: cmd/command on macOS, win/windows on Windows, ctrl/control, alt/option, shift. Returns a fresh screenshot.",
+        description: onLinux
+          ? "Press a key or key combination in the current controlled window. Modifier keys: ctrl, alt, shift. Use ctrl for shortcuts, such as ctrl and s to save. Returns a fresh screenshot."
+          : "Send a key or key chord to the current controlled window. Modifier keys: cmd/command on macOS, win/windows on Windows, ctrl/control, alt/option, shift. Returns a fresh screenshot.",
         input_schema: {
           type: "object",
           properties: {
             keys: {
               type: "array",
               items: { type: "string" },
-              description: 'Array of key names to press together, e.g. ["cmd", "c"] or ["return"].',
+              description: onLinux
+                ? 'Array of key names to press together, e.g. ["ctrl", "c"] or ["return"].'
+                : 'Array of key names to press together, e.g. ["cmd", "c"] or ["return"].',
             },
           },
           required: ["keys"],

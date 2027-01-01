@@ -439,6 +439,7 @@ import {
 } from "../../../shared/connected-agents";
 import { describeAgentAccess, useAgentSessions } from "../../connected-agents/use-connected-agents";
 import { ClaudeCodeSessionDropdown } from "../ClaudeCodeSessionDropdown";
+import { AgentLimitRing } from "../AgentLimits";
 import { ClaudeCodeLimitRing } from "../ClaudeCodeLimits";
 import {
   describeClaudeCodeAccess,
@@ -1541,6 +1542,7 @@ function MainContentComponent({
       : "Send message";
   const runningAgentName =
     agentSessions.running && !remoteSession ? agentSessions.running.name || "The agent" : null;
+  const runningAgentId = runningAgentName ? agentSessions.running?.agentId : undefined;
   const agentName = task ? runningAgentName : agentChosen?.name;
   const agentProgram = task ? agentSessions.runningProgram : agentChosen?.program;
   const claudeCodeChoice =
@@ -7842,8 +7844,8 @@ function MainContentComponent({
   );
   // How full the context was on the latest turn, for the composer's context meter.
   const contextUsage = useMemo(
-    () => (task && !remoteSession ? getLatestContextUsage(events) : null),
-    [events, remoteSession, task],
+    () => (task && !remoteSession ? getLatestContextUsage(events, runningAgentId) : null),
+    [events, remoteSession, runningAgentId, task],
   );
 
   // Keep current: file menus in this session can set a file to be updated on a schedule.
@@ -11110,8 +11112,8 @@ function MainContentComponent({
               {renderSlashDropdown()}
             </div>
             <div className="input-actions">
-              {contextUsage && !runsClaudeCode && !runningAgentName && (
-                <ContextMeter usage={contextUsage} />
+              {contextUsage && !runsClaudeCode && (
+                <ContextMeter usage={contextUsage} agent={runningAgentName} />
               )}
               {uiDensity === "focused" && runsClaudeCode && claudeCodeDropdown}
               {uiDensity === "focused" && !runsClaudeCode && (
@@ -11359,6 +11361,9 @@ function MainContentComponent({
               </div>
             )}
             {runsClaudeCode && <ClaudeCodeLimitRing state={claudeCodeState} />}
+            {runningAgentName && agentSessions.runningLimits && (
+              <AgentLimitRing name={runningAgentName} limits={agentSessions.runningLimits} />
+            )}
             <div className="input-status-domain-wrap" ref={domainDropdownRef}>
               <button
                 type="button"

@@ -17,6 +17,7 @@ import { isCanonicalWriteToolName, isMemoryWriteToolName } from "./tool-semantic
 import { MEETING_ARTIFACT_TOOLS, hasMeetingArtifactIntent } from "./meeting-tool-intent";
 import { CREDENTIAL_REQUEST_TOOL, hasCredentialIntent } from "./credential-tool-intent";
 import { hasGpuMachineIntent } from "./gpu-tool-intent";
+import { asksForLinuxApp } from "./linux-app-intent";
 import { isGpuToolName } from "../../shared/gpu-machines";
 import { STUDIO_TOOL_NAMES } from "../studio/tools";
 import { isVisualAnalysisTool } from "../../shared/visual-consent";
@@ -392,6 +393,8 @@ export function hasNativeDesktopGuiIntent(taskText: string): boolean {
   if (!taskText) return false;
   if (COMPUTER_USE_INTENT_PATTERN.test(taskText)) return true;
   if (AMBIGUOUS_APP_REFERENCE_PATTERN.test(taskText)) return true;
+  // Only on Linux, so these names change nothing on macOS and Windows.
+  if (process.platform === "linux" && asksForLinuxApp(taskText)) return true;
   const hasOpenOrFocusAction = NATIVE_APP_OPEN_PATTERN.test(taskText);
   if (
     NATIVE_APP_REFERENCE_PATTERN.test(taskText) ||

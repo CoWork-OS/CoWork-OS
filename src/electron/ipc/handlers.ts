@@ -644,6 +644,7 @@ import { computerScreens } from "../computer-use/computer-screens";
 import { HostComputers } from "../computer-use/host-computers";
 import { registerAndroidPhoneHandlers } from "./android-phone-handlers";
 import { ComputerUseHelperRuntime } from "../computer-use/helper-runtime";
+import { getLocalComputerUseProvider } from "../computer-use/provider";
 import { CuaSpaceClient, testCuaSpaceConnection } from "../computer-use/cua-space/client";
 import {
   CuaSpaceSettingsManager,
@@ -12543,7 +12544,7 @@ function setupMCPHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.COMPUTER_USE_GET_STATUS, async () => {
     const sm = ComputerUseSessionManager.getInstance();
-    const helperStatus = await ComputerUseHelperRuntime.getInstance().getStatus();
+    const helperStatus = await getLocalComputerUseProvider().getStatus();
     return {
       activeTaskId: sm.getActiveTaskId(),
       platform: helperStatus.platform,
@@ -12553,6 +12554,7 @@ function setupMCPHandlers(): void {
       accessibilityTrusted: helperStatus.accessibility,
       screenCaptureStatus: helperStatus.screenRecording ? "granted" : "denied",
       error: helperStatus.error ?? null,
+      linux: helperStatus.linux ?? null,
     };
   });
 

@@ -34,6 +34,7 @@ import { createLogger } from "../utils/logger";
 import { TaskCreateSchema, validateInput } from "../utils/validation";
 import type { LocalRuntime, ProjectPermit, SessionPort, SessionUpdate } from "./contracts";
 import { UPDATE_EVENTS, updatesOfSession } from "./crew/session-updates";
+import { isStudioToolName, type StudioToolName } from "./tools";
 import {
   assertStudioDelivery,
   ONLY_THE_PERSON,
@@ -173,8 +174,25 @@ export const appRuntimeCatalog: RuntimeCatalog = {
   },
 };
 
+/** The Studio's own tools on an agent's card, in the words of the project page. */
+const STUDIO_STEPS: Record<StudioToolName, string> = {
+  studio_status: "Looks at the project",
+  studio_inbox: "Reads its messages",
+  studio_send: "Writes a message",
+  studio_wait: "Waits for a message",
+  studio_claim: "Reserves work",
+  studio_release: "Gives back a reservation",
+  studio_item_update: "Updates a to-do",
+  studio_shot_update: "Updates the shot list",
+  studio_submit: "Sends work for review",
+  studio_job_start: "Starts a job",
+  studio_job_status: "Checks a job",
+  studio_job_stop: "Stops a job",
+};
+
 /** What a tool call does, in a few words. Commands can carry a key, so they are cleaned. */
 export function describeToolStep(tool: string, input: unknown): string {
+  if (isStudioToolName(tool)) return STUDIO_STEPS[tool];
   const fields = isRecord(input) ? input : {};
   const file = (textOf(fields.path) || textOf(fields.file_path)).split(/[\\/]/).at(-1) ?? "";
   switch (tool) {
@@ -188,8 +206,6 @@ export function describeToolStep(tool: string, input: unknown): string {
     case "write_file":
     case "edit_file":
       return file ? `Changes ${clip(file, 80)}` : "Changes a file";
-    case "studio_wait":
-      return "Waits for a message";
     default:
       return tool ? `Uses ${clip(tool.replace(/[_-]+/g, " "), 80)}` : "";
   }

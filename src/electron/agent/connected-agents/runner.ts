@@ -466,12 +466,7 @@ export class ConnectedAgentRunner {
     const { signal } = active.abort;
     const { sessionId } = connection;
     active.changes ??= new AgentFileChanges(this.input.taskId);
-    const turn = new AgentTurn(
-      connection.cwd,
-      this.input.emitEvent,
-      connection.sharedServer,
-      active.changes,
-    );
+    const turn = new AgentTurn(connection.cwd, this.input.emitEvent, connection, active.changes);
     active.turn = turn;
     // Cards of this turn are withdrawn when it ends for any reason.
     const cards = new AbortController();

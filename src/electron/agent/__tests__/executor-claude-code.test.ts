@@ -196,6 +196,26 @@ describe("a task that runs in the person's Claude Code", () => {
       expect(executor.queuedMessageState("m1")).not.toBe("sending");
     });
 
+    it("tells a running turn something that starts nothing when nobody read it", async () => {
+      const { executor, queue, add } = setUp();
+      const told = executor.tellOutsideTurn("Stop after this step.");
+      expect(add).toHaveBeenCalledExactlyOnceWith(
+        "Stop after this step.",
+        [],
+        expect.any(Function),
+      );
+      add.mock.calls[0][2](false);
+      await expect(told).resolves.toBe(false);
+      expect(queue.map(({ messageId }) => messageId)).toEqual(["m1"]);
+
+      add.mockReturnValue(false);
+      expect(executor.tellOutsideTurn("Too late")).toBeNull();
+      add.mockClear();
+      executor.isRunning = false;
+      expect(executor.tellOutsideTurn("No turn")).toBeNull();
+      expect(add).not.toHaveBeenCalled();
+    });
+
     it("steers with it by itself, once the turn takes messages", async () => {
       const { executor, queue, add, permits } = setUp();
       queue.push({ message: "And why?", messageId: "m2", deliveryMode: "follow_up" });

@@ -22,7 +22,13 @@ export const COMPOSER_DRAFT_MAX_ATTACHMENT_TOTAL_BYTES = 100 * 1024 * 1024;
 export const COMPOSER_DRAFT_MAX_PAYLOAD_BYTES = 512 * 1024;
 export const COMPOSER_DRAFT_MAX_KEY_PART_LENGTH = 256;
 
-export type ComposerDraftSurface = "main" | "side-chat" | "build";
+/** "kept" holds the message a person set aside from the main message box of the same owner. */
+export const COMPOSER_DRAFT_SURFACES = ["main", "side-chat", "build", "kept"] as const;
+export type ComposerDraftSurface = (typeof COMPOSER_DRAFT_SURFACES)[number];
+
+export function isComposerDraftSurface(value: unknown): value is ComposerDraftSurface {
+  return (COMPOSER_DRAFT_SURFACES as readonly unknown[]).includes(value);
+}
 export type ComposerDraftScope = "local" | "remote";
 
 /** An explicit selection in the new-task picker. Plain text never grants this authority. */
@@ -313,8 +319,7 @@ export function normalizeComposerDraft(value: unknown): ComposerDraft | null {
   ) {
     return null;
   }
-  if (input.surface !== "main" && input.surface !== "side-chat" && input.surface !== "build")
-    return null;
+  if (!isComposerDraftSurface(input.surface)) return null;
   if (
     input.surface === "build" &&
     (input.taskId || input.remoteDeviceId || !input.draftKey?.startsWith("local:"))
@@ -353,7 +358,7 @@ export function normalizeComposerDraft(value: unknown): ComposerDraft | null {
           Boolean(candidate.mention && typeof candidate.mention === "object") &&
           isBoundedMention(candidate.mention) &&
           (!isComposerAgentMention(candidate.mention) ||
-            (input.surface === "main" &&
+            ((input.surface === "main" || input.surface === "kept") &&
               input.draftKey?.startsWith("local:") === true &&
               !input.taskId &&
               !input.remoteDeviceId &&

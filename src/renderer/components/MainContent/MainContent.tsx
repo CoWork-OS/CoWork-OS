@@ -93,6 +93,7 @@ import {
   isComposerAgentMention,
   selectedAgentMentions,
   type ComposerDraft,
+  type ComposerDraftKeyInput,
   type ComposerDraftPatch,
   type DraftAttachmentRef,
 } from "../../../shared/composer-drafts";
@@ -263,6 +264,9 @@ import { choseAnotherModel } from "../../../shared/usage-limit-wait";
 import { SnoozeMenuItems } from "../sidebar/SnoozeMenuItems";
 import { withAttentionOverlay } from "../../utils/sidebar-session-state";
 import { usePromptHistory } from "../../hooks/usePromptHistory";
+import { useKeptDraft } from "../../hooks/useKeptDraft";
+import { KeepDraftButton, KeptDraftLine } from "../KeptDraft/KeptDraft";
+import { isKeepDraftChord } from "../KeptDraft/kept-draft";
 import { useUsageLimitWait } from "../../state/usage-limit-store";
 import { openInCodeEditor, useCodeEditors } from "../../state/code-editor-store";
 import { TemporarySessionBadge } from "./TemporarySessionBadge";
@@ -731,6 +735,8 @@ interface MainContentProps {
     submittedDraft?: ComposerDraft | null,
   ) => void | boolean | Promise<void | boolean>;
   draftSnapshot?: ComposerDraft | null;
+  /** Whose message box this is, for setting a draft aside. */
+  draftOwner?: ComposerDraftKeyInput;
   onReadDraftForSubmission?: () => Promise<ComposerDraft | null>;
   onDraftPatch?: (patch: Omit<ComposerDraftPatch, "text">) => ComposerDraft | void;
   onStageDraftAttachment?: (attachment: {
@@ -931,6 +937,7 @@ function MainContentComponent({
   onDraftValueChange,
   onDraftAccepted,
   draftSnapshot = null,
+  draftOwner,
   onReadDraftForSubmission,
   onDraftPatch,
   onStageDraftAttachment,
@@ -6951,7 +6958,66 @@ function MainContentComponent({
     },
   });
 
+  const keptDraft = useKeptDraft(isReplayMode ? undefined : draftOwner);
+  const hasDraftMessage =
+    Boolean(inputValue.trim()) || pendingAttachments.length > 0 || Boolean(quotedAssistantMessage);
+  const keepDraftKeys = isMacPlatform ? "⌘S" : "Ctrl+S";
+  const swapKeptDraft = async () => {
+    if (!keptDraft.available || (!hasDraftMessage && !keptDraft.draft)) return;
+    if (isUploadingAttachments || isPreparingMessage) return;
+    if (pendingAttachments.some((file) => !file.draftRefId || file.status !== "available")) {
+      reportAttachmentError("A file isn't ready yet. Wait for it, or remove it, then try again.");
+      return;
+    }
+    const isCurrentOwner = attachmentOwnerFenceRef.current.capture();
+    try {
+      const swapped = await keptDraft.swap({
+        boxIsEmpty: !hasDraftMessage,
+        onApply: () => {
+          // The box now shows another message, with its own files: fill it as for a new owner.
+          if (isCurrentOwner()) previousDraftKeyRef.current = undefined;
+        },
+      });
+      if (!isCurrentOwner()) return;
+      if (swapped?.missingFiles) {
+        reportAttachmentError("The draft is back, but some of its files no longer exist.");
+      }
+    } catch {
+      if (isCurrentOwner()) {
+        reportAttachmentError("Couldn't change the kept draft. Nothing was lost. Try again.");
+      }
+    }
+    if (isCurrentOwner()) promptInputRef.current?.focus();
+  };
+  const discardKeptDraft = async () => {
+    const isCurrentOwner = attachmentOwnerFenceRef.current.capture();
+    try {
+      await keptDraft.discard();
+    } catch {
+      if (isCurrentOwner()) reportAttachmentError("Couldn't discard the kept draft. Try again.");
+    }
+    if (isCurrentOwner()) promptInputRef.current?.focus();
+  };
+  const keptDraftLine = keptDraft.available && keptDraft.draft && (
+    <KeptDraftLine
+      draft={keptDraft.draft}
+      swaps={hasDraftMessage}
+      keys={keepDraftKeys}
+      onBringBack={() => void swapKeptDraft()}
+      onDiscard={() => void discardKeptDraft()}
+    />
+  );
+  // With a draft kept already, the line offers the swap.
+  const keepDraftButton = keptDraft.available && hasDraftMessage && !keptDraft.draft && (
+    <KeepDraftButton keys={keepDraftKeys} onKeep={() => void swapKeptDraft()} />
+  );
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (isKeepDraftChord(e.nativeEvent, isMacPlatform)) {
+      e.preventDefault();
+      if (!e.repeat) void swapKeptDraft();
+      return;
+    }
     if (mentionOpen && mentionOptions.length > 0) {
       switch (e.key) {
         case "ArrowDown":
@@ -8705,6 +8771,7 @@ function MainContentComponent({
               onDrop={handleDrop}
             >
               {renderModeSuggestionBar()}
+              {keptDraftLine}
               <div
                 className="cli-input-wrapper"
                 onMouseDown={(event) => {
@@ -8978,6 +9045,7 @@ function MainContentComponent({
                         </button>
                       )}
                       {welcomeModel}
+                      {keepDraftButton}
                       <button
                         className={`voice-input-btn ${voiceInput.state}`}
                         onClick={voiceInput.toggleRecording}
@@ -9126,6 +9194,7 @@ function MainContentComponent({
                           </div>
                         )}
                       </div>
+                      {keepDraftButton}
                       <button
                         className={`voice-input-btn ${voiceInput.state}`}
                         onClick={voiceInput.toggleRecording}
@@ -11073,6 +11142,7 @@ function MainContentComponent({
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
+          {keptDraftLine}
           {quotedAssistantMessage && (
             <div className="composer-quoted-assistant">
               <span
@@ -11200,6 +11270,7 @@ function MainContentComponent({
                   align="right"
                 />
               )}
+              {keepDraftButton}
               <button
                 className={`voice-input-btn ${voiceInput.state}`}
                 onClick={voiceInput.toggleRecording}

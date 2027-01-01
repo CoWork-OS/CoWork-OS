@@ -49136,6 +49136,21 @@ Return ONLY a JSON object:
     }
   }
 
+  /**
+   * Tells the running turn of Claude Code or Codex something that CoWork has to say, such as that
+   * the person paused the crew. It is no message of the queue: one the turn ends without reading
+   * starts nothing. Resolves to whether it was read; null when the turn takes none now.
+   */
+  tellOutsideTurn(text: string): Promise<boolean> | null {
+    const runner = this.acpxRuntimeRunner;
+    if (!this.isRunning || !runner || !("addMessage" in runner) || !runner.takesMessages) {
+      return null;
+    }
+    let settle!: (read: boolean) => void;
+    const read = new Promise<boolean>((resolve) => (settle = resolve));
+    return runner.addMessage(text, [], settle) ? read : null;
+  }
+
   /** Stop one command that the outside program runs in this task. */
   async stopRuntimeCommand(commandId: string, force?: boolean): Promise<boolean> {
     const runner = this.acpxRuntimeRunner;

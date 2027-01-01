@@ -24,7 +24,6 @@ import {
   type StudioRuntime,
   type StudioSeat,
   type StudioSeatInput,
-  type StudioSeatState,
   type StudioServerAccount,
 } from "../../../shared/studio";
 import { redactSecrets } from "../../memory/sensitive-content";
@@ -58,6 +57,7 @@ import {
   includesOutsideText,
   oneLine,
 } from "./message-text";
+import { GO_ON_MESSAGE, goesOnAfterPause, inATurn, PAUSE_NOTE, type PauseAsk } from "./pause";
 import { runStudioTool, ToolProblem, type ToolHost } from "./tool-calls";
 import { Waiters, type WaitOutcome } from "./waiters";
 import {
@@ -85,6 +85,8 @@ const TOOL_CHARACTERS = 5_000;
 const RETRY_MS = 5 * 60_000;
 /** A working agent is started by the news that its turn ended; this is in case none comes. */
 const STILL_WORKING_MS = 60_000;
+/** How often an agent on a server that still ends its turn for a pause is tried again after it. */
+const GO_ON_RETRY_MS = 5_000;
 /** After a turn could not be started, events of the same session do not try again at once. */
 const FAILED_START_MS = 60_000;
 const MAX_KNOWN_TASKS = 2_000;
@@ -116,7 +118,7 @@ export interface CrewDeps extends StudioBase {
   onSeatRemoved?: (seatId: string) => void;
 }
 
-type SeatReading = { state: StudioSeatState; detail?: string; lastActiveAt?: number };
+type SeatReading = NonNullable<Awaited<ReturnType<SessionPort["state"]>>>;
 type TurnStart = "started" | "nothing" | "busy" | "served";
 
 const errorText = (error: unknown): string =>
@@ -138,6 +140,8 @@ interface LocalOpening {
 /** What the last turn on a server began with, until it is known that the agent read it. */
 const givenKey = (seatId: string) => `crew.given.${seatId}`;
 const pausedKey = (filmId: string) => `crew.paused.${filmId}`;
+/** Its turn was asked to end for a pause. Kept in the store: the app can close during one. */
+const cutKey = (seatId: string) => `crew.cut.${seatId}`;
 
 interface GivenMessages {
   messageIds: string[];
@@ -159,11 +163,13 @@ export class CrewService implements CrewPort, StudioPart {
   /** Reuse the scheduler's decision when the window reads seats, without polling every queue. */
   private readonly wakeHolds = new Map<string, NonNullable<StudioSeat["wakeHold"]>>();
   private readonly projectChanges = new Map<string, number>();
+  /** Running turns that were asked to end for a pause, or will be. */
+  private readonly pausing = new Map<string, PauseAsk>();
   /** Which sessions are seats. Every session of the app reports changes; most are none. */
   private readonly seatOfTask = new Map<string, string | null>();
   /** How often each agent was stopped or removed, so that a start under way notices it. */
   private readonly stops = new Map<string, number>();
-  private readonly background = new Set<Promise<void>>();
+  private readonly background = new Set<Promise<unknown>>();
   private readonly host: ToolHost;
   /** The notes that were sent last. */
   private lastNotes: { what: string; at: number; message: StudioMessage } | null = null;
@@ -271,7 +277,10 @@ export class CrewService implements CrewPort, StudioPart {
     accounts: StudioServerAccount[],
   ): Promise<StudioSeat> {
     const { runtime, wakesItself, unavailable } = this.route(seat, film);
-    const [reading, look] = await Promise.all([this.reading(seat), this.look(runtime, accounts)]);
+    const [{ interrupted: _interrupted, ...reading }, look] = await Promise.all([
+      this.reading(seat),
+      this.look(runtime, accounts),
+    ]);
     const wakeHold =
       waiting && wakesItself && (reading.state === "idle" || reading.state === "new")
         ? this.wakeHolds.get(seat.id)
@@ -293,6 +302,9 @@ export class CrewService implements CrewPort, StudioPart {
       waiting,
       wakesItself,
       ...(wakeHold ? { wakeHold } : {}),
+      ...(reading.state === "working" && this.pausing.get(seat.id) === "told"
+        ? { pausing: true }
+        : {}),
       createdAt: seat.createdAt,
     };
   }
@@ -462,10 +474,11 @@ export class CrewService implements CrewPort, StudioPart {
     if (seat.taskId) this.seatOfTask.delete(seat.taskId);
     this.openings.delete(seatId);
     this.wakeHolds.delete(seatId);
+    this.pausing.delete(seatId);
     this.dropTimer(seatId);
     this.waiters.end(seatId);
     this.deps.onSeatRemoved?.(seatId);
-    for (const keyOf of [hopKey, heldKey, wroteKey, briefKey, givenKey, startOverKey]) {
+    for (const keyOf of [hopKey, heldKey, wroteKey, briefKey, givenKey, startOverKey, cutKey]) {
       await this.deps.store.setValue(keyOf(seatId), null);
     }
     this.publish(filmId, seatId);
@@ -477,7 +490,10 @@ export class CrewService implements CrewPort, StudioPart {
     const seat = await this.seatInFilm(filmId, seatId);
     this.dropTimer(seatId);
     this.waiters.end(seatId);
+    this.pausing.delete(seatId);
     await this.stopWork(seat);
+    // Stopped is more than paused: the end of a pause does not start it again.
+    await this.deps.store.setValue(cutKey(seatId), null);
     this.publish(filmId, seatId);
   }
 
@@ -714,6 +730,92 @@ export class CrewService implements CrewPort, StudioPart {
     );
   }
 
+  /**
+   * The person paused the crew or let it go on, in the window. A pause asks the turns that run now
+   * to end. Its end starts those agents again: that click is the person's yes for these turns.
+   */
+  async pauseChanged(filmId: string, paused: boolean, permitFor: PermitFor): Promise<void> {
+    // One at a time: a quick on and off must not ask an agent to stop after the pause is over.
+    await this.locks.withLock(`pause:${filmId}`, async () => {
+      if (((await this.deps.store.getFilm(filmId))?.paused ?? false) !== paused) return;
+      const seats = await this.deps.store.listSeats(filmId, false);
+      if (!paused) return this.goOn(filmId, seats, permitFor);
+      await Promise.all(
+        seats.map(async (seat) => {
+          if (this.pausing.has(seat.id) || !inATurn((await this.reading(seat)).state)) return;
+          await this.askToPause(seat);
+        }),
+      );
+    });
+  }
+
+  private async askToPause(seat: StoredSeat): Promise<void> {
+    const reading =
+      seat.taskId && seat.runtime.kind !== "server"
+        ? this.deps.sessions.tellTurn(seat.taskId, PAUSE_NOTE)
+        : null;
+    this.pausing.set(seat.id, reading ? "told" : "next_call");
+    if (reading) await this.deps.store.setValue(cutKey(seat.id), "1");
+    // It would sit out its wait first; nothing from a colleague comes during a pause.
+    this.waiters.get(seat.id)?.settle({ kind: "held", reason: "paused" });
+    this.publish(seat.filmId, seat.id);
+    // Not one of the works that `close` waits for: the step can take long.
+    void reading?.then((read) => {
+      if (read || this.closed) return;
+      // The turn came to its own end first, so there is nothing to go on with.
+      this.pausing.delete(seat.id);
+      this.inBackground(this.deps.store.setValue(cutKey(seat.id), null));
+    });
+  }
+
+  private async goOn(filmId: string, seats: StoredSeat[], permitFor: PermitFor): Promise<void> {
+    const cut: StoredSeat[] = [];
+    for (const seat of seats) {
+      this.pausing.delete(seat.id);
+      if ((await this.deps.store.getValue(cutKey(seat.id))) === null) continue;
+      if (goesOnAfterPause(await this.reading(seat))) cut.push(seat);
+      else await this.deps.store.setValue(cutKey(seat.id), null);
+    }
+    const film = await this.deps.store.getFilm(filmId);
+    if (cut.length === 0 || !film || film.archivedAt !== undefined) return;
+    const message = await this.append(film, {
+      kind: "system",
+      fromSeatId: null,
+      toSeatIds: cut.map((seat) => seat.id),
+      body: GO_ON_MESSAGE,
+      hop: 0,
+    });
+    for (const seat of cut) {
+      await this.deps.store.setValue(cutKey(seat.id), null);
+      this.inBackground(this.goOnWith(seat, permitFor(seat.id), message.id));
+    }
+  }
+
+  /** An agent on a server takes nothing while it still ends its turn, so it is tried again after. */
+  private async goOnWith(
+    seat: StoredSeat,
+    permit: PersonPermit,
+    messageId: string,
+    stopped = this.stopWatch(seat.id),
+  ): Promise<void> {
+    if ((await this.startOrTell(seat, permit, messageId)) !== "busy") return;
+    const timer = setTimeout(() => {
+      this.inBackground(
+        (async () => {
+          if (this.closed || stopped() || !(await this.activeSeat(seat.id))) return;
+          // It was handed over meanwhile, or read in the turn.
+          const waiting = await this.deps.store.unreadFor(seat.id, ["waiting"]);
+          if (!waiting.some((message) => message.id === messageId)) return;
+          // Paused again: the end of that pause starts it.
+          const film = await this.deps.store.getFilm(seat.filmId);
+          if (film?.paused) return this.deps.store.setValue(cutKey(seat.id), "1");
+          await this.goOnWith(seat, permit, messageId, stopped);
+        })(),
+      );
+    }, GO_ON_RETRY_MS);
+    timer.unref?.();
+  }
+
   // ---- CrewPort ------------------------------------------------------------------------------
 
   async call(call: StudioToolCall): Promise<StudioToolResult> {
@@ -744,6 +846,12 @@ export class CrewService implements CrewPort, StudioPart {
         call.tool,
         call.input,
       );
+      if (this.pausing.get(seat.id) === "next_call") {
+        this.pausing.set(seat.id, "told");
+        await this.deps.store.setValue(cutKey(seat.id), "1");
+        this.publish(film.id, seat.id);
+        return { ...result, text: `${result.text}\n\n${PAUSE_NOTE}` };
+      }
       if (!result.ok || SHOW_WAITING.includes(call.tool)) return result;
       // Nothing is put into a running turn, so a working agent hears here that something waits.
       const waiting = await this.waitingFor(seat.id);
@@ -913,6 +1021,8 @@ export class CrewService implements CrewPort, StudioPart {
       (async () => {
         const seat = await this.deps.store.seatByTask(taskId);
         if (!seat || seat.removedAt !== undefined) return;
+        // What the person asks for now is theirs to end, also during a pause.
+        this.pausing.delete(seat.id);
         await this.setHop(seat.id, 0);
         await this.deps.store.setValue(wroteKey(seat.id), String(at));
         await this.deps.store.setValue(heldKey(seat.id), null);
@@ -1297,17 +1407,18 @@ export class CrewService implements CrewPort, StudioPart {
     seat: StoredSeat,
     permit: PersonPermit,
     messageId: string,
-  ): Promise<void> {
+  ): Promise<TurnStart | undefined> {
     try {
-      await this.startPersonTurn(seat.id, permit, messageId);
+      return await this.startPersonTurn(seat.id, permit, messageId);
     } catch (error) {
       logger.warn("Could not start an agent's turn:", errorText(error));
-      if (!(await this.activeSeat(seat.id))) return;
+      if (!(await this.activeSeat(seat.id))) return undefined;
       await this.system({
         filmId: seat.filmId,
         body: `@${seat.handle} could not be started, so your message waits: ${errorText(error)}`,
         forDirector: true,
       });
+      return undefined;
     }
   }
 
@@ -1347,6 +1458,8 @@ export class CrewService implements CrewPort, StudioPart {
         // A quick agent can send its first message before the start has returned.
         await this.setHop(seatId, 0);
         if (stopped()) throw new Error(STOPPED_BEFORE);
+        // Nor may its first call get the note of a pause that was meant for the turn before.
+        if (this.pausing.get(seatId) === "next_call") this.pausing.delete(seatId);
         await this.startTurnWith(seat, film, messages, permit, stopped);
       } catch (error) {
         // Server receipts are governed by the durable turn record; local rows still wait.
@@ -1361,6 +1474,7 @@ export class CrewService implements CrewPort, StudioPart {
       if (stopped()) await this.stopLate(film, seat);
       this.failedUntil.delete(seatId);
       this.wakeHolds.delete(seatId);
+      this.pausing.delete(seatId);
       if (more > 0) this.considerSoon(seat.id);
       await this.deps.store.setValue(heldKey(seatId), null);
       this.publish(film.id, seatId);
@@ -1790,8 +1904,8 @@ export class CrewService implements CrewPort, StudioPart {
   }
 
   /** Work nobody waits for. `close` does, so that no write is cut off. */
-  private inBackground(work: Promise<void>): void {
-    const tracked = work
+  private inBackground(work: Promise<unknown>): void {
+    const tracked: Promise<unknown> = work
       .catch((error: unknown) => logger.warn("Work of the crew failed:", errorText(error)))
       .finally(() => this.background.delete(tracked));
     this.background.add(tracked);

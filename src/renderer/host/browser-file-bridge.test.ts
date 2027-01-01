@@ -158,6 +158,38 @@ afterEach(() => {
 });
 
 describe("browser file bridge", () => {
+  it("copies a saved attachment to another draft of the same person, and only from its owner", async () => {
+    const { api } = createBridge();
+    const pending = api.selectFiles();
+    setPickedFiles([new File(["selected bytes"], "notes.txt", { type: "text/plain" })]);
+    const [selection] = await pending;
+    const ref = await api.putComposerDraftAttachment({
+      ...owner,
+      name: selection.name,
+      sourcePath: selection.path,
+    });
+    const kept = { ...owner, draftKey: "kept-draft", surface: "kept" as const };
+    const copy = await api.putComposerDraftAttachment({
+      ...kept,
+      name: ref.name,
+      size: ref.size,
+      copyFrom: { ...owner, refId: ref.refId },
+    });
+    expect(copy).toMatchObject({ name: "notes.txt", sha256: ref.sha256 });
+    expect(copy.refId).not.toBe(ref.refId);
+    await api.releaseComposerDraftAttachment({ ...owner, refId: ref.refId });
+    await expect(
+      api.resolveComposerDraftAttachment({ ...kept, refId: copy.refId }),
+    ).resolves.toMatchObject({ path: selection.path });
+    await expect(
+      api.putComposerDraftAttachment({
+        ...owner,
+        name: ref.name,
+        copyFrom: { ...owner, refId: copy.refId },
+      }),
+    ).resolves.toBeNull();
+  });
+
   it("maps chooser selections to opaque paths and imports the same bytes after draft release", async () => {
     const { api } = createBridge();
     const file = new File(["selected bytes"], "notes.txt", { type: "text/plain" });

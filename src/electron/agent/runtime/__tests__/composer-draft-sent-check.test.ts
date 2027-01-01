@@ -209,6 +209,8 @@ describe("composer draft start and needle", () => {
     );
     expect(composerDraftSentNeedle(draft())).toBeNull();
     expect(composerDraftSentNeedle(draft({ text: "hello", connectorsOff: ["mail"] }))).toBeNull();
+    // Kept for later on purpose, so an equal message sent before does not remove it.
+    expect(composerDraftSentNeedle(draft({ text: "hello", surface: "kept" }))).toBeNull();
   });
 });
 

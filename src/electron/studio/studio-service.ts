@@ -534,9 +534,10 @@ export class StudioService implements StudioPart {
         crew.filmChanged(filmId);
       },
       "films.pickFolder": (_input, request) => this.pickFolder(request),
-      "films.pause": async ({ filmId, paused }) => {
+      "films.pause": async ({ filmId, paused }, request) => {
         await films.pause(filmId, paused);
         crew.filmChanged(filmId);
+        await crew.pauseChanged(filmId, paused, request.permit);
       },
       "films.planStarts": async ({ filmId, on }) => {
         await films.setPlanStarts(filmId, on);

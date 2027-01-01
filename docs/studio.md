@@ -236,7 +236,7 @@ Links in file reviews are shown as text.
 Two limits stop agents from talking in circles: a chain of messages ends after a few steps
 without you, and an agent is started only so many times an hour. The channel says when a limit
 was reached. The steps count from the beginning when you write to an agent, in the channel or in
-its own session. **Pause crew** stops automatic starts. An agent that is in a turn finishes it; to end it now, choose **Stop** in the menu on its card. While the crew is paused, each card has a pause icon and each agent's session says **Paused by the director** above the message box, with a button that ends the pause. A waiting agent’s card shows when
+its own session. **Pause crew** stops automatic starts and asks the agents that are in a turn to end it after their present step. Claude Code and Codex hear it at once, and their cards say **Pausing** until they stopped. Another agent hears it with its next Studio tool, and otherwise finishes its turn. To end a turn without waiting, choose **Stop** in the menu on the card. When you end the pause, the agents it stopped go on where they were; an agent that you stopped yourself does not. While the crew is paused, each card has a pause icon and each agent's session says **Paused by the director** above the message box, with a button that ends the pause. A waiting agent’s card shows when
 a limit, pause or failed start is holding its messages and when **Hand over** is available.
 
 ### Working on the same files

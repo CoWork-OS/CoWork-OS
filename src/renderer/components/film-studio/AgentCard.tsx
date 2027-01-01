@@ -247,8 +247,8 @@ const HOLD_TEXT: Record<NonNullable<StudioSeat["wakeHold"]>, string> = {
 };
 
 /**
- * State and present step in one line. In a paused crew an idle agent is "Paused". Any other keeps its
- * state, since a pause lets a turn finish, and has the icon beside it.
+ * State and present step in one line. In a paused crew an idle agent is "Paused", and one that was
+ * asked to end its turn is "Pausing". Any other keeps its state and has the icon beside it.
  */
 export function AgentState({
   seat,
@@ -269,9 +269,11 @@ export function AgentState({
       role="img"
       aria-label="Crew paused"
       title={
-        IN_A_TURN.has(seat.state)
-          ? "The crew is paused. This turn still comes to its end."
-          : "The crew is paused. Write to this agent to start it."
+        seat.pausing
+          ? "The crew is paused. This agent stops after its present step."
+          : IN_A_TURN.has(seat.state)
+            ? "The crew is paused. This turn still comes to its end."
+            : "The crew is paused. Write to this agent to start it."
       }
     >
       <Pause size={12} fill="currentColor" strokeWidth={0} aria-hidden="true" />
@@ -281,7 +283,13 @@ export function AgentState({
     <div className="fs-agent-state" data-tone={state.tone}>
       {resting ? pause : <StatusDot tone={state.tone} />}
       <span className="fs-agent-state-label">
-        {stopping ? "Stopping" : resting ? "Paused" : state.label}
+        {stopping
+          ? "Stopping"
+          : resting
+            ? "Paused"
+            : paused && seat.pausing
+              ? "Pausing"
+              : state.label}
       </span>
       {!resting && pause}
       {step ? (

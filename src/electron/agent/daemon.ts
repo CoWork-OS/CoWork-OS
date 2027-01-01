@@ -9801,6 +9801,11 @@ export class AgentDaemon extends EventEmitter {
     return cached.executor.killShellProcess(force);
   }
 
+  /** See `TaskExecutor.tellOutsideTurn`. Null also when nothing runs in this task. */
+  tellRunningTurn(taskId: string, text: string): Promise<boolean> | null {
+    return this.activeTasks.get(taskId)?.executor.tellOutsideTurn(text) ?? null;
+  }
+
   /**
    * Tear down an active computer-use session when a task leaves the queue slot.
    */

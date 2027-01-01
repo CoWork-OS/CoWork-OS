@@ -866,6 +866,19 @@ export function runsRemoveCommand(command: string): boolean {
   return runsListedCommand(command, REMOVE_COMMAND_NAMES, REMOVE_COMMAND_WORD);
 }
 
+/**
+ * True when a line break ends one command and starts another. One inside quotes, as in a commit
+ * message, or after a backslash doesn't. Text this can't read for sure counts as several lines.
+ */
+export function startsCommandOnNewLine(command: string): boolean {
+  if (!/[\n\r]/.test(command)) return false;
+  // `$'…'` has escapes of its own, and the Windows shells read quotes in another way.
+  if (/\$'|\r(?!\n)/.test(command)) return true;
+  if (typeof process === "undefined" || process.platform === "win32") return true;
+  const tokens = tokenizeShell(command);
+  return !tokens || tokens.some(({ kind, text }) => kind === "separator" && text === "\n");
+}
+
 /** Shared walk: does `command` run one of `names`, rather than only mentioning one? */
 function runsListedCommand(command: string, names: Set<string>, fallback: RegExp): boolean {
   // A file the command only writes is text, whatever words it holds.

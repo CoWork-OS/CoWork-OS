@@ -61,6 +61,7 @@ import {
   maskShellDataArguments,
   runsRemoveCommand,
   runsSensitiveShellCommand,
+  startsCommandOnNewLine,
 } from "../../../shared/shell-network";
 import { isIrreversibleShellCommand } from "../../../shared/irreversible-commands";
 import { domainMatches } from "../../security/network-policy";
@@ -1973,7 +1974,7 @@ export class PermissionEngine {
     facts: PermissionFacts,
   ): boolean {
     if (scope.kind !== "command_prefix" || facts.normalizedCommand === scope.prefix) return true;
-    return /^rm(?: -[\w-]+)*$/.test(scope.prefix) && !/[\n\r]/.test(facts.rawCommand);
+    return /^rm(?: -[\w-]+)*$/.test(scope.prefix);
   }
 
   private static ruleMatches(rule: PermissionRule, facts: PermissionFacts): boolean {
@@ -1984,6 +1985,14 @@ export class PermissionEngine {
       if (facts.isIrreversibleCommand && !this.allowsIrreversibleCommand(rule, scope, facts))
         return false;
       if (facts.isRemoveCommand && !this.allowsRemoveCommand(scope, facts)) return false;
+      // The prefix is compared with text whose newlines became spaces, where a second command on
+      // the next line looks like more arguments.
+      if (
+        scope.kind === "command_prefix" &&
+        facts.normalizedCommand !== scope.prefix &&
+        startsCommandOnNewLine(facts.rawCommand)
+      )
+        return false;
       const current = facts.constraints;
       if (scope.effectClass !== undefined && scope.effectClass !== current.effectClass)
         return false;

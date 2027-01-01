@@ -81,6 +81,7 @@ See [Release Notes 0.5.71](release-notes-0.5.71.md) for highlights and upgrade n
 
 ### Fixed
 
+- In Studio, every shot card in a film's row has the same width. Before, a film with few shots showed them stretched across the page.
 - An agent that has used up the web searches of one step is told that the limit is for that step only, and how many searches the task has left. Before, it could conclude that it may not search again at all.
 - In Studio, a crew agent that runs on a model from your providers is told to read the project and the files a message names before it plans its work, and to answer the message at the end.
 - The length of a film in Studio no longer counts a try of a part of a shot on top of the shot itself.

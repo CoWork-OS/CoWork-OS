@@ -49,6 +49,8 @@ export function CrewTab({
   }, [claims, seats, shots, film, snapshot.items]);
   const ready = seatsToHandOver(seats);
   const working = seats.filter((seat) => seat.state === "working");
+  const pausing = working.filter((seat) => seat.pausing);
+  const finishing = working.filter((seat) => !seat.pausing);
   const key = handOverKey(film.id);
   const error = actions.errorOf(key);
   const full = seats.length >= STUDIO_LIMITS.seatsPerFilm;
@@ -95,8 +97,11 @@ export function CrewTab({
           {film.paused && (
             <p className="fs-quiet">
               The crew is paused: agents start only when you write to them or hand messages over.
-              {working.length > 0 &&
-                ` ${handleNames(working)} ${working.length === 1 ? "finishes the turn it is in" : "finish the turns they are in"}. To end one now, choose Stop in its menu.`}
+              {pausing.length > 0 &&
+                ` ${handleNames(pausing)} ${pausing.length === 1 ? "stops after its present step" : "stop after their present steps"}.`}
+              {finishing.length > 0 &&
+                ` ${handleNames(finishing)} ${finishing.length === 1 ? "finishes the turn it is in" : "finish the turns they are in"}.`}
+              {working.length > 0 && " To end a turn now, choose Stop in the agent's menu."}
             </p>
           )}
           <PlanStarts snapshot={snapshot} actions={actions} />

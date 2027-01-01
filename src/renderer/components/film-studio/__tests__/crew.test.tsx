@@ -203,12 +203,21 @@ describe("crew", () => {
     expect(words(html)).toContain("Hand over to 2 agents");
   });
 
-  it("says that a pause lets a turn that already runs come to its end", () => {
+  it("says which agents stop for a pause, and which turns still come to their end", () => {
     const snapshot = filmSnapshot();
     const paused = { ...snapshot, film: { ...snapshot.film, paused: true } };
     expect(words(crew(pageOf(paused)))).toContain(
-      "@opus and @codex finish the turns they are in. To end one now, choose Stop in its menu.",
+      "@opus and @codex finish the turns they are in. To end a turn now, choose Stop in the agent's menu.",
     );
+    const asked = paused.seats.map((seat) =>
+      seat.handle === "opus" ? { ...seat, pausing: true } : seat,
+    );
+    const pausing = crew(pageOf({ ...paused, seats: asked }));
+    expect(words(pausing)).toContain(
+      "@opus stops after its present step. @codex finishes the turn it is in.",
+    );
+    expect(words(cardOf(pausing, "opus"))).toContain("Pausing");
+    expect(words(cardOf(pausing, "codex"))).not.toContain("Pausing");
     const seats = paused.seats.map((seat) => ({ ...seat, state: "idle" as const }));
     expect(words(cardOf(crew(pageOf(paused)), "opus"))).toContain("Working");
     expect(cardOf(crew(pageOf(paused)), "opus")).toContain('aria-label="Crew paused"');

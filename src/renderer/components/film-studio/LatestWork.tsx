@@ -1,16 +1,22 @@
 /**
  * What the agents do in their own sessions, newest first: what they wrote about their work, what
  * they did since and the pictures they made or looked at. What they write to one another is in
- * the channel.
+ * the channel. Words selected here can be quoted in a message to the agent that wrote them.
  */
-import { memo, useEffect, useRef, useState } from "react";
-import type { StudioSeat, StudioUpdate, StudioUpdatePicture } from "../../../shared/studio";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import {
+  STUDIO_LIMITS,
+  type StudioSeat,
+  type StudioUpdate,
+  type StudioUpdatePicture,
+} from "../../../shared/studio";
 import { studioRequest, useStudioUpdates } from "../../state/film-studio-store";
 import { formatCount } from "../../utils/plural";
 import { ImageLightbox } from "../ImageLightbox";
+import { SelectionReplyPopover } from "../MainContent/SelectionReplyPopover";
 import { LongText } from "./ChannelMessage";
-import { describeWork } from "./crew-model";
-import { formatClock } from "./format";
+import { describeSend, describeWork, quoteMessage } from "./crew-model";
+import { formatClock, formatNumber } from "./format";
 import {
   PICTURE_LARGE,
   PICTURE_SMALL,
@@ -19,6 +25,7 @@ import {
   type FrameAnswer,
 } from "./FramePicture";
 import { AgentName, Button, InlineError, Section } from "./primitives";
+import type { ProjectPageContext } from "./studio-page";
 
 const UPDATES_AT_FIRST = 12;
 const PICTURES_AT_FIRST = 8;
@@ -150,7 +157,7 @@ const Update = memo(function Update({
           {formatClock(update.at)}
         </time>
       </div>
-      <div className="fs-update-content">
+      <div className="fs-update-content" data-reply-source="" data-reply-seat-id={update.seatId}>
         {update.text && <LongText text={update.text} handles={handles} />}
         {work && <p className="fs-message-note">{work}</p>}
         {shown.length > 0 && (
@@ -196,13 +203,42 @@ export function LatestWork({
   filmId,
   seats,
   handles,
+  actions,
+  notify,
 }: {
   filmId: string;
   seats: readonly StudioSeat[];
   handles: ReadonlySet<string>;
-}) {
+} & Pick<ProjectPageContext, "actions" | "notify">) {
   const { data, error, refresh } = useStudioUpdates(filmId);
   const [count, setCount] = useState(UPDATES_AT_FIRST);
+  const scroller = useRef<HTMLElement | null>(null);
+  const listRef = useCallback((list: HTMLUListElement | null) => {
+    scroller.current = list?.closest<HTMLElement>(".fs-tabpanel") ?? null;
+  }, []);
+  const writerOf = (source: HTMLElement) =>
+    seats.find(({ id }) => id === source.dataset.replySeatId);
+  const reply = async (text: string, quote: string, source: HTMLElement) => {
+    const seat = writerOf(source);
+    if (!seat) return "This agent left the crew.";
+    const body = quoteMessage(quote, text);
+    if (body.length > STUDIO_LIMITS.message) {
+      return `A message has up to ${formatNumber(STUDIO_LIMITS.message)} characters, with its quote.`;
+    }
+    const sent = await actions.request(`message-quote:${seat.id}`, "messages.send", {
+      filmId,
+      body,
+      toSeatIds: [seat.id],
+      toEveryone: false,
+    });
+    if (!sent.ok) return sent.error;
+    notify({
+      type: "success",
+      title: `Sent to @${seat.handle}`,
+      message: "Your message is in the project channel.",
+    });
+    return true;
+  };
   const updates = (data ?? []).flatMap((update) => {
     const seat = seats.find(({ id }) => id === update.seatId);
     return seat ? [{ update, seat }] : [];
@@ -211,7 +247,7 @@ export function LatestWork({
     <Section title="Latest work">
       {error && <InlineError onRetry={() => void refresh()}>{error}</InlineError>}
       {updates.length > 0 ? (
-        <ul className="fs-updates">
+        <ul ref={listRef} className="fs-updates">
           {updates.slice(0, count).map(({ update, seat }) => (
             <Update
               key={`${update.seatId}/${update.id}`}
@@ -234,6 +270,15 @@ export function LatestWork({
           Show earlier work
         </Button>
       )}
+      <SelectionReplyPopover
+        containerRef={scroller}
+        agentName={(source) => `@${writerOf(source)?.handle ?? "agent"}`}
+        note={(source) => {
+          const seat = writerOf(source);
+          return seat ? describeSend([seat]) : "This agent left the crew.";
+        }}
+        onReply={(text, quote, _alternate, source) => reply(text, quote.message, source)}
+      />
     </Section>
   );
 }

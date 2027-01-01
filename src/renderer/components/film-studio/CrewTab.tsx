@@ -27,6 +27,7 @@ export function CrewTab({
   openSettings,
   openSeat,
   writeTo,
+  notify,
 }: CrewTabProps) {
   const { film, seats, shots, claims } = snapshot;
   const [adding, setAdding] = useState(() => hasUnfinishedAgent(film.id));
@@ -117,7 +118,15 @@ export function CrewTab({
           </ul>
         </Section>
       )}
-      {seats.length > 0 && <LatestWork filmId={film.id} seats={seats} handles={names} />}
+      {seats.length > 0 && (
+        <LatestWork
+          filmId={film.id}
+          seats={seats}
+          handles={names}
+          actions={actions}
+          notify={notify}
+        />
+      )}
       {adding && (
         <AddAgentDialog
           snapshot={snapshot}

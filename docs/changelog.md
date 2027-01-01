@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Quote an agent of your crew.** In Studio, select words under **Latest work** and click **Quote** to write to the agent about them.
 - **A message you send while the agent works stands where the agent read it.** Before, it stayed where you sent it, above work and answers that came before it was read. The rows that repeated it, **Queued a follow-up** and **Started a follow-up**, are gone. **Undo** and editing such a message go by the same moment. Older sessions show it too.
 - **Follow a film crew from its own page.** In Studio, **Latest work** on the **Crew** page shows what each agent wrote and did in its own session, with the pictures it made or looked at. **Crew** at the top of an agent's session leads back. What agents write to one another is only in the channel now, where a line says who has read each message. While the crew is paused, every agent's card and session says so, and the page names the agents that still finish a turn. See [The crew](studio.md#the-crew).
 - With Full access, OpenCode 1.18 and later now asks CoWork before it changes a file. Your permission rules answer, usually without a card, and protected places such as `.git` are refused.

@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An agent that builds a web page or web game can check it with CoWork OS's page preview again. The tool was hidden from it, also in the **Build** view, whose instructions tell the agent to use it. See [Agent checks](docs/web-page-artifacts.md#agent-checks-with-preview_web_page).
 - Sessions of a paired computer no longer count as this computer's own work in reports, usage figures and briefings, and restarting CoWork OS no longer changes their status. Two computers with a session of the same id no longer overwrite each other's.
 - The sidebar keeps showing what your own sessions are doing while a session of a paired computer is open.
 - Saving or reloading a skill no longer hides the skills of feature packs from every task until CoWork OS is started again.

@@ -123,13 +123,21 @@ describe("the frame while it plays", () => {
     const cancel = vi.fn();
     vi.stubGlobal("requestAnimationFrame", refresh);
     vi.stubGlobal("cancelAnimationFrame", cancel);
-    const video = { videoWidth: 0, currentTime: 0, requestVideoFrameCallback: vi.fn() };
+    const video = {
+      videoWidth: 0,
+      readyState: 4,
+      currentTime: 0,
+      requestVideoFrameCallback: vi.fn(),
+    };
     const frames: number[] = [];
     const stop = watchFrames(video as never, 24, (frame) => frames.push(frame));
     for (const time of [0, 0.02, 0.5, 1.99]) {
       video.currentTime = time;
       refresh.mock.lastCall![0]();
     }
+    // Its file opens again: the place it was at stays until there is sound.
+    Object.assign(video, { readyState: 0, currentTime: 0 });
+    refresh.mock.lastCall![0]();
     expect(frames).toEqual([0, 0, 12, 47]);
     expect(video.requestVideoFrameCallback).not.toHaveBeenCalled();
     stop();

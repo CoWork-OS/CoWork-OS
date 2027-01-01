@@ -370,7 +370,8 @@ export function watchFrames(
   }
   const tick = () => {
     handle = requestAnimationFrame(tick);
-    onFrame(Math.floor(video.currentTime * fps));
+    // While its file opens again the time is 0, which is not the place it was at.
+    if (video.readyState >= 2) onFrame(Math.floor(video.currentTime * fps));
   };
   handle = requestAnimationFrame(tick);
   return () => cancelAnimationFrame(handle);

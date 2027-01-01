@@ -67,7 +67,8 @@ based on the global Codex instructions.
   rerun the failing checks first, then run `npm run verify` again.
 
 For a change someone can see or run, also pick the matching check in `docs/live-checks.md`.
-Follow any global limits on local builds, screen tests and concurrent Electron sessions.
+Screen tests need no lock: several sessions run them side by side, each from its own checkout. Never
+wait for another session's run. Follow any global limits on local builds.
 
 For faster loops use `npx vitest run <file>`, `npm run test:watch` (no skills precheck) and
 `npm run fmt`. `npm run test` runs `npm run skills:check` first, so a broken bundled skill fails

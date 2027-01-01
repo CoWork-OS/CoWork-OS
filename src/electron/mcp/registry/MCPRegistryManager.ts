@@ -45,6 +45,35 @@ function sanitizeDataDirName(id: string): string {
 // browser, memory, and direct GitHub paths are preferred elsewhere in the app.
 const BASE_BUILTIN_SERVERS: MCPRegistryEntry[] = [
   {
+    id: "musectl",
+    name: "Muse via musectl (experimental)",
+    description:
+      "Unofficial local Meta Muse connector. Requires uvx. Generation and access to chats, library and files are off by default. Review the project before signing in.",
+    version: "0.5.1",
+    author: "ffroliva",
+    homepage: "https://github.com/ffroliva/musectl",
+    installMethod: "manual",
+    transport: "stdio",
+    defaultCommand: "uvx",
+    defaultArgs: [
+      "musectl==0.5.1",
+      "mcp",
+      "run",
+      "--no-spend",
+      "--no-content-reads",
+      "--max-generations",
+      "1",
+    ],
+    defaultEnv: { MUSECTL_MCP_SPEND: "false" },
+    useDataDirAsCwd: true,
+    defaultToolsApprovalMode: "prompt",
+    defaultRequestTimeout: 600_000,
+    tools: [],
+    tags: ["musectl", "muse", "experimental", "studio", "image", "video", "speech"],
+    category: "productivity",
+    verified: false,
+  },
+  {
     id: "elevenlabs",
     name: "ElevenLabs (legacy local)",
     description:

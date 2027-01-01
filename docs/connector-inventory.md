@@ -10,7 +10,7 @@ Every row here is **available** in the build. Whether it is **configured**, **co
 | --- | ---: |
 | Native app integrations | 14 |
 | Gateway channels | 17 |
-| MCP connectors (Settings > Tools & Integrations > Connectors) | 121 |
+| MCP connectors (Settings > Tools & Integrations > Connectors) | 122 |
 | Bundled skills | 157 |
 
 Requirement keys: `macos-only`, `local-service` (a local app or server must be running), `public-webhook` (a reachable HTTPS URL is needed in production), `oauth-consent`, `api-key`, `cli-binary`, `personal-account-session`.
@@ -139,6 +139,7 @@ Requirement keys: `macos-only`, `local-service` (a local app or server must be r
 | `morningstar` | Morningstar | read | api-key | first-party-api |
 | `motherduck` | MotherDuck |  | oauth-consent | first-party-api |
 | `mtnewswires` | MT Newswires | read | api-key | first-party-api |
+| `musectl` | Muse via musectl (experimental) |  |  | third-party-package |
 | `neon` | Neon |  | oauth-consent | first-party-api |
 | `netlify` | Netlify | read, write | api-key | third-party-package |
 | `notion` | Notion |  | oauth-consent | first-party-api |

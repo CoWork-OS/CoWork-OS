@@ -8,6 +8,20 @@ import { Button, Dialog } from "./primitives";
 type Provider = (typeof STUDIO_MEDIA)[number];
 
 export function mediaRequest(provider: Provider, request: string, tool: string, body: string) {
+  if (provider.id === "musectl") {
+    const prefix = `${request} with ${provider.name} MCP (${tool}).`;
+    if (tool === "musectl_auth_status" || tool === "musectl_get_credits") {
+      return [
+        `${prefix} Only report the status. Do not generate media, sign in, upload anything or spend credits.`,
+        body,
+      ].join("\n");
+    }
+    return [
+      prefix,
+      "Check the remaining quota first. Ask me before uploading or spending quota. Do not change server settings, retry a generation or switch providers. Report the output path for review.",
+      body,
+    ].join("\n");
+  }
   const advice =
     provider.id === "fal"
       ? "Check the model schema and price first. Track a pending job by its request ID without resubmitting."
@@ -65,7 +79,7 @@ export function MediaAbilities({
     setError("");
     try {
       const { id } = server ?? (await api.installMCPServer(provider.id));
-      if (provider.id !== "elevenlabs" && server?.enabled !== false) {
+      if (provider.connection === "oauth" && server?.enabled !== false) {
         const result = await api.authorizeMCPServer(id);
         if (result.status === "cancelled") setError("Sign-in cancelled.");
       } else {
@@ -105,14 +119,23 @@ export function MediaAbilities({
             : ready
               ? "Connected"
               : (server?.status ?? "Not installed");
-          const Icon = provider.id === "fal" ? Clapperboard : AudioLines;
+          const Icon =
+            provider.id === "fal" || provider.id === "musectl" ? Clapperboard : AudioLines;
+          const noSpend =
+            ready &&
+            provider.id === "musectl" &&
+            !tools.some((tool) =>
+              ["musectl_generate_video", "musectl_generate_image", "musectl_voice_tts"].includes(
+                tool,
+              ),
+            );
           return (
             <section key={provider.id} aria-label={provider.name}>
               <div className="fs-row">
                 <Icon size={16} aria-hidden="true" />
                 <strong>{provider.name}</strong>
                 <span className="fs-quiet">{status}</span>
-                {!blocked && !ready && (
+                {!blocked && (!ready || noSpend) && (
                   <Button
                     size="sm"
                     disabled={
@@ -120,13 +143,20 @@ export function MediaAbilities({
                     }
                     onClick={() => void connect(provider, server)}
                   >
-                    {provider.id !== "elevenlabs" && server?.enabled !== false
-                      ? "Sign in"
-                      : "Set up"}
+                    {noSpend
+                      ? "Settings"
+                      : provider.connection === "oauth" && server?.enabled !== false
+                        ? "Sign in"
+                        : "Set up"}
                   </Button>
                 )}
               </div>
               {!ready && !blocked && <p className="fs-quiet">{provider.setup}</p>}
+              {noSpend && (
+                <p className="fs-quiet">
+                  Generation is off. Connecting the server does not sign you in to Muse.
+                </p>
+              )}
               {ready && !tools.length && <p>No supported tools are enabled on this server.</p>}
               <div className="fs-row">
                 {provider.abilities.map((ability) => {

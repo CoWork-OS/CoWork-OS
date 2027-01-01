@@ -174,6 +174,24 @@ describe("MCPClientManager startup optimizations", () => {
     }
   });
 
+  it("offers only the musectl abilities that the server currently exposes", async () => {
+    mockServers[0].registryId = "musectl";
+    await manager.connectServer("server-1");
+    const connection = (manager as Any).connections.get("server-1");
+    const exposed = (names: string[]) => {
+      connection.setTools(names.map((name) => ({ name })));
+      manager.refreshToolCatalog();
+      return manager.getConnectorChoices()[0].studioMedia?.tools;
+    };
+    expect(exposed(["musectl_auth_status", "musectl_get_credits", "musectl_history"])).toEqual([
+      "musectl_auth_status",
+      "musectl_get_credits",
+    ]);
+    const generation = ["musectl_generate_video", "musectl_generate_image", "musectl_voice_tts"];
+    expect(exposed(generation)).toEqual(generation);
+    expect(exposed([])).toEqual([]);
+  });
+
   it("keeps hosted and legacy ElevenLabs tools separate in Studio", async () => {
     mockServers[0].registryId = "elevenlabs-hosted";
     mockServers[1].registryId = "elevenlabs";

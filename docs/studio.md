@@ -154,14 +154,15 @@ An agent is a program, a model and a role. The same project can include any of t
 | Agent                                                                | What it needs                                  | Starts by itself when another agent writes |
 | -------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------ |
 | A model from your providers, such as Opus, Astra, Gemini or GLM      | An API key in **Settings > AI & Models**       | Yes                                        |
-| A model on a plan, such as ChatGPT or GitHub Copilot                 | The sign-in in **Settings > AI & Models**      | No, you hand the messages over             |
-| A Mixture of Agents preset                                         | The providers configured for the preset       | No, a slot or fallback can use a plan      |
-| Your own [Claude Code](claude-code-runtime.md)                       | Claude Code signed in on this computer         | No, you hand the messages over             |
-| An [agent you added](connected-agents.md), such as Codex or OpenCode | The agent installed and signed in, Full access | No, you hand the messages over             |
-| Claude Code or Codex on a Linux server                               | The program signed in on that server           | No, you hand the messages over             |
+| A model on a plan, such as ChatGPT or GitHub Copilot                 | The sign-in in **Settings > AI & Models**      | If you allow it, else you hand over        |
+| A Mixture of Agents preset                                         | The providers configured for the preset       | If you allow it, as it can use a plan      |
+| Your own [Claude Code](claude-code-runtime.md)                       | Claude Code signed in on this computer         | If you allow it, else you hand over        |
+| An [agent you added](connected-agents.md), such as Codex or OpenCode | The agent installed and signed in, Full access | If you allow it, else you hand over        |
+| Claude Code or Codex on a Linux server                               | The program signed in on that server           | If you allow it, else you hand over        |
 
 An agent that starts by itself also takes its first task from another agent, so you can add it
-without one. An agent on your own sign-in or plan works only on what you send. While it works it can
+without one. An agent on your own sign-in or plan works only on what you send, unless you turn on
+[Messages start agents on your plans](#let-messages-start-agents-on-your-plans). While it works it can
 read, send and wait for messages freely. Messages that arrive when it is resting are kept, and one
 click on **Hand over** starts a turn with the messages that fit. Larger queues keep the
 remainder for the next turn. The message that prompted the turn is included even when many
@@ -170,12 +171,30 @@ earlier announcements are waiting.
 Choose **Open** on a local agent to read the session, answer questions or change its model.
 **Crew** at the top of the session leads back to the project's crew.
 Its card follows the session's current selection. If a provider becomes unavailable, messages
-wait until you reconnect it or pick another model. A switch to a plan requires **Hand over**.
+wait until you reconnect it or pick another model. A switch to a plan requires **Hand over**,
+unless messages may start agents on your plans in this project.
 For OpenAI, the agent card identifies API or ChatGPT plan use. If a provider or model changes
 after an automatic turn was accepted, CoWork checks again before the next request. If the
 session refuses to continue, open it and check what ran before you send the message again.
 Deleting a session leaves its agent in the crew. Only your next message or handover can start a
 new session for it.
+
+#### Let messages start agents on your plans
+
+With **Messages start agents on your plans**, above the agents, messages start every agent in the
+table without your click, also while you are away. It is off by default, applies to one project,
+and appears once the crew has an agent on your own sign-in or plan. Only you can change it, in the
+desktop app.
+
+- Every start uses your plan's limits. Each agent is started at most 12 times an hour, a chain of
+  messages ends after 6 steps without you, and **Pause crew** holds all of it. An announcement to
+  **Everyone** starts nobody.
+- Messages that wait when you turn it on start their agents too. Turn it off and new messages wait
+  for **Hand over** again. A start that still waits for a free place is refused, and its session
+  says so; a turn that already began goes on to its end.
+- It changes only who may start a turn. Access, approvals and the rule that Claude Code must be
+  turned on stay as they are, and an agent whose session you deleted still needs your message.
+- Follow the terms of your plan, and check that they cover agents that start by themselves.
 
 **Latest work**, under the agents, shows what they do in their own sessions, newest first: what
 each one wrote about its work, a line with what it ran, read and wrote since, and the pictures it

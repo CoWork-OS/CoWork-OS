@@ -8,7 +8,7 @@ CoWork talks to the agent over the [Agent Client Protocol](https://agentclientpr
 
 - **The agent runs outside CoWork's sandbox.** It has your own rights on this computer.
 - **The agent decides itself what it asks about.** CoWork answers those questions by your permission rules. It can't see or stop what the agent doesn't ask about. In Full access OpenCode, for example, asks before it changes a file, but runs commands without asking unless its own configuration says so.
-- **So an agent works only with Full access**, and only on messages you send yourself in the desktop app. [Codex](#ask-for-approval-with-codex) and [OpenCode](#ask-for-approval-with-opencode) also work with **Ask for approval**, because CoWork can make them ask before every change.
+- **So an agent works only with Full access**, and only on messages you send yourself in the desktop app or [allow in a Studio project](studio.md#let-messages-start-agents-on-your-plans). [Codex](#ask-for-approval-with-codex) and [OpenCode](#ask-for-approval-with-opencode) also work with **Ask for approval**, because CoWork can make them ask before every change.
 - Usage counts against the agent's own account, not against a provider you set up in CoWork. Whether you may use that account this way is between you and its provider.
 
 ## Set it up
@@ -165,6 +165,8 @@ The other agents have no plan mode that CoWork can hold them to, so they refuse 
 ## Who can start it
 
 Only you, in the desktop window. Each message you send allows one turn. CoWork refuses an agent for scheduled tasks, bots, message channels, the browser app, remote and headless callers, sub-agents, autonomous, team and temporary sessions, chat-only and read-only sessions, and, for every agent but Codex, planning.
+
+One exception is off by default: in a [Studio](studio.md#let-messages-start-agents-on-your-plans) project you can let the crew's messages start its agents, at most 12 times an hour for each.
 
 If the app closes during a turn, the session waits as interrupted until you press **Resume**.
 

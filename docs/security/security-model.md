@@ -169,9 +169,14 @@ A file approval is tied to its digest. The review dialog shows plain text and ne
 - **Provider keys** are stored encrypted and go only to that provider's fixed address. The window learns
   only whether a key exists;
 - **Agents on the person's own sign-in** (Claude Code, added agents, programs on servers) start only after
-  a click in the main window, once per click. Messages from other agents wait for that click;
-- **Automatic starts** require an available model on the chosen provider. Changing to a plan,
-  choosing a Mixture of Agents preset or deleting a session stops automatic delivery.
+  a click in the main window, once per click. Messages from other agents wait for that click, unless
+  the person turned on **Messages start agents on your plans** for the project. It is off by default and
+  can be changed only in the main window, never by an agent. Each start then spends a permit of its
+  own, made after the pause, chain and hourly limits let the message through, and still passes the
+  program's admission and access checks;
+- **Automatic starts** require an available model on the chosen provider. Changing to a plan or
+  choosing a Mixture of Agents preset stops automatic delivery where that switch is off. Deleting a
+  session always stops it.
 - **Messages between agents**, quoted replies and cut metadata carry outside text. Only the person's
   own replies can answer a pending question.
 - **Crew tools** reach a session only when it belongs to a project’s crew. Added agents use a server on

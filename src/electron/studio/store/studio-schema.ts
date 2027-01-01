@@ -36,6 +36,12 @@ export const STUDIO_SCHEMA = `
     kind TEXT NOT NULL
   );
 
+  -- Projects where the person lets messages start agents on their own sign-ins and plans. No row:
+  -- they don't. Its own table, so that it reaches an existing database without an ALTER.
+  CREATE TABLE IF NOT EXISTS studio_plan_starts (
+    project_id TEXT PRIMARY KEY NOT NULL REFERENCES studio_films(id) ON DELETE CASCADE
+  );
+
   CREATE TABLE IF NOT EXISTS studio_items (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES studio_films(id) ON DELETE CASCADE,

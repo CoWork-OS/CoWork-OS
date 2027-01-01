@@ -506,6 +506,11 @@ export class StudioService implements StudioPart {
         await films.pause(filmId, paused);
         crew.filmChanged(filmId);
       },
+      "films.planStarts": async ({ filmId, on }) => {
+        await films.setPlanStarts(filmId, on);
+        if (!on) this.sessions.revokeProjectStarts(filmId);
+        crew.filmChanged(filmId);
+      },
       "films.crewMachines": ({ filmId, machineIds }) => this.setCrewMachines(filmId, machineIds),
       "films.watch": async (input) => {
         films.watch(

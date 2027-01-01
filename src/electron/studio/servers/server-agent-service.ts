@@ -3,8 +3,9 @@
  * person signed in there. A turn is a job on the server: it goes on when the connection breaks
  * and when CoWork is closed, and CoWork catches up later from the program's own output.
  *
- * Every turn needs a `PersonPermit`, which only a click in the window makes. Agents' messages
- * never start one, and CoWork never moves an agent to another account.
+ * Every turn spends a permit: a `PersonPermit`, which only a click in the window makes, or a
+ * `ProjectPermit`, for a message in a project where the person allowed messages to start agents.
+ * CoWork never moves an agent to another account.
  */
 import { createHmac, randomBytes, randomUUID } from "crypto";
 import * as fs from "fs/promises";
@@ -38,6 +39,7 @@ import { createLogger } from "../../utils/logger";
 import type {
   FilmPort,
   PersonPermit,
+  ProjectPermit,
   ServerAgentPort,
   StoredAccount,
   StoredSeat,
@@ -396,10 +398,10 @@ export class ServerAgentService implements ServerAgentPort, StudioPart {
     seat: StoredSeat;
     film: StudioProject;
     prompt: string;
-    permit: PersonPermit;
+    permit: PersonPermit | ProjectPermit;
   }): Promise<StudioTurn> {
     const { seat, film, prompt } = input;
-    // First of all, and before any waiting: one click is one turn.
+    // First of all, and before any waiting: one permit is one turn.
     input.permit.spend(seat.id);
     if (this.closing.signal.aborted) throw new Error("CoWork OS is closing.");
     const { runtime } = seat;

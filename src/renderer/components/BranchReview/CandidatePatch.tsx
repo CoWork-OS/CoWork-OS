@@ -23,6 +23,13 @@ import type { PatchSide } from "../../../shared/pull-request-review";
 import type { WorktreeReviewResult } from "../../../shared/types";
 import { openInCodeEditor, useCodeEditors } from "../../state/code-editor-store";
 import { opensInCodeEditor } from "../../../shared/code-editors";
+import {
+  patchMark,
+  useViewedFiles,
+  viewedFiles,
+  viewedState,
+} from "../../state/viewed-files-store";
+import { ViewedCount, ViewedToggle } from "./ViewedToggle";
 import { FileReferenceButton, selectedLines, type ReferenceAction } from "./FileReferenceButton";
 
 function linesFor(text: string, whitespace: boolean) {
@@ -243,6 +250,25 @@ export function CandidatePatch({
   const record = patch.checkpoints?.find((c) => c.commit === checkpoint);
   const text = (checkpoint || base === "commit" ? current?.diff : current?.pendingDiff) || "";
   const parts = useMemo(() => splitPatch(text), [text]);
+  // One commit of several is a look back, so only the full change is ticked off.
+  const review = `branch:${row.taskId}:${row.repository ?? ""}`;
+  const revision = row.candidate?.revision ?? "";
+  const ticks = useViewedFiles(review);
+  const marks = useMemo(
+    () =>
+      new Map(
+        parts.map((part, i) => [
+          part,
+          // Without all of its lines, any change of the checkout could be in this file.
+          part.binary || (patch.truncated && i === parts.length - 1)
+            ? patchMark(part.content, revision)
+            : patchMark(part.content),
+        ]),
+      ),
+    [parts, patch.truncated, revision],
+  );
+  const stateOf = (part: (typeof parts)[number]) =>
+    checkpoint ? undefined : viewedState(ticks, part.title, marks.get(part)!, base);
   const matches = useMemo(
     () =>
       parts.filter((part) => {
@@ -431,6 +457,10 @@ export function CandidatePatch({
         >
           {testOnly && <Check size={12} />}Tests
         </button>
+        <ViewedCount
+          viewed={parts.filter((part) => stateOf(part) === "viewed").length}
+          total={parts.length}
+        />
       </div>
       {searching && (
         <div className="br-search">
@@ -524,9 +554,23 @@ export function CandidatePatch({
         </p>
       )}
       {visible.map((part, i) => (
-        <details key={(checkpoint || base) + part.title + i} open className="br-file">
+        <details
+          key={(checkpoint || base) + part.title + i}
+          // A file the person looks for is shown, also when it was ticked off.
+          open={stateOf(part) !== "viewed" || !!query || (finding && picked >= 0)}
+          className="br-file"
+        >
           <summary>
             <span>{part.title}</span>
+            {!checkpoint && (
+              <ViewedToggle
+                name={part.title}
+                state={stateOf(part)}
+                onToggle={(viewed) =>
+                  viewedFiles.set(review, part.title, viewed ? marks.get(part) : undefined, base)
+                }
+              />
+            )}
             {editor && !checkpoint && opensInCodeEditor(part.title) && (
               <button
                 type="button"

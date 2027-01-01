@@ -194,6 +194,12 @@ project changes** after an edit or a branch switch. An untracked file is read
 only once you open it, so it has no count. The preview excludes private and
 inaccessible paths and has no merge action.
 
+Tick **Viewed** on a file you have read. It folds, and the count says how far you are, such as
+**3 of 12 viewed**. When the file changes later, the tick goes and **Changed since** shows that it
+needs another look. Ticks are kept on this computer, also after a restart, and count in Branch
+review too. Pending changes you read stay ticked when exactly those lines are committed. Viewing
+one commit from **History** has no ticks.
+
 ## Merge review
 
 Open a worktree session’s branch button, or use **Inspect** in Build. Each

@@ -11,6 +11,8 @@ import { openBranchReview } from "./open-review";
 import { describeRepositories, splitRepositoryPath } from "../../../shared/project-repositories";
 import type { ChangedLineCount, RepositoryPreflight } from "../../../shared/repository-preflight";
 import { splitPatch } from "../../../shared/review-patch";
+import { useViewedFiles, viewedFiles, viewedState } from "../../state/viewed-files-store";
+import { ViewedCount, ViewedToggle } from "./ViewedToggle";
 import type { WorktreeReviewResult } from "../../../shared/types";
 import "./branch-review.css";
 import "./changes-pane.css";
@@ -259,7 +261,14 @@ function ProjectChanges({ workspaceId, onClose, addToDraft }: ChangesProps) {
   const { snapshot, selection, select, pending, error, ready, reload } =
     useExistingEdits(workspaceId);
   const [split, setSplit] = useState(false);
-  const [folded, setFolded] = useState(false);
+  /** Whether the person opened or folded the chosen file. Until then a ticked one is folded. */
+  const [unfolded, setUnfolded] = useState<boolean>();
+  const review = `folder:${workspaceId}`;
+  const ticks = useViewedFiles(review);
+  const stateOf = (index: number) => {
+    const mark = snapshot?.marks?.[index];
+    return mark ? viewedState(ticks, snapshot.paths[index], mark) : undefined;
+  };
   const [message, setMessage] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -313,7 +322,7 @@ function ProjectChanges({ workspaceId, onClose, addToDraft }: ChangesProps) {
           title="Refresh project changes"
           onClick={() => {
             setMessage("");
-            setFolded(false);
+            setUnfolded(undefined);
             reload();
           }}
         >
@@ -338,6 +347,12 @@ function ProjectChanges({ workspaceId, onClose, addToDraft }: ChangesProps) {
       )}
       <div className="br-pane-body">
         <p className="br-local-note">These can include your own edits in this folder.</p>
+        {snapshot && !error && (
+          <ViewedCount
+            viewed={snapshot.paths.filter((_, i) => stateOf(i) === "viewed").length}
+            total={snapshot.paths.length}
+          />
+        )}
         <p role="status" className={pending && !snapshot ? "loading-note" : undefined}>
           {error
             ? "The file or checkout changed. Refresh the list."
@@ -352,7 +367,9 @@ function ProjectChanges({ workspaceId, onClose, addToDraft }: ChangesProps) {
         {snapshot &&
           !error &&
           snapshot.paths.map((path, i) => {
-            const open = path === selection && !folded;
+            const state = stateOf(i);
+            const open = path === selection && (unfolded ?? state !== "viewed");
+            const mark = snapshot.marks?.[i];
             const patch = open && ready ? splitPatch(snapshot.diff ?? "")[0] : undefined;
             return (
               <details key={path} open={open} className="br-file br-local-file">
@@ -362,7 +379,7 @@ function ProjectChanges({ workspaceId, onClose, addToDraft }: ChangesProps) {
                     // One file is open at a time, and only that one is read.
                     event.preventDefault();
                     setMessage("");
-                    setFolded(open);
+                    setUnfolded(!open);
                     if (!open) select(path);
                   }}
                 >
@@ -372,6 +389,16 @@ function ProjectChanges({ workspaceId, onClose, addToDraft }: ChangesProps) {
                   <LineCount count={snapshot.lineCounts?.[i]} />
                   {patch && !patch.binary && (
                     <FileReferenceButton onReference={add} path={path} pending />
+                  )}
+                  {mark && (
+                    <ViewedToggle
+                      name={path}
+                      state={state}
+                      onToggle={(viewed) => {
+                        viewedFiles.set(review, path, viewed ? mark : undefined);
+                        if (path === selection) setUnfolded(undefined);
+                      }}
+                    />
                   )}
                 </summary>
                 {open && !ready && <p className="loading-note">Reading this file…</p>}

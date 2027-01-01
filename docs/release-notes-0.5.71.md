@@ -23,7 +23,7 @@ As an experiment, **Muse** can be connected through musectl, an unofficial local
 - **Plan first.** Choose **Plan**, and Claude Code or Codex looks around, asks you questions and shows a plan before it changes anything. See [Ask, Do and Plan](interaction-modes.md#plan).
 - **Undo** takes back the files that Claude Code, Codex or OpenCode changed in a turn. See [Undo what an agent changed](connected-agents.md#undo-what-an-agent-changed).
 - **Your connectors and skills** can be used by these agents as well. Off until you turn it on. See [Your connectors and skills](claude-code-runtime.md#your-connectors-and-skills).
-- **When a plan's limit stops a session**, **Continue with…** hands it to another agent or model.
+- **When a plan's limit stops a session**, **Continue with…** hands it to another agent or model. A session that waits goes on as soon as the plan works again.
 
 ## Models and machines
 

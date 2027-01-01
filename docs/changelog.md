@@ -81,6 +81,8 @@ See [Release Notes 0.5.71](release-notes-0.5.71.md) for highlights and upgrade n
 
 ### Fixed
 
+- A session that waits for a [usage limit](providers.md#when-a-plans-usage-limit-is-reached) to reset goes on as soon as the plan works again, not only at the time the provider stated. A reminder for Claude Code or Codex comes early too, and **Try now** sends a waiting session on at once.
+- In Studio, the card of an added agent such as Codex says "Writes a message" instead of a technical tool name, and **Latest work** no longer lists your answer to a card as if the agent had written it.
 - **Word files keep their content when you save them in the document viewer.** Pressing Enter at the end of a paragraph could delete that paragraph from the file, text in tables could change or get lost, and choosing **Title** or **Heading** for the whole text could remove the pictures, the header and the footer.
 - **Connector tools that never worked now do**: creating a Zendesk ticket or a ServiceNow record, searching Jira Cloud and Asana, every Figma tool, and Linear with a personal API key. Google Chat replies in the thread you name, and Discord lists up to 100 members instead of one.
 - A connector with a long list of tools shows all of them. Before, only the first page was read, so some tools were missing.

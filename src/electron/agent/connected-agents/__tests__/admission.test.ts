@@ -56,9 +56,9 @@ describe("admitting a turn of an added agent", () => {
 
   it("takes a message of the crew that the person's Studio project allows, once", () => {
     const turn = { kind: "follow_up", message: "x", messageId: "w1", fromPerson: false } as const;
-    permits.permitProjectMessage("t1", "w1");
+    permits.permitProjectMessage("t1", "w1", "p1");
     expect(() => admit(turn, task(), true)).toThrow("you send yourself");
-    permits.permitProjectMessage("t1", "w1");
+    permits.permitProjectMessage("t1", "w1", "p1");
     expect(() => admit(turn)).not.toThrow();
     expect(() => admit(turn)).toThrow("you send yourself");
   });

@@ -1213,7 +1213,7 @@ export class CrewService implements CrewPort, StudioPart {
       const opening = seat.taskId || onServer ? undefined : await this.prepareOpening(seat, film);
       if (cancelled() || !this.route(seat, film).wakesItself) return;
       // `cancelled` covers the switch too: once it was turned off, nothing below starts a turn.
-      const permit = film.planStarts ? new ProjectPermit(seat.id) : null;
+      const permit = film.planStarts ? new ProjectPermit(seat.id, film.id, cancelled) : null;
       // Failed starts count too. Keep this inside the reservation's cleanup boundary.
       await this.deps.store.recordWake(seat.id, this.deps.now());
       before = await this.takenHop(seat.id);

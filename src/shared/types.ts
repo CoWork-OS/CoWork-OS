@@ -2772,9 +2772,9 @@ export interface AgentConfig {
   startNote?: string;
   /**
    * Main-process origin for the first provider turn, including while it waits in the queue.
-   * "person": they asked for it, or let messages start agents on their plans in this project.
+   * "project": they let messages start agents on their plans in this project.
    */
-  studioInitialTurn?: "automatic" | "person";
+  studioInitialTurn?: "automatic" | "person" | "project";
   /** Issued in the main process. Reopening the same transfer returns the existing task. */
   agentHandoff?: import("./agent-handoff").AgentHandoffReceipt;
   /** Internal scheduled-job identifier used to prevent duplicate cron task creation after restarts. */

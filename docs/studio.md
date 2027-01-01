@@ -190,7 +190,8 @@ desktop app.
   messages ends after 6 steps without you, and **Pause crew** holds all of it. An announcement to
   **Everyone** starts nobody.
 - Messages that wait when you turn it on start their agents too. Turn it off and new messages wait
-  for **Hand over** again; a turn that already began goes on to its end.
+  for **Hand over** again. A start that still waits for a free place is refused, and its session
+  says so; a turn that already began goes on to its end.
 - It changes only who may start a turn. Access, approvals and the rule that Claude Code must be
   turned on stay as they are, and an agent whose session you deleted still needs your message.
 - Follow the terms of your plan, and check that they cover agents that start by themselves.

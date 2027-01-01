@@ -215,7 +215,7 @@ describe("sessions of a film's agents", () => {
   it("starts a personal program for a message only with the project's permit, once", async () => {
     const { sessions, startPersonTask, permits } = setup();
     for (const runtime of [claude, { kind: "agent", agentId: AGENT } as LocalRuntime]) {
-      const input = { ...create(runtime), permit: new ProjectPermit("seat-1") };
+      const input = { ...create(runtime), permit: new ProjectPermit("seat-1", "film-1") };
       await sessions.create(input);
       // Not the person's own task: it can't hand on a brief, and only this start is allowed.
       expect(startPersonTask.mock.lastCall![1]).toMatchObject({ fromMainWindow: false });
@@ -232,10 +232,10 @@ describe("sessions of a film's agents", () => {
     const wake = (permit: ProjectPermit | null) =>
       sessions.wake({ taskId: "task-1", text: "Hi", messageId: "w-1", seatId: "seat-1", permit });
     await expect(wake(null)).rejects.toThrow("Only you can start");
-    await expect(wake(new ProjectPermit("seat-2"))).rejects.toThrow("Only you can start");
+    await expect(wake(new ProjectPermit("seat-2", "film-1"))).rejects.toThrow("Only you can start");
     expect(sendMessage).not.toHaveBeenCalled();
 
-    await wake(new ProjectPermit("seat-1"));
+    await wake(new ProjectPermit("seat-1", "film-1"));
     expect(sendMessage.mock.lastCall![4]).toMatchObject({
       messageSource: "agent",
       notificationKind: "studio",
@@ -246,8 +246,42 @@ describe("sessions of a film's agents", () => {
 
     // A message that was not taken leaves no permit behind.
     sendMessage.mockRejectedValueOnce(new Error("The session is stopping."));
-    await expect(wake(new ProjectPermit("seat-1"))).rejects.toThrow("stopping");
+    await expect(wake(new ProjectPermit("seat-1", "film-1"))).rejects.toThrow("stopping");
     expect(permits.takeProjectMessage("task-1", "w-1")).toBe(false);
+  });
+
+  it("takes back what still waits to start when the person switches the project off", async () => {
+    const { sessions, sendMessage, permits, task } = setup();
+    const provider = { kind: "provider", providerType: "zai", modelKey: "glm-5.3" } as const;
+    for (const runtime of [claude, provider]) {
+      await sessions.create({ ...create(runtime), permit: new ProjectPermit("seat-1", "film-1") });
+      sessions.revokeProjectStarts("film-2");
+      expect(permits.hasProjectTask("task-1")).toBe(true);
+      sessions.revokeProjectStarts("film-1");
+      expect(permits.hasProjectTask("task-1")).toBe(false);
+    }
+    task({ agentConfig: { externalRuntime: { kind: "agent", agentId: AGENT } } });
+    const wake = (withdrawn = () => false) =>
+      sessions.wake({
+        taskId: "task-1",
+        text: "Hi",
+        messageId: "w-1",
+        seatId: "seat-1",
+        permit: new ProjectPermit("seat-1", "film-1", withdrawn),
+      });
+    await wake();
+    sessions.revokeProjectStarts("film-1");
+    expect(permits.takeProjectMessage("task-1", "w-1")).toBe(false);
+
+    // Switched off while the session answers the first try: no second one under a new permit.
+    sendMessage.mockClear();
+    let off = false;
+    sendMessage.mockImplementationOnce(async () => {
+      off = true;
+      return { duplicate: true, deliveryStatus: "failed" };
+    });
+    await expect(wake(() => off)).rejects.toThrow("Only you can start");
+    expect(sendMessage).toHaveBeenCalledOnce();
   });
 
   it("hands the briefing over beside the request, not as a part of it", async () => {

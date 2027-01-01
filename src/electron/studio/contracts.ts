@@ -455,6 +455,15 @@ export class PersonPermit extends SeatPermit {
  */
 export class ProjectPermit extends SeatPermit {
   readonly from = "project";
+
+  constructor(
+    seatId: string,
+    readonly projectId: string,
+    /** Whether the project changed since, as when the person switched it off. */
+    readonly withdrawn: () => boolean = () => false,
+  ) {
+    super(seatId);
+  }
 }
 
 export type LocalRuntime = Exclude<StudioRuntime, { kind: "server" }>;

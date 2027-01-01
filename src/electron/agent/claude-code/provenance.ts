@@ -19,6 +19,8 @@ interface Permit {
   /** A message is known by its text and by its id; using either uses up the permit. */
   keys: string[];
   expiresAt: number;
+  /** The Studio project whose switch allows this start. */
+  projectId?: string;
 }
 
 const digest = (text: string) => createHash("sha256").update(text.trim()).digest("hex");
@@ -42,7 +44,11 @@ export class ClaudeCodeTurnPermits {
   constructor(private readonly now: () => number = Date.now) {}
 
   private issue(...keys: string[]): void {
-    this.permits.push({ keys, expiresAt: this.now() + PERMIT_LIFETIME_MS });
+    this.add({ keys });
+  }
+
+  private add(permit: Omit<Permit, "expiresAt">): void {
+    this.permits.push({ ...permit, expiresAt: this.now() + PERMIT_LIFETIME_MS });
     if (this.permits.length > MAX_PERMITS) this.permits = this.permits.slice(-MAX_PERMITS);
   }
 
@@ -121,8 +127,15 @@ export class ClaudeCodeTurnPermits {
    * A message of the crew starts this task, in a project where the person allowed that. Such a task
    * does not count as started by the person, so an agent in it can't hand on a brief.
    */
-  permitProjectTask(taskId: string): void {
-    this.issue(projectTaskKey(taskId));
+  permitProjectTask(taskId: string, projectId: string): void {
+    this.add({ keys: [projectTaskKey(taskId)], projectId });
+  }
+
+  /** Whether the project still lets this task start. */
+  hasProjectTask(taskId: string): boolean {
+    const now = this.now();
+    const key = projectTaskKey(taskId);
+    return this.permits.some((permit) => permit.expiresAt > now && permit.keys.includes(key));
   }
 
   takeProjectTask(taskId: string): boolean {
@@ -130,12 +143,17 @@ export class ClaudeCodeTurnPermits {
   }
 
   /** As `permitProjectTask`, for messages handed to a task that exists. Known only by the id. */
-  permitProjectMessage(taskId: string, messageId: string): void {
-    this.issue(projectMessageKey(taskId, messageId));
+  permitProjectMessage(taskId: string, messageId: string, projectId: string): void {
+    this.add({ keys: [projectMessageKey(taskId, messageId)], projectId });
   }
 
   takeProjectMessage(taskId: string, messageId: string): boolean {
     return this.take(projectMessageKey(taskId, messageId));
+  }
+
+  /** The person switched it off: starts of this project that still wait in a queue are refused. */
+  revokeProject(projectId: string): void {
+    this.permits = this.permits.filter((permit) => permit.projectId !== projectId);
   }
 
   /** Deleting a queued message must leave other permits for identical text intact. */

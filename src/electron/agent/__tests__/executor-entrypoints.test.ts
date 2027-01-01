@@ -548,7 +548,7 @@ describe("TaskExecutor entrypoint guards", () => {
               messageId,
             });
           await expect(wake("w-1")).rejects.toThrow("Only you can start");
-          claudeCodeTurnPermits.permitProjectMessage("studio", "w-1");
+          claudeCodeTurnPermits.permitProjectMessage("studio", "w-1", "film");
           await wake("w-1");
           await request();
           expect(createMessage).toHaveBeenCalledOnce();
@@ -557,6 +557,34 @@ describe("TaskExecutor entrypoint guards", () => {
           await expect(wake("w-2")).rejects.toThrow("Only you can start");
           expect(claudeCodeTurnPermits.takeProjectMessage("studio", "w-1")).toBe(false);
         } finally {
+          settings.mockRestore();
+        }
+      });
+
+      it("starts a first turn on a plan only while the person still allows it", async () => {
+        const settings = vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue(plan);
+        try {
+          const start = () => {
+            const { executor } = prepare();
+            executor.task.agentConfig.studioInitialTurn = "project";
+            return executor;
+          };
+          claudeCodeTurnPermits.permitProjectTask("studio", "film");
+          const running = start();
+          await running.execute();
+          // Switched off: a turn that began may recover, but one still in the queue is refused.
+          claudeCodeTurnPermits.revokeProject("film");
+          await running.execute();
+          expect(running.executeUnlocked).toHaveBeenCalledTimes(2);
+          const queued = start();
+          await expect(queued.execute()).rejects.toThrow("Only you can start");
+          expect(queued.executeUnlocked).not.toHaveBeenCalled();
+          // The person's own Resume starts it.
+          claudeCodeTurnPermits.permitResume("studio");
+          await queued.execute();
+          expect(queued.executeUnlocked).toHaveBeenCalledOnce();
+        } finally {
+          claudeCodeTurnPermits.takeResume("studio");
           settings.mockRestore();
         }
       });

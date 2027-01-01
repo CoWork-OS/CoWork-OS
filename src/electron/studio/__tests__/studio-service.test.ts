@@ -13,6 +13,7 @@ import {
   type StudioRuntime,
 } from "../../../shared/studio";
 import type { AgentConfig, Task } from "../../../shared/types";
+import { claudeCodeTurnPermits } from "../../agent/claude-code/provenance";
 import type { StartPersonTask } from "../../ipc/start-person-task";
 import { PersonPermit, type StoredJob, type StoredRental, type StudioStore } from "../contracts";
 import { getStudioBridge } from "../crew/bridge";
@@ -518,7 +519,12 @@ describe("the crew through the bridge", () => {
       await vi.advanceTimersByTimeAsync(30_000);
       expect(sendMessage.mock.calls[2][0]).toBe(opus.taskId);
       expect(sendMessage.mock.calls[2][4]).toMatchObject({ notificationKind: "studio" });
+      const { messageId } = sendMessage.mock.calls[2][4] as { messageId: string };
+      const revoke = vi.spyOn(claudeCodeTurnPermits, "revokeProject");
       await allow(false);
+      // Its turn may still wait in the session's queue, and is refused there.
+      expect(revoke).toHaveBeenCalledWith(film.id);
+      expect(claudeCodeTurnPermits.takeProjectMessage(opus.taskId!, messageId)).toBe(false);
       await send(light.id, "opus");
       await vi.advanceTimersByTimeAsync(30_000);
       expect(sendMessage).toHaveBeenCalledTimes(3);

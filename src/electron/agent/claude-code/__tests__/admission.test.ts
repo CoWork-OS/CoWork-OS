@@ -83,14 +83,14 @@ describe("Claude Code admission", () => {
 
   it("takes the one message or start that the person's Studio project allows", () => {
     const fromCrew = (messageId?: string) => followUp("Go on", { fromPerson: false, messageId });
-    permits.permitProjectMessage("t1", "w1");
+    permits.permitProjectMessage("t1", "w1", "p1");
     expect(() => admitClaudeCodeTurn(task(), fromCrew("w2"), deps)).toThrow("you send yourself");
     expect(() => admitClaudeCodeTurn(task(), fromCrew(), deps)).toThrow("you send yourself");
     expect(() => admitClaudeCodeTurn(task({}, { id: "t2" }), fromCrew("w1"), deps)).toThrow();
     expect(() => admitClaudeCodeTurn(task(), fromCrew("w1"), deps)).not.toThrow();
     expect(() => admitClaudeCodeTurn(task(), fromCrew("w1"), deps)).toThrow("you send yourself");
 
-    permits.permitProjectTask("t1");
+    permits.permitProjectTask("t1", "p1");
     expect(() => admitClaudeCodeTurn(task(), { kind: "resume" }, deps)).toThrow();
     expect(() => admitClaudeCodeTurn(task(), initial, deps)).not.toThrow();
     expect(() => admitClaudeCodeTurn(task(), initial, deps)).toThrow("you send yourself");

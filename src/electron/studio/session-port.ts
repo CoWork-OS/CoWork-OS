@@ -32,7 +32,7 @@ import type { StartPersonTask } from "../ipc/start-person-task";
 import { redactSecrets } from "../memory/sensitive-content";
 import { createLogger } from "../utils/logger";
 import { TaskCreateSchema, validateInput } from "../utils/validation";
-import type { LocalRuntime, SessionPort, SessionUpdate } from "./contracts";
+import type { LocalRuntime, ProjectPermit, SessionPort, SessionUpdate } from "./contracts";
 import { UPDATE_EVENTS, updatesOfSession } from "./crew/session-updates";
 import {
   assertStudioDelivery,
@@ -114,6 +114,7 @@ type MessagePermits = Pick<
   | "permitProjectTask"
   | "permitProjectMessage"
   | "takeProjectMessage"
+  | "revokeProject"
 >;
 
 /** How models and added agents are called in the app. */
@@ -271,7 +272,7 @@ export class StudioSessions implements SessionPort {
         ...request.agentConfig,
         ...(input.briefing ? { startNote: input.briefing } : {}),
         ...(input.runtime.kind === "provider"
-          ? { studioInitialTurn: permit ? ("person" as const) : ("automatic" as const) }
+          ? { studioInitialTurn: permit?.from ?? ("automatic" as const) }
           : {}),
       },
     };
@@ -287,9 +288,10 @@ export class StudioSessions implements SessionPort {
         if (!permit) this.assertDelivery(created.id, true);
         // Policy: the person switched on for this project that messages may start agents on their own
         // sign-ins. The permit is for this one start, and the program still passes its admission.
-        // A provider's model needs none: its first turn is marked as allowed above.
-        if (permit?.from === "project" && input.runtime.kind !== "provider") {
-          this.permits.permitProjectTask(created.id);
+        // A provider's model looks for it when its first turn begins.
+        if (permit?.from === "project") {
+          this.assertNotWithdrawn(permit);
+          this.permits.permitProjectTask(created.id, permit.projectId);
         }
       },
     });
@@ -417,18 +419,31 @@ export class StudioSessions implements SessionPort {
     assertStudioDelivery(this.requireTask(taskId).agentConfig, this.catalog, automatic);
   }
 
+  /** The switch can go off while a start is being prepared, after its permit was made. */
+  private assertNotWithdrawn(permit: ProjectPermit): void {
+    if (permit.withdrawn()) throw new Error(ONLY_THE_PERSON);
+  }
+
+  /** The person switched off that messages start agents: what still waits in a queue is refused. */
+  revokeProjectStarts(projectId: string): void {
+    this.permits.revokeProject(projectId);
+  }
+
   async wake(input: Parameters<SessionPort["wake"]>[0]): Promise<void> {
     const { permit, taskId } = input;
     // Recheck after the daemon's asynchronous admission steps and on every delivery attempt.
-    const allowed = permit?.from === "project";
-    const admissionGuard = () => this.assertDelivery(taskId, !allowed);
+    const project = permit?.from === "project" ? permit : null;
+    const admissionGuard = () => this.assertDelivery(taskId, !project);
     admissionGuard();
     permit?.spend(input.seatId);
     await this.send(input.messageId, async (messageId) => {
       admissionGuard();
       if (input.fromAgents) this.markAgentText(taskId);
       // Policy: as in `create`, the person's yes for the project allows exactly this message.
-      if (allowed) this.permits.permitProjectMessage(taskId, messageId);
+      if (project) {
+        this.assertNotWithdrawn(project);
+        this.permits.permitProjectMessage(taskId, messageId, project.projectId);
+      }
       let taken = false;
       try {
         const result = await this.deps.daemon.sendMessage(
@@ -452,7 +467,7 @@ export class StudioSessions implements SessionPort {
         return result;
       } finally {
         // This try started nothing, so its permit must not wait for another turn.
-        if (allowed && !taken) this.permits.takeProjectMessage(taskId, messageId);
+        if (project && !taken) this.permits.takeProjectMessage(taskId, messageId);
       }
     });
   }

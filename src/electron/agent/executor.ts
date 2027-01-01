@@ -34335,7 +34335,15 @@ ${this.formatGoalStatusMessage()}`;
     await this.getLifecycleMutex().runExclusive(async () => {
       if (this.shutdownRequested) return;
       // The first task can wait in the daemon's queue long after Studio accepted it.
-      this.studioTurn = this.task.agentConfig?.studioInitialTurn;
+      const origin = this.task.agentConfig?.studioInitialTurn;
+      if (origin !== "project") this.studioTurn = origin;
+      // The person can take the project's yes back while this waits. A turn that began goes on.
+      else if (this.studioTurn !== "person") {
+        const { id } = this.task;
+        const allowed =
+          claudeCodeTurnPermits.hasProjectTask(id) || claudeCodeTurnPermits.hasResume(id);
+        this.studioTurn = allowed ? "person" : "automatic";
+      }
       if (this.studioTurn) this.assertStudioTurn();
       this.restoreLostTemporaryFolder();
       this.appendTaskContextNote("BEFORE YOU START:", this.task.agentConfig?.startNote ?? "");
@@ -45475,8 +45483,11 @@ Return ONLY a JSON object:
     }
     if (this.isAcpxExternalRuntimeTask()) {
       this.nativeOutputCheck = undefined;
+      // A message of a Studio crew goes on to the program's admission, which refuses it without
+      // the permit of a project where the person let messages start agents.
       const acceptsQueued =
-        isPersonalRuntime(this.task.agentConfig) && options?.messageSource !== "agent";
+        isPersonalRuntime(this.task.agentConfig) &&
+        (options?.messageSource !== "agent" || options.notificationKind === "studio");
       if (options?.onAccepted && !acceptsQueued) {
         throw new Error(
           "Queued agent message delivery is unavailable for external ACP runtimes because they do not expose a durable prompt-acceptance boundary.",

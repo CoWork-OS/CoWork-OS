@@ -1613,6 +1613,13 @@ Customize agent behavior via Settings or conversation:
 | **Light**  | Clean light interface                         |
 | **Dark**   | Dark mode for reduced eye strain              |
 
+**Color themes** change the colors of the whole app, for light and dark mode separately. Choose one of the built-in ones, including **High contrast**, or click **Import a theme…** and pick a VS Code color theme file:
+
+1. In VS Code, run **Developer: Generate Color Theme From Current Settings** from the Command Palette. It opens a file with the colors of the theme you use.
+2. Save it with a name that ends in `.json`, and import it.
+
+CoWork OS takes the background, sidebar, text and accent colors and, when the file has them, the 16 terminal colors. Colors that would be hard to read are made lighter or darker. Colors of code in answers and files stay as they are. Imported themes stay on this computer, up to 30; point at one and click **×** to remove it.
+
 Configure in **Settings** > **Appearance**.
 
 ### Today, Work and Team (Calm)

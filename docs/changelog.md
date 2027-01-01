@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Let messages start agents on your plans.** In a [Studio](studio.md#let-messages-start-agents-on-your-plans) project, messages between agents can now start Claude Code, Codex, agents you added and models on a plan by themselves, so nobody waits for **Hand over**. Turn on **Messages start agents on your plans** on the **Crew** page. It is off by default, set for each project, and limited to 12 starts an hour for each agent; **Pause crew** holds it.
 - **Tick off the files you have read.** **Viewed** folds a file in **Diff**, Branch review and pull requests, and a count shows how far you are. When the file changes later, the tick goes and **Changed since** shows that it needs another look. The name of a file now stays in view while you scroll through it. See [Read changes beside the conversation](worktrees.md#read-changes-beside-the-conversation).
 - **Find text in the terminal.** Press **⌘F**, or **Ctrl+Shift+F** on Windows and Linux, with the cursor in the terminal, or click the magnifier. It starts at the newest match and marks the others, also in the output of processes the agent started. See [Find text in the terminal](terminal-tabs.md#find-text-in-the-terminal).
+- **Bring your own colors.** **Settings > Appearance** has color themes for light and dark mode, **High contrast** among them, and imports a VS Code color theme file, terminal colors included. See [Visual Theme System](features.md#visual-theme-system).
 
 ### Changed
 

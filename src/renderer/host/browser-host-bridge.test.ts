@@ -1232,6 +1232,7 @@ describe("browser host bridge", () => {
         monospaceSize: 15,
         wordWrap: false,
       },
+      colorThemes: { own: [], light: "paper", dark: null },
     });
 
     await expect(api.listWorkspaces()).resolves.toEqual([workspace]);
@@ -1265,6 +1266,7 @@ describe("browser host bridge", () => {
         monospaceSize: 15,
         wordWrap: false,
       },
+      colorThemes: { own: [], light: "paper", dark: null },
     });
     secondDispose();
   });

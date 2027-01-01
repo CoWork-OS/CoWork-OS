@@ -1,0 +1,38 @@
+/* Color themes set the color variables (src/renderer/utils/color-theme.ts). These surfaces
+   have fixed colors in light or dark mode, so a theme needs its own rule for them. */
+html.own-colors .right-panel {
+  --right-panel-text-primary: var(--color-text);
+  --right-panel-text-secondary: var(--color-text-secondary);
+  --right-panel-text-muted: var(--color-text-muted);
+  background: var(--color-bg-elevated) !important;
+}
+
+html.own-colors:not(.visual-calm) .main-content {
+  background: var(--color-bg-primary) !important;
+}
+
+html.own-colors:not(.visual-calm)
+  :is(.cli-task-item.task-item-selected, .devices-sidebar-home-btn.active, .sidebar-bots-search) {
+  background: var(--color-bg-elevated) !important;
+}
+
+html.own-colors:not(.visual-calm) :is(.agents-panel, .agents-studio) {
+  --agents-ink-contrast: var(--color-bg-primary);
+}
+
+html.own-colors .main-footer {
+  background: var(--color-bg-primary) !important;
+}
+
+html.own-colors .main-footer::before {
+  background: linear-gradient(to bottom, transparent, var(--color-bg-primary)) !important;
+}
+
+html.own-colors :is(.input-container, .cli-input-container, .welcome-input-container) {
+  border-color: var(--color-border) !important;
+  background: var(--color-bg-elevated) !important;
+}
+
+html.own-colors .command-menu-input {
+  background: transparent;
+}

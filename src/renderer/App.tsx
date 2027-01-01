@@ -1,5 +1,6 @@
 import { DEFAULT_TYPOGRAPHY, normalizeTypography } from "../shared/typography";
 import { applyTypography } from "./utils/typography";
+import { showColorThemes } from "./state/color-theme-store";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { PrivateBrowserPrompts } from "./components/BrowserWorkbench/PrivateBrowserPrompt";
 import {
@@ -4676,6 +4677,7 @@ export function App() {
         setAccentColor(settings.accentColor);
         setTransparencyEffectsEnabled(settings.transparencyEffectsEnabled !== false);
         setTypography(normalizeTypography(settings.typography));
+        showColorThemes(settings.colorThemes);
         setUiDensity(settings.uiDensity || "focused");
         void showLanguage(settings.language);
         if (isCommandOutputStyle(settings.commandOutputStyle)) {

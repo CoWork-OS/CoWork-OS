@@ -1,3 +1,4 @@
+import { activeColorTheme, COLOR_THEME_CHANGED } from "../state/color-theme-store";
 import { TYPOGRAPHY_CHANGED } from "../utils/typography";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
@@ -73,8 +74,16 @@ function terminalTypography() {
   };
 }
 
+const ANSI_COLORS = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
+
 function buildTerminalTheme() {
+  const ansi = activeColorTheme()?.ansi ?? [];
+  const ansiNames = [
+    ...ANSI_COLORS,
+    ...ANSI_COLORS.map((name) => `bright${name[0].toUpperCase()}${name.slice(1)}`),
+  ];
   return {
+    ...Object.fromEntries(ansi.map((color, index) => [ansiNames[index], color])),
     background: readCssVar("--color-bg-primary", "#ffffff"),
     foreground: readCssVar("--color-text-primary", "#242424"),
     cursor: readCssVar("--color-text-primary", "#242424"),
@@ -245,6 +254,17 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
     window.addEventListener(TYPOGRAPHY_CHANGED, updateFonts);
     return () => window.removeEventListener(TYPOGRAPHY_CHANGED, updateFonts);
   }, [fitTerminal]);
+
+  useEffect(() => {
+    const updateColors = () => {
+      const theme = buildTerminalTheme();
+      for (const { terminal } of Object.values(terminalHandlesRef.current)) {
+        terminal.options.theme = theme;
+      }
+    };
+    window.addEventListener(COLOR_THEME_CHANGED, updateColors);
+    return () => window.removeEventListener(COLOR_THEME_CHANGED, updateColors);
+  }, []);
 
   const focusActiveTerminal = useCallback(() => {
     const tabId = activeTabIdRef.current;

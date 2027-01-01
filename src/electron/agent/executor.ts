@@ -719,7 +719,12 @@ import {
   buildSavedSkillTurnHint,
   selectSavedSkills,
 } from "./executor-saved-skills";
-import { type SkillDraftTurn, TypedMessageLog, workFromEvents } from "./executor-skill-drafts";
+import {
+  firstLine,
+  type SkillDraftTurn,
+  TypedMessageLog,
+  workFromEvents,
+} from "./executor-skill-drafts";
 import { SkillDraftService, type SkillDraftOutcome } from "./skills/SkillDraftService";
 import { userTypedWords } from "./user-typed-words";
 import { buildWorkspaceRequest } from "../../shared/build-task";
@@ -2689,6 +2694,7 @@ export class TaskExecutor {
     correlation: ToolBatchCorrelationMeta,
     status: "completed" | "failed" | "cancelled",
     message?: string,
+    failureReason?: string,
   ): void {
     if (!correlation.groupId) return;
     const timeline =
@@ -2717,6 +2723,8 @@ export class TaskExecutor {
           (status === "failed" || status === "cancelled"
             ? `${toolName} finished with issues`
             : `${toolName} completed`),
+        // For skill drafts. A tool that returns a failure logs no tool_error.
+        ...(failureReason ? { extraPayload: { toolFailureReason: firstLine(failureReason) } } : {}),
       },
     );
   }
@@ -2838,6 +2846,7 @@ export class TaskExecutor {
         : agentStillRunning
           ? SUB_AGENT_STILL_RUNNING_LABEL
           : undefined,
+      normalizedToolResult.toolResult.is_error ? normalizedToolResult.toolFailureReason : undefined,
     );
 
     return this.withCalledSkillText(

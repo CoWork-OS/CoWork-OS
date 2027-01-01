@@ -83,6 +83,13 @@ export const WORK_EVENTS_READ = 20_000;
 /** Of a step with very many calls, this many from its start and from its end. */
 const CALLS_KEPT_AT_EACH_END = 30;
 
+/** One line of an error, which is enough to say why a call failed. */
+export const firstLine = (error: unknown): string =>
+  String(error ?? "")
+    .trim()
+    .split("\n", 1)[0]
+    .slice(0, 300);
+
 /** What the agent did up to the end of a turn: its tool calls by plan step, oldest first. */
 export function workFromEvents(
   events: TaskEvent[],
@@ -124,7 +131,11 @@ export function workFromEvents(
         break;
       case "step_failed": {
         const call = lane && calls.get(lane[1]);
-        if (call) call.failed = true;
+        if (call) {
+          call.failed = true;
+          // A tool_error for the same call, if there was one, came first.
+          if (payload.toolFailureReason) call.error ??= firstLine(payload.toolFailureReason);
+        }
         break;
       }
       case "tool_call": {
@@ -137,13 +148,7 @@ export function workFromEvents(
       }
       case "tool_error": {
         if (!payload.toolUseId) break;
-        const failure = {
-          failed: true,
-          error: String(payload.error ?? "")
-            .trim()
-            .split("\n", 1)[0]
-            .slice(0, 300),
-        };
+        const failure = { failed: true, error: firstLine(payload.error) };
         const call = calls.get(payload.toolUseId);
         if (call) Object.assign(call, failure);
         // Refused before it ran.

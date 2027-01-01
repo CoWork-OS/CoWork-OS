@@ -43,7 +43,8 @@ function eventLog(at = 1_000) {
       // The tool's own entry about the same call.
       log("tool_call", { tool, input, taskRunId: undefined });
     },
-    failed: (id: string) => log("step_failed", lane(id)),
+    failed: (id: string, toolFailureReason?: string) =>
+      log("step_failed", { ...lane(id), toolFailureReason }),
   };
 }
 
@@ -401,6 +402,37 @@ describe("the work of a session, from its events", () => {
       },
       { tool: "delete_file", input: undefined, failed: true, error: "Not allowed" },
     ]);
+  });
+
+  it("says why a tool that returned a failure failed", () => {
+    const { events, failed } = twoSteps();
+    failed("b", "DOCS_TARGET is not set\nstack");
+    expect(workFromEvents(events, all)[1].calls[0]).toMatchObject({
+      failed: true,
+      error: "DOCS_TARGET is not set",
+    });
+  });
+
+  it("gets that reason from the event the executor logs", () => {
+    const finishStep = vi.fn();
+    const executor = createExecutor();
+    executor.timelineEmitter = { finishStep };
+    executor.emitEvent = vi.fn();
+    const finish = (result: object) =>
+      executor.emitNormalizedToolExecutionResult({
+        toolName: "run_command",
+        toolUseId: "c",
+        result,
+        rawResult: JSON.stringify(result),
+        correlation: { toolUseId: "c", toolCallIndex: 1, toolBatchPhase: "step", groupId: "g" },
+      });
+    finish({ success: false, error: "DOCS_TARGET is not set\nstack", exitCode: 1 });
+    expect(finishStep.mock.calls[0][1]).toMatchObject({
+      legacyType: "step_failed",
+      extraPayload: { toolFailureReason: "DOCS_TARGET is not set" },
+    });
+    finish({ success: true, exitCode: 0 });
+    expect(finishStep.mock.calls[1][1]).not.toHaveProperty("extraPayload");
   });
 
   it("splits at the correction and stops at the end of the turn", () => {

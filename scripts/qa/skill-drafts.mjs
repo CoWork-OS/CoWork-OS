@@ -81,8 +81,11 @@ export default async function skillDrafts(context) {
     }
     const asked = messages.findLastIndex((message) => message.role === "user");
     const request = JSON.stringify(messages[asked]?.content ?? "");
-    if (!messages.slice(asked).some(({ role }) => role === "tool")) {
-      if (request.includes(READ_SALES)) return call("read_file", { path: "sales.csv" });
+    const answers = messages.slice(asked).filter(({ role }) => role === "tool").length;
+    // The first file is not there, so the record has a failed call too.
+    if (request.includes(READ_SALES) && answers < 2)
+      return call("read_file", { path: answers === 0 ? "old-sales.csv" : "sales.csv" });
+    if (answers === 0) {
       if (request.includes(ONE_DAY))
         return call("write_file", { path: "agenda.md", content: "# Workshop\n\nOne day.\n" });
     }
@@ -156,7 +159,8 @@ export default async function skillDrafts(context) {
   assert(written[0].includes("No, please use day.month.year dates in the report"));
   const [before, after] = JSON.parse(written[0]).at(-1).content.split(">>> The person typed");
   assert(after, "The record says where the correction came");
-  assert(before.includes(`Step: ${READ_SALES}\n- read_file: sales.csv\n`), "The first step's call");
+  assert(before.includes(`Step: ${READ_SALES}\n- read_file: old-sales.csv (failed: `), "Why it failed");
+  assert(before.includes("\n- read_file: sales.csv\n"), "The first step's other call");
   assert(!written[0].includes("North,120"), "What a tool returned stays out");
   await card()
     .getByText("From your correction: “No, please use day.month.year dates in the report”")

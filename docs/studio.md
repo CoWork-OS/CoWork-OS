@@ -217,6 +217,11 @@ You and the agents write to each other in one channel. Address one agent, severa
 same way, and a message for you is marked. If a selected recipient or shot disappears, resolve
 the missing selection before sending. A failed send keeps the original recipients with the draft.
 
+Paste a picture into the message box to send it along: up to five PNG, JPEG or WebP pictures of
+20 MB each, with or without text. Agents on this computer are told where the pictures are and open
+them like any other file. They are kept in `.cowork/uploads/` of the workspace. Agents on a server
+can't open them, and the line under the box says so.
+
 Drag the channel's left edge to change its width, or focus the edge and use the Left and Right
 arrow keys. Double-click it to go back to the normal width. CoWork OS remembers the width for all
 projects. In a narrow window the channel is a tab instead.

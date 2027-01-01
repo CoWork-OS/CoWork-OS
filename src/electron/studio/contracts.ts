@@ -29,6 +29,7 @@ import type {
   StudioJobInput,
   StudioMachine,
   StudioMessage,
+  StudioNewPicture,
   StudioNote,
   StudioOffer,
   StudioRemoteFiles,
@@ -249,6 +250,15 @@ export interface ProjectPort {
   /** Absolute path inside the workspace after resolving links. */
   projectPath(project: StudioProject): Promise<string>;
   pathInProject(project: StudioProject, relative: string): Promise<string>;
+  /** Keeps the pictures of a message in the workspace and answers their names. All or none. */
+  savePictures(
+    project: StudioProject,
+    messageId: string,
+    pictures: readonly StudioNewPicture[],
+  ): Promise<string[]>;
+  removePictures(project: StudioProject, messageId: string): Promise<void>;
+  /** Absolute paths, for the agents on this computer. */
+  picturePaths(project: StudioProject, messageId: string, names: string[]): Promise<string[]>;
   /** Serialize changes to the same project, including its optional media. Never nest. */
   exclusively<T>(projectId: string, change: () => Promise<T>): Promise<T>;
 }

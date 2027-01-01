@@ -747,6 +747,38 @@ html:root .film-studio .fs-composer-box > textarea::placeholder {
   color: var(--calm-text-muted);
 }
 
+html:root .film-studio .fs-composer-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--fs-2);
+  padding: var(--fs-2) 10px 0;
+}
+
+html:root .film-studio .fs-composer-pictures > li {
+  position: relative;
+}
+
+html:root .film-studio .fs-composer-pictures img {
+  display: block;
+  width: 72px;
+  height: 56px;
+  border: 1px solid var(--calm-border-strong);
+  border-radius: var(--calm-radius-item);
+  object-fit: cover;
+}
+
+/* On the picture's corner, and readable on any picture. */
+html:root .film-studio .fs-composer-pictures .fs-icon-button {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--calm-border-strong);
+  border-radius: 50%;
+  background: var(--calm-surface);
+}
+
 html:root .film-studio .fs-composer-tools {
   display: flex;
   align-items: center;

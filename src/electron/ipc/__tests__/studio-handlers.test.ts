@@ -100,6 +100,7 @@ const VALID: Record<StudioMethodName, Record<string, unknown>> = {
   "seats.remoteFiles": { ...film, seatId: "a" },
   "seats.pullFiles": { ...film, seatId: "a", paths: ["src/scene.py"], replace: false },
   "messages.send": { ...film, body: "Hello", toSeatIds: [], toEveryone: true },
+  "messages.picture": { ...film, messageId: "m", name: "picture-1.png", width: 320 },
   "messages.older": { ...film, beforeSeq: 12 },
   "claims.release": { ...film, claimId: "c" },
   "cuts.add": { ...film, shotId: null },
@@ -287,6 +288,9 @@ describe("requests to the Studio", () => {
     ["seats.pullFiles", { paths: ["a\u0000b"] }],
     ["messages.send", { body: "x".repeat(8_001) }],
     ["messages.send", { body: "  " }],
+    ["messages.send", { body: "", pictures: [] }],
+    ["messages.send", { pictures: Array.from({ length: 6 }, () => ({ data: "aGk=" })) }],
+    ["messages.send", { pictures: [{ data: "aGk=", path: "/etc/passwd" }] }],
     ["films.get", { filmId: "../film" }],
     ["rentals.rent", { capUsd: -1 }],
     ["rentals.rent", { hours: Number.POSITIVE_INFINITY }],
@@ -296,6 +300,11 @@ describe("requests to the Studio", () => {
       "Invalid Studio request",
     );
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it("takes a message that is only a picture", async () => {
+    const input = { ...VALID["messages.send"], body: "", pictures: [{ data: "aGk=" }] };
+    await expect(call("messages.send", input)).resolves.toBe("answer");
   });
 
   it.each([

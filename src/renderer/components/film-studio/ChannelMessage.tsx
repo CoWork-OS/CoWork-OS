@@ -10,10 +10,11 @@
  */
 import { memo, useMemo, useState, type MouseEvent } from "react";
 import { ArrowRight, Check, Reply } from "lucide-react";
-import type { StudioMessage, StudioSeat } from "../../../shared/studio";
+import { messageWords, type StudioMessage, type StudioSeat } from "../../../shared/studio";
 import { messagePieces, messagePreview } from "./crew-model";
 import { StudioMarkdown } from "./StudioMarkdown";
 import { formatClock } from "./format";
+import { PictureGrid } from "./PictureGrid";
 import { AgentName, Button, Chip, IconButton } from "./primitives";
 
 const NO_HANDLES: ReadonlySet<string> = new Set();
@@ -179,7 +180,16 @@ export const ChannelMessage = memo(function ChannelMessage({
         {message.replyToId && (
           <Answered message={answers} seats={seats} tabIndex={tabIndex} onShow={onShow} />
         )}
-        <LongText text={message.body} handles={handles} tabIndex={tabIndex} />
+        {message.body && <LongText text={message.body} handles={handles} tabIndex={tabIndex} />}
+        {message.pictures && (
+          <PictureGrid
+            filmId={message.filmId}
+            messageId={message.id}
+            pictures={message.pictures.map((name) => ({ id: name, name }))}
+            describe={() => "Open"}
+            tabIndex={tabIndex}
+          />
+        )}
         {delivery && <p className="fs-message-note">{delivery}</p>}
         {open && (
           <div className="fs-message-choices">
@@ -257,7 +267,7 @@ function Answered({
 }) {
   if (!message) return <p className="fs-message-note">Answers an earlier message</p>;
   const from = seats.find((seat) => seat.id === message.fromSeatId);
-  const line = messagePreview(message.body, 160);
+  const line = messagePreview(messageWords(message), 160);
   return (
     <button
       type="button"

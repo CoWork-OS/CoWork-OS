@@ -135,6 +135,13 @@ export const STUDIO_SCHEMA = `
   );
   CREATE UNIQUE INDEX IF NOT EXISTS idx_studio_messages_seq ON studio_messages(film_id, seq);
 
+  -- Its own table, so that it reaches an existing database without an ALTER.
+  CREATE TABLE IF NOT EXISTS studio_message_pictures (
+    message_id TEXT NOT NULL REFERENCES studio_messages(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    PRIMARY KEY (message_id, name)
+  );
+
   CREATE TABLE IF NOT EXISTS studio_deliveries (
     message_id TEXT NOT NULL REFERENCES studio_messages(id) ON DELETE CASCADE,
     seat_id TEXT NOT NULL REFERENCES studio_seats(id) ON DELETE CASCADE,

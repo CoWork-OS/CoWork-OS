@@ -36,6 +36,20 @@ export interface MessageNames {
   shotCode(shotId: string): string | undefined;
   /** First words of the message this one answers. */
   quote(messageId: string): string | undefined;
+  /** Where the agent finds the pictures of a message; null when it works on another computer. */
+  pictures(messageId: string): readonly string[] | null;
+}
+
+function bodyWithPictures(message: UnreadMessage, names: MessageNames): string {
+  const count = message.pictures?.length ?? 0;
+  if (count === 0) return message.body;
+  const files = names.pictures(message.id);
+  const what = count === 1 ? "a picture" : `${count} pictures`;
+  const them = count === 1 ? "it" : "them";
+  const note = files
+    ? `The director put ${what} into this message. Open ${them} to see ${them}:\n${files.map((file) => `- ${file}`).join("\n")}`
+    : `The director put ${what} into this message. You can't open ${them} on this server: ask the director to describe ${them} if you need to know more.`;
+  return message.body ? `${message.body}\n\n${note}` : note;
 }
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -116,7 +130,8 @@ export function formatMessages(
   if (only?.kind === "message" && only.fromSeatId === null && !only.replyToId) {
     // The person wrote to this agent alone or first: their words need no envelope.
     const shot = only.shotId ? names.shotCode(only.shotId) : undefined;
-    return shot ? `About shot ${shot}:\n${only.body}` : only.body;
+    const body = bodyWithPictures(only, names);
+    return shot ? `About shot ${shot}:\n${body}` : body;
   }
   const code = digest(messages.map((message) => message.id).join("\n")).slice(0, 8);
   const blocks = messages.map((message) => {
@@ -136,7 +151,7 @@ export function formatMessages(
       clockTime(message.createdAt),
       ...(quote ? [`in answer to "${oneLine(quote, 100)}"`] : []),
     ].join(", ");
-    return `[${code}] ${head}\n${message.body}\n[${code} end]`;
+    return `[${code}] ${head}\n${bodyWithPictures(message, names)}\n[${code} end]`;
   });
   const fromAgents = messages.some(includesOutsideText);
   return [

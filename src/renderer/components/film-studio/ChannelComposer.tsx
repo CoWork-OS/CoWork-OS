@@ -4,7 +4,8 @@
  * Who gets a message is chosen with the buttons above the text or by writing @name; the line
  * below always says whom it starts. At first that is whom the last message went to, and only
  * sending from this box changes it: a message from elsewhere must not turn a line for one agent
- * into one for everyone. What is typed is kept until it is sent (message-drafts.ts).
+ * into one for everyone. What is typed is kept until it is sent (message-drafts.ts), and so are
+ * pictures that are pasted into the text.
  *
  * Props: `draftKey` names the kept text. `target` is a message somebody asked to write: its
  * agents, shot and the message it answers go into the box, which takes the focus, and
@@ -17,6 +18,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent,
   type KeyboardEvent,
   type ReactNode,
   type SyntheticEvent,
@@ -42,6 +44,13 @@ import {
 import { shotsInOrder } from "./film-model";
 import { messageBoxes, useMessageBox, type MessageDraftText as Draft } from "./message-drafts";
 import { MediaAbilities } from "./MediaAbilities";
+import {
+  pastedFiles,
+  readPictures,
+  releasePictures,
+  takePictures,
+  type DraftPicture,
+} from "./message-pictures";
 import { AgentName, Button, IconButton, InlineError, Menu } from "./primitives";
 
 export interface ComposerTarget {
@@ -52,6 +61,7 @@ export interface ComposerTarget {
 }
 
 const NOBODY: Receivers = { everyone: false, seatIds: [] };
+const NO_PICTURES: readonly DraftPicture[] = [];
 
 export interface ChannelComposerProps {
   filmId: string;
@@ -107,7 +117,13 @@ export function ChannelComposer({
   const missingAgent =
     !only && !to.everyone && to.seatIds.some((id) => !seats.some((seat) => seat.id === id));
   const missingShot = !!draft.shotId && !shot;
-  const canSend = draft.body.trim() !== "" && receivers.length > 0 && !missingAgent && !missingShot;
+  const pictures = draft.pictures ?? NO_PICTURES;
+  const canSend =
+    (draft.body.trim() !== "" || pictures.length > 0) &&
+    receivers.length > 0 &&
+    !missingAgent &&
+    !missingShot;
+  const onServers = receivers.filter((seat) => seat.runtime.kind === "server");
 
   useEffect(() => {
     if (!target) return;
@@ -139,12 +155,13 @@ export function ChannelComposer({
     if (!canSend || pending) return;
     const sent = await messageBoxes.send(
       draftKey,
-      () =>
+      async () =>
         actions.request(`message-send:${draftKey}`, "messages.send", {
           filmId,
           body: draft.body.trim(),
           toSeatIds: only ? [only.id] : to.seatIds,
           toEveryone: !only && to.everyone,
+          ...(pictures.length > 0 ? { pictures: await readPictures(pictures) } : {}),
           ...(draft.shotId ? { shotId: draft.shotId } : {}),
           ...(draft.answers ? { replyToId: draft.answers.id } : {}),
         }),
@@ -233,6 +250,31 @@ export function ChannelComposer({
       event.preventDefault();
       void send();
     }
+  };
+
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = pastedFiles(event.clipboardData);
+    if (files.length === 0) return;
+    event.preventDefault();
+    if (pending) return;
+    const { pictures: added, problem } = takePictures(files, pictures.length);
+    if (added.length > 0) {
+      setDraft((current) => ({
+        ...current,
+        pictures: [...(current.pictures ?? []), ...added],
+        to: current.to ?? last ?? NOBODY,
+      }));
+    }
+    messageBoxes.fail(draftKey, problem);
+  };
+
+  const removePicture = (picture: DraftPicture) => {
+    setDraft((current) => ({
+      ...current,
+      pictures: current.pictures?.filter((entry) => entry !== picture),
+    }));
+    releasePictures([picture]);
+    fieldRef.current?.focus();
   };
 
   /** Moving the caret away from a name closes its list. */
@@ -344,6 +386,22 @@ export function ChannelComposer({
             ))}
           </ul>
         )}
+        {pictures.length > 0 && (
+          <ul className="fs-composer-pictures" aria-label="Pictures in this message">
+            {pictures.map((picture, index) => (
+              <li key={picture.id}>
+                <img src={picture.url} alt={`Picture ${index + 1}`} draggable={false} />
+                <IconButton
+                  size="sm"
+                  icon={X}
+                  label={`Remove picture ${index + 1}`}
+                  disabled={pending}
+                  onClick={() => removePicture(picture)}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
         <textarea
           ref={fieldRef}
           aria-label={only ? `Message to @${only.handle}` : "Message"}
@@ -367,6 +425,7 @@ export function ChannelComposer({
           onSelect={onSelect}
           onBlur={() => setMention(null)}
           onKeyDown={onKeyDown}
+          onPaste={onPaste}
         />
         <div className="fs-composer-tools">
           {!only && shots.length > 0 && (
@@ -422,6 +481,11 @@ export function ChannelComposer({
           ? "Review the removed selections before sending."
           : seats.length > 0 && describeSend(receivers)}
       </p>
+      {pictures.length > 0 && onServers.length > 0 && (
+        <p className="fs-composer-effect">
+          {`${onServers.map((seat) => `@${seat.handle}`).join(", ")} ${onServers.length === 1 ? "works" : "work"} on a server and can't see pictures.`}
+        </p>
+      )}
       {error && (
         <InlineError onDismiss={() => messageBoxes.clearError(draftKey)}>{error}</InlineError>
       )}

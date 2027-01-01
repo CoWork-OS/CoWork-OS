@@ -8,6 +8,7 @@ import * as path from "node:path";
 import {
   isShotCode,
   isFilmProject,
+  messageWords,
   STUDIO_LIMITS,
   STUDIO_MAC_GPU_CLAIM,
   type StudioProject,
@@ -253,7 +254,7 @@ async function inboxAnswer(
             : message.fromSeatId === null
               ? "the director"
               : `@${handles.get(message.fromSeatId) ?? "removed agent"}`;
-      return `- ${from}, ${clockTime(message.createdAt)}: ${oneLine(message.body, 160)}`;
+      return `- ${from}, ${clockTime(message.createdAt)}: ${oneLine(messageWords(message), 160)}`;
     });
     if (earlierLeft > 0) lines.push(`- and ${earlierLeft} more: call studio_inbox again`);
     parts.push(`You were already given:\n${lines.join("\n")}`);

@@ -62,6 +62,23 @@ class RegistryTests(unittest.TestCase):
             self.assertEqual(result["total"], 3)
             self.assertIn("off by default", result["sources"]["or"]["note"])
 
+    def test_portals_list_oregon_and_texas(self):
+        self.assertEqual({p["jurisdiction"] for p in registry.portals()},
+                         {"US-VT", "US-OR", "US-TX"})
+
+    def test_routine_refresh_keeps_imported_snapshots(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cache.json"
+            registry.refresh_all(cache, include_snapshots=True, fetched={
+                "ca": CA_CSV,
+                "or": snapshot("or", "Oregon Broker", "https://or.example"),
+                "tx": snapshot("tx", "Texas Broker", "https://tx.example"),
+            })
+            before = json.loads(cache.read_text())
+            result = registry.refresh_all(cache, fetched={"ca": CA_CSV})
+            self.assertEqual(result["total"], 5)
+            self.assertEqual(json.loads(cache.read_text()), before)
+
     def test_snapshot_pinned_and_sha256_checked(self):
         self.assertIn(registry.SNAPSHOT_COMMIT, registry.SNAPSHOT_URL)
         self.assertNotIn("/main/", registry.SNAPSHOT_URL)

@@ -75,9 +75,9 @@ SOURCES = {
 
 
 def portals() -> list[dict]:
-    """Registry sources that are searchable portals (no bulk export) -- surfaced to the operator."""
+    """Registry sources with an official search portal (no bulk export) -- surfaced to the operator."""
     return [{"key": k, "jurisdiction": s["jurisdiction"], "name": s["name"], "url": s["url"]}
-            for k, s in SOURCES.items() if s["format"] == "portal"]
+            for k, s in SOURCES.items() if s["format"] in ("portal", "snapshot")]
 
 # Field label -> substring to locate its column on the header row (robust to
 # year-to-year column shifts; the registry re-orders/adds columns between years).
@@ -363,7 +363,7 @@ def refresh_all(cache_path: Path, fetched: dict[str, str] | None = None,
     sources are ingested as broker records; portal sources contribute their URL for the operator
     (no bulk export exists) but no records. CA is processed first so it wins domain collisions.
     Third-party OR/TX snapshots are OFF by default and only downloaded (pinned + SHA-256
-    verified) when `include_snapshots` is true.
+    verified) when `include_snapshots` is true. Without it, records imported earlier are kept.
     """
     all_recs: list[dict] = []
     seen_domains: set[str] = set()
@@ -375,15 +375,19 @@ def refresh_all(cache_path: Path, fetched: dict[str, str] | None = None,
                                "url": src["url"], "records": 0,
                                "note": "searchable portal (no bulk export); operator/agent searches by name"}
             continue
-        if src["format"] == "snapshot" and not include_snapshots:
-            per_source[key] = {"jurisdiction": src["jurisdiction"], "format": "snapshot",
-                               "url": src["url"], "records": 0,
-                               "note": "snapshot off by default; pass --include-snapshots to import "
-                                       "the pinned, unverified OR/TX snapshot"}
-            continue
         used_url = src["url"]
         try:
-            if fetched is not None:
+            if src["format"] == "snapshot" and not include_snapshots:
+                # A routine refresh must not drop records the operator chose to import.
+                recs = [r for r in storage.read_json(cache_path, []) or []
+                        if r.get("source") == f"{key.upper()}-registry-snapshot"]
+                if not recs:
+                    per_source[key] = {"jurisdiction": src["jurisdiction"], "format": "snapshot",
+                                       "url": src["url"], "records": 0,
+                                       "note": "snapshot off by default; pass --include-snapshots to import "
+                                               "the pinned, unverified OR/TX snapshot"}
+                    continue
+            elif fetched is not None:
                 text = fetched.get(key)
                 if text is None:
                     raise RuntimeError("no source text supplied")

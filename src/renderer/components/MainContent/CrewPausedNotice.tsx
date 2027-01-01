@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Pause } from "lucide-react";
 import type { StudioSessionCrew } from "../../../shared/studio";
 import { studioRequest } from "../../state/film-studio-store";
+import { ipcErrorMessage } from "../../utils/ipc-error-message";
 import { NoticeActions, NoticeMessage, TaskNotice } from "../TaskNotice/TaskNotice";
 
 export function CrewPausedNotice({
@@ -20,7 +21,7 @@ export function CrewPausedNotice({
     setPending(true);
     setError(null);
     studioRequest("films.pause", { filmId: crew.filmId, paused: false })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : `${reason}`))
+      .catch((reason: unknown) => setError(ipcErrorMessage(reason)))
       .finally(() => setPending(false));
   };
   return (

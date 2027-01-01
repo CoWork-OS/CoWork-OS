@@ -1,6 +1,5 @@
 import type { LucideIcon } from "lucide-react";
 import {
-  Bot,
   Calendar,
   CircleCheck,
   Clock,
@@ -16,6 +15,7 @@ import {
   SquareTerminal,
   Wrench,
 } from "lucide-react";
+import { BotIcon } from "../BotGlyph";
 import { isBrowserToolName, isSkillToolName } from "../../utils/timeline-tool-labels";
 
 export type ActivityIconKind =
@@ -42,7 +42,7 @@ export type ActivityIconKind =
 export const ACTIVITY_ICON_STROKE = 1.75;
 
 export const ACTIVITY_ICONS: Record<ActivityIconKind, { icon: LucideIcon; label: string }> = {
-  agent: { icon: Bot, label: "Sub-agent activity" },
+  agent: { icon: BotIcon, label: "Sub-agent activity" },
   approval: { icon: CircleCheck, label: "Approved activity" },
   calendar: { icon: Calendar, label: "Calendar activity" },
   command: { icon: SquareTerminal, label: "Command activity" },

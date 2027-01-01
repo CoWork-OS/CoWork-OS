@@ -11548,7 +11548,6 @@ function MainContentComponent({
             </div>
           </div>
         </div>
-        <div className="footer-disclaimer">{agentContext.getMessage("disclaimer")}</div>
       </div>
 
       {showTaskDiagnostics && task && (

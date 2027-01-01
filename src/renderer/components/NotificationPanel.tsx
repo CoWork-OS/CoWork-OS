@@ -4,7 +4,7 @@ import { useState, useEffect, useId, useLayoutEffect, useRef, type ReactNode } f
 import { createPortal } from "react-dom";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
-import remarkGfm from "remark-gfm";
+import { remarkGfm } from "../utils/remark-gfm";
 import {
   AlertTriangle,
   Check,

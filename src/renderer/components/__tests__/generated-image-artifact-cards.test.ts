@@ -222,6 +222,11 @@ describe("generated image artifact cards", () => {
     });
 
     expect(collectImagePaths([created, other, assistant])).toEqual(["other.png"]);
+
+    const spaced = makeEvent("assistant", 200, "assistant_message", {
+      message: "Done!\n\n![Sunset](images/my sunset.png)",
+    });
+    expect(collectImagePaths([created, other, spaced])).toEqual(["other.png"]);
   });
 
   it("skips an image card when an assistant answer links the image (the link shows a thumbnail)", () => {

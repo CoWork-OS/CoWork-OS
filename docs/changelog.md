@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Let messages start agents on your plans.** In a [Studio](studio.md#let-messages-start-agents-on-your-plans) project, messages between agents can now start Claude Code, Codex, agents you added and models on a plan by themselves, so nobody waits for **Hand over**. Turn on **Messages start agents on your plans** on the **Crew** page. It is off by default, set for each project, and limited to 12 starts an hour for each agent; **Pause crew** holds it.
 - **Tick off the files you have read.** **Viewed** folds a file in **Diff**, Branch review and pull requests, and a count shows how far you are. When the file changes later, the tick goes and **Changed since** shows that it needs another look. The name of a file now stays in view while you scroll through it. See [Read changes beside the conversation](worktrees.md#read-changes-beside-the-conversation).
 - **Find text in the terminal.** Press **⌘F**, or **Ctrl+Shift+F** on Windows and Linux, with the cursor in the terminal, or click the magnifier. It starts at the newest match and marks the others, also in the output of processes the agent started. See [Find text in the terminal](terminal-tabs.md#find-text-in-the-terminal).
+- **Bring your own colors.** **Settings > Appearance** has color themes for light and dark mode, **High contrast** among them, and imports a VS Code color theme file, terminal colors included. See [Visual Theme System](features.md#visual-theme-system).
 - **Keep a draft for later.** Press **⌘S**, or **Ctrl+S** on Windows and Linux, in the message box to set aside what you are writing, files included, and send something else first. It waits above the message box, also after a restart. Press it again to bring the draft back, or to swap it with what you have written since. See [Keeping a draft for later](keyboard-shortcuts.md#keeping-a-draft-for-later).
 
 ### Changed
@@ -48,10 +49,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The line under the message box that said CoWork OS can make mistakes. The message box sits lower in its place.
 - The **Terminal** visual style. If you used it, CoWork now opens in Calm, with your color mode and accent color unchanged. The built-in terminal and shell commands work as before.
 
 ### Fixed
 
+- Answers show ranges such as 1~3 and 4~9 as written. Before, two single tildes in a line crossed out the words between them. Two tildes on each side still cross out.
+- Pictures and file links in answers work when the path has a space, as in `My Docs/report.docx`, and links to Windows paths such as `C:\Users` open. Before, the first showed as raw text and the second did nothing.
 - A permission rule for a command with `rm` covers only that exact command. Before, a rule for `rm notes.txt` also let your own agents, such as Codex, run `rm notes.txt -rf src` in Full access without asking. To allow other files too, write the rule for `rm` or `rm -f`.
 - A permission rule for a command no longer covers a second command on the next line. Before, a rule for `git status` also let an agent in Full access run `git status` with `killall Finder` below it, without asking.
 - The progress bar in Studio's **Review** moves while a cut that is only sound plays. It stood still at 0:00, because the player counted pictures.

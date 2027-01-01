@@ -1,4 +1,4 @@
-import { Bot } from "lucide-react";
+import { BotIcon } from "./BotGlyph";
 import type { ConnectedAgentKind, ConnectedAgentProgram } from "../../shared/connected-agents";
 import { BrandLogo } from "./llm-provider-icons";
 
@@ -26,5 +26,5 @@ export function AgentIcon({ program, size = 16 }: { program: ConnectedAgentKind;
   if (Object.hasOwn(AGENT_LOGOS, program)) {
     return <BrandLogo file={AGENT_LOGOS[program as ConnectedAgentProgram]} size={size} />;
   }
-  return <Bot className="llm-provider-icon" size={size} strokeWidth={1.5} aria-hidden="true" />;
+  return <BotIcon className="llm-provider-icon" size={size} strokeWidth={1.5} aria-hidden="true" />;
 }

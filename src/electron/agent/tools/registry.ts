@@ -408,7 +408,8 @@ import {
   refundCharge,
   type PendingCharge,
 } from "../../mcp/tool-costs";
-import { costPolicyForServer, isMeshyServerConfig } from "../../meshy/meshy-server";
+import { costPolicyForServer } from "../../mcp/server-cost-policy";
+import { isMeshyServerConfig } from "../../meshy/meshy-server";
 import { applyMeshyToolResult } from "../../meshy/meshy-tool-results";
 import { getMeshyService } from "../../meshy/meshy-service";
 import { getNumbatService } from "../../security/numbat";
@@ -3944,9 +3945,11 @@ export class ToolRegistry {
               pipeline.approvalSource === "semantic_review" ||
               pipeline.approvalSource === "workspace_policy" ||
               pipeline.approvalSource === "runtime_metadata",
-            // One approval covers one paid call in a game context: no saved rule, recurring
-            // approval or always-allowed app may answer it.
-            ...(gameSpendGate ? { noStandingApproval: true } : {}),
+            // One approval covers one paid call in a game context, or one change at a GPU cloud:
+            // no saved rule, recurring approval or always-allowed app may answer it.
+            ...(gameSpendGate || mcpCharge?.policy.askEveryTime
+              ? { noStandingApproval: true }
+              : {}),
             ...(opensApp
               ? {
                   appAccess: {

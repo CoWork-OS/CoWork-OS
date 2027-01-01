@@ -234,3 +234,53 @@
 [data-accent="coral"] {
   --swatch: #f46565;
 }
+
+/* Color themes: the same pictures, in the colors of each theme. */
+.color-themes .look-options + .look-options {
+  margin-top: 18px;
+}
+
+.color-theme {
+  position: relative;
+}
+
+.color-theme-name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.color-theme-remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--color-text-primary);
+  color: var(--color-bg-primary);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.color-theme:hover .color-theme-remove,
+.color-theme-remove:focus-visible {
+  opacity: 1;
+}
+
+.color-theme-hint {
+  max-width: 640px;
+  margin: 14px 0 0;
+  color: var(--color-text-muted);
+  font: 400 12px/1.5 var(--font-ui);
+}
+
+.color-theme-hint[data-failed] {
+  color: var(--color-error);
+}

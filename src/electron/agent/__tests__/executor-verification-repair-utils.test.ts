@@ -369,6 +369,18 @@ describe("answerLinksOutput", () => {
     expect(answerLinksOutput("[Brief](Northstar-brief.docx)", "Northstar-brief.docx")).toBe(true);
     expect(answerLinksOutput("Saved Northstar-brief.docx.", "Northstar-brief.docx")).toBe(false);
   });
+
+  it("matches a path with spaces, with or without angle brackets", () => {
+    for (const answer of [
+      "[Brief](/Users/a/My Docs/Q3 brief.docx)",
+      "[Brief](</Users/a/My Docs/Q3 brief.docx>)",
+      '[Brief](Q3 brief.docx "The brief")',
+      "[Brief](Q3%20brief.docx)",
+    ]) {
+      expect(answerLinksOutput(answer, "Q3 brief.docx"), answer).toBe(true);
+      expect(answerLinksOutput(answer, "Q4 brief.docx"), answer).toBe(false);
+    }
+  });
 });
 
 describe("isLocalizedCheckStepDescription", () => {

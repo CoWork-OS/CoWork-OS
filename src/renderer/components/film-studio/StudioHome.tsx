@@ -214,7 +214,7 @@ export function FilmCard({
         onClick={onOpen}
       />
       <div className="fs-film-pictures" aria-hidden="true">
-        {pickEvenly(shots, CARD_PICTURES).map((shot: StudioShot) => {
+        {cardShots(shots).map((shot) => {
           const progress = countedProgress(
             shot,
             snapshot ? progressOf(snapshot, shot.id) : undefined,
@@ -261,6 +261,16 @@ export function FilmCard({
     </li>
   );
 }
+
+/**
+ * The shots whose newest frames a film's card shows. One without a frames folder, such as the
+ * soundtrack, has none and would be a blank picture.
+ */
+export const cardShots = (shots: readonly StudioShot[]): StudioShot[] =>
+  pickEvenly(
+    shots.filter((shot) => shot.framesDir),
+    CARD_PICTURES,
+  );
 
 /** Up to `count` entries from all over the list, the first and the last included. */
 export function pickEvenly<T>(items: readonly T[], count: number): T[] {

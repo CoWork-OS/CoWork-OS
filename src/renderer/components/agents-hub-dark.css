@@ -4,7 +4,8 @@
    calm-theme.css; this does the same for every other theme, using the shared
    --color-* tokens so the page follows the platform's dark surfaces. */
 html:not(.theme-light):not(.visual-calm) .agents-panel,
-html:not(.theme-light):not(.visual-calm) .agents-studio {
+html:not(.theme-light):not(.visual-calm) .agents-studio,
+html.own-colors:not(.visual-calm) :is(.agents-panel, .agents-studio) {
   --agents-bg: var(--color-bg-primary);
   --agents-surface: var(--color-bg-glass);
   --agents-surface-strong: var(--color-bg-elevated);

@@ -24,7 +24,7 @@ import {
 import { AddFile, ItemForm } from "../ProjectWork";
 import { ShotDialog } from "../ShotDialog";
 import { ShotsTab } from "../ShotsTab";
-import { FilmCard, MachinesSummary, pickEvenly } from "../StudioHome";
+import { cardShots, FilmCard, MachinesSummary, pickEvenly } from "../StudioHome";
 import type { FilmPageContext, StudioTab } from "../studio-page";
 import {
   detectedShots,
@@ -356,6 +356,13 @@ describe("a soundtrack among the shots", () => {
     const html = renderToStaticMarkup(shotsTab(pageOf(snapshot), "shot-3"));
     expect(html).toContain('aria-label="Finished frames"');
     expect(html).not.toContain("Versions of");
+  });
+
+  it("is not among the pictures on the film's card", () => {
+    const codes = (shots: typeof snapshot.shots) => cardShots(shots).map((shot) => shot.code);
+    expect(codes(snapshot.shots)).toEqual(codes(base.shots));
+    expect(codes(snapshot.shots)).toHaveLength(5);
+    expect(codes([sound])).toEqual([]);
   });
 });
 

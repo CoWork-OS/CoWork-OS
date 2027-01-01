@@ -180,6 +180,33 @@ describe("AppearanceManager settings", () => {
     expect(AppearanceManager.loadSettings().typography).toEqual(typography);
   });
 
+  it("keeps color themes across unrelated saves and drops what is not a plain color", () => {
+    const night = {
+      id: "own-night",
+      name: "Night",
+      mode: "dark",
+      colors: {
+        background: "#101010",
+        sidebar: "#0a0a0a",
+        raised: "#202020",
+        text: "#eeeeee",
+        accent: "#88aaff",
+      },
+    } as const;
+    const colorThemes = { own: [night], light: "paper", dark: "own-night" };
+    AppearanceManager.saveSettings({ colorThemes });
+    AppearanceManager.saveSettings({ themeMode: "light" });
+    AppearanceManager.clearCache();
+    expect(AppearanceManager.loadSettings().colorThemes).toEqual(colorThemes);
+    const unsafe = { ...night, colors: { ...night.colors, text: "url(https://example.com)" } };
+    AppearanceManager.saveSettings({ colorThemes: { ...colorThemes, own: [unsafe] } });
+    expect(AppearanceManager.loadSettings().colorThemes).toEqual({
+      own: [],
+      light: "paper",
+      dark: null,
+    });
+  });
+
   it("enables wrapping for older typography preferences and ignores malformed values", () => {
     mocks.storedSettings = {
       themeMode: "system",

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Bot,
   Box,
   BookOpen,
   Briefcase,
@@ -57,6 +56,7 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
+import { BotIcon } from "../BotGlyph";
 import {
   SIDEBAR_ICONS_MAX_ITEMS,
   isSidebarIconId,
@@ -103,7 +103,7 @@ export const SIDEBAR_STRIP_ICONS: Record<SidebarIconId, LucideIcon> = {
   law: Scale,
   security: Shield,
   tools: Wrench,
-  robot: Bot,
+  robot: BotIcon,
   launch: Rocket,
   package: Box,
   travel: Plane,

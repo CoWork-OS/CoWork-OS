@@ -16,6 +16,7 @@ import { ComputerUseHelperRuntime } from "./helper-runtime";
 import { CuaSpaceClient } from "./cua-space/client";
 import { CuaSpaceProvider } from "./cua-space/provider";
 import { CuaSpaceSettingsManager, resolveCuaSpaceEndpoint } from "./cua-space/settings";
+import { LinuxDesktopProvider } from "./linux/provider";
 
 export interface ComputerUseProvider {
   getHelperPath(): string;
@@ -139,8 +140,15 @@ function resolveCuaSpaceProvider(): ComputerUseProvider | null {
   return cuaSpaceProvider.provider;
 }
 
+/** What controls the apps on this computer, whether or not a Cua Space is in use. */
+export function getLocalComputerUseProvider(): ComputerUseProvider {
+  return process.platform === "linux"
+    ? LinuxDesktopProvider.getInstance()
+    : ComputerUseHelperRuntime.getInstance();
+}
+
 export function getComputerUseProvider(): ComputerUseProvider {
-  return providerFactory?.() ?? resolveCuaSpaceProvider() ?? ComputerUseHelperRuntime.getInstance();
+  return providerFactory?.() ?? resolveCuaSpaceProvider() ?? getLocalComputerUseProvider();
 }
 
 export function setComputerUseProviderFactoryForTesting(

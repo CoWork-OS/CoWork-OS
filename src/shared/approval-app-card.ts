@@ -20,12 +20,13 @@ export interface AppAccessRequest {
   name: string;
   bundleId?: string;
   level: AppAccessLevel;
+  /** A warning the caller found itself, for an app the main process has no id for. */
+  sensitive?: SensitiveAppCategory;
   /** The agent's own words for why it needs the app. Shown in quotes, never used in a decision. */
   purpose?: string;
 }
 
 export interface ApprovalAppCard extends AppAccessRequest {
-  sensitive?: SensitiveAppCategory;
   /** What "Always allow" would cover, when the card offers it. */
   alwaysCovers?: string;
 }

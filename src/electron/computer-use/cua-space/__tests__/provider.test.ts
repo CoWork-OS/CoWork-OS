@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { CuaSpaceProvider } from "../provider";
-import type { CuaSpaceClientLike, CuaToolResult } from "../client";
+import { CuaToolError, type CuaSpaceClientLike, type CuaToolResult } from "../client";
 
 // 1x1 PNG with IHDR width=4, height=2 patched in.
 function fakePngBase64(width: number, height: number): string {
@@ -87,7 +87,27 @@ describe("CuaSpaceProvider", () => {
     expect(windows[1].framePoints).toEqual({ x: 10, y: 20, w: 800, h: 600 });
   });
 
-  it("captures a window via get_window_state and binds later clicks to the capture", async () => {
+  it("finds the front window of a Linux Space, which marks no app as active", async () => {
+    const { client } = makeClient({
+      ...WINDOW_HANDLERS,
+      list_apps: () =>
+        structured({
+          apps: [
+            { name: "Terminal", pid: 10, running: true, active: false },
+            { name: "Editor", pid: 42, running: true, active: false },
+          ],
+        }),
+      active_context: () => structured({ frontmost_window_id: 7 }),
+    });
+    const provider = new CuaSpaceProvider(client, "http://127.0.0.1:3211");
+    await expect(provider.getFrontmost()).resolves.toMatchObject({
+      appName: "Editor",
+      pid: 42,
+      windowId: 7,
+    });
+  });
+
+  it("captures a window via get_window_state and binds the next click to the capture", async () => {
     const png = fakePngBase64(1600, 1200);
     const { client, callTool } = makeClient({
       ...WINDOW_HANDLERS,
@@ -124,15 +144,33 @@ describe("CuaSpaceProvider", () => {
       captureHeight: 1200,
     });
     expect(press.pressed).toBe(true);
-    expect(callTool).toHaveBeenCalledWith("click", {
+    // The driver returns no element list unless it is asked for.
+    expect(callTool).toHaveBeenCalledWith(
+      "get_window_state",
+      expect.objectContaining({ tree_format: "elements", max_image_dimension: 0 }),
+    );
+    const click = {
       target: { kind: "window", pid: 42, window_id: 8 },
       x: 100,
       y: 50,
       button: "left",
       count: 1,
+    };
+    expect(callTool).toHaveBeenCalledWith("click", {
+      ...click,
       delivery_mode: "background",
       capture_id: "cap-1",
     });
+    // A capture is good for one action; sending it again would be refused.
+    await provider.mouseClick({
+      windowId: 8,
+      pid: 42,
+      x: 100,
+      y: 50,
+      captureWidth: 1600,
+      captureHeight: 1200,
+    });
+    expect(callTool).toHaveBeenLastCalledWith("click", { ...click, delivery_mode: "foreground" });
 
     // The secure field is excluded, leaving one unambiguous text input.
     const input = await provider.axFocusTextInput({ pid: 42, windowId: 8 });
@@ -212,21 +250,35 @@ describe("CuaSpaceProvider", () => {
     expect(press).toEqual({ pressed: false, reason: "cua_suspected_noop" });
   });
 
-  it("sends combinations through hotkey and single keys through press_key", async () => {
-    const { client, callTool } = makeClient({
-      press_key: () => structured({}),
-      hotkey: () => structured({}),
+  it("asks for visible control when the app takes no background clicks", async () => {
+    const { client } = makeClient({
+      click: () => {
+        throw new CuaToolError("click", "background_unavailable: no route");
+      },
     });
     const provider = new CuaSpaceProvider(client, "http://127.0.0.1:3211");
-    await provider.pressKeys({ pid: 42, keyCode: 8, modifiers: ["command"], windowId: 8 });
-    expect(callTool).toHaveBeenCalledWith("hotkey", {
-      keys: ["cmd", "c"],
-      target: { kind: "window", pid: 42, window_id: 8 },
+    const args = { windowId: 8, pid: 42, x: 1, y: 1, captureWidth: 10, captureHeight: 10 };
+    await expect(provider.axPressAtPoint(args)).resolves.toEqual({
+      pressed: false,
+      reason: "cua_background_unavailable",
     });
+  });
+
+  it("sends keys and combinations through press_key", async () => {
+    const { client, callTool } = makeClient({ press_key: () => structured({}) });
+    const provider = new CuaSpaceProvider(client, "http://127.0.0.1:3211");
+    await provider.pressKeys({ pid: 42, keyCode: 8, modifiers: ["command"], windowId: 8 });
+    expect(callTool).toHaveBeenCalledWith("press_key", {
+      key: "c",
+      modifiers: ["cmd"],
+      target: { kind: "window", pid: 42, window_id: 8 },
+      delivery_mode: "foreground",
+    });
+    const plain = { pid: 42, delivery_mode: "foreground" };
     await provider.pressKeys({ pid: 42, keyCode: 36 });
-    expect(callTool).toHaveBeenLastCalledWith("press_key", { key: "return", pid: 42 });
+    expect(callTool).toHaveBeenLastCalledWith("press_key", { key: "return", ...plain });
     await provider.pressKeys({ pid: 42, keyCode: 116 });
-    expect(callTool).toHaveBeenLastCalledWith("press_key", { key: "page_up", pid: 42 });
+    expect(callTool).toHaveBeenLastCalledWith("press_key", { key: "page_up", ...plain });
     await expect(provider.pressKeys({ pid: 42, keyCode: 999 })).rejects.toThrow(/key code 999/);
   });
 
@@ -311,7 +363,7 @@ describe("CuaSpaceProvider", () => {
   });
 
   it("moves the cursor in screenshot pixels with an exact window target", async () => {
-    const { client, callTool } = makeClient({ move_cursor: () => structured({}) });
+    const { client, callTool } = makeClient({ hover: () => structured({}) });
     const provider = new CuaSpaceProvider(client, "http://127.0.0.1:3211");
     await provider.mouseMove({
       windowId: 8,
@@ -321,10 +373,36 @@ describe("CuaSpaceProvider", () => {
       captureWidth: 100,
       captureHeight: 100,
     });
-    expect(callTool).toHaveBeenCalledWith("move_cursor", {
+    expect(callTool).toHaveBeenCalledWith("hover", {
       target: { kind: "window", pid: 42, window_id: 8 },
       x: 30,
       y: 40,
+      delivery_mode: "foreground",
+    });
+  });
+
+  it("drags through every point of the path", async () => {
+    const { client, callTool } = makeClient({ drag: () => structured({}) });
+    const provider = new CuaSpaceProvider(client, "http://127.0.0.1:3211");
+    await provider.mouseDrag({
+      windowId: 8,
+      pid: 42,
+      path: [
+        { x: 1, y: 2 },
+        { x: 30, y: 40 },
+        { x: 5, y: 60 },
+      ],
+      captureWidth: 100,
+      captureHeight: 100,
+    });
+    expect(callTool).toHaveBeenCalledWith("drag", {
+      target: { kind: "window", pid: 42, window_id: 8 },
+      path: [
+        [1, 2],
+        [30, 40],
+        [5, 60],
+      ],
+      delivery_mode: "foreground",
     });
   });
 
@@ -335,9 +413,12 @@ describe("CuaSpaceProvider", () => {
     await provider.scrollAtPoint({ ...base, scrollX: 0, scrollY: -3 });
     expect(callTool).toHaveBeenLastCalledWith("scroll", {
       target: { kind: "window", pid: 42, window_id: 8 },
+      x: 5,
+      y: 5,
       direction: "up",
       amount: 3,
       by: "line",
+      delivery_mode: "foreground",
     });
     await provider.scrollAtPoint({ ...base, scrollX: 500, scrollY: 2 });
     expect(callTool).toHaveBeenLastCalledWith(

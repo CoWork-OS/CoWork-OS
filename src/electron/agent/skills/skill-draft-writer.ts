@@ -51,7 +51,10 @@ export interface WrittenSkillDraft {
   check: string[];
 }
 
-export type SkillDraftAnswer = { draft: WrittenSkillDraft } | { rejected: string };
+/** `incomplete`: the answer stopped too early. It is not a no, so asking again can help. */
+export type SkillDraftAnswer =
+  | { draft: WrittenSkillDraft }
+  | { rejected: string; incomplete?: true };
 
 const NAME_MAX = 60;
 const WHEN_TO_USE_MAX = 200;
@@ -249,7 +252,6 @@ const CORRECTED = {
     "Example: after the correction “Too long, an offer is one page. And always put the client number on it.” a good answer is",
     JSON.stringify({
       save: true,
-      reason: "Both hold for every offer.",
       name: "Write an offer",
       when_to_use: "When the person asks for an offer to a client.",
       steps: ["Keep the offer to one page.", "Put the client number on the offer."],
@@ -265,13 +267,12 @@ const REPEATED: typeof CORRECTED = {
     "- the agent did the work right from the request. What the requests already say needs no skill",
   covered: "- a skill in the list already covers this work (name it in covered_by)",
   steps: "- steps: 1 to 5 short instructions",
-  // Without an example, a local model answered {"save": true, "reason": …} and stopped there.
+  // Without an example, a local model stopped before the name and the steps.
   example: [
     "",
     "Example: the person asks for a newsletter every month, and each time the agent first looks for the logo in the wrong folder and exports it without its styles. A good answer is",
     JSON.stringify({
       save: true,
-      reason: "The requests don't name the logo's place or the export option.",
       name: "Make the monthly newsletter",
       when_to_use: "When the person asks for the monthly newsletter.",
       steps: ["Take the logo from brand/logo.svg.", "Export it with `npm run mail -- --inline`."],
@@ -281,7 +282,10 @@ const REPEATED: typeof CORRECTED = {
   ],
 };
 
-/** `record` is `renderSkillDraftTrace` text after redaction. */
+/**
+ * `record` is `renderSkillDraftTrace` text after redaction. Only a no comes with a reason: a local
+ * model that gave one for a yes sometimes closed its answer right after that sentence.
+ */
 export function buildSkillDraftPrompt(input: {
   kind: SkillDraftTrace["kind"];
   record: string;
@@ -314,9 +318,8 @@ export function buildSkillDraftPrompt(input: {
     "- Say each thing once. Use the language the person writes in, also for name and when_to_use.",
     "- No passwords, keys or other secrets, no folders outside the project, no {{placeholders}}.",
     "",
-    "JSON fields:",
-    "- save: true or false",
-    "- reason: one sentence for your decision",
+    "JSON fields, all of them:",
+    "- save: true",
     `- name: at most ${NAME_MAX} characters, what the skill is for`,
     `- when_to_use: one sentence of at most ${WHEN_TO_USE_MAX} characters that tells an agent when to pick this skill. Name the concrete kind of work in the words the person used for it, such as “a sales report from a CSV file” and not “a document”: a later request is matched by these words`,
     words.steps,
@@ -328,6 +331,15 @@ export function buildSkillDraftPrompt(input: {
       ? [...block(SKILLS_TAG, existing.map((line) => `- ${line}`).join("\n")), ""]
       : []),
     ...block(RECORD_TAG, input.record),
+  ].join("\n");
+}
+
+/** The same question once more, after an answer that `parseSkillDraftAnswer` called incomplete. */
+export function askForWholeAnswer(prompt: string): string {
+  return [
+    prompt,
+    "",
+    "You answered this before, but the answer was not one whole JSON object with every field. Send the whole object.",
   ].join("\n");
 }
 
@@ -362,7 +374,7 @@ export function parseSkillDraftAnswer(
 ): SkillDraftAnswer {
   const answer = extractJsonValues(text, { maxResults: 1 })[0];
   if (!answer || typeof answer !== "object" || Array.isArray(answer)) {
-    return { rejected: "the answer was not a JSON object" };
+    return { rejected: "the answer was not a JSON object", incomplete: true };
   }
   const fields = answer as Record<string, unknown>;
   if (fields.save === false) return { rejected: "the model found nothing worth saving" };
@@ -376,7 +388,11 @@ export function parseSkillDraftAnswer(
   const parsed = answerSchema.safeParse(fields);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
-    return { rejected: `invalid ${issue?.path.join(".") || "answer"} (${issue?.code})` };
+    return {
+      rejected: `invalid ${issue?.path.join(".") || "answer"} (${issue?.code})`,
+      // Too long or too many is a whole answer.
+      ...(issue?.code === "too_big" ? {} : { incomplete: true }),
+    };
   }
   const clean = (value: string) => withoutPlaceholders(oneLine(value));
   const draft: WrittenSkillDraft = {

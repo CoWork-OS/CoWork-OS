@@ -17,7 +17,6 @@ const READ_SALES = "Read sales.csv";
 const SLOW_DRAFT_MS = 6_000;
 const REPORT = {
   save: true,
-  reason: "The date format holds for every report.",
   name: "Outline the weekly sales report",
   when_to_use: "Use when the person asks for the weekly sales report.",
   steps: [
@@ -38,6 +37,9 @@ const AGENDA = {
   watch_out: ["Keep a workshop to one day."],
   check: [],
 };
+
+/** A local model sometimes stops here. The app then asks once more. */
+const STOPPED_EARLY = { save: true, reason: "One day holds for every workshop." };
 
 async function until(read, explain) {
   for (let i = 0; i < 160; i += 1) {
@@ -72,7 +74,8 @@ export default async function skillDrafts(context) {
     const all = JSON.stringify(messages);
     if (all.includes(WRITER)) {
       written.push(all);
-      if (all.includes("agenda")) return JSON.stringify(AGENDA);
+      if (all.includes("agenda"))
+        return JSON.stringify(all.includes("You answered this before") ? AGENDA : STOPPED_EARLY);
       // As slow as a real model: the chat is done drawing the finished turn by then.
       return delay(SLOW_DRAFT_MS).then(() => ({
         role: "assistant",
@@ -223,6 +226,7 @@ export default async function skillDrafts(context) {
   const agenda = await start("Plan the agenda for our spring workshop");
   await send(`Not what I asked. ${ONE_DAY}`);
   await card().waitFor();
+  assert.equal(written.length, 3, "An answer that stopped early is asked for once more");
   assert(fs.existsSync(path.join(seeded.workspace.path, "agenda.md")), "The turn changed a file");
   await inOrder("the card after its files line", sent(ONE_DAY), files(), card());
   await card().scrollIntoViewIfNeeded();
@@ -237,7 +241,7 @@ export default async function skillDrafts(context) {
     sent("Add a lunch break"),
   );
   assert.equal(await card().count(), 1);
-  assert.equal(written.length, 2, "An ordinary message brings no second draft");
+  assert.equal(written.length, 3, "An ordinary message brings no second draft");
   await shot("7-next-turn");
   await button("Not now").click();
   await card().waitFor({ state: "detached" });

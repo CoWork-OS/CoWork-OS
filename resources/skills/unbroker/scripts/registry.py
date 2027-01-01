@@ -19,8 +19,10 @@ the only network call and can be bypassed by passing csv_text directly to refres
 from __future__ import annotations
 
 import csv
+import hashlib
 import datetime
 import io
+import json
 import re
 import urllib.request
 from pathlib import Path
@@ -35,6 +37,12 @@ _CA_CSV = "https://cppa.ca.gov/data_broker_registry/registry{year}.csv"
 _CA_FLOOR_YEAR = 2025
 DEFAULT_URL = _CA_CSV.format(year=_CA_FLOOR_YEAR)
 DROP_URL = "https://privacy.ca.gov/drop"
+# OR/TX snapshot is pinned to one reviewed commit and verified before parsing;
+# bump both together when intentionally adopting a newer snapshot.
+SNAPSHOT_COMMIT = "36db57cc0ef1490dfaa2f7afb7ec2886df8ea6f5"
+SNAPSHOT_SHA256 = "6ef56d354b4711b62b5d3ff3bee7acf9877fe078771b0e98b9e43687dda3a410"
+SNAPSHOT_URL = (f"https://raw.githubusercontent.com/gary23w/f-ck_data_brokers/{SNAPSHOT_COMMIT}/"
+                "src/fuck_data_brokers/data/brokers.json")
 USER_AGENT = "Mozilla/5.0 (compatible; unbroker/1.0; data opt-out)"
 
 
@@ -46,9 +54,9 @@ def ca_candidate_urls(today: datetime.date | None = None) -> list[str]:
 
 # Multi-source registry lane. Only California publishes a clean bulk CSV (with contact email +
 # CCPA-rights URL per broker) AND offers a one-shot deletion portal (DROP). Vermont, Oregon, and
-# Texas maintain registries too, but only as searchable PORTALS (no reliable bulk export) and with
-# no DROP-equivalent -- and they overlap CA heavily (CA is effectively the superset). So they are
-# wired as first-class portal sources (official URL surfaced to the operator) rather than scraped.
+# Texas maintain registries too, but only as searchable portals (no reliable bulk export) and with
+# no DROP-equivalent. VT is wired as a portal source (official URL surfaced to the operator).
+# OR/TX additionally have an opt-in, pinned third-party snapshot (off by default; see refresh_all).
 # Adding any state that later publishes a CSV is a one-line "format: csv" entry (the parser is
 # column-detection based, not CA-specific).
 SOURCES = {
@@ -57,19 +65,19 @@ SOURCES = {
     "vt": {"jurisdiction": "US-VT", "format": "portal", "has_drop": False,
            "url": "https://bizfilings.vermont.gov/online/DatabrokerInquire/",
            "name": "Vermont Data Broker Registry (Secretary of State)"},
-    "or": {"jurisdiction": "US-OR", "format": "portal", "has_drop": False,
+    "or": {"jurisdiction": "US-OR", "format": "snapshot", "snapshot_url": SNAPSHOT_URL, "has_drop": False,
            "url": "https://dfr.oregon.gov/business/licensing/data-broker-registry/Pages/index.aspx",
            "name": "Oregon Data Broker Registry (DCBS)"},
-    "tx": {"jurisdiction": "US-TX", "format": "portal", "has_drop": False,
+    "tx": {"jurisdiction": "US-TX", "format": "snapshot", "snapshot_url": SNAPSHOT_URL, "has_drop": False,
            "url": "https://texas-sos.appianportalsgov.com/data-broker-registry",
            "name": "Texas Data Broker Registry (Secretary of State)"},
 }
 
 
 def portals() -> list[dict]:
-    """Registry sources that are searchable portals (no bulk export) -- surfaced to the operator."""
+    """Registry sources with an official search portal (no bulk export) -- surfaced to the operator."""
     return [{"key": k, "jurisdiction": s["jurisdiction"], "name": s["name"], "url": s["url"]}
-            for k, s in SOURCES.items() if s["format"] == "portal"]
+            for k, s in SOURCES.items() if s["format"] in ("portal", "snapshot")]
 
 # Field label -> substring to locate its column on the header row (robust to
 # year-to-year column shifts; the registry re-orders/adds columns between years).
@@ -122,7 +130,9 @@ def _get(row: list[str], idx: int | None) -> str:
 
 
 def _build(row: list[str], cm: dict[str, int], jurisdiction: str = "US-CA",
-           has_drop: bool = True) -> dict | None:
+           has_drop: bool = True, seen_ids: set[str] | None = None) -> dict | None:
+    if seen_ids is None:
+        seen_ids = set()
     name = _get(row, cm.get("name"))
     website = _get(row, cm.get("website"))
     if not (name or website):
@@ -145,7 +155,7 @@ def _build(row: list[str], cm: dict[str, int], jurisdiction: str = "US-CA",
         notes += (" FCRA-regulated: some data is credit-reporting data with separate rules -- deletion "
                   "may be limited; a consumer report dispute/security-freeze may apply instead.")
     return {
-        "id": slug(name, website),
+        "id": _unique_id(slug(name, website), seen_ids),
         "name": name or _domain(website),
         "dba": dba or None,
         "category": "data_broker",
@@ -189,10 +199,11 @@ def parse(csv_text: str, jurisdiction: str = "US-CA", has_drop: bool = True) -> 
     header_i, cm = _find_colmap(rows)
     out: list[dict] = []
     seen: dict[str, int] = {}
+    seen_ids: set[str] = set()
     for row in rows[header_i + 1:]:
         if not any(c.strip() for c in row):
             continue
-        rec = _build(row, cm, jurisdiction, has_drop)
+        rec = _build(row, cm, jurisdiction, has_drop, seen_ids)
         if not rec:
             continue
         bid = rec["id"]
@@ -209,13 +220,115 @@ def parse(csv_text: str, jurisdiction: str = "US-CA", has_drop: bool = True) -> 
     return out
 
 
+def _unique_id(base: str, seen_ids: set[str]) -> str:
+    cand, n = base, 2
+    while cand in seen_ids:
+        cand = f"{base}-{n}"; n += 1
+    seen_ids.add(cand)
+    return cand
+
+
+def parse_snapshot(json_text: str, state: str) -> list[dict]:
+    """Parse the OR/TX records out of the F*ck Data Brokers snapshot (pure, offline).
+
+    Only state-registry records for `state` ("or"/"tx") are taken; platform and
+    other-state rows in the same file are ignored. Records keep their jurisdiction,
+    the official registry page and the snapshot capture date, and are labelled as a
+    dated snapshot rather than a live official export.
+    """
+    data = json.loads(json_text)
+    brokers = data.get("brokers") or {}
+    meta = (data.get("sources") or {}).get(state) or {}
+    jurisdiction = f"US-{state.upper()}"
+    out: list[dict] = []
+    seen: set[str] = set()
+    seen_ids: set[str] = set()
+    for key, row in brokers.items():
+        if not key.startswith(f"{state}-"):
+            continue
+        if "registry" not in (row.get("source") or ""):
+            continue
+        name = _norm(row.get("name") or "")
+        website = _norm(row.get("website") or "")
+        if not (name or website):
+            continue
+        if website and not website.startswith(("http://", "https://")):
+            website = f"https://{website}"
+        email = _norm(row.get("email") or "")
+        rights = _norm(row.get("rights_url") or "")
+        dom = _domain(website)
+        dedupe_key = f"{dom}|{slug(name, website)}" if dom else slug(name, website)
+        if dedupe_key in seen:
+            continue
+        seen.add(dedupe_key)
+        notes = (f"Registered {state.upper()} data broker, from a dated third-party snapshot "
+                 f"(captured {meta.get('captured') or 'unknown'}; official registry: "
+                 f"{meta.get('page') or ''}). No one-shot delete portal in {state.upper()}. "
+                 "The imported email and URL are UNVERIFIED: check the contact on the "
+                 "broker's own site first, and only then send a state-law deletion request. "
+                 "The snapshot is not a live official export.")
+        out.append({
+            "id": _unique_id(slug(name, website), seen_ids),
+            "name": name or dom,
+            "dba": None,
+            "category": "data_broker",
+            "priority": "long_tail",
+            "jurisdictions": [jurisdiction],
+            "search": {"method": "none", "url": website, "fetch": "none", "by": ["registry"]},
+            "optout": {
+                "method": "email" if email else ("web_form" if rights else "email"),
+                "url": rights or website or None,
+                "email": email or None,
+                "requires": {"profile_url": False, "email_verification": False, "captcha": False,
+                             "gov_id": False, "account": False, "phone_callback": False,
+                             "payment": False},
+                "inputs": ["full_name", "contact_email"],
+                "deletion": {
+                    "via": "email",
+                    "email": email or None,
+                    "url": rights or None,
+                    "kinds": ["ccpa", "generic"],
+                    "notes": "Unverified snapshot contact: check it on the broker's own site first (no one-shot portal).",
+                },
+                "fcra": False,
+                "est_processing_days": 45,
+                "notes": notes,
+            },
+            "source": f"{state.upper()}-registry-snapshot",
+            "confidence": "registry-snapshot",
+            "contact_unverified": True,
+            "last_verified": None,
+            "registry": {"jurisdiction": jurisdiction, "page": meta.get("page"),
+                         "captured": meta.get("captured"), "snapshot_url": SNAPSHOT_URL,
+                         "same_as": row.get("same_as")},
+        })
+    return out
+
+
 MIN_EXPECTED_CA = 100  # CA registry has ~500+; far fewer => wrong/empty file, warn
 
 
 def fetch(url: str = DEFAULT_URL, timeout: int = 60) -> str:
+    return fetch_bytes(url, timeout).decode("utf-8", errors="replace")
+
+
+def fetch_bytes(url: str, timeout: int = 60) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
-        return resp.read().decode("utf-8", errors="replace")
+        return resp.read()
+
+
+def verify_snapshot(data: bytes) -> str:
+    """Check the pinned snapshot's SHA-256 before parsing; return decoded text."""
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != SNAPSHOT_SHA256:
+        raise ValueError(f"snapshot SHA-256 mismatch: got {digest}, expected {SNAPSHOT_SHA256}")
+    return data.decode("utf-8", errors="replace")
+
+
+def ca_records(records: list[dict]) -> list[dict]:
+    """Only California records -- the ones a CA DROP request actually covers."""
+    return [r for r in records if "US-CA" in (r.get("jurisdictions") or [])]
 
 
 def _fetch_ca_latest() -> tuple[str, list[dict]]:
@@ -242,46 +355,68 @@ def refresh(cache_path: Path, url: str = DEFAULT_URL, csv_text: str | None = Non
             "cache_path": str(cache_path), "source_url": url}
 
 
-def refresh_all(cache_path: Path, fetched: dict[str, str] | None = None) -> dict:
+def refresh_all(cache_path: Path, fetched: dict[str, str] | None = None,
+                include_snapshots: bool = False) -> dict:
     """Multi-source refresh: pull every CSV source, dedupe across states by domain, cache.
 
     `fetched` optionally supplies {source_key: csv_text} to bypass the network (tests). CSV
     sources are ingested as broker records; portal sources contribute their URL for the operator
     (no bulk export exists) but no records. CA is processed first so it wins domain collisions.
+    Third-party OR/TX snapshots are OFF by default and only downloaded (pinned + SHA-256
+    verified) when `include_snapshots` is true. Without it, records imported earlier are kept.
     """
     all_recs: list[dict] = []
     seen_domains: set[str] = set()
+    seen_ids: set[str] = set()
     per_source: dict[str, dict] = {}
     for key, src in SOURCES.items():
-        if src["format"] != "csv":
+        if src["format"] == "portal":
             per_source[key] = {"jurisdiction": src["jurisdiction"], "format": "portal",
                                "url": src["url"], "records": 0,
                                "note": "searchable portal (no bulk export); operator/agent searches by name"}
             continue
         used_url = src["url"]
         try:
-            if fetched is not None:
+            if src["format"] == "snapshot" and not include_snapshots:
+                # A routine refresh must not drop records the operator chose to import.
+                recs = [r for r in storage.read_json(cache_path, []) or []
+                        if r.get("source") == f"{key.upper()}-registry-snapshot"]
+                if not recs:
+                    per_source[key] = {"jurisdiction": src["jurisdiction"], "format": "snapshot",
+                                       "url": src["url"], "records": 0,
+                                       "note": "snapshot off by default; pass --include-snapshots to import "
+                                               "the pinned, unverified OR/TX snapshot"}
+                    continue
+            elif fetched is not None:
                 text = fetched.get(key)
                 if text is None:
-                    raise RuntimeError("no CSV text supplied")
-                recs = parse(text, jurisdiction=src["jurisdiction"], has_drop=src["has_drop"])
+                    raise RuntimeError("no source text supplied")
+                recs = (parse_snapshot(text, key) if src["format"] == "snapshot"
+                        else parse(text, jurisdiction=src["jurisdiction"], has_drop=src["has_drop"]))
+            elif src["format"] == "snapshot":
+                used_url = src["snapshot_url"]
+                recs = parse_snapshot(verify_snapshot(fetch_bytes(used_url)), key)
             elif key == "ca":
                 used_url, recs = _fetch_ca_latest()   # newest-year-first with fallback
             else:
                 recs = parse(fetch(src["url"]), jurisdiction=src["jurisdiction"], has_drop=src["has_drop"])
         except Exception as exc:  # noqa: BLE001 - one source failing must not sink the rest
-            per_source[key] = {"jurisdiction": src["jurisdiction"], "format": "csv", "error": str(exc)}
+            per_source[key] = {"jurisdiction": src["jurisdiction"], "format": src["format"], "error": str(exc)}
             continue
         added = 0
         for r in recs:
             dom = _domain(r["search"]["url"])
-            if dom and dom in seen_domains:
+            dedupe_key = f"{dom}|{slug(r['name'], r['search']['url'])}" if dom else r["id"]
+            if dedupe_key in seen_domains:
                 continue
-            if dom:
-                seen_domains.add(dom)
+            seen_domains.add(dedupe_key)
+            if r["id"] in seen_ids:
+                r["id"] = _unique_id(r["id"], seen_ids)
+            else:
+                seen_ids.add(r["id"])
             all_recs.append(r)
             added += 1
-        entry = {"jurisdiction": src["jurisdiction"], "format": "csv", "url": used_url,
+        entry = {"jurisdiction": src["jurisdiction"], "format": src["format"], "url": used_url,
                  "parsed": len(recs), "added_after_dedupe": added,
                  "fcra": sum(1 for r in recs if (r.get("optout") or {}).get("fcra"))}
         if key == "ca" and len(recs) < MIN_EXPECTED_CA:

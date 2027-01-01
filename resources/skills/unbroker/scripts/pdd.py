@@ -390,12 +390,14 @@ def cmd_refresh_brokers(args) -> None:
            "note": "Live records have confidence=auto; verify their opt-out URL before acting."}
     if not getattr(args, "no_registry", False):
         try:
-            reg = registry.refresh_all(paths_mod.registry_cache_path())
+            reg = registry.refresh_all(paths_mod.registry_cache_path(),
+                                       include_snapshots=getattr(args, "include_snapshots", False))
             out["registry"] = {"total": reg["total"], "sources": reg["sources"],
                                "portals": reg["portals"],
                                "note": "Coverage lane worked via the CA DROP one-shot + CCPA email, "
-                                       "not the people-search scan. VT/OR/TX are search portals (no "
-                                       "bulk export); CA is the superset. See `drop` and `registry`."}
+                                       "not the people-search scan. VT is a search portal; OR/TX records "
+                                       "come from an opt-in snapshot (off by default, "
+                                       "--include-snapshots). See `drop` and `registry`."}
         except Exception as exc:  # noqa: BLE001 - registry pull is best-effort
             out["registry_error"] = str(exc)
     _out(out)
@@ -408,7 +410,9 @@ def cmd_registry(args) -> None:
               "note": "registry empty - run `refresh-brokers` (pulls the CA Data Broker Registry)"})
         return
     fcra = sum(1 for r in recs if (r.get("optout") or {}).get("fcra"))
-    out = {"registered_brokers": len(recs), "fcra_regulated": fcra,
+    ca = registry.ca_records(recs)
+    out = {"registered_brokers": len(ca), "cached_records": len(recs),
+           "snapshot_records": len(recs) - len(ca), "fcra_regulated": fcra,
            "source": "CA Data Broker Registry (CPPA, 2025)", "drop_url": registry.DROP_URL,
            "other_state_portals": registry.portals()}
     if args.search:
@@ -418,6 +422,8 @@ def cmd_registry(args) -> None:
         out["matches"] = [{"id": r["id"], "name": r["name"],
                            "email": (r.get("optout") or {}).get("email"),
                            "url": (r.get("optout") or {}).get("url"),
+                           "unverified": bool(r.get("contact_unverified")),
+                           "notes": (r.get("optout") or {}).get("notes"),
                            "fcra": (r.get("optout") or {}).get("fcra")} for r in hits[:args.limit]]
         out["match_count"] = len(hits)
     _out(out)
@@ -427,7 +433,7 @@ def cmd_drop(args) -> None:
     """The one-shot legal lever: CA DROP deletes from ALL registered brokers at once."""
     d = _require_subject(args.subject)
     dossier_mod.require_authorized(d)
-    reg = brokers_mod.load_registry_cache()
+    reg = registry.ca_records(brokers_mod.load_registry_cache())
     res = (d.get("residency_jurisdiction") or "US").upper()
     eligible = res.startswith("US-CA")
     if args.filed:
@@ -814,6 +820,9 @@ def build_parser() -> argparse.ArgumentParser:
                        help="pull the latest BADBOOL people-search list + the CA data broker registry")
     s.add_argument("--no-registry", dest="no_registry", action="store_true",
                    help="skip the CA registry pull (BADBOOL people-search only)")
+    s.add_argument("--include-snapshots", dest="include_snapshots", action="store_true",
+                   help="also import the pinned OR/TX third-party snapshot (off by default; "
+                        "contacts are unverified)")
     s.set_defaults(func=cmd_refresh_brokers)
 
     s = sub.add_parser("registry",

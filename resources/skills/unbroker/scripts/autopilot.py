@@ -233,7 +233,7 @@ def next_actions(dossier: dict, brokers_list: list[dict], cfg: dict,
 
     # 0b) DROP one-shot: for a CA resident, ONE request deletes from every registered
     # broker (the whole CA Data Broker Registry) -- the highest-leverage removal there is.
-    registry_recs = brokers_mod.load_registry_cache()
+    registry_recs = registry.ca_records(brokers_mod.load_registry_cache())
     residency = (dossier.get("residency_jurisdiction") or "US").upper()
     drop_filed = bool((dossier.get("preferences") or {}).get("drop_filed_at"))
     if registry_recs and residency.startswith("US-CA") and not drop_filed:

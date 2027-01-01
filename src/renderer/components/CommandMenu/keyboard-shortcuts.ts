@@ -236,6 +236,13 @@ const SHORTCUTS: readonly ShortcutDefinition[] = [
     keywords: ["history", "previous", "last prompt", "recall", "repeat", "again", "up arrow"],
   },
   {
+    id: "keep-draft",
+    title: "Keep the draft for later, bring it back, or swap the two",
+    keys: mod("⌘S", "Ctrl+S"),
+    where: "Composer",
+    keywords: ["save", "stash", "set aside", "park", "later", "message", "prompt"],
+  },
+  {
     id: "send-other-way",
     title: "While the agent works: send the other way (steer now, or after this run)",
     keys: mod("⌘Enter", "Ctrl+Enter"),

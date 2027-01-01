@@ -49,6 +49,20 @@ describe("composer draft bounds", () => {
       ).toBeNull();
     }
   });
+  it("keeps a picked agent with a message set aside from the new-task box, and no launch choices", () => {
+    const owner = { scope: "local" as const, workspaceId: "workspace", surface: "kept" as const };
+    const mention = { id: "agent-1", label: "QA", source: "agent", iconKey: "agent" } as const;
+    const draft = (taskId: string | null) =>
+      normalizeComposerDraft({
+        ...createEmptyComposerDraft({ ...owner, taskId }),
+        text: "@QA check this",
+        mentions: [{ spanId: "a", start: 0, end: 3, mention }],
+        connectorsOff: ["mail"],
+      });
+    expect(draft(null)?.mentions).toHaveLength(1);
+    expect(draft(null)).not.toHaveProperty("connectorsOff");
+    expect(draft("task-1")?.mentions).toHaveLength(0);
+  });
   it("restores selected roles only for the local new task and only over exact, visible labels", () => {
     const owner = { scope: "local" as const, workspaceId: "workspace" };
     const base = createEmptyComposerDraft(owner);

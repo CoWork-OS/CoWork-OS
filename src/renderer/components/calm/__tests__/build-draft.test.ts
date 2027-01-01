@@ -23,6 +23,7 @@ const ref = {
 
 function mockDraft(saved: ComposerDraft): BuildDraft {
   return {
+    owner: { scope: "local", workspaceId: saved.workspaceId, surface: "build" },
     draft: saved,
     draftKey: saved.draftKey,
     update: vi.fn(),

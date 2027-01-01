@@ -485,6 +485,9 @@ so.
 - One model is in memory at a time. It leaves memory after 15 minutes without a request, and
   comes back with the next one, which then takes a little longer. **Options > Free the memory**
   does it at once.
+- A task starts with a request of about 27,000 tokens. The model reads all of it before it
+  answers, so on a slower Mac the first step can take some minutes. CoWork OS waits up to ten
+  minutes for an answer.
 - It ends with CoWork OS, also if CoWork OS crashes. If the server itself crashes, it is started
   again; after three crashes in ten minutes CoWork OS stops trying and tells you.
 - Files are in the `local-models` folder of the app's data folder. **Settings > Storage** shows

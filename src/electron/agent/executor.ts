@@ -387,7 +387,11 @@ import {
   ProviderResponseError,
   type ProviderStopDiagnostic,
 } from "./llm/provider-outcome";
-import { isSmallLocalProvider, LOCAL_MODELS_PROVIDER } from "../../shared/local-models";
+import {
+  answerTimeoutMs,
+  isSmallLocalProvider,
+  LOCAL_MODELS_PROVIDER,
+} from "../../shared/local-models";
 import { localModels } from "../local-models";
 import { getOllamaEffectiveContextWindow } from "./llm/ollama-provider";
 import {
@@ -10744,7 +10748,7 @@ ${transcript}
           signal: requestAbort.signal,
           ...(onStreamProgress ? { onStreamProgress } : {}),
         }),
-        timeoutMs,
+        answerTimeoutMs(effectiveProvider.type, timeoutMs),
         operation,
         () => requestAbort.abort(),
       );

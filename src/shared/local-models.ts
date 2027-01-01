@@ -28,6 +28,13 @@ export const LOCAL_MODELS_PROVIDER = "this-computer" as const;
 export const isSmallLocalProvider = (providerType: string | undefined): boolean =>
   providerType === "ollama" || providerType === LOCAL_MODELS_PROVIDER;
 
+/**
+ * How long a task waits for one answer. A model on this computer can need minutes only to read a
+ * request (a plan is about 27,000 tokens) and sends nothing before the whole answer is there.
+ */
+export const answerTimeoutMs = (providerType: string | undefined, timeoutMs: number): number =>
+  providerType === LOCAL_MODELS_PROVIDER ? Math.max(timeoutMs, 10 * 60_000) : timeoutMs;
+
 export const LOCAL_MODEL_ID_PATTERN = /^[a-z0-9][a-z0-9.-]{0,79}$/;
 
 /** The model leaves memory after this long without a request. */

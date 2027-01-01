@@ -20,6 +20,10 @@ import { evaluateWorkspaceFilesystemAccess } from "../security/access-profile-pa
 export const SOURCE_CHANGED_NOTE = "source may have changed";
 const REPO_ENTRY_PREFIX = "repo-entry:";
 const ITEM_PREFIX = "memory:";
+/** Files looked up in one query when many change at once. */
+const FILES_PER_LOOKUP = 1_000;
+/** Longer paths are never saved as a source (`memorySources_track`). */
+const MAX_SOURCE_KEY = 2_048;
 /** Characters of a changed file the dream sees. */
 const DREAM_EXCERPT_CHARS = 1_500;
 
@@ -319,6 +323,41 @@ export class MemorySourceRecheckService {
     sources.delete(sourceId);
     if (sources.size === 0) this.flags.delete(memoryRef);
     this.stamp += 1;
+  }
+
+  /**
+   * Workspace files changed together. One query finds the few that memories came from; only
+   * those are read, one after another. Returns how many memories were flagged.
+   */
+  async onFilesChanged(input: {
+    workspaceId: string;
+    workspacePath: string;
+    relPaths: readonly string[];
+  }): Promise<number> {
+    const { workspaceId, workspacePath } = input;
+    let flagged = 0;
+    for (let at = 0; at < input.relPaths.length; at += FILES_PER_LOOKUP) {
+      const keys = input.relPaths
+        .slice(at, at + FILES_PER_LOOKUP)
+        .map(toPosix)
+        .filter((key) => key.length <= MAX_SOURCE_KEY);
+      const tracked = (await this.deps.run("memorySources_listTrackedFiles", [
+        workspaceId,
+        keys,
+      ])) as string[];
+      for (const relPath of tracked) {
+        try {
+          flagged += await this.onFileChanged({
+            workspaceId,
+            relPath,
+            absolutePath: path.join(workspacePath, relPath),
+          });
+        } catch (error) {
+          this.deps.log?.("A changed memory source could not be rechecked", error);
+        }
+      }
+    }
+    return flagged;
   }
 
   /**

@@ -79,6 +79,8 @@ export interface MachineServiceDeps {
   scanHostKey: (machine: GpuMachine) => Promise<SSHHostKeyScanResult>;
   settings: Pick<typeof GpuMachineSettingsManager, "list" | "get" | "trustHostKey">;
   rentalOfMachine?: (machineId: string) => StoredRental | undefined;
+  /** It only waits for its last work, and is then ended as the person agreed. */
+  isPastAgreedEnd?: (machineId: string) => boolean;
   /** Once per job, when its command ended and no new frames come. The crew tells the agent. */
   onJobEnded: (job: StudioJob) => void | Promise<void>;
   /** A machine or job changed state, was found idle, or frames were brought back. */
@@ -228,9 +230,16 @@ export class MachineService implements MachinePort, StudioPart {
     }
   }
 
+  /** New work would keep a paid machine past the end that was agreed for it. */
+  private startBlocked(machineId: string, rental: StoredRental | undefined): string | undefined {
+    const problem = this.startProblem(rental);
+    if (problem || !this.deps.isPastAgreedEnd?.(machineId)) return problem;
+    return "This machine is past its planned end and ends when its last work is over. To go on with it, the person has to move that end.";
+  }
+
   assertCanStart(machineId: string): void {
     this.requireMachine(machineId);
-    const problem = this.startProblem(this.deps.rentalOfMachine?.(machineId));
+    const problem = this.startBlocked(machineId, this.deps.rentalOfMachine?.(machineId));
     if (problem) throw new Error(problem);
   }
 
@@ -242,7 +251,7 @@ export class MachineService implements MachinePort, StudioPart {
     const { jobs, failingSince: _, ...view } = this.telemetry.view(machine);
     const rental = this.deps.rentalOfMachine?.(machine.id);
     const hourlyUsd = machineRate(machine, rental);
-    const startBlocked = this.startProblem(rental);
+    const startBlocked = this.startBlocked(machine.id, rental);
     return {
       id: machine.id,
       name: machine.name,

@@ -1049,7 +1049,9 @@ export class ServerAgentService implements ServerAgentPort, StudioPart {
     reviewId?: string,
   ): Promise<StudioPullResult> {
     const { project, machine, place } = await this.jobLocation(projectId, jobId);
-    return this.files.pull(project, machine, place, paths, replace, this.closing.signal, reviewId);
+    return this.links.activity.read(machine.id, () =>
+      this.files.pull(project, machine, place, paths, replace, this.closing.signal, reviewId),
+    );
   }
 
   private async whereIs(
@@ -1089,7 +1091,9 @@ export class ServerAgentService implements ServerAgentPort, StudioPart {
     reviewId?: string,
   ): Promise<StudioPullResult> {
     const { machine, place } = await this.whereIs(seat, film);
-    return this.files.pull(film, machine, place, paths, replace, this.closing.signal, reviewId);
+    return this.links.activity.read(machine.id, () =>
+      this.files.pull(film, machine, place, paths, replace, this.closing.signal, reviewId),
+    );
   }
 
   // ---- The pass of a turn --------------------------------------------------------------------

@@ -5,6 +5,8 @@ import { useStudioNow, type StudioActions } from "../../state/film-studio-store"
 import { formatDuration, formatUsd } from "./format";
 import {
   describePlannedEnd,
+  END_ON_TIME_LABEL,
+  END_ON_TIME_NOTE,
   endsItself,
   formatPlain,
   formatPrice,
@@ -32,10 +34,12 @@ export function RentalPlanDialog({
     hours: formatPlain((rental.endsAt - rental.requestedAt) / HOUR_MS),
     cap: rentalCapMissing(rental) ? "" : formatPlain(rental.capUsd),
     endWhenDone: rental.endWhenDone,
+    endOnTime: rental.endOnTime === true,
   }));
   const [hoursText, setHoursText] = useState(before.hours);
   const [capText, setCapText] = useState(before.cap);
   const [endWhenDone, setEndWhenDone] = useState(before.endWhenDone);
+  const [endOnTime, setEndOnTime] = useState(before.endOnTime);
   const [checked, setChecked] = useState(false);
   const key = `rental-plan:${rental.id}`;
   const focusProblem = useFocusProblem();
@@ -96,6 +100,7 @@ export function RentalPlanDialog({
       ...(hoursText === before.hours ? {} : { hours }),
       ...(capText === before.cap || cap === null ? {} : { capUsd: cap }),
       ...(endWhenDone === before.endWhenDone ? {} : { endWhenDone }),
+      ...(endOnTime === before.endOnTime ? {} : { endOnTime }),
     });
     if (answer.ok) onClose();
   };
@@ -133,7 +138,7 @@ export function RentalPlanDialog({
               : left > 0
                 ? paidLeft !== null
                   ? "The cost limit ends it earlier"
-                  : isLimit
+                  : isLimit || endOnTime
                     ? `Ends in ${formatDuration(left / 1_000)}`
                     : `Planned end in ${formatDuration(left / 1_000)}, not automatic`
                 : `Over for ${formatDuration(-left / 1_000)}`
@@ -191,11 +196,16 @@ export function RentalPlanDialog({
           </Button>
         </div>
       )}
+      {!isLimit && (!rental.recovered || endOnTime) && (
+        <Checkbox checked={endOnTime} onChange={setEndOnTime}>
+          {END_ON_TIME_LABEL}
+        </Checkbox>
+      )}
       {rental.canEndWhenDone !== false || endWhenDone ? (
         <Checkbox checked={endWhenDone} onChange={setEndWhenDone}>
           {rental.task
             ? "End it by itself after its session is over, when nothing is left to save"
-            : "End it by itself when all renders are over and every frame is here"}
+            : "End it by itself when all renders are over, every frame of their shots is here and no file is only there"}
         </Checkbox>
       ) : (
         <p className="fs-quiet">
@@ -209,7 +219,9 @@ export function RentalPlanDialog({
           ? "Check the provider for current charges and the scheduled stop."
           : rental.task
             ? "A session rented it, so CoWork OS ends it at the limit, whatever runs there. That needs CoWork OS open and this computer awake."
-            : describePlannedEnd(rental.cloud, rental.hourlyUsd)}
+            : endOnTime
+              ? END_ON_TIME_NOTE
+              : describePlannedEnd(rental.cloud, rental.hourlyUsd)}
       </p>
     </Dialog>
   );

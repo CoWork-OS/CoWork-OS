@@ -39,6 +39,8 @@ export interface AlertInput {
   countdowns: ReadonlyMap<string, { startedAt: number; endsAt: number }>;
   /** Machines that rest and were to end by themselves, and why they don't. */
   held: ReadonlyMap<string, { since: number; why: string }>;
+  /** Machines past the end at which CoWork OS was to end them, and what that waits for. */
+  late: ReadonlyMap<string, { why: string; endsAt?: number }>;
   /** The list of rentals could never be read, so it says nothing about what is rented. */
   unread: boolean;
   ends: (cloud: StudioCloudId) => { endsItself: boolean; capsSpend: boolean };
@@ -260,7 +262,7 @@ function openAlerts(entry: RentalEntry, input: AlertInput): Draft[] {
       detail: `${held.why} It costs ${dollars(rental.hourlyUsd)} an hour, and CoWork OS ends it in ${roughly(stopsAt - now)}, when its budget is used up. Save what you need before then, or end it now.`,
       at: held.since,
     });
-  } else if (held) {
+  } else if (held && !notes.endOnTime) {
     drafts.push({
       // It comes back every hour after it was dismissed, because the machine still costs money.
       key: `held:${held.since}:${Math.floor((now - held.since) / HOUR_MS)}`,
@@ -295,7 +297,10 @@ function openAlerts(entry: RentalEntry, input: AlertInput): Draft[] {
   const end = endsItself ? agreedEnd(rental, capsSpend) : rental.endsAt;
   // Warn at most 20 minutes in advance, and no earlier than halfway through a short plan.
   const warnAt = end - Math.min(SOON_MS, Math.max(0, Math.floor((end - rental.requestedAt) / 2)));
-  if (now >= end) {
+  const late = input.late.get(rental.id);
+  if (now >= end && notes.endOnTime && !late) {
+    // It is being looked at right now; the next moment ends it or says what that waits for.
+  } else if (now >= end) {
     const over = now - end;
     const spending = priceUnknown
       ? "Charges may continue at an unknown rate."
@@ -307,7 +312,11 @@ function openAlerts(entry: RentalEntry, input: AlertInput): Draft[] {
       kind: "rental_ending",
       title: `${rental.name} is past its planned end`,
       detail: `${spending} ${
-        endsItself ? `${label} should have ended it.` : `${label} does not end it by itself.`
+        late
+          ? lateText(late, now)
+          : endsItself
+            ? `${label} should have ended it.`
+            : `${label} does not end it by itself.`
       }`,
       at: end,
     });
@@ -319,7 +328,9 @@ function openAlerts(entry: RentalEntry, input: AlertInput): Draft[] {
       title: `${rental.name} reaches its planned end in ${roughly(end - now)}`,
       detail: endsItself
         ? `${label} ${capsSpend ? "erases" : "stops"} it then, even if a job still runs.`
-        : `${label} does not end it by itself, so it goes on costing money.`,
+        : notes.endOnTime
+          ? "CoWork OS ends it then and erases its disk, also the files that are only there. It waits for work that still runs."
+          : `${label} does not end it by itself, so it goes on costing money.`,
       at: warnAt,
     });
   }
@@ -351,4 +362,10 @@ function openAlerts(entry: RentalEntry, input: AlertInput): Draft[] {
     });
   }
   return drafts;
+}
+
+function lateText({ why, endsAt }: { why: string; endsAt?: number }, now: number): string {
+  return endsAt === undefined
+    ? `${why} CoWork OS ends it as soon as that is over. End it yourself if you don't need that.`
+    : `${why} If that does not change, CoWork OS ends it in ${roughly(endsAt - now)}.`;
 }

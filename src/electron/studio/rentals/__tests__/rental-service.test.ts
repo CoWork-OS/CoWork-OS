@@ -1303,7 +1303,239 @@ describe("ending", () => {
   });
 });
 
+describe("ending at the planned end", () => {
+  const atEnd = { hours: 2, endOnTime: true };
+  const late = async (service: ReturnType<World["window"]>) =>
+    (await service.rentals())[0].lateBecause;
+  async function pastEnd() {
+    const rented = await readyMachine(atEnd);
+    world.now = T0 + 2 * HOUR;
+    return rented;
+  }
+
+  it("ends an idle Lambda machine on which nothing was ever rendered", async () => {
+    const { service } = await readyMachine(atEnd);
+    world.left = [{ id: "files:film-1", files: 5693, example: "blender/readme" }];
+    expect(service.needsAwake()).toBe(true);
+    expect(service.openCost()).toMatchObject({ endNeedsApp: true });
+    expect(service.openCost()?.budgetNeedsApp).toBeUndefined();
+    world.now = T0 + 2 * HOUR - MINUTE;
+    await service.tick();
+    expect(world.lambda.count(TERMINATE)).toBe(0);
+    expect(service.alerts().find((alert) => alert.kind === "rental_ending")?.detail).toMatch(
+      /CoWork OS ends it then and erases its disk/,
+    );
+    world.now += MINUTE;
+    await service.tick();
+    expect(world.lambda.count(TERMINATE)).toBe(1);
+    await service.tick(true);
+    expect(world.store.only()).toMatchObject({ state: "ended", endedAt: world.now });
+  });
+
+  it("is off unless the person chose it, also for a rental of an earlier version", async () => {
+    const { service } = await readyMachine({ hours: 2 });
+    expect((await service.rentals())[0].endOnTime).toBeUndefined();
+    expect(service.needsAwake()).toBe(false);
+    world.now = T0 + 5 * HOUR;
+    await service.tick();
+    expect(service.isPastAgreedEnd("m1")).toBe(false);
+    expect(world.lambda.count(TERMINATE)).toBe(0);
+  });
+
+  it("ends one that is still starting, and keeps the choice over a restart", async () => {
+    const first = world.window();
+    await first.rent({ ...rentInput, hours: 0.17, endOnTime: true });
+    await first.close();
+    world.lambda.boot();
+    world.reachable = "no";
+    world.now = T0 + 11 * MINUTE;
+    await world.window().tick(true);
+    expect(world.lambda.count(TERMINATE)).toBe(1);
+  });
+
+  it.each<[string, () => void, RegExp]>([
+    [
+      "a job",
+      () => (world.unfinished.running = [{ id: "j", name: "render s1" } as StudioJob]),
+      /render s1 still runs/,
+    ],
+    ["an agent", () => (world.store.turns = [{ machineId: "m1" } as never]), /agent is still/],
+    [
+      "a command of someone else",
+      () => (world.active = [{ id: "cards", name: "Work on 1 card" }]),
+      /Work on 1 card/,
+    ],
+    ["a card", () => (world.busyAt = world.now), /card worked/],
+  ])("waits for %s as long as it takes, warns, and ends after it", async (_, work, why) => {
+    const { service } = await pastEnd();
+    work();
+    await service.tick();
+    world.now += 3 * HOUR;
+    if (world.busyAt) world.busyAt = world.now;
+    await service.tick();
+    expect(world.lambda.count(TERMINATE)).toBe(0);
+    expect(await late(service)).toMatch(why);
+    expect(service.isPastAgreedEnd("m1")).toBe(true);
+    expect(service.alerts()).toContainEqual(
+      expect.objectContaining({
+        kind: "rental_ending",
+        level: "urgent",
+        detail: expect.stringMatching(why),
+      }),
+    );
+    world.unfinished.running = [];
+    world.store.turns = [];
+    world.active = [];
+    world.busyAt = undefined;
+    await service.tick();
+    expect(world.lambda.count(TERMINATE)).toBe(1);
+  });
+
+  it("does not end it during an upload", async () => {
+    const { service } = await pastEnd();
+    await world.activity.write("m1", () => service.tick());
+    expect(world.lambda.count(TERMINATE)).toBe(0);
+    expect(await late(service)).toMatch(/copied/);
+    await service.tick();
+    expect(world.lambda.count(TERMINATE)).toBe(1);
+  });
+
+  it("does not end it while the person copies files from it, however long that takes", async () => {
+    const { service } = await pastEnd();
+    await world.activity.read("m1", async () => {
+      await service.tick();
+      world.now += HOUR;
+      await service.tick();
+    });
+    expect(world.lambda.count(TERMINATE)).toBe(0);
+    expect(await late(service)).toMatch(/copied from it/);
+    await service.tick();
+    expect(world.lambda.count(TERMINATE)).toBe(1);
+  });
+
+  it("waits for frames while they arrive, and half an hour after the last one", async () => {
+    const { service } = await pastEnd();
+    const missing = (same: number) => {
+      const sync = { state: "copying", same, total: 10, conflicts: [] };
+      world.unfinished.unsaved = [{ id: "j", name: "render s1", sync } as unknown as StudioJob];
+    };
+    missing(3);
+    await service.tick();
+    world.now += 29 * MINUTE;
+    missing(4);
+    await service.tick();
+    world.now += 29 * MINUTE;
+    await service.tick();
+    expect(world.lambda.count(TERMINATE)).toBe(0);
+    expect(service.alerts().find((alert) => alert.level === "urgent")?.detail).toMatch(
+      /Not all frames of render s1 are here\. .* ends it in 1 minute/,
+    );
+    world.now += MINUTE;
+    await service.tick();
+    expect(world.lambda.count(TERMINATE)).toBe(1);
+  });
+
+  it("gives a machine that does not answer half an hour, again after a sleep", async () => {
+    let wake = () => {};
+    const service = world.window({
+      onResume: (listener) => {
+        wake = listener;
+        return () => undefined;
+      },
+    });
+    await service.start();
+    await service.rent({ ...rentInput, ...atEnd });
+    world.lambda.boot();
+    await service.tick(true);
+    world.now = T0 + 2 * HOUR;
+    world.reachable = "no";
+    await service.tick();
+    world.now += 8 * HOUR;
+    wake();
+    await service.tick(true);
+    expect(world.lambda.count(TERMINATE)).toBe(0);
+    expect(await late(service)).toMatch(/can't read the machine/);
+    // Minute by minute: a longer jump would be another sleep.
+    for (let minute = 0; minute < 30; minute += 1) {
+      expect(world.lambda.count(TERMINATE)).toBe(0);
+      world.now += MINUTE;
+      await service.tick();
+    }
+    expect(world.lambda.count(TERMINATE)).toBe(1);
+    await service.close();
+  });
+
+  it("follows an end the person moves or takes back while the machine is read", async () => {
+    const { id } = await pastEnd();
+    const reading = pauseHere();
+    const service = world.window({
+      checkMachine: async () => {
+        await reading.wait();
+        return "yes";
+      },
+    });
+    const round = service.tick(true);
+    await reading.entered;
+    await service.update({ rentalId: id, hours: 3 });
+    reading.release();
+    await round;
+    expect(world.lambda.count(TERMINATE)).toBe(0);
+    await service.update({ rentalId: id, endOnTime: false });
+    world.now += 2 * HOUR;
+    await service.tick();
+    expect(world.lambda.count(TERMINATE)).toBe(0);
+    // It would end at once, which nobody expects of a changed plan.
+    await expect(service.update({ rentalId: id, endOnTime: true })).rejects.toThrow(/has passed/);
+    await service.update({ rentalId: id, endOnTime: true, hours: 5 });
+    world.now = T0 + 5 * HOUR;
+    await service.tick();
+    expect(world.lambda.count(TERMINATE)).toBe(1);
+  });
+
+  it("tells the crew that the machine ends then", async () => {
+    const { service } = await readyMachine(atEnd);
+    expect(service.forCrew("film-1", ["m1"])).toMatchObject([
+      { endsAt: T0 + 2 * HOUR, endedBy: "time" },
+    ]);
+  });
+
+  it("orders the end again while Lambda still runs it, and says when it takes long", async () => {
+    const { service } = await pastEnd();
+    world.lambda.terminateFails = true;
+    await service.tick();
+    await service.tick();
+    expect(world.lambda.count(TERMINATE)).toBe(2);
+    world.lambda.instances[0].status = "terminating";
+    await service.tick(true);
+    world.now += 11 * MINUTE;
+    await service.tick(true);
+    expect(world.store.only().state).toBe("ending");
+    expect(service.alerts()).toMatchObject([
+      { level: "urgent", title: "Render box is not ended yet" },
+    ]);
+  });
+});
+
 describe("ending when everything is done", () => {
+  it("says from the start what keeps it from ending, and nothing once it counts down", async () => {
+    const { service } = await readyMachine({ endWhenDone: true });
+    const why = async () => (await service.rentals())[0].notDoneBecause;
+    expect(await why()).toMatch(/No render whose frames/);
+    world.busyAt = world.now;
+    await service.tick();
+    expect(await why()).toMatch(/Work still goes on/);
+    world.now = T0 + 35 * MINUTE;
+    world.store.jobs = [doneJob("m1")];
+    world.left = [{ id: "files:film-1", files: 3, example: "sim/smoke.vdb" }];
+    await service.tick();
+    expect(await why()).toMatch(/3 files are only on the machine/);
+    world.left = [];
+    world.now += 6 * MINUTE;
+    await service.tick();
+    expect(kinds(service)).toContain("safe_to_end");
+    expect(await why()).toBeUndefined();
+  });
+
   async function workDone() {
     const { service, id } = await readyMachine({ endWhenDone: true });
     world.store.jobs = [doneJob(world.settings.machines[0].id)];
@@ -1905,6 +2137,18 @@ describe("Shadeform", () => {
     world.now += 10 * MINUTE;
     await service.tick(true);
     expect(service.alerts()).toEqual([]);
+  });
+});
+
+describe("a provider that ends machines itself", () => {
+  it("is not given a second planned end by CoWork OS", async () => {
+    await expect(
+      world.window().rent({
+        ...rentInput,
+        offerId: "runpod/anything",
+        endOnTime: true,
+      }),
+    ).rejects.toThrow("Runpod ends the machine at its planned end itself");
   });
 });
 

@@ -252,6 +252,29 @@ describe("project jobs", () => {
     expect(shown({ cloud: "runpod", capUsd: 20 }).card).not.toContain("used up");
   });
 
+  it("shows a planned end that CoWork OS carries out, and what an end waits for", () => {
+    const card = (change: Partial<StudioRental>) =>
+      words(draw(<RentalPlan rental={rentalWith(change)} />));
+    const dialog = (change: Partial<StudioRental>) =>
+      words(
+        draw(
+          <RentalPlanDialog rental={rentalWith(change)} actions={quietActions} onClose={noop} />,
+        ),
+      );
+    expect(card({})).toContain("not automatic");
+    expect(card({ endOnTime: true })).not.toContain("not automatic");
+    expect(card({ notDoneBecause: "No render has run on it." })).toContain(
+      "Ends when all frames are here. Not yet: No render has run on it.",
+    );
+    expect(card({ endOnTime: true, lateBecause: "render s1 still runs there." })).toContain(
+      "Not ended yet: render s1 still runs there.",
+    );
+    expect(dialog({})).toContain("Files that are only on it are lost.");
+    expect(dialog({})).toContain("Lambda does not end it by itself");
+    expect(dialog({ endOnTime: true })).toContain("it waits for that, warns you");
+    expect(dialog({ cloud: "runpod" })).not.toContain("End it at the planned end");
+  });
+
   it("keeps plan edits independent of frame completion in a non-film project", () => {
     const html = draw(
       <RentalPlanDialog
@@ -285,6 +308,18 @@ describe("machines page", () => {
     expect(text).toMatch(/Shadeform .*No key Connect/);
     expect(text).toContain("No new frames");
     preview("machines", page(html));
+  });
+
+  it("keeps the card of a machine that is past its end but still works", () => {
+    const data = machinesSnapshot();
+    data.machines = data.machines.map((machine) =>
+      machine.rentalId ? { ...machine, startBlocked: "It is past its planned end." } : machine,
+    );
+    data.rentals = [{ ...data.rentals[0], endOnTime: true, lateBecause: "render s1 still runs." }];
+    const text = words(view(live(data)));
+    expect(text).toContain("Mean load");
+    expect(text).toContain("Not ended yet: render s1 still runs.");
+    expect(text).not.toContain("Not yet:");
   });
 
   it("shows the unknown hourly price in the job picker", () => {

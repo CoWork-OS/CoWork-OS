@@ -23,8 +23,9 @@
 //   model      the local scripted model. `model.reply = ({ messages, tools }) => "text"` or a
 //              message with tool_calls, or a promise of a message to hold the answer back;
 //              `model.requests` lists what the app sent. `model.plan` is the text of the plan's
-//              one step: name the files it writes, or the step gets no tools for writing. While
-//              `model.refuse = { status, headers, body }` is set, every request gets that error
+//              one step, or a list with the text of each step: name the files a step writes, or it
+//              gets no tools for writing. While `model.refuse = { status, headers, body }` is set,
+//              every request gets that error
 //   relaunch() quits and starts the app again on the same profile; returns the new { page, app }.
 //              relaunch({ crash: true }) kills it at once instead, as a crash of the computer does;
 //              `whileClosed` runs before it starts again. Pass standby: true for a separate disposable profile.
@@ -91,15 +92,20 @@ export function readOptions(argv) {
   };
 }
 
-/** The assistant message for one request: a one-step plan, or whatever the steps file scripts. */
+/** The assistant message for one request: the plan, or whatever the steps file scripts. */
 export function answer(body, reply, plan = "Do the task.") {
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const tools = (body.tools ?? []).map((tool) => tool?.function?.name).filter(Boolean);
   if (JSON.stringify(messages).toLowerCase().includes("create an execution plan")) {
-    const step = { id: "1", description: plan, kind: "primary", status: "pending" };
+    const steps = [plan].flat().map((description, index) => ({
+      id: String(index + 1),
+      description,
+      kind: "primary",
+      status: "pending",
+    }));
     return {
       role: "assistant",
-      content: JSON.stringify({ description: plan, steps: [step] }),
+      content: JSON.stringify({ description: steps[0].description, steps }),
     };
   }
   const scripted = reply({ messages, tools });

@@ -430,6 +430,7 @@ import { sanitizeTimelinePayloadForStorage } from "./timeline-payload-sanitizer"
 import { deriveCanonicalTaskStatus, isTerminalTaskStatus } from "../../shared/task-status";
 import { createTimelineEmitter } from "./timeline-emitter";
 import { TaskExecutor } from "./executor";
+import { WORK_EVENT_TYPES, WORK_EVENTS_READ } from "./executor-skill-drafts";
 import {
   APPROVAL_GRANT_TTL_MS,
   APPROVAL_REQUEST_TIMEOUT_MS,
@@ -17563,6 +17564,11 @@ export class AgentDaemon extends EventEmitter {
       ["file_created", "artifact_created", "file_modified"],
       limit,
     );
+  }
+
+  /** What a task did, for the record of a skill draft: plan steps, tool calls and failures. */
+  getWorkEvents(taskId: string): TaskEvent[] {
+    return this.eventRepo.findByTaskIdAndTypes(taskId, [...WORK_EVENT_TYPES], WORK_EVENTS_READ);
   }
 
   /** Handoffs need the original delivery receipts and session markers. The compact work-session

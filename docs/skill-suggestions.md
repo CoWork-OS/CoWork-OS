@@ -59,9 +59,22 @@ The agent can also suggest a skill itself with its `skill_proposal` tool. That s
 
 ## How the draft is written
 
-The task's own model gets one extra request after the turn has ended. It sees a short record of the task: what you typed, the plan steps, the names of the tools with what they were pointed at, and short error messages. It does not see tool results, or the contents of files and pages. Passwords, keys and `<private>` text are removed first.
+The task's own model gets one extra request after the turn has ended. It sees a short record of the whole session, also after a restart:
 
-The model may answer that nothing here is worth saving, for example after one-off work or when an existing skill already covers it. Its draft is also checked in code. A draft with a secret, a path in your home folder or missing steps is dropped. If the request fails, you see nothing and the task stays finished.
+- what you typed, and where in the work you corrected the agent;
+- the tools the agent used, under the plan step they belong to, with what each was pointed at. A call that failed is marked, with the first line of its error. In a long session some calls of each step are left out, and in a very long one some steps.
+
+It does not see tool results, or the contents of files and pages. A script or a long text typed into a command is left out too. Passwords, keys and `<private>` text are removed first.
+
+A draft is meant to be short. It holds only what the agent would get wrong or have to ask you again: your rules, and commands, places and formats that stay the same. One rule is enough for a skill.
+
+The model may answer that nothing here is worth saving:
+
+- the correction only put a fact of this one task right, such as a date or a name;
+- the repeated work went right from the request alone;
+- a skill already covers it. After a correction this takes a skill of your own that already has the same rule. Skills that come with CoWork OS don't count, because they can't know your rules.
+
+The draft is also checked in code. One with a secret, a path in your home folder or no steps is dropped. If the request fails, you see nothing and the task stays finished.
 
 ## Turn it off
 
@@ -80,6 +93,6 @@ Drafts are JSON files in the project's `.cowork/skills/proposals` folder, and sa
 
 ## Tests
 
-`src/electron/agent/skills/__tests__/SkillDraftService.test.ts`, `skill-draft-triggers.test.ts` and `skill-draft-writer.test.ts` cover the rules, the writer and saving. `src/electron/ipc/__tests__/skill-draft-handlers.test.ts` covers who may decide, and `src/renderer/components/MainContent/__tests__/SkillDraftCard.test.tsx` the card. `scripts/qa/skill-drafts.mjs` tries it in the desktop app (see [Live Checks](live-checks.md)).
+`src/electron/agent/skills/__tests__/SkillDraftService.test.ts`, `skill-draft-triggers.test.ts` and `skill-draft-writer.test.ts` cover the rules, the writer and saving, and `src/electron/agent/__tests__/executor-skill-drafts.test.ts` the record of the work. `src/electron/ipc/__tests__/skill-draft-handlers.test.ts` covers who may decide, and `src/renderer/components/MainContent/__tests__/SkillDraftCard.test.tsx` the card. `scripts/qa/skill-drafts.mjs` tries it in the desktop app (see [Live Checks](live-checks.md)).
 
 For saved skills, `src/electron/agent/__tests__/executor-saved-skills.test.ts` covers which requests find one, `executor-skill-routing.test.ts` the plan, the steps and follow-ups, and `scripts/qa/saved-skill-use.mjs` a session in the desktop app.

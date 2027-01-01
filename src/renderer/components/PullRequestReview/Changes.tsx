@@ -366,6 +366,7 @@ export function Changes({
         <ViewedCount
           viewed={files.filter(({ path }) => stateOf(path) === "viewed").length}
           total={files.length}
+          partial={unread > 0}
         />
       </div>
       {unread > 0 && (

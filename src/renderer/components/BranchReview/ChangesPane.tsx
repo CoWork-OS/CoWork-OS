@@ -351,6 +351,7 @@ function ProjectChanges({ workspaceId, onClose, addToDraft }: ChangesProps) {
           <ViewedCount
             viewed={snapshot.paths.filter((_, i) => stateOf(i) === "viewed").length}
             total={snapshot.paths.length}
+            partial={snapshot.limited}
           />
         )}
         <p role="status" className={pending && !snapshot ? "loading-note" : undefined}>

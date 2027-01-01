@@ -460,6 +460,7 @@ export function CandidatePatch({
         <ViewedCount
           viewed={parts.filter((part) => stateOf(part) === "viewed").length}
           total={parts.length}
+          partial={patch.truncated}
         />
       </div>
       {searching && (

@@ -44,11 +44,21 @@ export function ViewedToggle({
 }
 
 /** How far the person is. Says nothing before the first tick. */
-export function ViewedCount({ viewed, total }: { viewed: number; total: number }) {
+export function ViewedCount({
+  viewed,
+  total,
+  partial,
+}: {
+  viewed: number;
+  total: number;
+  /** More files changed than are listed, so the person can't be done here. */
+  partial?: boolean;
+}) {
   if (!viewed) return null;
   return (
     <span className="br-viewed-count" role="status">
-      {viewed === total ? "All viewed" : `${viewed} of ${total} viewed`}
+      {viewed === total && !partial ? "All viewed" : `${viewed} of ${total} viewed`}
+      {partial && ", more not shown"}
     </span>
   );
 }

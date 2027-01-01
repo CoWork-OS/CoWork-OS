@@ -17,8 +17,13 @@ const isEntry = (value: unknown): value is Entry =>
 
 /** A short text that differs when the changed lines or the lines around them do. */
 export function patchMark(patch: string, ...more: string[]): string {
-  // Where a block starts moves with every edit above it, and says nothing about the block.
-  const text = [...more, patch.replace(/^@@ .*$/gm, "@@")].join("\n");
+  const lines = patch
+    // Only a committed new file has this line, and only what precedes another file a blank one.
+    .replace(/^new file mode 100644\n/, "")
+    .replace(/\n+$/, "")
+    // Where a block starts moves with every edit above it, and says nothing about the block.
+    .replace(/^@@ .*$/gm, "@@");
+  const text = [...more, lines].join("\n");
   let a = 0xdeadbeef;
   let b = 0x41c6ce57;
   for (let i = 0; i < text.length; i++) {

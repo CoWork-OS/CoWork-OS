@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { splitPatch } from "../../../shared/review-patch";
 import {
   MAX_KEPT_REVIEWS,
   patchMark,
@@ -31,6 +32,18 @@ describe("files the person has gone through", () => {
     expect(patchMark(patch, "renamed", "a.ts")).not.toBe(patchMark(patch, "renamed", "b.ts"));
     // A line of the file that looks like the start of a block is still a line of the file.
     expect(patchMark("+@@ -1 +1 @@")).not.toBe(patchMark("+@@ -2 +2 @@"));
+  });
+
+  it("gives a file the same mark before and after it is committed", () => {
+    const [pending] = splitPatch(
+      '\nNew file · a.ts\n--- /dev/null\n+++ "b/a.ts"\n@@ -0,0 +1,1 @@\n+one\n' +
+        '\nNew file · b.ts\n--- /dev/null\n+++ "b/b.ts"\n@@ -0,0 +1,1 @@\n+two\n',
+    );
+    const [committed] = splitPatch(
+      "diff --git a/a.ts b/a.ts\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/a.ts\n@@ -0,0 +1 @@\n+one\n",
+    );
+    expect(pending.title).toBe(committed.title);
+    expect(patchMark(pending.content)).toBe(patchMark(committed.content));
   });
 
   it("keeps a tick until the file changes, also after a restart", () => {

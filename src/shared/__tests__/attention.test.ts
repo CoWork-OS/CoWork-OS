@@ -220,10 +220,13 @@ describe("work someone else asked for", () => {
     ).toEqual(origin);
   });
 
-  it("does not name them on a branch the user made, or from a record it can't read", () => {
+  it("names them after the work went to another agent, which is a branch", () => {
     expect(
-      attentionOriginForTask(task("b", { agentConfig: dana, branchFromTaskId: "s" })).kind,
-    ).toBe("you");
+      attentionOriginForTask(task("b", { agentConfig: dana, branchFromTaskId: "s" })).label,
+    ).toBe("Asked by Dana on Slack");
+  });
+
+  it("does not name anyone from a record it can't read", () => {
     for (const gatewayRequester of [
       "Dana",
       { name: " ", channel: "slack" },

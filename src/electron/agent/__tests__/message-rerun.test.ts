@@ -262,10 +262,14 @@ describe("MessageRerunService", () => {
     expect(config?.startNote).toContain(JSON.stringify(changes.files[0]!.displayPath));
 
     // The next version doesn't inherit what was true for this one.
-    addTask({ id: "source", agentConfig: { startNote: "Old files" } as Any });
+    const gatewayRequester = { name: "Dana", channel: "slack" };
+    addTask({ id: "source", agentConfig: { startNote: "Old files", gatewayRequester } as Any });
     host.listChanges = async () => null;
     await run(request(FIRST_TURN_KEY));
-    expect(vi.mocked(host.startNew).mock.calls[1]![0].agentConfig?.startNote).toBeUndefined();
+    const again = vi.mocked(host.startNew).mock.calls[1]![0].agentConfig;
+    expect(again?.startNote).toBeUndefined();
+    // Dana, who asked in a chat, waits for the original and not for an edited version.
+    expect(again?.gatewayRequester).toBeUndefined();
   });
 
   it("doesn't pass off a prompt someone else wrote, or an old goal, as the new message", async () => {

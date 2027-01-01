@@ -11,6 +11,8 @@ export interface MessageDraftText {
   body: string;
   /** Null until the person chooses or starts to write: then whom the last message went to. */
   to: Receivers | null;
+  /** The person chose `to` with the buttons, so names in the text take nobody out of it. */
+  chosen?: boolean;
   pictures?: DraftPicture[];
   shotId?: string;
   answers?: Pick<StudioMessage, "id" | "body">;

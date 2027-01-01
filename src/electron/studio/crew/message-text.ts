@@ -80,10 +80,29 @@ export function jobEndNotice(job: StudioJob): Parameters<CrewPort["system"]>[0] 
   };
 }
 
+/**
+ * A finished job with only some frames of its range. Only the first and the last frame are known, so
+ * a job for frames 125, 165 and 250 looks like one that stopped early; its command ended well.
+ */
+export function pickedFrames(
+  job: StudioJob,
+): { done: number; start: number; end: number } | undefined {
+  const { frames, framesDone: done } = job;
+  if (job.state !== "finished" || !frames || !done) return undefined;
+  return done < frames.end - frames.start + 1
+    ? { done, start: frames.start, end: frames.end }
+    : undefined;
+}
+
 function describeEndedJob(job: StudioJob): string {
   const name = `The ${job.frames ? "render" : "job"} "${job.name}" on ${job.machineName}`;
   const total = job.frames ? job.frames.end - job.frames.start + 1 : 0;
-  const frames = total > 0 ? ` ${job.framesDone ?? 0} of ${total} frames are done.` : "";
+  const picked = pickedFrames(job);
+  const frames = picked
+    ? ` ${picked.done} of the frames ${picked.start} to ${picked.end} ${picked.done === 1 ? "is" : "are"} there. That is complete if the job was to draw only some of them.`
+    : total > 0
+      ? ` ${job.framesDone ?? 0} of ${total} frames are done.`
+      : "";
   switch (job.state) {
     case "finished":
       return `${name} is over.${frames}`;
@@ -92,6 +111,11 @@ function describeEndedJob(job: StudioJob): string {
     default:
       return `${name} did not finish${job.exitCode === undefined ? "" : ` (exit code ${job.exitCode})`}.${frames} Its log says why.`;
   }
+}
+
+/** Sent to several agents at once, so it says how they avoid doing the same work twice. */
+export function machineOpenedText(machineName: string): string {
+  return `The GPU machine "${oneLine(machineName, 60)}" is ready and open to the crew now. The Studio status shows it and when it ends. Before you prepare or start anything on it, look at what the others reserved and reserve your own part. If you have no work for it, end your turn without an answer.`;
 }
 
 function stableId(text: string): string {
@@ -125,9 +149,11 @@ export function formatMessages(
   seatId: string,
   messages: readonly UnreadMessage[],
   names: MessageNames,
+  // A turn begins with the person's words. What a tool returns could come from anyone.
+  inTool = false,
 ): string {
   const only = messages.length === 1 ? messages[0] : undefined;
-  if (only?.kind === "message" && only.fromSeatId === null && !only.replyToId) {
+  if (!inTool && only?.kind === "message" && only.fromSeatId === null && !only.replyToId) {
     // The person wrote to this agent alone or first: their words need no envelope.
     const shot = only.shotId ? names.shotCode(only.shotId) : undefined;
     const body = bodyWithPictures(only, names);

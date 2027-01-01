@@ -1190,9 +1190,23 @@ describe("studio_wait", () => {
       { filmId: "film", body: "Stop and look", toSeatIds: [b.id], toEveryone: false },
       permitFor,
     );
-    expect((await waiting).text).toBe("Stop and look");
+    expect((await waiting).text).toContain("Stop and look");
     expect(f.sent).toHaveLength(0);
   });
+
+  it.each(["studio_wait", "studio_inbox"] as const)(
+    "%s says that a message is the director's",
+    async (tool) => {
+      const b = await f.seat("opus", CLAUDE_CODE, "working");
+      await f.crew.sendMessage(
+        { filmId: "film", body: "Stop the draft", toSeatIds: [b.id], toEveryone: false },
+        permitFor,
+      );
+      const input = tool === "studio_wait" ? { seconds: 60 } : {};
+      const { text } = await f.crew.call({ seatId: b.id, tool, input });
+      expect(text).toMatch(/\[(\w{8})\] From the director to you, .*\nStop the draft\n\[\1 end\]/);
+    },
+  );
 
   it("ends when CoWork closes", async () => {
     const b = await f.seat("opus", CLAUDE_CODE, "working");
@@ -1200,6 +1214,52 @@ describe("studio_wait", () => {
     await pass(100);
     await f.crew.close();
     expect((await waiting).text).toContain("closing");
+  });
+});
+
+describe("a machine that was opened to the crew", () => {
+  const open = () => f.crew.machineOpened("film", "Lambda 1");
+
+  it("is told to an idle agent, which starts, and to one that waits for messages", async () => {
+    const light = await f.seat("light");
+    const opus = await f.seat("opus", CLAUDE_CODE, "working");
+    const waiting = f.crew.call({
+      seatId: opus.id,
+      tool: "studio_wait",
+      input: { seconds: 60 },
+    });
+    await pass(100);
+    await open();
+    expect((await waiting).text).toContain('"Lambda 1" is ready and open to the crew');
+    await pass(3_000);
+    expect(f.woken).toEqual([expect.objectContaining({ taskId: light.taskId, permit: null })]);
+    expect(f.woken[0].text).toContain("reserve your own part");
+  });
+
+  it("starts nobody during a pause, over the hourly limit, on a plan or before a first task", async () => {
+    const light = await f.seat("light");
+    const opus = await f.seat("opus", CLAUDE_CODE);
+    const fresh = await f.crew.addSeat(
+      { filmId: "film", handle: "fresh", role: "", runtime: PROVIDER, firstMessage: "" },
+      permitFor,
+    );
+    f.setFilm({ paused: true });
+    await open();
+    await pass(5_000);
+    expect(f.woken).toEqual([]);
+
+    for (let i = 0; i < STUDIO_LIMITS.wakesPerHour; i++) f.sql.recordWake(light.id, Date.now());
+    f.setFilm({ paused: false });
+    f.crew.filmChanged("film");
+    await pass(5_000);
+    expect(f.woken).toEqual([]);
+    expect(f.created).toEqual([]);
+    // It is not lost: each gets it with its next turn.
+    expect(f.sql.waitingCounts("film")).toMatchObject({
+      [light.id]: 1,
+      [opus.id]: 1,
+      [fresh.id]: 0,
+    });
   });
 });
 

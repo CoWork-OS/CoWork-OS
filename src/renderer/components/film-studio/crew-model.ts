@@ -481,6 +481,87 @@ export function addressedHandles(text: string): string[] {
   ];
 }
 
+/** Agents of the crew named in a text, in the crew's order. Names in code and links don't count. */
+function namedSeats(text: string, seats: readonly StudioSeat[]): StudioSeat[] {
+  const handles = new Set(seats.map((seat) => seat.handle));
+  const named = new Set(
+    messagePieces(text.toLowerCase(), handles)
+      .filter((piece) => piece.kind === "mention")
+      .map((piece) => piece.text.slice(1)),
+  );
+  return seats.filter((seat) => named.has(seat.handle));
+}
+
+/** What an edit put into the text, also in place of something else. */
+function insertedText(before: string, after: string): string {
+  let start = 0;
+  while (start < before.length && before[start] === after[start]) start += 1;
+  let end = 0;
+  const most = Math.min(before.length, after.length) - start;
+  while (end < most && before.at(-1 - end) === after.at(-1 - end)) end += 1;
+  return after.slice(start, after.length - end);
+}
+
+interface ReceiverChoice {
+  now: Receivers;
+  /** The person chose them with the buttons. Names in the text then only add agents. */
+  chosen: boolean;
+  seats: readonly StudioSeat[];
+}
+
+const addReceivers = (now: Receivers, added: readonly StudioSeat[]): Receivers =>
+  now.everyone
+    ? now
+    : { everyone: false, seatIds: [...new Set([...now.seatIds, ...added.map((seat) => seat.id)])] };
+
+/**
+ * Who gets the message once `seat` was named behind `before`. A name at the start says who the
+ * message is for, in place of whom the last one went to. Any other name adds its agent.
+ */
+export function receiversWithName(
+  { now, chosen, seats }: ReceiverChoice,
+  seat: StudioSeat,
+  before: string,
+): Receivers {
+  if (chosen || !isAddress(before)) return addReceivers(now, [seat]);
+  return addReceivers({ everyone: false, seatIds: [] }, [...namedSeats(before, seats), seat]);
+}
+
+/** Who gets the message after its text was typed on, pasted into or replaced as a whole. */
+export function receiversAfterEdit(
+  choice: ReceiverChoice,
+  before: string,
+  after: string,
+  caret: number,
+): Receivers {
+  const { now, chosen, seats } = choice;
+  const inserted = insertedText(before, after);
+  if (inserted.length <= 1) {
+    // A name typed to its end counts like one from the list.
+    const ended = after.length > before.length && /[\s,.:;!?)]/.test(after[caret - 1] ?? "");
+    const typed = ended ? mentionAt(after, caret - 1) : null;
+    const seat = typed && seats.find((entry) => entry.handle === typed.query);
+    return typed && seat ? receiversWithName(choice, seat, after.slice(0, typed.from)) : now;
+  }
+  const old = new Set(namedSeats(before, seats));
+  const added = namedSeats(after, seats).filter((seat) => !old.has(seat));
+  const start = addressedHandles(after);
+  if (chosen || !added.some((seat) => start.includes(seat.handle))) return addReceivers(now, added);
+  const addressed = seats.filter((seat) => start.includes(seat.handle));
+  return addReceivers({ everyone: false, seatIds: [] }, [...addressed, ...added]);
+}
+
+/** "@light is named, but does not get this message." Empty when everybody named gets it. */
+export function describeLeftOut(
+  text: string,
+  seats: readonly StudioSeat[],
+  receivers: readonly StudioSeat[],
+): string {
+  const left = namedSeats(text, seats).filter((seat) => !receivers.includes(seat));
+  if (left.length === 0) return "";
+  return `${handleNames(left)} ${left.length === 1 ? "is named, but does" : "are named, but do"} not get this message.`;
+}
+
 // ---- Reservations ----------------------------------------------------------------------------
 
 /** `shot:s3` as "s3", `path:src/scene.py` as "src/scene.py", `mac-gpu` in words. */

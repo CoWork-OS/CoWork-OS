@@ -1107,6 +1107,25 @@ export function shotFrameCount(shot: Pick<StudioShot, "frameStart" | "frameEnd">
   return Math.max(0, shot.frameEnd - shot.frameStart + 1);
 }
 
+/**
+ * How long the film is, in frames. A try of a part of a shot, such as `s1-test` with frames 120-269
+ * of `s1`, is a shot of its own in the list but adds no time. Frame numbers alone can't tell: in
+ * many films every shot starts at frame 0, so a short shot always lies "inside" a longer one. The
+ * code therefore has to name the other shot, too.
+ */
+export function filmFrameCount(
+  shots: readonly Pick<StudioShot, "code" | "frameStart" | "frameEnd">[],
+): number {
+  const isPart = (shot: (typeof shots)[number]) =>
+    shots.some(
+      (whole) =>
+        (shot.code.startsWith(`${whole.code}-`) || shot.code.startsWith(`${whole.code}_`)) &&
+        shot.frameStart >= whole.frameStart &&
+        shot.frameEnd <= whole.frameEnd,
+    );
+  return shots.reduce((sum, shot) => sum + (isPart(shot) ? 0 : shotFrameCount(shot)), 0);
+}
+
 /** `0:12.08`: minutes, seconds and frames, as editors write a short time. */
 export function formatFrameTime(frame: number, fps: number): string {
   const rate = Math.max(1, Math.round(fps));

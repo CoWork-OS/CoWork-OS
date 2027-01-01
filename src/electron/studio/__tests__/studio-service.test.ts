@@ -344,6 +344,43 @@ describe("films", () => {
     expect(sql.getFilm(film.id)?.crewMachineIds).toEqual(["m1"]);
   });
 
+  it("tells the crew once that a machine opened, and not while the machine still starts", async () => {
+    const { service, request, sql } = setup();
+    const film = await service.request("films.save", filmInput, request);
+    await service.request(
+      "seats.add",
+      { filmId: film.id, handle: "light", role: "", runtime: PROVIDER, firstMessage: "Begin" },
+      request,
+    );
+    const told = () =>
+      sql.listMessages(film.id, null, 9).filter((message) => message.body.includes("is ready and"));
+    const set = (machineIds: string[]) =>
+      service.request("films.crewMachines", { filmId: film.id, machineIds }, request);
+    await set(["m1"]);
+    expect(told()).toHaveLength(1);
+    await set(["m1"]);
+    await set([]);
+    expect(told()).toHaveLength(1);
+
+    const starting = setup((store) => {
+      store.putRental({ ...rental("starting"), machineId: "m1" });
+    });
+    const other = await starting.service.request("films.save", filmInput, starting.request);
+    await starting.service.request(
+      "seats.add",
+      { filmId: other.id, handle: "light", role: "", runtime: PROVIDER, firstMessage: "Begin" },
+      starting.request,
+    );
+    await starting.service.request(
+      "films.crewMachines",
+      { filmId: other.id, machineIds: ["m1"] },
+      starting.request,
+    );
+    expect(starting.sql.listMessages(other.id, null, 9).map((message) => message.body)).toEqual([
+      "Begin",
+    ]);
+  });
+
   it("keeps the agents of one film out of the requests of another", async () => {
     const { service, request } = setup();
     const one = await service.request("films.save", filmInput, request);

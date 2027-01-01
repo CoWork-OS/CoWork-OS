@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { StudioJob, StudioRuntime, StudioSeat, StudioShot } from "../../../../shared/studio";
+import type {
+  StudioJob,
+  StudioMachine,
+  StudioRuntime,
+  StudioSeat,
+  StudioShot,
+} from "../../../../shared/studio";
 import type { StudioToolName } from "../../tools";
 import { createCrew, SERVER } from "./crew-fixture";
 
@@ -364,6 +370,35 @@ describe("render jobs", () => {
 });
 
 describe("studio_status", () => {
+  it("tells a rented machine that starts, one that is not open and an open one apart", async () => {
+    const at = new Date(2027, 0, 1, 19, 3).getTime();
+    const rented = { name: "Lambda 1", machineId: "m1", endsAt: at, endedBy: "nobody" } as const;
+    const status = async () => (await call(light, "studio_status")).text;
+    const start = async () =>
+      (await call(light, "studio_job_start", { machine: "Lambda 1", name: "a", command: "b" }))
+        .text;
+
+    f.rentals.push({ ...rented, state: "starting", startup: "booting" });
+    expect(await status()).toContain("- Lambda 1: still starting, it boots.");
+    expect(await start()).toContain("still starting");
+
+    f.rentals[0] = { ...rented, state: "ready" };
+    expect(await status()).toContain("- Lambda 1: ready, but the director has not opened it");
+    expect(await start()).toContain("has not opened it");
+
+    f.setFilm({ crewMachineIds: ["m1"] });
+    f.deps.machines.machines = () => [
+      { id: "m1", name: "Lambda 1", gpus: [], runningJobs: 0 } as unknown as StudioMachine,
+    ];
+    const open = await status();
+    expect(open).not.toContain("not open");
+    expect(open).toContain("planned end 2027-01-01 19:03, which the director has to carry out");
+    f.rentals[0] = { ...rented, state: "ready", endedBy: "cost" };
+    expect(await status()).toContain("ends 2027-01-01 19:03, when its cost limit is used up");
+    f.rentals[0] = { ...rented, state: "ending" };
+    expect(await status()).toContain("is being ended");
+  });
+
   it("shows counted frames, the crew and what is reserved", async () => {
     await call(scenes, "studio_claim", { target: "shot:s3", note: "layout" });
     await call(scenes, "studio_send", { to: ["light"], body: "Look" });

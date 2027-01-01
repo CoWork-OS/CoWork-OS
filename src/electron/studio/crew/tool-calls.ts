@@ -21,6 +21,7 @@ import { filmPlace } from "../servers/film-files";
 import type {
   FilmPort,
   MachinePort,
+  RentalPort,
   StoredSeat,
   StudioStore,
   StudioToolCall,
@@ -32,7 +33,14 @@ import type { ProjectWork } from "../projects/project-work";
 import { claimsOverlap } from "../store/claim-targets";
 import type { StudioToolName } from "../tools";
 import { clockTime, oneLine } from "./message-text";
-import { claimText, jobLine, jobText, statusText, TOOL_TEXT_LIMIT } from "./status-text";
+import {
+  claimText,
+  closedRentalLines,
+  jobLine,
+  jobText,
+  statusText,
+  TOOL_TEXT_LIMIT,
+} from "./status-text";
 import { findShot, readToolInput, type StudioToolInput } from "./tool-input";
 import type { WaitOutcome } from "./waiters";
 
@@ -54,6 +62,7 @@ export interface ToolHost {
   readonly work: ProjectWork;
   readonly films: FilmPort;
   readonly machines: MachinePort;
+  readonly rentals: Pick<RentalPort, "forCrew">;
   now(): number;
   seats(filmId: string): Promise<StudioSeat[]>;
   /** Writes a message of this seat and moves it on; answers with a line per receiver. */
@@ -214,6 +223,7 @@ async function status(
       machines: host.machines
         .machines()
         .filter((machine) => film.crewMachineIds.includes(machine.id)),
+      rentals: host.rentals.forCrew(film.id, film.crewMachineIds),
       waiting: seats.find((entry) => entry.id === seat.id)?.waiting ?? 0,
       now,
     }),
@@ -689,8 +699,11 @@ async function startJob(
   const { host, film, seat } = context;
   const open = host.machines.list().filter((entry) => film.crewMachineIds.includes(entry.id));
   if (open.length === 0) {
+    const rented = closedRentalLines(host.rentals.forCrew(film.id, []), []);
     throw new ToolProblem(
-      "Nothing was started. The director has not opened a GPU machine to the crew. Ask the director for one.",
+      rented.length
+        ? `Nothing was started. No GPU machine is open to the crew yet. Rented:\n${rented.join("\n")}`
+        : "Nothing was started. The director has not opened a GPU machine to the crew. Ask the director for one.",
     );
   }
   const wanted = input.machine.toLowerCase();

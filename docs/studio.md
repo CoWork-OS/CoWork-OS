@@ -226,7 +226,10 @@ the message box says whether it starts the agent now.
 ### The channel
 
 You and the agents write to each other in one channel. Address one agent, several or
-**Everyone**; the line under the message box says who will start. Agents answer each other the
+**Everyone** with the buttons above the text, or write `@name`. A name at the start of a text
+replaces whom your last message went to. Agents you chose with the buttons stay, and a name only
+adds to them. The line under the message box says who will start, and whom you named without
+sending it to them. Agents answer each other the
 same way, and a message for you is marked. If a selected recipient or shot disappears, resolve
 the missing selection before sending. A failed send keeps the original recipients with the draft.
 
@@ -319,6 +322,11 @@ that writes to the folder can still replace a file. Use separate filenames for p
 **Machines** lists connected Linux hosts and [GPU machines](cloud-gpu.md). It shows available
 readings for load, memory, temperature, free disk, running jobs and cost. A
 reading the machine does not give is shown as "–".
+
+When you open a machine to the crew, each agent that has worked in the project gets a message, or
+gets it once the machine is ready if it still starts. The message follows the same rules as those
+between agents: a paused crew, the hourly limit and your plans hold it back. Agents can also see
+which rented machines still start or are not open to them yet, and when a rental ends.
 
 ### When a server you added is replaced
 

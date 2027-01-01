@@ -8400,6 +8400,40 @@ relationship_memory:
     );
   });
 
+  it("says that a used step limit leaves searches for later steps", async () => {
+    const search = (query: string) => toolUseResponse("web_search", { query });
+    executor = createExecutorWithStubs(
+      [
+        search("a"),
+        search("b"),
+        textResponse("Completed from the first search."),
+        search("c"),
+        textResponse("Completed from the second search."),
+      ],
+      { web_search: { success: true, results: [] } },
+    );
+    (executor as Any).webSearchMaxUsesPerTask = 25;
+    (executor as Any).webSearchMaxUsesPerStep = 1;
+    const run = (id: string) =>
+      (executor as Any).executeStep({
+        id,
+        description: "Research and summarize",
+        status: "pending",
+      });
+
+    await run("first");
+    const refused = (executor.daemon.logEvent as Any).mock.calls.find(
+      ([, type, payload]: Any[]) => type === "tool_error" && payload?.blocked,
+    )?.[2];
+    expect(refused.scope).toBe("step");
+    expect(refused.error).toMatch(/^web_search step budget exhausted: 1\/1\./);
+    expect(refused.error).toContain("current step only");
+    expect(refused.error).toContain("24 of 25 searches remain for the task");
+
+    await run("second");
+    expect((executor as Any).toolRegistry.executeTool).toHaveBeenCalledTimes(2);
+  });
+
   it("holds the task limit when one reply asks for several searches at once", async () => {
     executor = createExecutorWithStubs(
       [
@@ -11013,6 +11047,45 @@ describe("TaskExecutor step loop control", () => {
           expect(executor.toolRegistry.executeTool).toHaveBeenCalledTimes(12);
           expect(executor.finalizeSuccessfulFollowUp).toHaveBeenCalled();
         }
+      },
+    );
+
+    it.each([true, false])(
+      "lets an agent hand its result over after a tool lock only in a crew (%s)",
+      async (inCrew) => {
+        // Every call fails: tool use that gets nowhere still locks the tools, at the tenth turn.
+        const responses = Array.from({ length: 9 }, (_, i) =>
+          toolCall("web_fetch", { url: "https://source" + i + ".fixture.test/page" }, "fetch" + i),
+        );
+        responses.push(
+          toolCall("web_fetch", { url: "https://late.fixture.test/page" }, "late"),
+          toolCall("studio_send", { to: ["scenes"], body: "Shot s1 passes." }, "verdict"),
+          textResponse("I sent the verdict."),
+        );
+        const executor = createFollowUpExecutor(responses, {
+          web_fetch: () => ({ success: false, error: "Source unavailable" }),
+          studio_send: () => "Sent to @scenes.",
+        });
+        executor.guardrailPhaseAEnabled = true;
+        executor.toolRegistry.hasStudioSeat = () => inCrew;
+        executor.getAvailableTools.mockReturnValue([
+          ...executor.getAvailableTools(),
+          {
+            name: "studio_send",
+            description: "",
+            input_schema: { type: "object", properties: {} },
+          },
+        ]);
+        await sendFollowUp(executor, "Check shot s1 and tell the others.");
+        const ran = executor.toolRegistry.executeTool.mock.calls.map((call: Any[]) => call[0]);
+        expect(executor.daemon.logEvent.mock.calls.map((call: Any[]) => call[1])).toContain(
+          "tool_use_lock_enabled",
+        );
+        expect(ran.filter((name: string) => name === "studio_send")).toHaveLength(inCrew ? 1 : 0);
+        expect(JSON.stringify(executor.toolRegistry.executeTool.mock.calls)).not.toContain("late");
+        expect(userTexts(executor).join("\n").includes("Only studio_send and studio_submit")).toBe(
+          inCrew,
+        );
       },
     );
 

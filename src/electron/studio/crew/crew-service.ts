@@ -194,7 +194,7 @@ export class CrewService implements CrewPort, StudioPart {
       readInbox: (seat, prepare, signal) =>
         this.locks.withLock(`take:${seat.id}`, () => this.readInbox(seat, prepare, signal)),
       wait: (seat, seconds, signal) => this.wait(seat, seconds, signal),
-      write: (seat, messages) => this.write(seat, messages),
+      write: (seat, messages) => this.write(seat, messages, true),
       exclusively: (filmId, run) => deps.films.exclusively(filmId, run),
       changed: (filmId) => deps.publish({ scope: "film", filmId }),
     };
@@ -1225,7 +1225,7 @@ export class CrewService implements CrewPort, StudioPart {
           if (reason) waiter.settle({ kind: "held", reason });
           return false;
         }
-        const text = await this.write(seat, messages);
+        const text = await this.write(seat, messages, true);
         const stillWaiting = () => {
           if (version !== this.projectChanges.get(seat.filmId))
             throw new ToolProblem("The project changed during the wait.");
@@ -1866,7 +1866,11 @@ export class CrewService implements CrewPort, StudioPart {
     return this.deps.store.setValue(hopKey(seatId), hop === null ? null : String(hop));
   }
 
-  private async write(seat: StoredSeat, messages: UnreadMessage[]): Promise<string> {
+  private async write(
+    seat: StoredSeat,
+    messages: UnreadMessage[],
+    inTool = false,
+  ): Promise<string> {
     const withPictures = messages.filter((message) => message.pictures);
     const [seats, shots, answered, pictures] = await Promise.all([
       this.deps.store.listSeats(seat.filmId, true),
@@ -1880,7 +1884,7 @@ export class CrewService implements CrewPort, StudioPart {
         ? this.picturesOf(seat.filmId, withPictures)
         : null,
     ]);
-    return formatMessages(seat.id, messages, {
+    const names: Parameters<typeof formatMessages>[2] = {
       handle: (id) => seats.find((entry) => entry.id === id)?.handle ?? "removed agent",
       shotCode: (id) => shots.find((shot) => shot.id === id)?.code,
       quote: (id) => {
@@ -1888,7 +1892,8 @@ export class CrewService implements CrewPort, StudioPart {
         return message ? messageWords(message) : undefined;
       },
       pictures: (id) => pictures?.get(id) ?? null,
-    });
+    };
+    return formatMessages(seat.id, messages, names, inTool);
   }
 
   private async picturesOf(

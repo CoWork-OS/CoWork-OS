@@ -90,6 +90,9 @@ export interface StudioViewProps {
   tabs: SessionTabsStore;
   folder?: { id: string; name: string } | null;
   onFolderOpened?: () => void;
+  /** Opens the crew of this project, such as from the session of one of its agents. */
+  crewOf?: string | null;
+  onCrewOpened?: () => void;
   onOpenSession: (taskId: string) => void;
   onOpenSettings: (target: SettingsTarget) => void;
   onNotify: (toast: Omit<ToastNotification, "id">) => void;
@@ -113,6 +116,8 @@ function StudioPane({
   paneId,
   folder,
   onFolderOpened,
+  crewOf,
+  onCrewOpened,
   onOpenSession,
   onOpenSettings,
   onNotify,
@@ -134,6 +139,18 @@ function StudioPane({
     setIntent(null);
     onFolderOpened?.();
   }, [folder, onFolderOpened]);
+
+  useEffect(() => {
+    if (!crewOf) return;
+    setPlace((current) => ({
+      ...current,
+      route: { page: "film", filmId: crewOf },
+      tab: "crew",
+    }));
+    setCreating(null);
+    setIntent(null);
+    onCrewOpened?.();
+  }, [crewOf, onCrewOpened]);
   const { route } = place;
   const filmId = route.page === "film" ? route.filmId : null;
   const machines = useStudioMachines();

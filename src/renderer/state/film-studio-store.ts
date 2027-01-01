@@ -6,6 +6,7 @@
  *   useStudioProject(filmId)          everything about one film
  *   useStudioMachines(active)      machines, rentals, clouds, alerts and jobs of all films
  *   useStudioTurns(filmId, seatId) turns of an agent on a server
+ *   useStudioUpdates(filmId)       what the agents wrote and did in their own sessions
  *   useStudioWatch(filmId, machines) tells the main process which page is open
  *   useStudioActions()             requests that change something, each with its own pending/error
  *   useStudioNow(everyMs)          a shared clock for relative times
@@ -30,6 +31,7 @@ import type {
   StudioMethods,
   StudioShot,
   StudioTurn,
+  StudioUpdate,
 } from "../../shared/studio";
 import { isBrowserHost } from "../host/browser-capabilities";
 import { usePageVisible } from "../hooks/usePageVisible";
@@ -457,6 +459,20 @@ export function useStudioMachines(active = true): StudioRead<StudioMachinesSnaps
   );
 }
 
+/** What the agents wrote and did in their own sessions, live and newest first. */
+export function useStudioUpdates(filmId: string): StudioRead<StudioUpdate[]> {
+  return useReader(
+    readerFor(
+      `updates:${filmId}`,
+      () => studioRequest("seats.updates", { filmId }),
+      (change) =>
+        change.scope === "film"
+          ? change.filmId === undefined || change.filmId === filmId
+          : change.scope === "turn",
+    ),
+  );
+}
+
 /** Turns of an agent on a server, live. Null reads nothing. */
 export function useStudioTurns(filmId: string, seatId: string | null): StudioRead<StudioTurn[]> {
   return useReader(
@@ -503,6 +519,9 @@ const READ_ONLY = new Set<StudioMethodName>([
   "shots.detect",
   "shots.frame",
   "seats.turns",
+  "seats.updates",
+  "seats.picture",
+  "seats.ofSession",
   "seats.remoteFiles",
   "messages.older",
   "cuts.detect",

@@ -195,13 +195,21 @@ export default async function run(context) {
       body: "s3 has a gap at 117-119. I claimed it and render it now. Can you look at the haze in s4 meanwhile? Frames 144-163 are in `frames/s4`.",
     }),
   ];
+  const copies = ["0144", "0150", "0163"].map((frame) => `first-light/looks/s4-${frame}.png`);
   acts.light = [
     call("studio_inbox", {}),
+    ...copies.map((copy) =>
+      call("copy_file", {
+        sourcePath: `first-light/frames/s4/${copy.slice(-8)}`,
+        destPath: copy,
+      }),
+    ),
     call("studio_send", {
       to: ["scenes", "director"],
       shot: "s4",
       body: "s4 is too bright near the horizon. Suggest lowering the haze by a third. I have not changed anything yet. Director: shall I?",
     }),
+    "I compared three frames of **s4**. The sky near the horizon is almost white from frame 150 on, so the hills lose their edge. A third less haze should bring them back.",
   ];
   const addAgent = async ({ model: name, handle, role, first }) => {
     await button("Add agent").first().click();
@@ -245,8 +253,40 @@ export default async function run(context) {
   await until("a quiet crew", async () =>
     (await film()).seats.every((seat) => seat.state === "idle"),
   );
+  // What @light wrote and made in its own session shows here as well.
+  const update = page.locator(".fs-update", { hasText: "I compared three frames of s4" });
+  await update.first().waitFor();
+  const made = page.getByRole("button", { name: /^Made s4-\d+\.png$/ });
+  await until("the pictures of @light", async () => (await made.locator("img").count()) === 3);
   await page.waitForTimeout(800);
   await shot("07-crew");
+  await made.first().click();
+  await page.getByRole("dialog").locator("img").first().waitFor();
+  await page.waitForTimeout(400);
+  await shot("07c-picture");
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({ state: "detached" });
+
+  // From the session of an agent, one click leads back to its crew, also from the sidebar.
+  const backToCrew = button("Back to the crew of First light", { exact: true });
+  const crewShows = () =>
+    page.locator('[role="tab"][aria-selected="true"]', { hasText: "Crew" }).waitFor();
+  const lightCard = page.locator(".fs-agent-card", { hasText: "@light" });
+  await lightCard.getByRole("button", { name: "Open", exact: true }).click();
+  await backToCrew.waitFor();
+  await page.waitForTimeout(800);
+  await shot("07a-agent-session");
+  await backToCrew.click();
+  await crewShows();
+  await shot("07b-back-at-crew");
+  await tab("Shots").click();
+  await page
+    .getByText(/^@scenes · First light/)
+    .first()
+    .click();
+  await backToCrew.click();
+  await crewShows();
+  console.log("An agent's session leads back to its crew, from Studio and from the sidebar.");
 
   // Two agents that always answer each other are stopped, and the channel says so.
   const chatter = (to) => [

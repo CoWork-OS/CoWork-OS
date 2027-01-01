@@ -126,51 +126,6 @@ html:root .film-studio .fs-agent-card > footer > .fs-icon-button {
   margin-inline-start: auto;
 }
 
-/* Direct messages reuse the channel's names, colours and body. */
-html:root .film-studio .fs-exchange {
-  padding: var(--fs-2) 0;
-  font-size: var(--fs-text-m);
-  line-height: 1.5;
-}
-html:root .film-studio .fs-exchange summary {
-  display: block;
-  cursor: pointer;
-  list-style: none;
-}
-html:root .film-studio .fs-exchange summary::-webkit-details-marker {
-  display: none;
-}
-html:root .film-studio .fs-exchange-recipient {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--fs-2);
-  max-width: 100%;
-}
-html:root .film-studio .fs-exchange time {
-  margin-inline-start: auto;
-}
-html:root .film-studio .fs-exchange summary:hover .fs-exchange-chevron {
-  color: var(--calm-accent);
-}
-html:root .film-studio .fs-exchange[open] .fs-exchange-chevron {
-  transform: rotate(90deg);
-}
-html:root .film-studio .fs-exchange-preview {
-  display: -webkit-box;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  color: var(--calm-text-secondary);
-}
-html:root .film-studio .fs-exchange[open] .fs-exchange-preview {
-  display: none;
-}
-html:root .film-studio .fs-exchange .fs-message-body,
-html:root .film-studio .fs-exchange-preview {
-  margin-top: var(--fs-1);
-}
-
 /* ---------- Choosing with a click ---------- */
 
 html:root .film-studio .fs-receiver {
@@ -539,6 +494,65 @@ html:root .film-studio .fs-message-note {
   color: var(--calm-text-muted);
   font-size: var(--fs-text-s);
 }
+
+/* ---------- Latest work ---------- */
+
+html:root .film-studio .fs-updates {
+  display: flex;
+  flex-direction: column;
+}
+
+html:root .film-studio .fs-update {
+  padding: var(--fs-3) 0;
+}
+
+html:root .film-studio .fs-update + .fs-update {
+  border-top: 1px solid var(--calm-border);
+}
+
+html:root .film-studio .fs-update:first-child {
+  padding-top: 0;
+}
+
+html:root .film-studio .fs-update-content {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding-left: 14px;
+}
+
+html:root .film-studio .fs-update-content > .fs-message-body {
+  max-width: min(100%, 92ch);
+}
+
+html:root .film-studio .fs-update-pictures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(160px, 100%), 1fr));
+  gap: var(--fs-2);
+  width: 100%;
+}
+
+html:root .film-studio .fs-frame.fs-update-picture {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}
+
+/* The whole picture: agents also look at tall ones and contact sheets. */
+html:root .film-studio .fs-frame.fs-update-picture img {
+  object-fit: contain;
+}
+
+html:root .film-studio .fs-update-picture .fs-frame-note {
+  padding: var(--fs-2);
+  font-size: var(--fs-text-s);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Messages, continued ---------- */
 
 html:root .film-studio .fs-message-quote {
   display: block;

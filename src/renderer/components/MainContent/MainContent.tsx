@@ -320,6 +320,7 @@ import {
   isTurnAwaitingAnswer,
 } from "../../utils/task-working-state";
 import { normalizeEventsForTimelineUi } from "../../utils/timeline-projection";
+import { CrewBackButton } from "./CrewBackButton";
 import { useTitleBarContextSlot } from "../../utils/title-bar-slot";
 import { AssistantMessageContent } from "../AssistantMessageContent";
 import { BotGlyph } from "../BotGlyph";
@@ -9728,6 +9729,7 @@ function MainContentComponent({
               <span>Parent thread</span>
             </button>
           )}
+          {task && !task.parentTaskId && !remoteSession && <CrewBackButton taskId={task.id} />}
           <div className="main-header-title-group">
             {isBotConversation && (
               <button

@@ -10,7 +10,8 @@ import {
   claimName,
   CREW_ROLES,
   describeSend,
-  describeWaiting,
+  describeDelivery,
+  describeWork,
   formatDay,
   handleNames,
   handOverState,
@@ -133,15 +134,28 @@ describe("who starts", () => {
         deliveries: [{ seatId: seat.id, state: "waiting", at: 0 }],
         ...change,
       });
-    expect(describeWaiting(waiting(opus), seats, false)).toBe("Not handed over to @opus yet.");
-    expect(describeWaiting(waiting(light), seats, false)).toBe("Not read by @light yet.");
-    expect(describeWaiting(waiting(light), seats, true)).toContain("until you end the pause");
-    expect(describeWaiting(waiting(light, { toEveryone: true }), seats, false)).toBe(
+    expect(describeDelivery(waiting(opus), seats, false)).toBe("Not handed over to @opus yet.");
+    expect(describeDelivery(waiting(light), seats, false)).toBe("Not read by @light yet.");
+    expect(describeDelivery(waiting(light), seats, true)).toContain("until you end the pause");
+    expect(describeDelivery(waiting(light, { toEveryone: true }), seats, false)).toBe(
       "@light reads it next turn.",
     );
-    expect(describeWaiting(messages[2], seats, false)).toBeNull();
+    // Between agents it also says that a message arrived.
+    expect(describeDelivery(messages[2], seats, false)).toBe("Read by @light.");
+    expect(describeDelivery({ ...messages[2], fromSeatId: null }, seats, false)).toBeNull();
+    expect(describeDelivery({ ...messages[2], toEveryone: true }, seats, false)).toBeNull();
+    const at = STUDIO_NOW;
+    const deliveries = [
+      { seatId: light.id, state: "read" as const, at },
+      { seatId: codex.id, state: "delivered" as const, at },
+      { seatId: opus.id, state: "waiting" as const, at },
+      { seatId: "left", state: "read" as const, at },
+    ];
+    expect(describeDelivery({ ...messages[2], deliveries }, seats, false)).toBe(
+      "Read by @light. Handed to @codex with its turn. Not handed over to @opus yet.",
+    );
     // An agent that left can't get anything any more.
-    expect(describeWaiting(waiting(opus), [], false)).toBeNull();
+    expect(describeDelivery(waiting(opus), [], false)).toBeNull();
   });
 });
 
@@ -310,4 +324,22 @@ it("parts an agent's first task from the briefing before it", () => {
     task: "Fix s3",
   });
   expect(splitPrompt("Darker, please")).toEqual({ briefing: null, task: "Darker, please" });
+});
+
+it("says in one line what an agent did beside writing", () => {
+  const none = { commands: 0, reads: 0, pages: 0, files: [], pictures: [] };
+  const picture = (name: string, seen: boolean) => ({ id: name, name, seen });
+  expect(describeWork(none)).toBeNull();
+  expect(describeWork({ ...none, commands: 1 })).toBe("Ran 1 command");
+  expect(
+    describeWork({
+      commands: 4,
+      reads: 2,
+      pages: 1,
+      files: ["a.cpp", "b.py", "c.py", "d.py"],
+      pictures: [picture("x", true), picture("y", true), picture("z", false)],
+    }),
+  ).toBe(
+    "Ran 4 commands, read 2 files, took 1 step on the web, looked at 2 pictures, made 1 picture, wrote a.cpp, b.py and 2 more files",
+  );
 });

@@ -24,38 +24,40 @@ export interface FrameRequest {
 
 export type FrameAnswer = { dataUrl: string } | { problem: string };
 
-const frameKey = ({ filmId, shotId, frame, width, version = "" }: FrameRequest) =>
+const frameKeyOf = ({ filmId, shotId, frame, width, version = "" }: FrameRequest) =>
   `${filmId}/${shotId}/${frame}/${width}/${version}`;
 
-interface Waiting {
-  request: FrameRequest;
+interface Waiting<R> {
+  request: R;
   wanted: number;
   promise: Promise<FrameAnswer | null>;
   resolve: (answer: FrameAnswer | null) => void;
 }
 
-/** Loads pictures in order and keeps the last ones. Exported for tests. */
-export class FramePictureLoader {
+/** Loads pictures in order and keeps the last ones. */
+export class PictureLoader<R> {
   private readonly answers = new Map<string, FrameAnswer>();
-  private readonly waiting = new Map<string, Waiting>();
+  private readonly waiting = new Map<string, Waiting<R>>();
   private readonly queue: string[] = [];
   private characters = 0;
   private active = 0;
 
   constructor(
-    private readonly fetchFrame: (request: FrameRequest) => Promise<FrameAnswer>,
+    /** The same key means the same picture. */
+    private readonly keyOf: (request: R) => string,
+    private readonly fetchPicture: (request: R) => Promise<FrameAnswer>,
     private readonly atOnce = 3,
     private readonly keptCharacters = 48_000_000,
   ) {}
 
-  peek(request: FrameRequest): string | null {
-    const answer = this.answers.get(frameKey(request));
+  peek(request: R): string | null {
+    const answer = this.answers.get(this.keyOf(request));
     return answer && "dataUrl" in answer ? answer.dataUrl : null;
   }
 
   /** `release` when the answer is not needed any more; unasked ones are then dropped. */
-  load(request: FrameRequest): { promise: Promise<FrameAnswer | null>; release: () => void } {
-    const key = frameKey(request);
+  load(request: R): { promise: Promise<FrameAnswer | null>; release: () => void } {
+    const key = this.keyOf(request);
     const known = this.answers.get(key);
     if (known) {
       this.answers.delete(key);
@@ -64,7 +66,7 @@ export class FramePictureLoader {
     }
     let entry = this.waiting.get(key);
     if (!entry) {
-      let resolve: Waiting["resolve"] = () => undefined;
+      let resolve: Waiting<R>["resolve"] = () => undefined;
       const promise = new Promise<FrameAnswer | null>((done) => {
         resolve = done;
       });
@@ -97,7 +99,7 @@ export class FramePictureLoader {
         continue;
       }
       this.active += 1;
-      void this.fetchFrame(entry.request)
+      void this.fetchPicture(entry.request)
         .catch((error: unknown): FrameAnswer => ({
           problem: error instanceof Error ? error.message : String(error),
         }))
@@ -121,6 +123,17 @@ export class FramePictureLoader {
       this.answers.delete(oldKey);
       this.characters -= "dataUrl" in old ? old.dataUrl.length : 0;
     }
+  }
+}
+
+/** Pictures of finished frames. Exported for tests. */
+export class FramePictureLoader extends PictureLoader<FrameRequest> {
+  constructor(
+    fetchFrame: (request: FrameRequest) => Promise<FrameAnswer>,
+    atOnce?: number,
+    keptCharacters?: number,
+  ) {
+    super(frameKeyOf, fetchFrame, atOnce, keptCharacters);
   }
 }
 

@@ -28,7 +28,11 @@ import {
 } from "./fixtures";
 import { preview } from "./preview";
 
-const reads = vi.hoisted(() => ({ turns: null as unknown, sources: null as unknown }));
+const reads = vi.hoisted(() => ({
+  turns: null as unknown,
+  sources: null as unknown,
+  updates: null as unknown,
+}));
 vi.mock("react-dom", async (load) => ({
   ...(await load<typeof import("react-dom")>()),
   createPortal: (children: ReactNode) => children,
@@ -36,6 +40,7 @@ vi.mock("react-dom", async (load) => ({
 vi.mock("../../../state/film-studio-store", async (load) => ({
   ...(await load<typeof import("../../../state/film-studio-store")>()),
   useStudioTurns: () => reads.turns,
+  useStudioUpdates: () => reads.updates,
 }));
 vi.mock("../use-agent-sources", async (load) => ({
   ...(await load<typeof import("../use-agent-sources")>()),
@@ -95,6 +100,7 @@ beforeEach(() => {
   vi.stubGlobal("document", { body: null, visibilityState: "visible" });
   reads.turns = live(serverTurns());
   reads.sources = sources();
+  reads.updates = live([]);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -153,66 +159,53 @@ describe("crew", () => {
     expect(words(html)).toContain("Hand over to 2 agents");
   });
 
-  it("shows direct exchanges in order, without owner-only notes or broadcasts", () => {
-    const html = crew();
-    const text = words(html.split("Between agents").at(-1)!);
-    expect(text).toContain("2 recent messages");
-    expect(text).toMatch(/@checker @light Read .*Your smoke.*@codex @opus Waiting .*Please use/);
-    expect(text).not.toMatch(/We draw|s1 is complete|Render s4 started|Two looks/);
-    expect(html).toContain('class="fs-exchange"');
-    expect(html).toContain("<code>density</code>");
-    expect(html).toContain("&lt;b&gt;Not&lt;/b&gt;");
-    expect(html).not.toContain("<b>Not</b>");
+  it("says that a pause lets a turn that already runs come to its end", () => {
+    const snapshot = filmSnapshot();
+    const paused = { ...snapshot, film: { ...snapshot.film, paused: true } };
+    expect(words(crew(pageOf(paused)))).toContain("@opus finishes the turn it is in");
+    const seats = paused.seats.map((seat) => ({ ...seat, state: "idle" as const }));
+    const quiet = words(crew(pageOf({ ...paused, seats })));
+    expect(quiet).toContain("The crew is paused");
+    expect(quiet).not.toContain("the turn");
   });
 
-  it("shows each recipient's actual receipt and leaves missing receipts unlabelled", () => {
-    const snapshot = filmSnapshot();
-    const message = snapshot.messages[2];
-    snapshot.messages = [
-      {
-        ...message,
-        fromSeatId: "removed",
-        toSeatIds: ["seat-light", "seat-codex", "seat-opus", "left"],
-        deliveries: [
-          { seatId: "seat-light", state: "delivered", at: STUDIO_NOW },
-          { seatId: "seat-codex", state: "waiting", at: STUDIO_NOW },
-          { seatId: "seat-opus", state: "read", at: STUDIO_NOW },
-        ],
-      },
-    ];
-    const text = words(crew(pageOf(snapshot)))
-      .split("Between agents")
-      .at(-1);
-    expect(text).toContain(
-      "1 recent message Former agent @light Delivered @codex Waiting @opus Read Former agent",
-    );
-    expect(text?.match(/\b(Delivered|Waiting|Read)\b/g)).toHaveLength(3);
+  it("leaves what agents write to one another to the channel", () => {
+    expect(words(crew())).not.toMatch(/Between agents|Your smoke/);
   });
 
-  it("keeps the most recent six direct messages and never reorders the snapshot", () => {
-    const snapshot = filmSnapshot();
-    const message = snapshot.messages[2];
-    snapshot.messages = Array.from({ length: 8 }, (_, i) => ({
-      ...message,
-      seq: 8 - i,
-      id: "m" + i,
-      body: "Text-" + (8 - i),
+  it("shows what the agents wrote, did and made in their own sessions", () => {
+    const [seat] = filmSnapshot().seats;
+    const update = { at: STUDIO_NOW, commands: 0, reads: 0, pages: 0, files: [], pictures: [] };
+    const pictures = Array.from({ length: 11 }, (_, index) => ({
+      id: `p${index}`,
+      name: `test/ridge-${index}.jpg`,
+      seen: index > 0,
     }));
-    const html = crew(pageOf(snapshot));
-    expect(html.match(/<details class="fs-exchange"/g)).toHaveLength(6);
-    expect(html).not.toMatch(/Text-[12]/);
-    expect(html.indexOf("Text-3")).toBeLessThan(html.indexOf("Text-8"));
-    expect(snapshot.messages[0].seq).toBe(8);
-    snapshot.messages = [
-      { ...message, fromSeatId: null },
-      { ...message, kind: "system" },
-      { ...message, toEveryone: true },
-    ];
-    expect(crew(pageOf(snapshot))).not.toContain("Between agents");
+    reads.updates = live([
+      { ...update, id: "u2", seatId: seat.id, commands: 4, pictures },
+      { ...update, id: "u1", seatId: seat.id, text: "The **ridge** stands." },
+      { ...update, id: "u0", seatId: "somebody-who-left", text: "Gone" },
+    ]);
+    const html = crew();
+    const text = words(html.slice(html.indexOf("Latest work")));
+    expect(text).toContain(`@${seat.handle}`);
+    expect(text).toContain("Ran 4 commands, looked at 10 pictures, made 1 picture");
+    expect(text).toContain("The ridge stands.");
+    expect(text).not.toContain("Gone");
+    expect(html).toContain('aria-label="Made ridge-0.jpg"');
+    expect(html).toContain('aria-label="Looked at ridge-7.jpg"');
+    expect(html).not.toContain("ridge-8.jpg");
+    expect(text).toContain("Show 3 more pictures");
+
+    reads.updates = live([]);
+    expect(words(crew())).toContain("What the agents write about their work");
+    reads.updates = live(null, { error: "The list could not be read." });
+    expect(words(crew())).toContain("The list could not be read.");
   });
 
   it("starts with one button when there is nobody", () => {
     const text = words(crew(pageOf(emptyFilmSnapshot())));
+    expect(text).not.toContain("Latest work");
     expect(text).toContain("No agents yet");
     expect(text).toContain("Add agent");
   });
@@ -244,6 +237,7 @@ describe("channel", () => {
     const text = words(html);
     expect(html).toMatch(/@checker<\/span><\/span><svg[^>]*aria-label="to"[\s\S]*?@light/);
     expect(text).toContain("Not handed over to @opus yet.");
+    expect(text).toContain("Read by @light.");
     expect(text).toContain("1 message for you");
     expect(text).toContain("Answer @light");
     expect(text).toContain("Yesterday");
@@ -514,23 +508,18 @@ describe("Studio markdown", () => {
     "- İkinci *cümle*",
   ].join("\n");
 
-  it("uses the same emphasis, line breaks and list in Crew and Channel", () => {
+  it("shows emphasis, line breaks and lists in the channel", () => {
     const snapshot = filmSnapshot();
     snapshot.messages = [{ ...snapshot.messages[2], body: sample }];
-    const page = pageOf(snapshot);
-    const crew = renderToStaticMarkup(<CrewTab {...page} />);
-    const channel = renderToStaticMarkup(
-      <ChannelPanel {...page} draft={null} onDraftDone={noop} />,
+    const html = renderToStaticMarkup(
+      <ChannelPanel {...pageOf(snapshot)} draft={null} onDraftDone={noop} />,
     );
-    for (const html of [crew, channel]) {
-      expect(html).toContain("<strong>Alıntı:</strong><br/>");
-      expect(html).toContain("✅ <strong>Kısmen kabul:</strong>");
-      expect(html).toContain("❌ <strong>Reddedilen kısımlar:</strong>");
-      expect(html).toContain("<li>İlk cümle</li>");
-      expect(html).toContain("<li>İkinci <em>cümle</em></li>");
-      expect(html).not.toContain("**");
-    }
-    expect(crew).toContain('class="fs-exchange-preview">Alıntı: Masada bir iz vardı.');
+    expect(html).toContain("<strong>Alıntı:</strong><br/>");
+    expect(html).toContain("✅ <strong>Kısmen kabul:</strong>");
+    expect(html).toContain("❌ <strong>Reddedilen kısımlar:</strong>");
+    expect(html).toContain("<li>İlk cümle</li>");
+    expect(html).toContain("<li>İkinci <em>cümle</em></li>");
+    expect(html).not.toContain("**");
     expect(snapshot.messages[0].body).toBe(sample);
   });
 

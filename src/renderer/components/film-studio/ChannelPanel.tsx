@@ -30,7 +30,7 @@ import { ChannelComposer, type ComposerTarget } from "./ChannelComposer";
 import { ChannelMessage, type MessageWriter } from "./ChannelMessage";
 import {
   channelRows,
-  describeWaiting,
+  describeDelivery,
   formatDay,
   openQuestions,
   withNewest,
@@ -231,9 +231,9 @@ export function ChannelPanel({
                         }
                         open={open.has(row.key)}
                         // For old messages the hand-over is not read again.
-                        waiting={
+                        delivery={
                           row.message.seq >= firstLive
-                            ? describeWaiting(row.message, seats, film.paused)
+                            ? describeDelivery(row.message, seats, film.paused)
                             : null
                         }
                         current={row.key === current}

@@ -18,9 +18,12 @@ import {
   getWorkspaceRelativePosixPath,
 } from "../../security/project-access";
 import { buildWebPagePreviewFromPath } from "../../utils/web-preview";
-import { WEB_PREVIEW_CSP } from "../../media/web-preview-protocol";
+import { resolveArtifactPreviewRead } from "../../file-hub/resolve-artifact-preview";
+import { WebPageMedia } from "../../media/web-page-media";
+import { webPageCsp } from "../../media/web-preview-protocol";
 
 const PREVIEW_SCHEME = "cowork-preview";
+const VIEWER_SANDBOX = "sandbox allow-scripts allow-forms allow-pointer-lock";
 const DEFAULT_WIDTH = 1280;
 const DEFAULT_HEIGHT = 800;
 const LOAD_TIMEOUT_MS = 15_000;
@@ -30,6 +33,7 @@ const ACTION_SETTLE_MS = 200;
 const MAX_ACTIONS = 20;
 const MAX_TEXT_CHARS = 4_000;
 const MAX_CONSOLE_MESSAGES = 30;
+const MAX_MISSING_FILES = 20;
 const DEFAULT_KEY_HOLD_MS = 80;
 const MAX_KEY_HOLD_MS = 3_000;
 const MAX_STATE_CHARS = 1_500;
@@ -121,8 +125,8 @@ function withPageTimeout<T>(promise: Promise<T>, step: string): Promise<T> {
   ]).finally(() => clearTimeout(timer));
 }
 
-/** Pages being previewed, keyed by their per-call URL on the shared session. */
-const previewPages = new Map<string, string>();
+/** Pages being previewed, keyed by their per-call origin on the shared session. */
+const previewPages = new Map<string, { html: string; url: string; media: WebPageMedia }>();
 let sharedPreviewSession: Any | null = null;
 
 /**
@@ -142,17 +146,22 @@ function getPreviewSession(): Any {
       callback({ cancel: !details.url.startsWith(`${PREVIEW_SCHEME}:`) }),
   );
   previewSession.protocol.handle(PREVIEW_SCHEME, async (request: Request) => {
-    const html = previewPages.get(request.url);
-    return html !== undefined
-      ? new Response(html, {
-          status: 200,
-          headers: {
-            "Content-Type": "text/html; charset=utf-8",
-            "Content-Security-Policy": WEB_PREVIEW_CSP,
-            "Cache-Control": "no-store",
-          },
-        })
-      : new Response("Not found", { status: 404 });
+    const { hostname, pathname } = new URL(request.url);
+    const page = previewPages.get(hostname);
+    if (!page) return new Response("Not found", { status: 404 });
+    if (request.url !== page.url) {
+      return page.media.serve(pathname, request.headers.get("range"));
+    }
+    return new Response(page.html, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        // The viewer frames pages with this sandbox. Without it the page would share an origin
+        // with its pictures and could read them, and would work here but not for the user.
+        "Content-Security-Policy": `${webPageCsp(`${PREVIEW_SCHEME}://${hostname}`)}; ${VIEWER_SANDBOX}`,
+        "Cache-Control": "no-store",
+      },
+    });
   });
   sharedPreviewSession = previewSession;
   return previewSession;
@@ -339,8 +348,8 @@ function actionScript(action: Extract<WebPreviewAction, { type: "click" | "type"
  * shows it: scripts run, but the page is isolated from everything else.
  *
  * Each call renders in a hidden, sandboxed window on a throwaway in-memory
- * session that only resolves this one page (served with the viewer's strict
- * CSP). Every other request — network, files, other schemes — is cancelled,
+ * session that only resolves this one page and the media beside it (served with
+ * the viewer's strict CSP). Every other request — network, files, other schemes — is cancelled,
  * navigation and pop-ups are refused, and the window is destroyed afterwards.
  */
 export class WebPreviewTools {
@@ -375,7 +384,7 @@ export class WebPreviewTools {
           "page's visible text and any console errors. Optionally run clicks and typing first to " +
           "test interactions (e.g. click a button, then confirm the text changed). The page has " +
           "no network access, so CDN scripts and remote fetches will not load — keep apps " +
-          "self-contained. Use this instead of browser_navigate for local pages. " +
+          "self-contained. Pictures, sound, video and fonts saved in the workspace do load. Use this instead of browser_navigate for local pages. " +
           "For a game, add key actions (hold_ms for held keys) and a state action to play one " +
           "take; call it once per take, since each call starts fresh, to compare Run A and " +
           "Run B. A page defining window.__coworkGame.state() returns readable state; a take " +
@@ -509,8 +518,19 @@ export class WebPreviewTools {
 
     const { BrowserWindow } = requireElectron();
     const previewSession = getPreviewSession();
-    const pageUrl = `${PREVIEW_SCHEME}://page/${randomUUID()}/index.html`;
-    previewPages.set(pageUrl, preview.htmlContent);
+    const media = await WebPageMedia.open({
+      pagePath: preview.sourcePath,
+      workspacePath: this.workspace.path,
+      // The page asks for these while it loads, so a file that needs approval is left out.
+      authorizeReadPath: async (filePath) => {
+        const readable = await resolveArtifactPreviewRead(this.workspace, filePath);
+        await this.assertProjectReadAccess(filePath, readable);
+        return readable;
+      },
+    });
+    const pageId = randomUUID();
+    const pageUrl = new URL(`${PREVIEW_SCHEME}://${pageId}${media.address}`).href;
+    previewPages.set(pageId, { html: preview.htmlContent, url: pageUrl, media });
 
     const window = new BrowserWindow({
       show: false,
@@ -580,6 +600,8 @@ export class WebPreviewTools {
       const visibleText = text.length > MAX_TEXT_CHARS ? `${text.slice(0, MAX_TEXT_CHARS)}…` : text;
       const consoleErrors = consoleMessages.filter((entry) => entry.level === "error");
       const consoleWarnings = consoleMessages.filter((entry) => entry.level === "warning");
+      // A picture that fails to load leaves no console message, so it is named here.
+      const missingFiles = media.missing.slice(0, MAX_MISSING_FILES);
       const failedActions = actionResults.filter((result) => !result.ok);
       // The screenshot path forwards only `note` to the model, so the findings go here.
       const note = [
@@ -588,6 +610,9 @@ export class WebPreviewTools {
           ? `Console errors (${consoleErrors.length}): ${consoleErrors.map((entry) => entry.message).join(" | ")}.`
           : "No console errors.",
         consoleWarnings.length > 0 ? `Console warnings: ${consoleWarnings.length}.` : "",
+        missingFiles.length > 0
+          ? `Files the page uses that were not found: ${missingFiles.join(", ")}.`
+          : "",
         actionResults.length > 0
           ? failedActions.length > 0
             ? `Actions: ${failedActions.length} of ${actionResults.length} failed — ${failedActions.map((result) => result.error).join(" | ")}.`
@@ -607,6 +632,7 @@ export class WebPreviewTools {
         visibleText,
         consoleErrors,
         consoleWarnings,
+        ...(missingFiles.length > 0 ? { missingFiles } : {}),
         ...(actionResults.length > 0 ? { actions: actionResults } : {}),
         ...previewCoverage(actionResults),
         action: "preview_web_page",
@@ -620,7 +646,7 @@ export class WebPreviewTools {
     } finally {
       clearTimeout(loadTimer);
       if (!window.isDestroyed()) window.destroy();
-      previewPages.delete(pageUrl);
+      previewPages.delete(pageId);
       // The session is shared, so only wipe page storage once no other preview is open.
       if (previewPages.size === 0) {
         try {

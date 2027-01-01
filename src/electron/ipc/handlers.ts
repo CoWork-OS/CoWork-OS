@@ -146,7 +146,8 @@ import {
   createConnectorScreenUrl,
   createLocalPreviewFileUrl,
   createMediaPlaybackUrl,
-  createWebPreviewUrl,
+  createWebPageUrl,
+  WebPageMedia,
 } from "../media";
 import {
   buildDelimitedSpreadsheetPreview,
@@ -3332,22 +3333,25 @@ export async function setupIpcHandlers(
           }
 
           case "html": {
+            const authorizeReadPath = scoped
+              ? (candidate: string) => resolveArtifactPreviewRead(scoped.workspace, candidate)
+              : undefined;
             webPreview = await buildWebPagePreviewFromPath(
               fileReadPath,
               workspacePath,
-              scoped
-                ? {
-                    authorizeReadPath: (candidate) =>
-                      resolveArtifactPreviewRead(scoped.workspace, candidate),
-                  }
-                : undefined,
+              authorizeReadPath ? { authorizeReadPath } : undefined,
             );
             htmlContent = webPreview.htmlContent;
             // Served from cowork-preview:// so the page's own scripts can run.
             if (webPreview.canPreview && htmlContent) {
+              const media = await WebPageMedia.open({
+                pagePath: webPreview.sourcePath,
+                workspacePath,
+                authorizeReadPath,
+              });
               // The served copy carries the dormant click-to-edit picker; htmlContent stays
               // the file's own HTML.
-              webPreviewUrl = createWebPreviewUrl(injectWebElementPicker(htmlContent));
+              webPreviewUrl = await createWebPageUrl(injectWebElementPicker(htmlContent), media);
             }
             content = null; // HTML content is in htmlContent
             break;

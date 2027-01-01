@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { createHash, randomUUID } from "crypto";
+import type { WebPageMedia } from "./web-page-media";
 
 /**
  * Serves in-app web page previews (the HTML artifact viewer) from their own
@@ -13,7 +14,8 @@ import { createHash, randomUUID } from "crypto";
  * opaque origin with no access to the app, its storage or the preload API.
  *
  * Four kinds of page are registered, each behind an unguessable one-hour token:
- * HTML artifacts the viewer handler resolved inside the workspace, model-written
+ * HTML artifacts the viewer handler resolved inside the workspace (each on an origin of its own,
+ * with the pictures, sound and video beside it; see web-page-media.ts), model-written
  * inline answer surfaces (answer-surfaces/html-surface-document.ts), the static
  * runner page that executes surface logic in workers (shared/answer-surfaces/logic.ts),
  * and connector screens, which bring a content policy of their own
@@ -24,6 +26,7 @@ const WEB_PREVIEW_SCHEME = "cowork-preview";
 const TOKEN_TTL_MS = 60 * 60 * 1000;
 /** Bounds memory: previews are re-registered whenever the viewer reloads. */
 const MAX_ENTRIES = 64;
+const EXPIRED_MESSAGE = "This preview has expired. Reopen the page.";
 
 /**
  * Inline scripts and styles plus data/blob assets are allowed; every network
@@ -43,6 +46,14 @@ export const WEB_PREVIEW_CSP =
   "form-action 'none'; " +
   "base-uri 'none'";
 
+/** The policy of a page that may also show the media served from its own preview origin. */
+export function webPageCsp(origin: string): string {
+  return WEB_PREVIEW_CSP.replace("img-src ", `img-src ${origin} `).replace(
+    "media-src ",
+    `media-src ${origin} `,
+  );
+}
+
 /** Previews never need device, payment or clipboard access. */
 export const WEB_PREVIEW_PERMISSIONS_POLICY = [
   "camera=()",
@@ -60,7 +71,7 @@ export const WEB_PREVIEW_PERMISSIONS_POLICY = [
   "publickey-credentials-get=()",
 ].join(", ");
 
-type PreviewRecord = { html: string; expiresAt: number; csp: string };
+type PreviewRecord = { html: string; expiresAt: number; csp: string; media?: WebPageMedia };
 
 const previewStore = new Map<string, PreviewRecord>();
 /** Content hash → live token, so reopening the same page reuses its URL. */
@@ -92,8 +103,9 @@ function textResponse(status: number, message: string): Response {
 
 export function registerWebPreviewScheme(): void {
   getElectronProtocol().registerSchemesAsPrivileged([
-    // No fetch/CORS privileges: the page must not be able to read anything.
-    { scheme: WEB_PREVIEW_SCHEME, privileges: { standard: true, secure: true } },
+    // No fetch/CORS privileges: the page must not be able to read anything. Streaming only
+    // lets a page's own video and sound play.
+    { scheme: WEB_PREVIEW_SCHEME, privileges: { standard: true, secure: true, stream: true } },
   ]);
 }
 
@@ -108,6 +120,25 @@ export function createConnectorScreenUrl(html: string, csp: string): string {
 }
 
 /**
+ * Registers a workspace page that can show its own pictures, sound and video. Each page is an
+ * origin of its own, so its policy reaches its files and no other page's. The same page keeps
+ * its address until its HTML or one of the files it showed changes.
+ */
+export async function createWebPageUrl(html: string, media: WebPageMedia): Promise<string> {
+  const hash = createHash("sha256")
+    .update(["page", media.rootPath, media.pagePath, html].join("\0"))
+    .digest("hex");
+  purgeExpired();
+  const existing = tokenByContent.get(hash);
+  const existingRecord = existing ? previewStore.get(existing) : undefined;
+  const unchanged = existingRecord?.media ? await media.continues(existingRecord.media) : false;
+  const token = existing && unchanged ? existing : randomUUID();
+  const origin = `${WEB_PREVIEW_SCHEME}://${token}`;
+  storePage(token, hash, { html, csp: webPageCsp(origin), media });
+  return `${origin}${media.address}`;
+}
+
+/**
  * The same content under the same policy keeps one live token (its expiry is extended) rather
  * than minting a new one on every viewer reload.
  */
@@ -117,22 +148,33 @@ function registerPage(html: string, csp: string): string {
   const existing = tokenByContent.get(hash);
   const existingRecord = existing ? previewStore.get(existing) : undefined;
   if (existing && existingRecord) {
-    existingRecord.expiresAt = Date.now() + TOKEN_TTL_MS;
-    // Least recently used goes first: re-inserting moves a reopened page to the back, so
-    // a surface still on screen is not evicted ahead of ones scrolled away long ago.
-    previewStore.delete(existing);
-    previewStore.set(existing, existingRecord);
+    keepInUse(existing, existingRecord);
     return `${WEB_PREVIEW_SCHEME}://local/${existing}`;
   }
+  const token = randomUUID();
+  storePage(token, hash, { html, csp });
+  return `${WEB_PREVIEW_SCHEME}://local/${token}`;
+}
+
+/**
+ * Extends a page's hour. Least recently used goes first: re-inserting moves a reopened page to
+ * the back, so a surface still on screen is not evicted ahead of ones scrolled away long ago.
+ */
+function keepInUse(token: string, record: PreviewRecord): void {
+  record.expiresAt = Date.now() + TOKEN_TTL_MS;
+  previewStore.delete(token);
+  previewStore.set(token, record);
+}
+
+function storePage(token: string, hash: string, page: Omit<PreviewRecord, "expiresAt">): void {
+  previewStore.delete(token);
   while (previewStore.size >= MAX_ENTRIES) {
     const oldest = previewStore.keys().next().value;
     if (oldest === undefined) break;
     dropToken(oldest);
   }
-  const token = randomUUID();
-  previewStore.set(token, { html, expiresAt: Date.now() + TOKEN_TTL_MS, csp });
+  previewStore.set(token, { ...page, expiresAt: Date.now() + TOKEN_TTL_MS });
   tokenByContent.set(hash, token);
-  return `${WEB_PREVIEW_SCHEME}://local/${token}`;
 }
 
 export function resolveWebPreviewRequest(rawUrl: string): Response {
@@ -144,7 +186,45 @@ export function resolveWebPreviewRequest(rawUrl: string): Response {
     return textResponse(400, "Invalid preview URL");
   }
   const record = token ? previewStore.get(token) : undefined;
-  if (!record) return textResponse(404, "This preview has expired. Reopen the page.");
+  // A page with media is only served on its own origin, which is what its policy names.
+  if (!record || record.media) return textResponse(404, EXPIRED_MESSAGE);
+  return pageResponse(record);
+}
+
+/** A page on an origin of its own, or one of the files it shows. */
+async function resolveWebPageRequest(url: URL, rangeHeader: string | null): Promise<Response> {
+  purgeExpired();
+  const record = previewStore.get(url.hostname);
+  if (!record?.media) return textResponse(404, EXPIRED_MESSAGE);
+  if (sameAddress(url.pathname, record.media.address)) return pageResponse(record);
+  // A page left open keeps playing: its files stay reachable while it asks for them.
+  keepInUse(url.hostname, record);
+  return record.media.serve(url.pathname, rangeHeader);
+}
+
+function sameAddress(left: string, right: string): boolean {
+  try {
+    return decodeURIComponent(left) === decodeURIComponent(right);
+  } catch {
+    return false;
+  }
+}
+
+export async function handleWebPreviewRequest(
+  request: Pick<Request, "url" | "headers">,
+): Promise<Response> {
+  let url: URL;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return textResponse(400, "Invalid preview URL");
+  }
+  return url.hostname === "local"
+    ? resolveWebPreviewRequest(request.url)
+    : resolveWebPageRequest(url, request.headers.get("range"));
+}
+
+function pageResponse(record: PreviewRecord): Response {
   return new Response(record.html, {
     status: 200,
     headers: {
@@ -188,7 +268,5 @@ export function shouldBlockPreviewFrameNavigation(details: {
  * other sessions.
  */
 export function registerWebPreviewProtocol(): void {
-  getElectronProtocol().handle(WEB_PREVIEW_SCHEME, async (request) =>
-    resolveWebPreviewRequest(request.url),
-  );
+  getElectronProtocol().handle(WEB_PREVIEW_SCHEME, handleWebPreviewRequest);
 }

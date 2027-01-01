@@ -1566,6 +1566,12 @@ html:root .film-studio .fs-shot > .fs-frame {
   height: 54px;
 }
 
+html:root .film-studio .fs-shot > .fs-shot-video {
+  display: grid;
+  place-items: center;
+  color: var(--calm-text-muted);
+}
+
 html:root .film-studio .fs-shot-name {
   display: flex;
   grid-area: name;

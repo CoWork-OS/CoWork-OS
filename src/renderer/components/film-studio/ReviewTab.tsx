@@ -45,6 +45,11 @@ export type ReviewTabProps = FilmPageContext;
 /** The cut last looked at, per film, so that going to another tab and back keeps the place. */
 const lastCut = new Map<string, string>();
 
+/** Review opens on this cut next time. */
+export function showOnReview(cut: Pick<StudioCut, "id" | "filmId">): void {
+  lastCut.set(cut.filmId, cut.id);
+}
+
 /** The one chosen before, else the newest that waits for a decision, else the newest. */
 export function firstCut(cuts: readonly StudioCut[], remembered?: string): StudioCut | undefined {
   const sorted = [...cuts].sort((a, b) => b.createdAt - a.createdAt);
@@ -202,7 +207,7 @@ function otherCuts(cuts: readonly StudioCut[], cut: StudioCut): StudioCut[] {
   return others.sort((a, b) => Number(b.shotId === cut.shotId) - Number(a.shotId === cut.shotId));
 }
 
-function CutRow({
+export function CutRow({
   cut,
   snapshot,
   selected,

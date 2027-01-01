@@ -23,6 +23,7 @@ export const localModels = defineMessages("local-models", {
   checking: "Checking the file…",
   starting: "Starting it for the first time…",
   progress: "Download of {name}",
+  problemNamed: "{name}: {problem}",
   goOn: "You can go on while it downloads.",
 
   download: "Download",
@@ -44,6 +45,7 @@ export const localModels = defineMessages("local-models", {
   useNamed: "Use {name}",
   updateNamed: "Update {name}",
   resumeNamed: "Resume the download of {name}",
+  cancelNamed: "Cancel the download of {name}",
   removeNamed: "Remove {name}",
   inMemory: "In memory now. It leaves by itself after {minutes} minutes without work.",
   unload: "Free the memory",

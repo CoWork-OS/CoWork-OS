@@ -154,6 +154,18 @@ describe.skipIf(process.platform === "win32")("the engine", () => {
     expect(await connection.crashed()).toBe(false);
   });
 
+  it("ends only the model that was running, not the one another task waits for", async () => {
+    const one = engine();
+    const first = await one.use(model("a"));
+    const { pid } = await ask(first);
+    const waiting = one.use(model("b", "--fake-load-ms", "600"));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await one.stop();
+    expect(isAlive(pid)).toBe(false);
+    expect(one.loadedId).toBeNull();
+    expect((await ask(await waiting)).args).toContain("/models/b.gguf");
+  });
+
   it("says that a model could not start", async () => {
     await expect(engine().use(model("a", "--fake-broken"))).rejects.toThrow("could not start");
     await expect(

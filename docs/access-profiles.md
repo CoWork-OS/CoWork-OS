@@ -52,7 +52,10 @@ A command rule covers the saved command and the same command with more arguments
 a rule for `git status` covers `git status --short`, but not `git statusx`, and not a
 command that goes on to chain, pipe or redirect (`;`, `&&`, `|`, `>`, `$(…)`, backticks).
 Those ask again. So does an [irreversible form](permission-system.md#irreversible-commands) of the
-command: a rule for `git push` does not cover `git push --force`.
+command: a rule for `git push` does not cover `git push --force`. A rule for a command that runs `rm`
+covers only that exact command, because more arguments would be more to delete: a rule for
+`rm notes.txt` does not cover `rm notes.txt -rf src`. To allow other files too, write the rule for `rm`
+or `rm -f` itself. Tests: `PermissionEngine.test.ts`.
 
 Private Browser Workbench dialogs and native credential confirmations are separate from the
 tool-approval queue. Automatic review cannot suppress them, and agent card fills require fresh

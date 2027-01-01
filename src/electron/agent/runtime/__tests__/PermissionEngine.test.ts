@@ -1491,6 +1491,48 @@ describe("PermissionEngine", () => {
       expect(evaluate(shellRequest(command, [allowCommand(prefix)])).decision).toBe("deny");
     });
 
+    describe("a saved allow for rm", () => {
+      const decide = (command: string, saved?: string) =>
+        evaluate({
+          ...shellRequest(command, saved ? [allowCommand(saved)] : []),
+          workspace: namedWorkspace({ accessNetworkMode: "enabled" }),
+        });
+
+      it.each([
+        ["rm a.txt", "rm a.txt"],
+        ["rm  a.txt", "rm a.txt"],
+        ["cd out && rm a.txt", "cd out && rm a.txt"],
+        // It names nothing to delete, so it means any file.
+        ["rm a.txt", "rm"],
+        ["rm -f a.txt", "rm -f"],
+        // These only mention it.
+        ['git commit -m "then rm old files"', "git commit"],
+        ["docker run --rm app npm test", "docker run"],
+      ])("covers %j with %j", (command, saved) => {
+        expect(decide(command, saved).decision).toBe("allow");
+      });
+
+      it.each([
+        ["rm a.txt -rf b", "rm a.txt"],
+        ["rm a.txt b.txt", "rm a.txt"],
+        ["rm -rf build src", "rm -rf build"],
+        ["/bin/rm a.txt b.txt", "/bin/rm a.txt"],
+        ["\\rm a.txt b.txt", "\\rm a.txt"],
+        ["cd out && rm a.txt -rf b", "cd out && rm a.txt"],
+        ["xargs rm -rf", "xargs"],
+        ['sh -c "rm -rf src"', "sh -c"],
+        ["git status\nrm -rf src", "git status"],
+        ["rm a.txt\nrm -rf src", "rm"],
+      ])("does not cover %j with %j", (command, saved) => {
+        expect(decide(command, saved).decision).toBe("ask");
+      });
+
+      it("keeps a deny as broad as it was", () => {
+        const deny = { ...allowCommand("rm a.txt"), effect: "deny" as const };
+        expect(evaluate(shellRequest("rm a.txt b.txt", [deny])).decision).toBe("deny");
+      });
+    });
+
     it("does not let generated run_command allows cover an irreversible command", () => {
       const tool = { kind: "tool", toolName: "run_command" } as const;
       const autonomy: PermissionRule = {

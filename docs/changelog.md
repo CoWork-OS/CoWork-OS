@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A permission rule for a command with `rm` covers only that exact command. Before, a rule for `rm notes.txt` also let your own agents, such as Codex, run `rm notes.txt -rf src` in Full access without asking. To allow other files too, write the rule for `rm` or `rm -f`.
 - The progress bar in Studio's **Review** moves while a cut that is only sound plays. It stood still at 0:00, because the player counted pictures.
 - Agents in **Full access** can use the in-app browser and computer use, and open links and apps. Every such call was refused with "This operation requires explicit consent", without anyone being asked, for every model. Apps that hold passwords, run commands or change system settings, and your real mouse and keyboard, now show a card there instead of being refused unseen. Your site rules, uploads, saved logins and your own signed-in Chrome keep their protection. See [Access profiles](access-profiles.md).
 - Saving or reloading a skill no longer hides the skills of feature packs from every task until CoWork OS is started again.

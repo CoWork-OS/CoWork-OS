@@ -59,6 +59,7 @@ import {
 import {
   isLikelyNetworkShellCommand,
   maskShellDataArguments,
+  runsRemoveCommand,
   runsSensitiveShellCommand,
 } from "../../../shared/shell-network";
 import { isIrreversibleShellCommand } from "../../../shared/irreversible-commands";
@@ -151,6 +152,8 @@ type PermissionFacts = {
   executableCommand: string;
   rawCommand: string;
   isIrreversibleCommand: boolean;
+  /** Runs an `rm` that needs consent. */
+  isRemoveCommand: boolean;
   normalizedServerName: string;
   normalizedDomain: string;
   isReadOnly: boolean;
@@ -1701,6 +1704,7 @@ export class PermissionEngine {
       executableCommand,
       rawCommand: rawCommand.trim(),
       isIrreversibleCommand,
+      isRemoveCommand: isShell && runsRemoveCommand(consentCommand),
       normalizedServerName,
       normalizedDomain,
       isReadOnly,
@@ -1959,6 +1963,19 @@ export class PermissionEngine {
     return isIrreversibleShellCommand(scope.prefix) && !/[;&|`<>\n\r]|\$\(/.test(facts.rawCommand);
   }
 
+  /**
+   * Whether an allow rule was written for this `rm`. What follows an `rm` is more to delete, so an
+   * allow for `rm notes.txt` must not also cover `rm notes.txt -rf src`. Only a rule that names
+   * nothing to delete (`rm`, `rm -f`) covers other files.
+   */
+  private static allowsRemoveCommand(
+    scope: PermissionRule["scope"],
+    facts: PermissionFacts,
+  ): boolean {
+    if (scope.kind !== "command_prefix" || facts.normalizedCommand === scope.prefix) return true;
+    return /^rm(?: -[\w-]+)*$/.test(scope.prefix) && !/[\n\r]/.test(facts.rawCommand);
+  }
+
   private static ruleMatches(rule: PermissionRule, facts: PermissionFacts): boolean {
     const scope = normalizePermissionScope(rule.scope);
     // Restrictions keep their breadth. Allows must never gain sensitivity when
@@ -1966,6 +1983,7 @@ export class PermissionEngine {
     if (rule.effect === "allow") {
       if (facts.isIrreversibleCommand && !this.allowsIrreversibleCommand(rule, scope, facts))
         return false;
+      if (facts.isRemoveCommand && !this.allowsRemoveCommand(scope, facts)) return false;
       const current = facts.constraints;
       if (scope.effectClass !== undefined && scope.effectClass !== current.effectClass)
         return false;

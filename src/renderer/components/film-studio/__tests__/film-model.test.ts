@@ -15,7 +15,6 @@ import {
   pictureVersion,
   shotVersions,
   shotWithoutClick,
-  stripWidths,
   suggestedFolders,
 } from "../film-model";
 import { coverageOf, detectedShots, filmSnapshot, FILM_ID, machinesSnapshot } from "./fixtures";
@@ -211,20 +210,6 @@ describe("a shot handed in as videos", () => {
     expect(shotVersions(sound, all).map(({ id }) => id)).toEqual(["v3", "v2", "v1"]);
     expect(shotVersions({ ...sound, framesDir: "kareler/sound" }, all)).toEqual([]);
     expect(shotVersions(shots[0], all)).toEqual([]);
-  });
-
-  it("is as wide in the strip as the others usually are", () => {
-    const drawn = [
-      { ...shots[0], id: "short", framesDir: "a", frameStart: 1, frameEnd: 72 },
-      { ...shots[0], id: "long", framesDir: "b", frameStart: 1, frameEnd: 144 },
-    ];
-    expect([...stripWidths([sound, ...drawn])]).toEqual([
-      ["sound", 108],
-      ["short", 72],
-      ["long", 144],
-    ]);
-    // Nothing to go by yet: the planned lengths.
-    expect([...stripWidths([{ ...sound, frameStart: 1, frameEnd: 50 }])]).toEqual([["sound", 50]]);
   });
 });
 

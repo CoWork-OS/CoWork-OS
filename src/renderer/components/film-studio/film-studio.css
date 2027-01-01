@@ -1331,8 +1331,8 @@ html:root .film-studio .fs-strip {
 html:root .film-studio .fs-strip-shot {
   position: relative;
   display: block;
+  flex: 0 0 120px;
   height: 48px;
-  min-width: 44px;
   padding: 0;
   overflow: visible;
   border-radius: var(--fs-radius-s);

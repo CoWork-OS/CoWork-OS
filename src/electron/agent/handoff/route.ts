@@ -3,6 +3,7 @@ import {
   CLAUDE_CODE_RUNTIME_CONFIG,
   withClaudeCodeOptions,
 } from "../../../shared/claude-code-runtime";
+import { parseGatewayRequester } from "../../../shared/gateway-requester";
 import type { AgentConfig, Task, Workspace } from "../../../shared/types";
 import { loadPolicies } from "../../admin/policies";
 import { resolveConnectedAgentAccess } from "../connected-agents/access";
@@ -59,6 +60,9 @@ export function resolveHandoffRoute(
   isolated: boolean,
 ) {
   const config = continuationConfig(task, workspace, isolated);
+  // The same work goes on with another agent, so the person who asked for it still waits.
+  const requester = parseGatewayRequester(task.agentConfig?.gatewayRequester);
+  if (requester) config.gatewayRequester = requester;
   if (target.kind === "model") {
     const provider = LLMProviderFactory.getAvailableProviders().find(
       (p) => p.configured && p.type === target.providerType,

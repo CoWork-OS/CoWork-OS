@@ -9,6 +9,7 @@ import {
   type HandoffCreateInput,
 } from "../../../../shared/agent-handoff";
 import type { AgentDaemon } from "../../daemon";
+import { LLMProviderFactory } from "../../llm/provider-factory";
 import { continuationConfig, resolveHandoffRoute } from "../route";
 import { materializeSelection, AgentHandoffService } from "../service";
 import { hashText, progressFrom } from "../snapshot";
@@ -43,6 +44,8 @@ const action: HandoffCreateInput = {
 };
 
 describe("independent continuation", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it("preserves ceilings, limits and test requirements without reusing the previous agent, comparison, or grants", () => {
     const draft = continuationConfig(task, workspace, true);
     expect(draft).toMatchObject({
@@ -78,6 +81,32 @@ describe("independent continuation", () => {
     expect(() => resolveHandoffRoute(task, workspace, { kind: "claude-code" }, true)).toThrow(
       /tool restrictions/,
     );
+  });
+
+  it("keeps the person who asked in a chat, and only when the record is the app's own", () => {
+    const selection = { providerType: "ollama", modelKey: "local" };
+    const provider = { type: "ollama", name: "Ollama", configured: true };
+    vi.spyOn(LLMProviderFactory, "getAvailableProviders").mockReturnValue([provider] as never);
+    vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue({} as never);
+    vi.spyOn(LLMProviderFactory, "getProviderModelStatus").mockReturnValue({
+      models: [{ key: "local", displayName: "Local" }],
+    } as never);
+    vi.spyOn(LLMProviderFactory, "resolveTaskModelSelection").mockReturnValue(selection as never);
+    const handedOn = (gatewayRequester: unknown) =>
+      resolveHandoffRoute(
+        { ...task, agentConfig: { ...task.agentConfig, gatewayRequester } } as Task,
+        workspace,
+        { kind: "model", ...selection } as HandoffCreateInput["destination"],
+        false,
+      ).config;
+    const dana = { name: "Dana", channel: "slack" };
+    expect(handedOn(dana).gatewayRequester).toEqual(dana);
+    for (const other of [undefined, { name: "Dana", channel: "pigeon" }]) {
+      expect(handedOn(other)).not.toHaveProperty("gatewayRequester");
+    }
+    // A fork into its own checkout starts from the same settings, and nobody waits for that.
+    const asked = { ...task, agentConfig: { ...task.agentConfig, gatewayRequester: dana } } as Task;
+    expect(continuationConfig(asked, workspace, true)).not.toHaveProperty("gatewayRequester");
   });
 
   it("identifies which files need fresh checks and excludes the attachment name and unrelated files", () => {

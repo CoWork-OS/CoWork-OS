@@ -50,6 +50,18 @@ describe("finding the message that was sent", () => {
     expect(findSentMessage(events.slice(0, 1), "queued")).toBeNull();
   });
 
+  it("puts files back from when a waiting message was read", () => {
+    const sent = message("m", 10, "later", {
+      messageId: "m1",
+      deliveryMode: "follow_up",
+      deliveryStatus: "accepted",
+      queuedAt: 10,
+      startedAt: 49,
+      providerDispatchStartedAt: 50,
+    });
+    expect(findSentMessage([sent], "m")?.startedAt).toBe(50);
+  });
+
   it("knows a message by the id a window got while it was live, too", () => {
     const event = { ...message("row", 5, "hi"), eventId: "live" };
     for (const id of ["row", "live"])
@@ -262,10 +274,14 @@ describe("MessageRerunService", () => {
     expect(config?.startNote).toContain(JSON.stringify(changes.files[0]!.displayPath));
 
     // The next version doesn't inherit what was true for this one.
-    addTask({ id: "source", agentConfig: { startNote: "Old files" } as Any });
+    const gatewayRequester = { name: "Dana", channel: "slack" };
+    addTask({ id: "source", agentConfig: { startNote: "Old files", gatewayRequester } as Any });
     host.listChanges = async () => null;
     await run(request(FIRST_TURN_KEY));
-    expect(vi.mocked(host.startNew).mock.calls[1]![0].agentConfig?.startNote).toBeUndefined();
+    const again = vi.mocked(host.startNew).mock.calls[1]![0].agentConfig;
+    expect(again?.startNote).toBeUndefined();
+    // Dana, who asked in a chat, waits for the original and not for an edited version.
+    expect(again?.gatewayRequester).toBeUndefined();
   });
 
   it("doesn't pass off a prompt someone else wrote, or an old goal, as the new message", async () => {

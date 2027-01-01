@@ -5930,6 +5930,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   listHubFiles: (options: Any) => ipcRenderer.invoke(IPC_CHANNELS.FILEHUB_LIST, options),
   listLibraryArtifacts: (request: import("../shared/file-hub").LibraryArtifactRequest) =>
     ipcRenderer.invoke(IPC_CHANNELS.FILEHUB_ARTIFACTS, request),
+  getLibraryThumbnail: (request: import("../shared/file-hub").LibraryThumbnailRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FILEHUB_THUMBNAIL, request),
   searchHubFiles: (query: string, sources?: string[], workspaceId?: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.FILEHUB_SEARCH, { query, sources, workspaceId }),
   searchWorkspaceFiles: (
@@ -6412,6 +6414,10 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   listLibraryArtifacts: (
     request: import("../shared/file-hub").LibraryArtifactRequest,
   ) => Promise<import("../shared/file-hub").LibraryArtifactPage>;
+  /** Null when the file has nothing to show when it is small. */
+  getLibraryThumbnail: (
+    request: import("../shared/file-hub").LibraryThumbnailRequest,
+  ) => Promise<import("../shared/file-hub").LibraryThumbnail | null>;
   personalApps?: import("../shared/personal-apps").PersonalAppsAPI;
   /** Films made with code by several agents. Desktop only. */
   studio?: StudioAPI;

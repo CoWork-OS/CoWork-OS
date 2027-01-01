@@ -565,6 +565,7 @@ import { setupApprovalControlHandlers } from "./approval-control-handlers";
 import { setupManagedSessionHandlers } from "./managed-session-handlers";
 import { setupSessionInviteAcceptHandler } from "./session-invite-handlers";
 import { setupFileHubHandlers } from "./file-hub-handlers";
+import { makeLibraryThumbnail } from "../file-hub/library-thumbnail";
 import { setupWorkspaceProjectHandlers } from "./workspace-project-handlers";
 import { createPersonTaskStarter } from "./start-person-task";
 import { createWorkspaceRemover } from "./workspace-removal";
@@ -2044,6 +2045,24 @@ export async function setupIpcHandlers(
       isLocalOwner,
       visibleTaskIds: async (event, workspaceId) =>
         (await listVisibleTasks(event, workspaceId))?.map((task) => task.id),
+      thumbnail: async (event, { path: filePath, artifactId, workspacePath }) => {
+        // The same checks as opening the file.
+        let file: string | null = null;
+        try {
+          if (artifactId !== undefined) {
+            file = (await getLibraryPreview(event, artifactId, filePath)).realPath;
+          } else if (workspacePath?.trim()) {
+            const found = await resolveExistingPathForViewer(filePath, workspacePath, {
+              requireWorkspaceContainment: true,
+              exactPath: true,
+            });
+            file = found.realPath || found.resolvedPath;
+          }
+        } catch {
+          // Moved, deleted or not theirs to read: opening the file says why.
+        }
+        return file ? makeLibraryThumbnail(file) : null;
+      },
     },
   );
   setupTaskTraceHandlers({

@@ -37,6 +37,28 @@ describe("paths with spaces", () => {
     expect(html).toContain('title="Quarter three"');
   });
 
+  it.each(["[R](/b.txt (Notes))", '[R](/b.txt "Say \\"hi\\"")', "[R](/b.txt 'Notes')"])(
+    "keeps the title of %s apart from the path",
+    (text) => {
+      expect(render(text)).toContain('href="/b.txt" title="');
+      expect(render(text.replace("/b.txt", "/b c.txt"))).toContain('href="/b%20c.txt" title="');
+    },
+  );
+
+  it("leaves indented code as written, also in a list, and fixes the links around it", () => {
+    const html = render(
+      "[R](/b c.txt)\n\n    [a](/b c.txt)\n\n- item\n\n      [b](/b c.txt)\n\n  [S](/d e.txt)",
+    );
+    expect(html).toContain("<code>[a](/b c.txt)\n</code>");
+    expect(html).toContain("<code>[b](/b c.txt)\n</code>");
+    expect(html).toContain('href="/b%20c.txt"');
+    expect(html).toContain('href="/d%20e.txt"');
+  });
+
+  it("links inside a nested list", () => {
+    expect(render("- a\n    - b\n\n        [R](/b c.txt)")).toContain('href="/b%20c.txt"');
+  });
+
   it("shows a picture", () => {
     expect(render("![Shot](/Users/a/My Docs/shot 1.png)")).toContain(
       'src="/Users/a/My%20Docs/shot%201.png"',
@@ -50,6 +72,7 @@ describe("paths with spaces", () => {
     "[a](https://example.com/a b)",
     '[a](/b.txt "title")',
     "[a](/b.txt)",
+    "[a](\\\\\\\\server\\\\my share\\\\a.txt)",
     "[x] (see /My Docs/a.txt)",
   ])("leaves %s alone", (text) => {
     expect(bracketPathTargets(text)).toBe(text);

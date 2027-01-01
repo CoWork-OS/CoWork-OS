@@ -209,10 +209,30 @@ const ROOTED_PATH_REGEX = /^(?:\/(?![/\s])|~\/|\.{1,2}\/|[a-z]:[\\/]|(?:file:\/\
 
 /** A file or folder on this computer, as opposed to a web address or words in parentheses. */
 function looksLikePathTarget(target: string): boolean {
+  // A network share stays text: a picture must not reach another computer by itself.
+  if (target.startsWith("\\\\")) return false;
   if (ROOTED_PATH_REGEX.test(target)) return true;
   if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return false;
+  return endsWithFileName(target);
+}
+
+function endsWithFileName(target: string): boolean {
   const extension = /\.([a-z0-9]{1,8})(?::\d+){0,2}$/i.exec(target)?.[1];
   return Boolean(extension && KNOWN_FILE_EXTENSIONS.has(extension.toLowerCase()));
+}
+
+const QUOTED_TITLE_REGEX = /\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')$/s;
+
+/** The target and the title of a link, as in `/a b.txt "Notes"` or `/a b.txt (Notes)`. */
+function splitLinkTitle(inside: string): [target: string, title: string] {
+  const text = inside.trim();
+  const quoted = QUOTED_TITLE_REGEX.exec(text);
+  if (quoted) return [text.slice(0, quoted.index), quoted[0]];
+  // "report (final).docx" is a name; only what follows a whole file name is a title.
+  const bracketed = /\s+\([^()]*\)$/.exec(text);
+  if (bracketed && endsWithFileName(text.slice(0, bracketed.index)))
+    return [text.slice(0, bracketed.index), bracketed[0]];
+  return [text, ""];
 }
 
 function bracketLinkTarget(link: string): string {
@@ -222,7 +242,7 @@ function bracketLinkTarget(link: string): string {
   // A linked picture has a target of its own in the label.
   const label = `${link.slice(0, labelStart + 1)}${bracketPathTargets(link.slice(labelStart + 1, labelEnd - 1))}]`;
   const inside = link.slice(labelEnd + 1, -1);
-  const [, target, title = ""] = /^\s*(.*?)(\s+(?:"[^"]*"|'[^']*'))?\s*$/s.exec(inside) ?? [];
+  const [target, title] = splitLinkTitle(inside);
   if (!target || /[<>\n]/.test(target) || !looksLikePathTarget(target)) {
     return `${label}(${inside})`;
   }

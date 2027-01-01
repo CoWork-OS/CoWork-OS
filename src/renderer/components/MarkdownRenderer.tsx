@@ -4,7 +4,7 @@ import { parseSessionHref } from "../utils/session-links";
 import { remarkOrdinalSentences } from "../utils/remark-ordinal-sentences";
 import remarkBreaks from "remark-breaks";
 import { remarkGfm } from "../utils/remark-gfm";
-import { bracketPathTargets } from "../utils/markdown-autolink";
+import { remarkPathTargets } from "../utils/remark-path-targets";
 
 type MarkdownRendererProps = {
   children: string;
@@ -12,8 +12,8 @@ type MarkdownRendererProps = {
   withBreaks?: boolean;
 };
 
-const gfmPlugins = [remarkGfm, remarkOrdinalSentences];
-const gfmBreaksPlugins = [remarkGfm, remarkBreaks, remarkOrdinalSentences];
+const gfmPlugins = [remarkGfm, remarkPathTargets, remarkOrdinalSentences];
+const gfmBreaksPlugins = [remarkGfm, remarkPathTargets, remarkBreaks, remarkOrdinalSentences];
 
 /** A name with an extension, then only numbers. A web address with a port isn't one. */
 const TOP_LEVEL_FILE_LINE =
@@ -51,7 +51,7 @@ export function MarkdownRenderer({
       components={components}
       urlTransform={transformMarkdownUrl}
     >
-      {bracketPathTargets(children)}
+      {children}
     </ReactMarkdown>
   );
 }

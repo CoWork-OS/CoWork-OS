@@ -3,6 +3,7 @@ import { rentalDuration, rentalUsd } from "../../shared/approval-rental-card";
 import { STUDIO_CLOUD_LABELS, type StudioRental } from "../../shared/studio";
 import { isOpenRental } from "../hooks/use-task-rentals";
 import { studioRequest } from "../state/film-studio-store";
+import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { RightPanelSectionHeader } from "./RightPanelSectionHeader";
 import "./gpu-jobs-section.css";
 
@@ -55,7 +56,7 @@ export function GpuRentalSection({
       await studioRequest("machines.dismissAlert", { alertId: `rental:${id}:done` });
       setKeeping(undefined);
     } catch (error) {
-      setKeeping({ id, error: error instanceof Error ? error.message : "That did not work." });
+      setKeeping({ id, error: ipcErrorMessage(error) || "That did not work." });
     }
   };
 

@@ -21,6 +21,7 @@ const MAX_REMEMBERED = 60_000;
 /** Logs, locks and what a program was still writing. */
 const UNIMPORTANT = /^[.~]|\.(?:log|lock|pyc)$|\.(?:tmp|temp|part|partial)$/i;
 const FINGERPRINT = 12;
+const FINGERPRINTS = /[0-9a-f]{12}/g;
 const savedSchema = z.string().regex(/^[0-9a-f]*$/);
 
 const savedKey = (rentalId: string) => `rental-files:${rentalId}`;
@@ -110,7 +111,9 @@ export class TaskFiles {
       ...(commands.some((id) => !mine(id)) ? ["Another command runs there"] : []),
     ];
     const groups = new Map<string, TaskFilesLeft>();
-    for (const [name, facts] of await this.look(machine, taskId, ".", signal)) {
+    const there = await this.look(machine, taskId, ".", signal);
+    // The machine lists a folder in no order, and the example named should be the first file.
+    for (const [name, facts] of [...there].sort(([a], [b]) => (a < b ? -1 : 1))) {
       if (UNIMPORTANT.test(path.posix.basename(name))) continue;
       if (saved.has(fingerprint(name, facts))) continue;
       const [top] = name.split("/");
@@ -128,7 +131,7 @@ export class TaskFiles {
     const known = this.saved.get(rentalId);
     if (known) return known;
     const stored = savedSchema.safeParse((await this.store.getValue(savedKey(rentalId))) ?? "");
-    const saved = new Set((stored.data ?? "").match(new RegExp(`.{${FINGERPRINT}}`, "g")) ?? []);
+    const saved = new Set((stored.data ?? "").match(FINGERPRINTS) ?? []);
     this.saved.set(rentalId, saved);
     return saved;
   }

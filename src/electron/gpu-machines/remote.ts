@@ -8,6 +8,7 @@
  * command arrives on standard input, so neither is ever spliced into a script.
  */
 import { randomBytes } from "crypto";
+import * as path from "path";
 import {
   isGpuJobId,
   MAX_GPU_RUN_SECONDS,
@@ -179,7 +180,7 @@ export async function runMachineCommand(
   assertCommand(input.command);
   const seconds = Math.min(MAX_GPU_RUN_SECONDS, Math.max(1, Math.round(input.timeoutSeconds)));
   // Starts like the ids of the task's jobs, so that a look at the machine can tell whose it is.
-  const id = createJobId(input.workFolder.split("/").at(-1) ?? "", "command");
+  const id = createJobId(path.posix.basename(input.workFolder), "command");
   const result = await run(
     machine,
     machineScript(machine, RUN_SCRIPT, [id, input.workFolder, `${seconds}s`, gpuList(input.gpus)]),

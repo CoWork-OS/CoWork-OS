@@ -9,6 +9,12 @@ import { GoogleWorkspaceSettingsManager } from "../settings/google-workspace-man
 import { googleCalendarRequest } from "../utils/google-calendar-api";
 import type { ActivityType } from "../../shared/types";
 import type { TriggerEvent } from "../triggers/types";
+import {
+  FileChangeGatherer,
+  summarizeFileChanges,
+  type FileChangeBatch,
+  type FileChangeType,
+} from "./file-changes";
 
 const execFileAsync = promisify(execFile);
 const GIT_POLL_MS = 5 * 60 * 1000;
@@ -16,6 +22,10 @@ const CALENDAR_POLL_MS = 10 * 60 * 1000;
 const ROOT_WATCH_DEPTH = 2;
 const TARGET_WATCH_DEPTH = 6;
 const MAX_MONITORED_WORKSPACES = 6;
+/** Up to this many files changed together are listed one by one; more become one entry. */
+const MAX_FILES_LISTED = 5;
+/** Paths kept with the entry of a larger change, as examples. */
+const SAMPLE_PATHS = 20;
 const CANDIDATE_WATCH_DIRS = [
   ".cowork",
   "src",
@@ -66,7 +76,10 @@ export interface AmbientMonitoringServiceDeps {
     description?: string;
     metadata?: Record<string, unknown>;
   }) => void;
-  emitTrigger: (event: TriggerEvent) => void;
+  /** Events that arrived together, in order. */
+  emitTriggers: (events: TriggerEvent[]) => void;
+  /** Files changed: memories saved from them may be out of date. Paths are relative. */
+  recheckSources: (params: { workspaceId: string; workspacePath: string; paths: string[] }) => void;
   /** `workspaceId` and `category` let Heartbeat merge wakes whose text embeds paths. */
   wakeHeartbeats: (params: {
     text: string;
@@ -101,6 +114,11 @@ export class AmbientMonitoringService {
   private calendarFingerprint = "";
   private gitTimer: NodeJS.Timeout | null = null;
   private calendarTimer: NodeJS.Timeout | null = null;
+  private readonly workspaces = new Map<string, AmbientWorkspaceContext>();
+  private readonly fileChanges = new FileChangeGatherer((workspaceId, batch) => {
+    const workspace = this.workspaces.get(workspaceId);
+    if (workspace) this.reportFileChanges(workspace, batch);
+  });
 
   constructor(private readonly deps: AmbientMonitoringServiceDeps) {}
 
@@ -121,6 +139,7 @@ export class AmbientMonitoringService {
       await watcher.close().catch(() => {});
     }
     this.watchers.clear();
+    this.fileChanges.flush();
     if (this.gitTimer) clearInterval(this.gitTimer);
     if (this.calendarTimer) clearInterval(this.calendarTimer);
     this.gitTimer = null;
@@ -290,40 +309,79 @@ export class AmbientMonitoringService {
 
   private handleFileChange(
     workspace: AmbientWorkspaceContext,
-    activityType: Extract<ActivityType, "file_created" | "file_modified" | "file_deleted">,
+    type: FileChangeType,
     filePath: string,
   ): void {
-    const relPath = path.relative(workspace.workspacePath, filePath) || path.basename(filePath);
-    this.deps.recordActivity({
-      workspaceId: workspace.workspaceId,
-      activityType,
-      title: `Workspace file ${activityType.replace("file_", "")}`,
-      description: relPath,
-      metadata: { path: relPath },
+    this.workspaces.set(workspace.workspaceId, workspace);
+    this.fileChanges.add(workspace.workspaceId, {
+      type,
+      path: path.relative(workspace.workspacePath, filePath) || path.basename(filePath),
     });
-    this.deps.emitTrigger({
-      source: "file_change",
-      timestamp: Date.now(),
-      fields: {
-        workspaceId: workspace.workspaceId,
-        path: relPath,
-        eventType: activityType,
-      },
-    });
+  }
+
+  private reportFileChanges(
+    { workspaceId, workspacePath, name }: AmbientWorkspaceContext,
+    { seen, net }: FileChangeBatch,
+  ): void {
+    // Rules and waiting agents match on the path, so they get every change.
+    this.deps.emitTriggers(
+      seen.map((change) => ({
+        source: "file_change",
+        timestamp: change.at,
+        fields: { workspaceId, path: change.path, eventType: change.type },
+      })),
+    );
+    if (net.length === 0) return;
+    this.deps.recheckSources({ workspaceId, workspacePath, paths: net.map(({ path }) => path) });
+
+    let wake: string;
+    if (net.length <= MAX_FILES_LISTED) {
+      for (const change of net) {
+        const verb = change.type.replace("file_", "");
+        this.deps.recordActivity({
+          workspaceId,
+          activityType: change.type,
+          title: `Workspace file ${verb}`,
+          description: change.path,
+          metadata: { path: change.path },
+        });
+        this.deps.captureAwarenessEvent?.({
+          source: "files",
+          workspaceId,
+          title: `File ${verb}`,
+          summary: change.path,
+          sensitivity: "low",
+          payload: { path: change.path, eventType: change.type },
+          tags: ["context"],
+        });
+      }
+      wake = net.map((change) => `${change.type} ${change.path}`).join(", ");
+    } else {
+      const { activityType, title, description, counts } = summarizeFileChanges(net);
+      const paths = net.slice(0, SAMPLE_PATHS).map((change) => change.path);
+      this.deps.recordActivity({
+        workspaceId,
+        activityType,
+        title,
+        description,
+        metadata: { count: net.length, ...counts, paths },
+      });
+      this.deps.captureAwarenessEvent?.({
+        source: "files",
+        workspaceId,
+        title,
+        summary: description,
+        sensitivity: "low",
+        payload: { path: paths[0], eventType: activityType, count: net.length },
+        tags: ["context"],
+      });
+      wake = `${title}: ${description}`;
+    }
     this.deps.wakeHeartbeats({
-      text: `Workspace file change detected in ${workspace.name || workspace.workspaceId}: ${activityType} ${relPath}`,
+      text: `Workspace file change detected in ${name || workspaceId}: ${wake}`,
       mode: "next-heartbeat",
-      workspaceId: workspace.workspaceId,
+      workspaceId,
       category: "file_change",
-    });
-    this.deps.captureAwarenessEvent?.({
-      source: "files",
-      workspaceId: workspace.workspaceId,
-      title: `File ${activityType.replace("file_", "")}`,
-      summary: relPath,
-      sensitivity: "low",
-      payload: { path: relPath, eventType: activityType },
-      tags: ["context"],
     });
   }
 
@@ -343,16 +401,18 @@ export class AmbientMonitoringService {
         description,
         metadata: { branch: snapshot.branch, dirtyCount: snapshot.dirtyCount },
       });
-      this.deps.emitTrigger({
-        source: "connector_event",
-        timestamp: Date.now(),
-        fields: {
-          workspaceId: workspace.workspaceId,
-          kind: "git",
-          branch: snapshot.branch,
-          dirtyCount: snapshot.dirtyCount,
+      this.deps.emitTriggers([
+        {
+          source: "connector_event",
+          timestamp: Date.now(),
+          fields: {
+            workspaceId: workspace.workspaceId,
+            kind: "git",
+            branch: snapshot.branch,
+            dirtyCount: snapshot.dirtyCount,
+          },
         },
-      });
+      ]);
       this.deps.wakeHeartbeats({
         text: `Git state changed in ${workspace.name || workspace.workspaceId}: ${description}`,
         mode: "next-heartbeat",
@@ -417,15 +477,17 @@ export class AmbientMonitoringService {
       description: "Upcoming events were updated in connected calendars.",
       metadata: { providers: ["google-calendar", "apple-calendar"] },
     });
-    this.deps.emitTrigger({
-      source: "connector_event",
-      timestamp: Date.now(),
-      fields: {
-        workspaceId,
-        kind: "calendar",
-        providers: "google-calendar,apple-calendar",
+    this.deps.emitTriggers([
+      {
+        source: "connector_event",
+        timestamp: Date.now(),
+        fields: {
+          workspaceId,
+          kind: "calendar",
+          providers: "google-calendar,apple-calendar",
+        },
       },
-    });
+    ]);
     this.deps.wakeHeartbeats({
       text: "Calendar events changed across connected calendars.",
       mode: "next-heartbeat",

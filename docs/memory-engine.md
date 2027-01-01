@@ -682,8 +682,9 @@ at that time. It points at a memory folder entry by file and entry hash (so movi
 keeps it) or at a `memory_items` row by id. Only existing files inside the task's workspace
 can be linked; a source that cannot be linked never fails the save.
 
-- **A file changes:** the ambient file watcher's `file_change` events are checked against the
-  links (whether or not a trigger is configured). A memory is flagged `needs_recheck` when the
+- **A file changes:** once a folder is quiet for a second (ten seconds at most), the files that
+  the ambient file watcher saw change are checked against the links together, whether or not a
+  trigger is configured. A memory is flagged `needs_recheck` when the
   file's content differs from the saved hash, including when the file was deleted, and
   unflagged when the file is back to that content. Files the watcher skips are not checked:
   it watches common project folders of up to six workspaces and ignores `node_modules`,

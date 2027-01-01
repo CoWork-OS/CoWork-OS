@@ -11,6 +11,7 @@ import { visualPdfPageRange } from "../../../shared/visual-consent";
 import { AgentDaemon } from "../daemon";
 import { LLMTool, MODELS } from "../llm/types";
 import { LLMProviderFactory, type LLMSettings } from "../llm/provider-factory";
+import { effectiveTaskModelConfig } from "../task-model-config";
 import {
   createAnthropicClient,
   loadAwsIniCredentialProvider,
@@ -540,6 +541,25 @@ export class VisionTools {
   }
 
   /**
+   * The provider this task runs on, and the model when it was picked for the task. The app's default
+   * can be another company, which nobody chose for these pictures.
+   */
+  private ownModel(): { providerType: string; pinnedModel?: string } | undefined {
+    const task = this.daemon.getTask?.(this.taskId);
+    if (!task) return undefined;
+    const role = task.assignedAgentRoleId
+      ? this.daemon.getAgentRoleById(task.assignedAgentRoleId)
+      : undefined;
+    const { providerType, modelId, modelSource } = LLMProviderFactory.resolveTaskModelSelection(
+      effectiveTaskModelConfig(task.agentConfig, role),
+    );
+    return {
+      providerType,
+      ...(modelSource === "explicit_override" ? { pinnedModel: modelId } : {}),
+    };
+  }
+
+  /**
    * Core vision analysis method that takes a base64-encoded image and routes to
    * the appropriate provider. Used by both analyzeImage and readPdfVisual.
    */
@@ -576,9 +596,12 @@ export class VisionTools {
     } = args;
 
     const settings = LLMProviderFactory.loadSettings();
-    const rawProviderType = String((settings as { providerType?: string }).providerType || "");
+    const own = this.ownModel();
+    const rawProviderType = String(own?.providerType || settings.providerType || "");
     const normalizedProviderType =
       rawProviderType === "amazon-bedrock" ? "bedrock" : rawProviderType;
+    const ownModelOf = (provider: VisionProvider) =>
+      provider === normalizedProviderType ? own?.pinnedModel : undefined;
     const hasAzureVisionConfig = Boolean(
       settings.azure?.apiKey?.trim() &&
       settings.azure?.endpoint?.trim() &&
@@ -630,7 +653,7 @@ export class VisionTools {
             continue;
           }
           this.assertNetworkAccess(normalizeAzureBaseEndpoint(endpoint), toolName);
-          const model = modelOverride || deployment;
+          const model = modelOverride || ownModelOf("azure") || deployment;
           const text = await this.analyzeWithAzureOpenAI({
             apiKey,
             endpoint,
@@ -658,7 +681,8 @@ export class VisionTools {
           const canUseOAuth = Boolean(accessToken && refreshToken);
           const useOAuth = settings.openai?.authMethod === "oauth" && canUseOAuth;
           const siwcClientId = getOpenAISiwcClientId(settings);
-          const model = modelOverride || settings.openai?.model || "gpt-6-astra";
+          const model =
+            modelOverride || ownModelOf("openai") || settings.openai?.model || "gpt-6-astra";
           this.assertNetworkAccess(
             useOAuth && !siwcClientId
               ? "https://chatgpt.com/backend-api"
@@ -723,7 +747,7 @@ export class VisionTools {
           }
           this.assertNetworkAccess("https://api.anthropic.com/v1", toolName);
           const defaultModel = MODELS["sonnet-4-6"]?.anthropic || "claude-sonnet-4-6";
-          const model = modelOverride || defaultModel;
+          const model = modelOverride || ownModelOf("anthropic") || defaultModel;
           const text = await this.analyzeWithAnthropic({
             apiKey,
             model,
@@ -753,7 +777,8 @@ export class VisionTools {
           const region = settings.bedrock?.region?.trim() || "us-east-1";
           this.assertNetworkAccess(`https://bedrock-runtime.${region}.amazonaws.com`, toolName);
           const defaultModel = MODELS["sonnet-4-6"]?.bedrock || "anthropic.claude-sonnet-4-6";
-          const model = modelOverride || settings.bedrock?.model || defaultModel;
+          const model =
+            modelOverride || ownModelOf("bedrock") || settings.bedrock?.model || defaultModel;
           const text = await this.analyzeWithBedrock({
             settings,
             model,
@@ -781,7 +806,8 @@ export class VisionTools {
 
     const fallbackError =
       lastError ||
-      "The current model cannot analyze images directly. Switch to an image-capable model/provider, then resend the image.";
+      // No provider was asked. That is no statement about the model, which may see pictures well.
+      `${toolName} does not support image analysis here yet with the provider "${providerOverride || rawProviderType || "none"}". This is a limit of the tool, not of the model. Switch to an image-capable model/provider it can use (Azure OpenAI, OpenAI, Anthropic or Amazon Bedrock), then resend the image.`;
     const retryable = this.shouldRetryVisionError(lastErrorRaw ?? fallbackError);
     const configurationMissing =
       /not configured|does not support image analysis here yet|no vision-capable provider configured|vision requires|cannot analyze images directly|switch to an image-capable model/i.test(
@@ -791,7 +817,7 @@ export class VisionTools {
     if (emitToolError) {
       this.daemon.logEvent(this.taskId, "tool_error", {
         tool: toolName,
-        error: lastError || "No vision-capable provider configured",
+        error: fallbackError,
         actionHint,
       });
     }

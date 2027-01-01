@@ -90,7 +90,12 @@ describe("the updates of a session", () => {
     expect(updatesOfSession(only).map(({ text }) => text)).toEqual([answer]);
   });
 
-  it("shows a renamed picture under its new name only", () => {
+  it("shows a renamed file under its new name only", () => {
+    const [work] = updatesOfSession([
+      event("file_created", 1, { path: "draft.md" }),
+      event("file_modified", 2, { action: "rename", from: "draft.md", to: "notes/ridge.md" }),
+    ]);
+    expect(work.files).toEqual(["ridge.md"]);
     const updates = updatesOfSession([
       event("file_created", 1, { path: "draft.png" }),
       event("user_message", 2, {}),

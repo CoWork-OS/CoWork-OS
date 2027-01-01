@@ -81,6 +81,7 @@ export function updatesOfSession(events: readonly UpdateEvent[]): SessionUpdate[
   const forget = (file: string) => {
     for (const update of updates) {
       update.pictures = update.pictures.filter((picture) => picture.name !== file);
+      update.files = update.files.filter((name) => name !== path.basename(file));
     }
   };
 

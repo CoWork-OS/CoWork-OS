@@ -287,6 +287,21 @@ describe("StructuredInputPromptCard compact approval", () => {
     expect(html.indexOf(">Deny<")).toBeLessThan(html.indexOf(">Allow once<"));
   });
 
+  it("says on the card itself that a command runs without a sandbox", () => {
+    const approval = request("approval_decision", ["Deny", "Allow once"]);
+    approval.questions[0].question =
+      "Approve this shell command and its potential network access for this invocation. This computer has no OS sandbox for shell commands. Do you want CoWork OS to continue?";
+    approval.questions[0].preview = { label: "Command", text: "whoami" };
+    const html = renderToStaticMarkup(
+      createElement(StructuredInputPromptCard, {
+        request: approval,
+        onSubmit: vi.fn(),
+        onDismiss: vi.fn(),
+      }),
+    );
+    expect(html).toContain("May use the network · Runs without a sandbox");
+  });
+
   const longText = "echo step\n".repeat(20);
 
   it("gives only the reason for a short command, which is in plain view", () => {

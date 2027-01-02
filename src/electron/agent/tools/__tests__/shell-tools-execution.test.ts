@@ -64,6 +64,7 @@ vi.mock("../../sandbox/sandbox-factory", () => ({
   createSandbox: vi.fn(async () => {
     throw new Error("full-access commands in this test must not use the OS sandbox");
   }),
+  hasNoSandbox: vi.fn(async () => false),
 }));
 
 import { GuardrailManager } from "../../../guardrails/guardrail-manager";
@@ -75,7 +76,7 @@ import { AgentDaemon } from "../../daemon";
 import { PermissionEngine } from "../../runtime/PermissionEngine";
 import type { Workspace } from "../../../../shared/types";
 import { loadPolicies } from "../../../admin/policies";
-import { createSandbox } from "../../sandbox/sandbox-factory";
+import { createSandbox, hasNoSandbox } from "../../sandbox/sandbox-factory";
 import { buildAssistantApprovalRequest } from "../../assistant-approval";
 
 const workspacePath = path.join(testUserDataDir, "workspace");
@@ -298,6 +299,85 @@ describe.skipIf(process.platform === "win32")("ShellTools execution with real sh
     expect(args[4]).toMatchObject({ allowAutoApprove: false, requireExplicitApproval: true });
     const approval = buildAssistantApprovalRequest("run_command", args[2], args[3]);
     expect(approval.questions[0].preview).toEqual({ label: "Command", text: command });
+  });
+
+  describe("on a computer without an OS sandbox", () => {
+    const run = async (sandboxType: "none" | "docker", answer: boolean) => {
+      const previous = loadPolicies();
+      vi.mocked(loadPolicies).mockReturnValue({
+        ...previous,
+        runtime: { ...previous.runtime, allowUnsandboxedShell: true },
+      });
+      const execute = vi.fn().mockResolvedValue({ exitCode: 0, stdout: "boxed", stderr: "" });
+      const real = vi.mocked(createSandbox).getMockImplementation();
+      vi.mocked(createSandbox).mockImplementation(
+        async () =>
+          ({
+            type: sandboxType,
+            execute,
+            cleanup: vi.fn().mockResolvedValue(undefined),
+          }) as never,
+      );
+      vi.mocked(hasNoSandbox).mockResolvedValueOnce(sandboxType === "none");
+      const started = vi.mocked(createSandbox).mock.calls.length;
+      const workspace = createWorkspace();
+      workspace.permissions.accessSandboxMode = "workspace-write";
+      workspace.permissions.accessApprovalPolicy = "on-request";
+      workspace.permissions.accessNetworkMode = "on-request";
+      const daemon = createDaemon();
+      daemon.requestApproval.mockResolvedValue(answer);
+      const tools = new ShellTools(workspace, daemon as unknown as AgentDaemon, randomUUID());
+      try {
+        const result = await tools
+          .runCommand("printf once; printf done", { cwd: workspacePath })
+          .catch((error: Error) => error);
+        return {
+          result,
+          requests: daemon.requestApproval.mock.calls,
+          sandboxesStarted: vi.mocked(createSandbox).mock.calls.length - started,
+        };
+      } finally {
+        vi.mocked(loadPolicies).mockReturnValue(previous);
+        vi.mocked(createSandbox).mockImplementation(real!);
+      }
+    };
+
+    it("asks once, for the network and the missing sandbox together", async () => {
+      const { result, requests } = await run("none", true);
+
+      expect(result).toMatchObject({ success: true, stdout: "oncedone" });
+      expect(requests).toHaveLength(1);
+      const [, , description, details, options] = requests[0];
+      expect(description).toContain("network access");
+      expect(description).toContain("no OS sandbox");
+      expect(details).toMatchObject({ unsandboxed: true, reason: "no_os_sandbox_available" });
+      expect(options).toMatchObject({
+        allowAutoApprove: false,
+        requireExplicitApproval: true,
+        noStandingApproval: true,
+      });
+      // The card clips long text, and the warning is the part that must not be lost.
+      const { question } = buildAssistantApprovalRequest("run_command", description, details)
+        .questions[0];
+      expect(question).toContain("Approve only if you trust it.");
+    });
+
+    it("runs nothing, starts no sandbox and asks nothing more after a no", async () => {
+      const { result, requests, sandboxesStarted } = await run("none", false);
+
+      expect(result).toBeInstanceOf(Error);
+      expect(requests).toHaveLength(1);
+      expect(sandboxesStarted).toBe(0);
+      expect(spawnCalls).toEqual([]);
+    });
+
+    it("does not mention a missing sandbox when there is one", async () => {
+      const { requests } = await run("docker", true);
+
+      expect(requests).toHaveLength(1);
+      expect(requests[0][2]).not.toContain("sandbox");
+      expect(requests[0][3]).not.toHaveProperty("unsandboxed");
+    });
   });
 
   it("signals a shell before its children so it cannot go on to the next command", () => {

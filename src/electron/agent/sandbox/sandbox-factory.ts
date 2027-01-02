@@ -428,6 +428,16 @@ export async function detectAvailableSandbox(): Promise<SandboxType> {
 }
 
 /**
+ * Whether `createSandbox` would end up without an OS sandbox. Answered without starting one:
+ * that can pull a Docker image or reach a remote machine.
+ */
+export async function hasNoSandbox(preferredType?: SandboxType | "auto"): Promise<boolean> {
+  if (preferredType === "none") return true;
+  if (preferredType === "space") return false;
+  return (await detectAvailableSandbox()) === "none";
+}
+
+/**
  * Create a sandbox instance for the given workspace
  *
  * @param workspace - The workspace to create a sandbox for

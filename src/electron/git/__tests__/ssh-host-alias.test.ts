@@ -55,6 +55,7 @@ describe("SSH host aliases in the address of a repository", () => {
       "git@github.com-office:acme/widgets.git",
       "git@lab-work:acme/widgets.git",
       "git@unknown:acme/widgets.git",
+      "git@constructor:acme/widgets.git",
       "https://github.com.evil.example/acme/widgets",
       "https://github.com/acme/widgets/extra",
       "",

@@ -334,6 +334,30 @@ describeWithSqlite("SubconsciousLoopService", () => {
     expect(detail?.latestEvidence).toHaveLength(2);
   });
 
+  it("keeps a code target's history once its repository is recognized", async () => {
+    const workspace = insertWorkspace("aliased");
+    initGitRepo(workspace.path, "git@unknown-host:acme/widgets.git");
+    const { SubconsciousLoopService } = await import("../SubconsciousLoopService");
+    const service = new SubconsciousLoopService(db);
+    const codeTargets = async () => {
+      await service.refreshTargets();
+      return (await service.listTargets()).filter(({ target }) => target.kind === "code_workspace");
+    };
+    const [before] = await codeTargets();
+    expect(before.key).toMatch(/^code_workspace:repo:/);
+    db.prepare("UPDATE subconscious_targets SET last_winner = ? WHERE target_key = ?").run(
+      "Fix the build",
+      before.key,
+    );
+
+    execFileSync("git", ["remote", "set-url", "origin", "git@github.com:acme/widgets.git"], {
+      cwd: workspace.path,
+    });
+    expect(await codeTargets()).toMatchObject([
+      { key: "code_workspace:github:acme/widgets", lastWinner: "Fix the build" },
+    ]);
+  });
+
   it("writes global brain artifacts to the user data directory when no workspace root exists", async () => {
     const { SubconsciousLoopService } = await import("../SubconsciousLoopService");
     const service = new SubconsciousLoopService(db);

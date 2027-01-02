@@ -11,12 +11,12 @@ const FRESH_MS = 60_000;
 /** An address comes from a repository's settings: nothing here can be read as an option of ssh. */
 const HOST = /^[A-Za-z0-9][\w.-]{0,252}$/;
 /** Also where SSH is reached on port 443. */
-const KNOWN: Readonly<Record<string, string>> = {
-  "github.com": "github.com",
-  "ssh.github.com": "github.com",
-  "gitlab.com": "gitlab.com",
-  "altssh.gitlab.com": "gitlab.com",
-};
+const KNOWN: ReadonlyMap<string, string> = new Map([
+  ["github.com", "github.com"],
+  ["ssh.github.com", "github.com"],
+  ["gitlab.com", "gitlab.com"],
+  ["altssh.gitlab.com", "gitlab.com"],
+]);
 
 function sshCandidates(platform: NodeJS.Platform = process.platform): string[] {
   if (platform !== "win32") return ["/usr/bin/ssh", "/usr/local/bin/ssh"];
@@ -53,8 +53,8 @@ export class SshHosts {
   ) {}
 
   private serverOf(host: string): Promise<string> {
-    const name = host.toLowerCase();
-    if (KNOWN[name]) return Promise.resolve(KNOWN[name]);
+    const known = KNOWN.get(host.toLowerCase());
+    if (known) return Promise.resolve(known);
     if (!HOST.test(host)) return Promise.resolve(host);
     const cached = this.cache.get(host);
     const age = cached ? this.now() - cached.at : -1;
@@ -63,7 +63,7 @@ export class SshHosts {
       ({ code, stdout }) => {
         const server = code === 0 ? /^hostname (\S+)\s*$/m.exec(stdout)?.[1] : undefined;
         if (!server || !HOST.test(server)) return host;
-        return KNOWN[server.toLowerCase()] ?? server;
+        return KNOWN.get(server.toLowerCase()) ?? server;
       },
       () => host,
     );

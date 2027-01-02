@@ -1438,6 +1438,12 @@ export class SubconsciousLoopService {
       };
       for (const candidate of candidates) {
         targetsByWorkspaceId.set(candidate.workspace.id, target);
+        // Kept under its folder until the repository's name was known, such as behind an SSH alias.
+        if (primary.repoIdentity)
+          await this.rekeyTargetRecords(
+            buildCodeTargetKey({ repoRoot: candidate.repoRoot }),
+            target,
+          );
       }
     }
 

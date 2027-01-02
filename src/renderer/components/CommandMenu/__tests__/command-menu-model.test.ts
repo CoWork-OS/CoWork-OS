@@ -412,7 +412,7 @@ describe("the color mode command", () => {
   it.each(["dark", "light", "theme"])("is found by %s in either mode", (query) => {
     for (const shown of ["light", "dark"] as const) {
       const action = themeSwitchAction(themeSwitchTitle(shown));
-      const [found] = buildActionItems([...actions, action], query);
+      const [found] = buildActionItems([...actions, action], query, 5);
       expect(found).toMatchObject({
         title: shown === "dark" ? "Switch to light mode" : "Switch to dark mode",
         action: { type: "toggle-theme" },

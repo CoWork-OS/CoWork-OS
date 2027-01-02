@@ -82,7 +82,9 @@ export function createCrew(overrides: Partial<CrewDeps> = {}) {
 
   const states = new Map<string, StudioSeatState>();
   const listeners = new Set<(taskId: string) => void>();
-  const writeListeners = new Set<(taskId: string) => void>();
+  const writeListeners = new Set<(taskId: string, afterTurn: boolean) => void>();
+  /** Sessions with a message that comes at their next step. */
+  const queued = new Set<string>();
   const created: Array<Parameters<SessionPort["create"]>[0] & { taskId: string }> = [];
   const admitted = new Set<string>();
   const sent: Handed[] = [];
@@ -125,6 +127,7 @@ export function createCrew(overrides: Partial<CrewDeps> = {}) {
     },
     tellTurn: (taskId, text) =>
       deaf.has(taskId) ? null : new Promise((read) => void told.push({ taskId, text, read })),
+    messageWaits: (taskId) => queued.has(taskId),
     onChanged(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -300,7 +303,9 @@ export function createCrew(overrides: Partial<CrewDeps> = {}) {
     changes,
     changed: (taskId: string) => listeners.forEach((listener) => listener(taskId)),
     /** The person writes to an agent in its own session. */
-    wrote: (taskId: string) => writeListeners.forEach((listener) => listener(taskId)),
+    queued,
+    wrote: (taskId: string, afterTurn = false) =>
+      writeListeners.forEach((listener) => listener(taskId, afterTurn)),
     setFilm: (change: Partial<StudioFilm>) =>
       sql.putFilm({ ...requireFilm(sql.getFilm("film")!), ...change }),
     /** An agent with a session that is idle, unless said otherwise. */

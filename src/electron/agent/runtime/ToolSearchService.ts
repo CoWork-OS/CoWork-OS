@@ -32,19 +32,44 @@ function tokensFor(tool: LLMTool) {
   return tokens;
 }
 
+/**
+ * Whether the query writes out the tool's name, as the Studio's media requests do. A connector's
+ * own name for it counts too: here it has a prefix such as `mcp_`. Names of one word are left to
+ * the scores, because "search" in a sentence is seldom a tool.
+ */
+function nameCheck(query: string): (tool: LLMTool) => boolean {
+  const written = query
+    .toLowerCase()
+    .split(/[^a-z0-9_-]+/)
+    .filter((word) => /[a-z0-9][_-]+[a-z0-9]/.test(word));
+  return ({ name }) => {
+    const full = name.toLowerCase();
+    return written.some((word) => full === word || full.endsWith(`_${word}`));
+  };
+}
+
 export class ToolSearchService {
   constructor(private readonly tools: LLMTool[]) {}
+  /** Tools that the query names come first. The others follow by the words they share with it. */
   search(query: string, limit = 10): ToolSearchMatch[] {
     const queryTokens = new Set(tokenize(query));
     if (queryTokens.size === 0) return [];
+    const isNamed = nameCheck(query);
+    const named = new Set<string>();
     const matches: ToolSearchMatch[] = [];
     for (const tool of this.tools) {
       let score = 0;
       for (const token of tokensFor(tool)) if (queryTokens.has(token)) score++;
       if (score > 0) matches.push({ name: tool.name, description: tool.description, score });
+      if (isNamed(tool)) named.add(tool.name);
     }
     return matches
-      .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+      .sort(
+        (a, b) =>
+          Number(named.has(b.name)) - Number(named.has(a.name)) ||
+          b.score - a.score ||
+          a.name.localeCompare(b.name),
+      )
       .slice(0, limit);
   }
 }

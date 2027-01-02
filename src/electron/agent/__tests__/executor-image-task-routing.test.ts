@@ -126,6 +126,25 @@ describe("text-to-image intent", () => {
     expect(executor.isSimpleImageGenerationTask()).toBe(true);
   });
 
+  it("leaves an agent of a crew its tools when its first message asks for a picture", () => {
+    const prompt =
+      'Create an image with Google Gemini using gemini_create_media (kind="image").\n\nA green paper boat on a pond.';
+    const executor = createExecutor(prompt);
+    const catalog = [...CATALOG, { name: "gemini_create_media" }, { name: "studio_submit" }];
+    const step = { id: "1", description: "Create the image", kind: "primary", status: "pending" };
+    executor.toolRegistry = { hasStudioSeat: () => false };
+    expect(scopedToolNames(executor, step, catalog)).toEqual(["generate_image"]);
+
+    executor.toolRegistry = { hasStudioSeat: () => true };
+    expect(executor.isSimpleImageGenerationTask()).toBe(false);
+    expect(executor.isTerminalImageGenerationTask()).toBe(false);
+    expect(scopedToolNames(executor, step, catalog)).toEqual(
+      expect.arrayContaining(["gemini_create_media", "studio_submit"]),
+    );
+    // A picture still needs no step that only looks at it.
+    expect(executor.isImageGenerationTaskWithoutRequestedVerification()).toBe(true);
+  });
+
   it("routes the launch banner prompt to the simple image path", () => {
     const executor = createExecutor(BANNER_PROMPT, "Launch banner");
     expect(executor.isSimpleImageGenerationTask()).toBe(true);

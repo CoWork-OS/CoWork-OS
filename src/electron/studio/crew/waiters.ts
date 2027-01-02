@@ -5,6 +5,8 @@ export type WaitOutcome =
   | { kind: "messages"; messages: UnreadMessage[]; more: number; text: string }
   | { kind: "held"; reason: "paused" | "hops" }
   | { kind: "time" }
+  /** A message was put into the agent's session itself, which it reads only after this call. */
+  | { kind: "session" }
   /** The program gave the call up, or the same agent waits in a newer call. */
   | { kind: "ended" }
   | { kind: "closed" };

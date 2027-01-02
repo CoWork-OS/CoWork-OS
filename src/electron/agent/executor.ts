@@ -7522,6 +7522,7 @@ ${transcript}
     // Game spend gate: a rebuild keeps the latch and unreported receipts of the registry it
     // replaces, and a child task starts latched when its parent was (the gate only tightens).
     registry.adoptGameSpendStateFrom?.(this.toolRegistry);
+    registry.adoptMembershipsFrom?.(this.toolRegistry);
     if (this.task.agentConfig?.gameSpendLatched === true) {
       registry.latchGameSpendGuard?.("parent_task_latched");
     }
@@ -16507,7 +16508,16 @@ ${transcript}
     );
   }
 
+  /**
+   * The short cuts for a task that is only a picture offer and allow little beside the image tool,
+   * and they read the task's first message. An agent of a crew keeps its session for all later
+   * work, and its first message can name another tool (Gemini, fal.ai), so they are not for it.
+   */
   private isTerminalImageGenerationTask(): boolean {
+    return this.toolRegistry?.hasStudioSeat?.() !== true && this.asksOnlyForAnImage();
+  }
+
+  private asksOnlyForAnImage(): boolean {
     if (this.isReadOnlyWorker()) return false;
     const taskText = this.getImageGenerationTaskText();
     if (!taskText.trim()) return false;
@@ -16526,14 +16536,11 @@ ${transcript}
    * a generated image is subjective and invites desktop-app inspection.
    */
   private isImageGenerationTaskWithoutRequestedVerification(): boolean {
-    return (
-      this.isTerminalImageGenerationTask() &&
-      !this.imageTaskExplicitlyRequestsSemanticImageAnalysis()
-    );
+    return this.asksOnlyForAnImage() && !this.imageTaskExplicitlyRequestsSemanticImageAnalysis();
   }
 
   private isSimpleImageGenerationTask(): boolean {
-    if (this.isReadOnlyWorker()) return false;
+    if (this.isReadOnlyWorker() || this.toolRegistry?.hasStudioSeat?.() === true) return false;
     const taskText = this.getImageGenerationTaskText();
     if (!taskText.trim()) return false;
     if (!this.hasTextToImageGenerationIntent(taskText)) return false;

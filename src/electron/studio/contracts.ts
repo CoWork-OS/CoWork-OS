@@ -587,10 +587,15 @@ export interface SessionPort {
    * the turn read it before its end; null when the turn takes no message.
    */
   tellTurn(taskId: string, text: string): Promise<boolean> | null;
+  /** Whether a message is queued in this session for its next step, not for after the turn. */
+  messageWaits(taskId: string): boolean;
   /** Called when a session's state or step changed. */
   onChanged(listener: (taskId: string) => void): () => void;
-  /** Called when the person wrote to a session in the app's own window. */
-  onPersonWrote(listener: (taskId: string) => void): () => void;
+  /**
+   * Called when the person wrote to a session in the app's own window. `afterTurn`: the message is
+   * to wait until the running turn is over.
+   */
+  onPersonWrote(listener: (taskId: string, afterTurn: boolean) => void): () => void;
   /** How the program and model are called in the app, and the icon that goes with it. */
   describe(runtime: LocalRuntime): Promise<{ label: string; icon: string }>;
 }

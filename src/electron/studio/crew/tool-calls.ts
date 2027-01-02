@@ -354,6 +354,10 @@ async function wait(
       return done(
         `No message came in ${input.seconds} seconds. Go on with something else, or end your turn: messages for you are kept.`,
       );
+    case "session":
+      return done(
+        "A message for you has arrived in this session. It comes at your next step or when this turn ends, so do not wait here.",
+      );
     case "closed":
       return { ok: false, text: "CoWork OS is closing. Messages for you are kept." };
     case "ended":

@@ -264,6 +264,40 @@ describe("crew", () => {
     expect(words(crew())).toContain("The list could not be read.");
   });
 
+  it("shows a picture of the project where the text names it, and no other", () => {
+    const [seat] = filmSnapshot().seats;
+    const text = [
+      "Generated.",
+      "![A red boat](./red%20boat.png)",
+      "![Elsewhere](https://example.com/red%20boat.png)",
+      "![Unknown](other.png)",
+    ].join("\n\n");
+    reads.updates = live([
+      {
+        id: "u1",
+        seatId: seat.id,
+        at: STUDIO_NOW,
+        text,
+        commands: 2,
+        reads: 0,
+        pages: 0,
+        files: [],
+        pictures: [{ id: "p1", name: "red boat.png", seen: false, inText: true }],
+      },
+    ]);
+    const html = crew();
+    expect(html.match(/fs-text-picture/g)).toHaveLength(1);
+    expect(html).toContain('aria-label="Open A red boat"');
+    expect(html).not.toContain("[A red boat]");
+    expect(html).toContain("[Elsewhere]");
+    expect(html).toContain("[Unknown]");
+    expect(html).not.toContain("example.com");
+    // Not once more under the text.
+    expect(html).not.toContain("fs-update-pictures");
+    expect(words(html)).toContain("Ran 2 commands");
+    expect(words(html)).not.toContain("made 1 picture");
+  });
+
   it("sends words selected in the latest work to the agent that wrote them, as a quote", async () => {
     const snapshot = filmSnapshot();
     const [seat] = snapshot.seats;

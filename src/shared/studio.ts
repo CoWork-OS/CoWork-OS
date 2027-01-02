@@ -373,6 +373,9 @@ export interface StudioTurn {
   reconnecting?: boolean;
 }
 
+/** Files that an agent's updates show as pictures. */
+export const STUDIO_PICTURE_FILE = /\.(png|jpe?g|webp|gif|bmp|tiff?|exr)$/i;
+
 /** A picture of an agent's session. The window asks for it by its id, never by a path. */
 export interface StudioUpdatePicture {
   id: string;
@@ -380,6 +383,25 @@ export interface StudioUpdatePicture {
   name: string;
   /** The agent looked at it; otherwise it made it. */
   seen: boolean;
+  /** The agent shows it in the text of the update, as `![A ridge](stills/ridge.png)`. */
+  inText?: boolean;
+}
+
+/**
+ * The file that a Markdown picture names, as in `StudioUpdatePicture.name`. Null for an address on
+ * the web and for anything that is not a picture.
+ */
+export function pictureFileOf(address: string): string | null {
+  let file = address.trim();
+  try {
+    file = decodeURIComponent(file);
+  } catch {
+    // A plain % in the name of a file.
+  }
+  file = file.replace(/^(?:\.\/)+/, "");
+  // One letter before the colon is a drive on Windows, more are a protocol.
+  if (/^(?:[a-z][a-z0-9+.-]+:|\/\/|\\\\)/i.test(file)) return null;
+  return STUDIO_PICTURE_FILE.test(file) ? file : null;
 }
 
 /** The crew of one session, as its own screen shows it. */

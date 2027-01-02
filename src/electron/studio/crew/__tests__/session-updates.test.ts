@@ -136,6 +136,39 @@ describe("the updates of a session", () => {
     ]);
   });
 
+  it("finds the pictures of the project that the text shows, however they got there", () => {
+    const shown = (text: string) =>
+      updatesOfSession([says(1, text)])[0].pictures.map(({ name, inText }) => [name, inText]);
+    // Downloaded with a command, so no event names the file.
+    expect(shown("**Done.**\n\n![A red boat](red-boat.png)\n\n- Cost: $0.003")).toEqual([
+      ["red-boat.png", true],
+    ]);
+    expect(
+      shown(
+        '![a](./out/a.png) ![b](<out/b 2.jpg> "B") ![c](out/c%203.webp) ![d](d(1).png) ![a](out/a.png)',
+      ),
+    ).toEqual([
+      ["out/a.png", true],
+      ["out/b 2.jpg", true],
+      ["out/c 3.webp", true],
+      ["d(1).png", true],
+    ]);
+    // Nothing from the web, no other files, and a link is not a picture.
+    expect(
+      shown(
+        "![a](https://example.com/a.png) ![b](//example.com/b.png) ![c](data:image/png;base64,AA) " +
+          "![d](file:///etc/d.png) ![e](notes.md) [f](f.png) ![g](https%3A//example.com/g.png)",
+      ),
+    ).toEqual([]);
+
+    // The full answer at the end counts, not the shorter one it takes the place of.
+    const [answer] = updatesOfSession([
+      says(1, "Done."),
+      event("task_completed", 2, { resultSummary: "Done. ![A red boat](red-boat.png)" }),
+    ]);
+    expect(answer.pictures).toMatchObject([{ file: "red-boat.png", seen: false, inText: true }]);
+  });
+
   it("leaves the answer of an earlier turn as it was", () => {
     const done = (minute: number, resultSummary: string) =>
       event("task_completed", minute, { resultSummary });

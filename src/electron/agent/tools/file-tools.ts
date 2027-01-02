@@ -23,6 +23,7 @@ import {
   WorkspacePathAliasPolicy,
 } from "../../../shared/types";
 import { countLineChanges } from "../../../shared/line-change-stats";
+import { describeExistingFileLoss } from "./existing-file-guard";
 import { AgentDaemon } from "../daemon";
 import { IMAGE_FILE_EXTENSION_REGEX } from "../executor-helpers";
 import { GuardrailManager } from "../../guardrails/guardrail-manager";
@@ -109,6 +110,8 @@ interface WriteFileOptions {
   timeoutMs?: number;
   /** Records that a reviewed write is still waiting for its approval, across a restart. */
   approvalBarrier?: { hold: () => Promise<void>; release: () => Promise<void> };
+  /** Refuse to drop most of a file this task did not make. For the agent's own write calls. */
+  protectExisting?: boolean;
 }
 
 interface ResolvedFilesystemPath {
@@ -2094,6 +2097,10 @@ export class FileTools {
       }
     }
 
+    // A reviewed write was approved by a person who saw exactly what it replaces.
+    if (options.protectExisting && !reviewedExecution)
+      await this.assertKeepsExistingFile(mutationPath.path, requestedPath, content);
+
     try {
       await this.daemon.captureTaskMutationBaseline?.(this.taskId, mutationPath.path);
       await this.revalidateMutationPath(mutationPath, "mutation baseline");
@@ -2203,6 +2210,47 @@ export class FileTools {
       };
     } catch (error) {
       throw new Error(`Failed to write file: ${(error as Error).message}`);
+    }
+  }
+
+  /** Throws when a write would drop most of a file that this task did not create. */
+  private async assertKeepsExistingFile(
+    fullPath: string,
+    requestedPath: string,
+    content: string,
+  ): Promise<void> {
+    const relative = getWorkspaceRelativePosixPath(this.workspace.path, fullPath);
+    if (relative?.startsWith(".cowork/")) return;
+    let previousSize = 0;
+    let previousContent: string | null = null;
+    try {
+      const stat = await fs.stat(fullPath);
+      if (!stat.isFile()) return;
+      previousSize = stat.size;
+      if (previousSize <= WRITE_FILE_LINE_STATS_MAX_BYTES)
+        previousContent = await fs.readFile(fullPath, "utf-8");
+    } catch {
+      // Nothing there to lose, or nothing readable: the write itself reports what is wrong.
+      return;
+    }
+    const loss = describeExistingFileLoss({
+      path: requestedPath,
+      previousContent,
+      previousSize,
+      content,
+    });
+    if (loss && !this.wasCreatedByThisTask(relative || requestedPath)) throw new Error(loss);
+  }
+
+  /** Whether this task's own record says it created the file, also after a restart. */
+  private wasCreatedByThisTask(reportedPath: string): boolean {
+    try {
+      const events = this.daemon.getTaskEvents?.(this.taskId, { types: ["file_created"] });
+      return (Array.isArray(events) ? events : []).some(
+        ({ payload }) => payload?.path === reportedPath && payload?.existed !== true,
+      );
+    } catch {
+      return false;
     }
   }
 

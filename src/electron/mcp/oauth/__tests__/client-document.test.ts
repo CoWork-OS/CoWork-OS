@@ -48,13 +48,12 @@ describe("signing in with the public client document", () => {
     expect(await prepareDynamicClient(prepared, MCP, provider())).toBe(prepared);
   });
 
-  it("leaves a server that registers clients as it was", async () => {
+  it("comes after registering, for a server that offers both", async () => {
     const both = provider({ registration_endpoint: `${ISSUER}/register` }, () =>
       Response.json({ client_id: "registered" }, { status: 201 }),
     );
     const prepared = await prepareDynamicClient(auth(), MCP, both);
     expect(prepared.clientId).toBe("registered");
-    expect(prepared.oauth?.expectedIssuer).toBeUndefined();
   });
 
   it("is used when the server refuses to register the app", async () => {
@@ -80,7 +79,30 @@ describe("signing in with the public client document", () => {
   });
 });
 
-describe("the answer to a sign-in with the document", () => {
+describe("who may answer a registered client's sign-in", () => {
+  const registers = (metadata: Record<string, unknown>) =>
+    provider({ registration_endpoint: `${ISSUER}/register`, ...metadata }, () =>
+      Response.json({ client_id: "from-elsewhere" }, { status: 201 }),
+    );
+  const expected = async (metadata: Record<string, unknown>) =>
+    (await prepareDynamicClient(auth(), MCP, registers(metadata))).oauth?.expectedIssuer;
+
+  it("is the authorization server, as it writes its own name", async () => {
+    expect(await expected({})).toEqual({ issuer: ISSUER });
+    expect(await expected({ issuer: `${ISSUER}/` })).toEqual({ issuer: `${ISSUER}/` });
+    expect(await expected({ authorization_response_iss_parameter_supported: true })).toEqual({
+      issuer: ISSUER,
+      required: true,
+    });
+  });
+
+  it("is never the provider that a server only claims to be", async () => {
+    expect(await expected({ issuer: "https://login.bank.example" })).toEqual({ issuer: ISSUER });
+    expect(await expected({ issuer: undefined })).toEqual({ issuer: ISSUER });
+  });
+});
+
+describe("the answer to a sign-in with a client the app found itself", () => {
   const port = 20_000 + (process.pid % 20_000);
   const redirectUri = `http://127.0.0.1:${port}/oauth/callback`;
   const signIn = async (iss: string | undefined, required = false) => {

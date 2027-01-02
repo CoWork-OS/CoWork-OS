@@ -20,8 +20,9 @@ export interface ExpectedIssuer {
 }
 
 /**
- * Every server sees the same client ID, so a dishonest one could send the person to another
- * provider's sign-in page and then receive that provider's code. The answer names who gave it.
+ * A dishonest server could send the person to another provider's sign-in page and then receive
+ * that provider's code: with the public document every server sees the same client ID, and a
+ * server that registers clients can hand out one from elsewhere. The answer names who gave it.
  */
 export function answeredByAnother(
   answer: URLSearchParams,

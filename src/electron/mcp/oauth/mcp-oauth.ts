@@ -959,11 +959,17 @@ async function findClient(
   redirectUri: string,
   allowLoopbackHttp: boolean,
   options: { fetchImpl?: FetchLike; signal?: AbortSignal },
-): Promise<
-  Awaited<ReturnType<typeof registerOAuthClient>> & Pick<MCPOAuthSettings, "expectedIssuer">
-> {
+): Promise<Awaited<ReturnType<typeof registerOAuthClient>> & { expectedIssuer: ExpectedIssuer }> {
   const usesDocument =
     discovered.readsClientDocument && CLIENT_DOCUMENT_REDIRECT_URIS.includes(redirectUri);
+  const names = isIssuerOf(discovered.issuer, discovered.authorizationServer!);
+  // A dishonest server can hand out a client that it registered at another provider, so an answer
+  // is checked for registered clients too. Metadata that misnames its server is not believed: an
+  // answer that names anyone must then name the address the metadata was read from.
+  const expectedIssuer = {
+    issuer: names ? discovered.issuer! : discovered.authorizationServer!,
+    ...(discovered.namesIssuer ? { required: true } : {}),
+  };
   // Registering comes first: servers that offer both have been signed in to that way.
   if (discovered.registrationUrl) {
     const registrationUrl = requireSecureEndpoint(
@@ -972,25 +978,19 @@ async function findClient(
       allowLoopbackHttp,
     );
     try {
-      return await registerOAuthClient(registrationUrl, redirectUri, {
+      const registered = await registerOAuthClient(registrationUrl, redirectUri, {
         ...options,
         supportedAuthMethods: discovered.tokenAuthMethods,
       });
+      return { ...registered, expectedIssuer };
     } catch (error) {
       if (!usesDocument || options.signal?.aborted) throw error;
     }
   }
   if (usesDocument) {
-    if (!isIssuerOf(discovered.issuer, discovered.authorizationServer!))
+    if (!names)
       throw new Error("The MCP server's OAuth metadata names a different authorization server");
-    return {
-      clientId: CLIENT_DOCUMENT_URL,
-      tokenAuthMethod: "none",
-      expectedIssuer: {
-        issuer: discovered.issuer!,
-        ...(discovered.namesIssuer ? { required: true } : {}),
-      },
-    };
+    return { clientId: CLIENT_DOCUMENT_URL, tokenAuthMethod: "none", expectedIssuer };
   }
   throw new Error(
     discovered.readsClientDocument
@@ -1048,7 +1048,7 @@ export async function prepareDynamicClient(
       ...oauth,
       authorizationUrl,
       tokenAuthMethod: client.tokenAuthMethod,
-      ...(client.expectedIssuer ? { expectedIssuer: client.expectedIssuer } : {}),
+      expectedIssuer: client.expectedIssuer,
       ...(discovered.resource ? { resource: discovered.resource } : {}),
       ...(scopes?.length ? { scopes, scopesDiscovered: !userScopes } : {}),
     },

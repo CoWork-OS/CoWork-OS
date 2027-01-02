@@ -66,7 +66,7 @@ export interface MCPOAuthSettings {
   /** RFC 8707 resource indicator. */
   resource?: string;
   tokenAuthMethod?: "client_secret_post" | "client_secret_basic" | "none";
-  /** Who must have answered a sign-in with the app's public document (RFC 9207). */
+  /** Who must have answered a sign-in with a client that the app found itself (RFC 9207). */
   expectedIssuer?: { issuer: string; required?: boolean };
   jwt?: { subject: string; audience?: string; keyId?: string; algorithm?: "RS256" | "ES256" };
   preset?: { kind: "workday"; region: string; tenant: string };

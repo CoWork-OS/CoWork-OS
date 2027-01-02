@@ -35,7 +35,7 @@ Leave **Client ID** empty, or install a hosted server from the catalog. On the f
 2. **The public document.** If the server does not, or refuses, and says that it reads Client ID Metadata Documents, the client ID is `https://coworkosapp.com/oauth/client.json`. The provider reads the app's name and redirect URI there. The document holds no secret and nothing about you, but the provider fetches it from the website, so that address has to be reachable for it. It names only the redirect URI `http://127.0.0.1:18768/oauth/callback`; leave **Redirect URI** empty.
 3. Otherwise the sign-in stops and asks you to get a client ID from the provider.
 
-Every provider sees the same client ID with the public document. So CoWork OS also checks who answered the sign-in (RFC 9207): an answer that names another provider is refused and its code is not sent on.
+In both cases CoWork OS checks who answered the sign-in (RFC 9207): an answer that names another provider is refused and its code is not sent on. This stops a dishonest server from sending you to another provider's sign-in page and collecting that provider's code. It works only when the other provider names itself in its answer. A server that was signed in before this check was added keeps its client without it; remove the server and add it again to get the check.
 
 ## Runtime behavior
 

@@ -7,6 +7,7 @@ import { invokeMcpApi } from "../host/browser-mcp-bridge";
 import { MCPLaunchPlanReview } from "./MCPLaunchPlanReview";
 import type { MCPLaunchPlanPreview } from "./MCPLaunchPlanReview";
 import { ModalDialog } from "./ModalDialog";
+import { formatCount } from "../utils/plural";
 import type { ConnectorProvider } from "./ConnectorSetupModal";
 import type { ConnectorEnvField } from "./ConnectorEnvModal";
 
@@ -579,7 +580,9 @@ export function ConnectorProfileView({
               {isBlocked ? "Blocked by administrator" : getStatusText(serverStatus)}
             </span>
             {isConnected && status?.tools && status.tools.length > 0 && (
-              <span className="cm-profile-tools-count">{status.tools.length} tools available</span>
+              <span className="cm-profile-tools-count">
+                {formatCount(status.tools.length, "tool")} available
+              </span>
             )}
           </div>
         )}

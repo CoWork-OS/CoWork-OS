@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { invokeMcpApi } from "../host/browser-mcp-bridge";
+import { formatCount } from "../utils/plural";
 import {
   ArrowLeft,
   ArrowUp,
@@ -2149,8 +2150,12 @@ export function AgentsHubPanel({
                 <div className="agents-studio-test-summary-card">
                   <span>Tools & skills</span>
                   <strong>
-                    {studioDraft.selectedToolFamilies.length} tool families ·{" "}
-                    {studioDraft.selectedSkills.length} skills
+                    {formatCount(
+                      studioDraft.selectedToolFamilies.length,
+                      "tool family",
+                      "tool families",
+                    )}{" "}
+                    · {formatCount(studioDraft.selectedSkills.length, "skill")}
                   </strong>
                   <p>
                     {studioDraft.selectedToolFamilies.length > 0
@@ -2161,7 +2166,8 @@ export function AgentsHubPanel({
                 <div className="agents-studio-test-summary-card">
                   <span>Memory & files</span>
                   <strong>
-                    {studioDraft.memoryConfig.mode} memory · {studioDraft.fileRefs.length} files
+                    {studioDraft.memoryConfig.mode} memory ·{" "}
+                    {formatCount(studioDraft.fileRefs.length, "file")}
                   </strong>
                   <p>
                     {studioDraft.fileRefs.length > 0

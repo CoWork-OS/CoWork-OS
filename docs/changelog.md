@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Automated Tasks Model** under **Settings > AI & Models > Profile-Based Routing** was saved but had no effect. Scheduled, heartbeat and other automated tasks now use it, unless the task or its agent has its own model. If you chose one earlier, those tasks start using it.
+- **Profile-Based Routing** under **Settings > AI & Models** now does what it says: the strong model plans and verifies, the cheap model carries out the steps. Before, tasks used the selected model for everything. Nothing changes while both are the same model, or for a session, task or agent with its own model. If you turned it on earlier with two different models, your sessions start using both, and the model menu shows them.
 
 ## [0.5.71]
 

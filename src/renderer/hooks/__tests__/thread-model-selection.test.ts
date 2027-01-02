@@ -68,4 +68,21 @@ describe("resolveThreadModelSelection", () => {
     expect(pick(undefined).source).toBe("global");
     expect(pick(scheduled, { modelKey: "opus", providerType: "anthropic" }).source).toBe("bot");
   });
+
+  it("shows both models while routing uses two, unless something more specific applies", () => {
+    const routed = { strong: "gpt-strong", cheap: "gpt-cheap" };
+    const pick = (task: Any, bot?: Any, automated?: string) =>
+      resolveThreadModelSelection(task, "gpt-4o", "openai", bot, automated, routed);
+    expect(pick(undefined)).toEqual({
+      modelKey: "gpt-strong",
+      stepModel: "gpt-cheap",
+      providerType: "openai",
+      pinned: false,
+      source: "routed",
+    });
+    expect(pick({ agentConfig: {} }, { modelKey: "opus", providerType: "anthropic" }).source).toBe(
+      "bot",
+    );
+    expect(pick({ title: "Digest", source: "cron" }, null, "gpt-small").source).toBe("automated");
+  });
 });

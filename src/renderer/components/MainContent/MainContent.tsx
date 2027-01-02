@@ -807,6 +807,7 @@ interface MainContentProps {
   onOpenBrowserWorkbenchSidebar?: (url?: string) => void;
   onOpenWebLinkInSidebar?: (url: string) => void;
   selectedModel: string;
+  stepModel?: string;
   selectedProvider: LLMProviderType;
   selectedReasoningEffort?: LLMReasoningEffort;
   availableModels: LLMModelInfo[];
@@ -963,6 +964,7 @@ function MainContentComponent({
   onOpenBrowserWorkbenchSidebar,
   onOpenWebLinkInSidebar,
   selectedModel,
+  stepModel,
   selectedProvider,
   selectedReasoningEffort,
   availableModels,
@@ -8707,6 +8709,7 @@ function MainContentComponent({
         planLimits={claudeCodeState?.limits}
         models={availableModels}
         selectedModel={selectedModel}
+        stepModel={stepModel}
         selectedProvider={selectedProvider}
         selectedReasoningEffort={selectedReasoningEffort}
         providers={availableProviders}
@@ -11207,6 +11210,7 @@ function MainContentComponent({
                   sessionAccessLabel={remoteSession ? undefined : selectedAccessProfileLabel}
                   models={availableModels}
                   selectedModel={selectedModel}
+                  stepModel={stepModel}
                   selectedProvider={selectedProvider}
                   selectedReasoningEffort={selectedReasoningEffort}
                   providers={availableProviders}
@@ -11335,6 +11339,7 @@ function MainContentComponent({
                     sessionAccessLabel={remoteSession ? undefined : selectedAccessProfileLabel}
                     models={availableModels}
                     selectedModel={selectedModel}
+                    stepModel={stepModel}
                     selectedProvider={selectedProvider}
                     selectedReasoningEffort={selectedReasoningEffort}
                     providers={availableProviders}
@@ -11680,6 +11685,7 @@ function areMainContentPropsEqual(prev: MainContentProps, next: MainContentProps
     prev.onResolveDraftAttachment === next.onResolveDraftAttachment &&
     prev.onReleaseDraftAttachment === next.onReleaseDraftAttachment &&
     prev.selectedModel === next.selectedModel &&
+    prev.stepModel === next.stepModel &&
     prev.selectedProvider === next.selectedProvider &&
     prev.selectedReasoningEffort === next.selectedReasoningEffort &&
     prev.availableModels === next.availableModels &&

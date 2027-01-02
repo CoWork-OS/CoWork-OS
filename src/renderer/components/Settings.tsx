@@ -8204,8 +8204,8 @@ export function Settings({
         <div className="settings-section profile-routing-section" hidden={isLocalModels}>
           <h3>Profile-Based Routing</h3>
           <p className="settings-description">
-            Route strong tasks (planning/verification) and cheap execution tasks to different models
-            for this provider.
+            Plan with a strong model and carry out the steps with a cheaper one. A session, task or
+            agent with its own model uses only that one.
           </p>
           <label className="settings-checkbox profile-routing-enable">
             <input
@@ -8237,6 +8237,9 @@ export function Settings({
               <div className="profile-routing-models">
                 <div className="settings-subsection">
                   <h4>Strong / Planning Model</h4>
+                  <p className="settings-hint">
+                    Makes the plan, and answers questions that need no steps.
+                  </p>
                   <select
                     className="settings-select"
                     value={strongRoutingModel || ""}
@@ -8256,6 +8259,9 @@ export function Settings({
 
                 <div className="settings-subsection">
                   <h4>Cheap / Execution Model</h4>
+                  <p className="settings-hint">
+                    Carries out the steps of the plan, and small background jobs.
+                  </p>
                   <select
                     className="settings-select"
                     value={cheapRoutingModel || ""}
@@ -8288,7 +8294,7 @@ export function Settings({
                       })
                     }
                   >
-                    <option value="">Use the selected model</option>
+                    <option value="">Same models as other tasks</option>
                     {routingModelOptions.map((model) => (
                       <option key={model.key} value={model.key}>
                         {model.displayName}
@@ -8328,8 +8334,8 @@ export function Settings({
 
               {routingModelsIdentical && (
                 <p className="settings-hint">
-                  Strong and cheap models are identical, so routing will not change model
-                  cost/quality.
+                  Both models are the same, so there is nothing to route: the selected model does
+                  all the work.
                 </p>
               )}
 

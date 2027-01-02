@@ -689,15 +689,16 @@ export class RuntimeVisibilityService {
       >[0],
       {
         isVerificationTask: options?.isVerificationTask,
+        allowProfileRouting: true,
       },
     );
-    const routing = LLMProviderFactory.getProviderRoutingSettings(settings, selection.providerType);
     return {
       currentProvider,
       currentModel: modelStatus.currentModel,
       activeProvider: selection.providerType,
       activeModel: selection.modelId,
-      routeReason: routing.profileRoutingEnabled ? "profile_routing" : "manual_override",
+      routeReason:
+        selection.modelSource === "profile_model" ? "profile_routing" : "manual_override",
       fallbackChain: [],
       fallbackOccurred: false,
       manualOverride: Boolean(options?.task?.agentConfig?.modelKey),

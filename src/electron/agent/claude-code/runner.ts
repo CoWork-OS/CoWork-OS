@@ -465,6 +465,8 @@ export class ClaudeCodeRunner {
     stopCommand?: (id: string, force?: boolean) => Promise<boolean>;
     /** Adds a message to the turn, while it still takes one. */
     addMessage?: (line: string, uuid: string, onRead: OnMessageRead) => boolean;
+    /** It answered, and only its own background commands keep the turn open. */
+    onlyWaits?: () => boolean;
   } | null = null;
 
   constructor(private readonly input: ClaudeCodeRunnerInput) {}
@@ -506,6 +508,11 @@ export class ClaudeCodeRunner {
     const uuid = randomUUID();
     const line = userMessage(prompt, images, this.input.getWorkspace(), uuid, this.input.review);
     return this.active?.addMessage?.(line, uuid, onRead) ?? false;
+  }
+
+  /** Whether the turn has nothing left to do but wait for its background commands. */
+  get onlyWaits(): boolean {
+    return this.active?.onlyWaits?.() ?? false;
   }
 
   /** Ends a running turn. The conversation stays in Claude Code's own history for follow-ups. */
@@ -957,6 +964,7 @@ export class ClaudeCodeRunner {
     };
     // Commands that go on while Claude Code does something else, by the id of their call.
     const background = new Map<string, { name: string; outputFile?: string }>();
+    options.active.onlyWaits = () => answered && background.size > 0 && unread.size === 0;
     const groups = new BackgroundGroups();
     // The permission and the call itself arrive over two channels, in either order.
     const startCommand = (id: string) => {

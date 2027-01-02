@@ -687,9 +687,12 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
       done(),
     );
     // A sign of life is no reason to end the turn early, and silence is allowed for longer.
-    const result = await create({ timeouts: { idleMs: 200, backgroundIdleMs: 5_000 } }).prompt(
-      "Go",
-    );
+    const runner = create({ timeouts: { idleMs: 200, backgroundIdleMs: 5_000 } });
+    const turn = runner.prompt("Go");
+    expect(runner.onlyWaits).toBe(false);
+    await vi.waitFor(() => expect(runner.onlyWaits).toBe(true));
+    const result = await turn;
+    expect(runner.onlyWaits).toBe(false);
     expect(result.assistantText).toBe("All done");
     const shown = events.filter(({ type }) => type === "command_output");
     expect(shown.map(({ payload }) => [payload.type, payload.output ?? payload.exitCode])).toEqual([

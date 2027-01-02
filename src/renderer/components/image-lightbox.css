@@ -65,6 +65,14 @@
   pointer-events: none;
 }
 
+/* The name shares a row with the macOS window buttons (trafficLightPosition 18,18 in main.ts),
+   which stay above the page. A video in full screen has none. */
+html.platform-darwin:not(.platform-native-frame)
+  .image-lightbox:not(:fullscreen)
+  > .image-lightbox-topbar {
+  padding-left: 88px;
+}
+
 .image-lightbox-topbar > * {
   pointer-events: auto;
 }

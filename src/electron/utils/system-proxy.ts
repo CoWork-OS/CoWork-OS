@@ -1,12 +1,14 @@
 import { connect } from "net";
 import { Agent, Dispatcher, EnvHttpProxyAgent, ProxyAgent } from "undici";
+import { isLoopbackAddress } from "../security/address-classes";
 import { createLogger } from "./logger";
 
 const logger = createLogger("SystemProxy");
 
 const PROBE_TIMEOUT_MS = 1_500;
 const PROBE_KEPT_MS = 30_000;
-const LOOPBACK = /^(?:localhost|.+\.localhost|127(?:\.\d+){3}|\[::1\])$/i;
+/** Written as "every address", these reach this computer itself. */
+const UNSPECIFIED = new Set(["0.0.0.0", "[::]"]);
 
 /** Answers as Chromium does: "DIRECT", or a list such as "PROXY proxy.example:8080; DIRECT". */
 export type ProxyResolver = (url: string) => Promise<string>;
@@ -60,7 +62,8 @@ export class SystemProxyDispatcher extends Dispatcher {
     handler: Dispatcher.DispatchHandler,
   ): boolean {
     const origin = new URL(String(options.origin));
-    if (LOOPBACK.test(origin.hostname)) return this.direct.dispatch(options, handler);
+    if (isLoopbackAddress(origin.hostname) || UNSPECIFIED.has(origin.hostname))
+      return this.direct.dispatch(options, handler);
     void this.route(origin).then((dispatcher) => {
       try {
         dispatcher.dispatch(options, handler);

@@ -85,8 +85,9 @@ describe("requests through the system's proxy", () => {
     await expect(get("http://model.invalid/v1", "PROXY 127.0.0.1:1")).rejects.toThrow();
   });
 
-  it("never use it for this computer", async () => {
-    const { text, resolve } = await get(`http://${site}/`, `PROXY ${proxy}`);
+  it.each(["127.0.0.1", "localhost", "0.0.0.0"])("never use it for %s", async (host) => {
+    const address = site.replace("127.0.0.1", host);
+    const { text, resolve } = await get(`http://${address}/`, `PROXY ${proxy}`);
     expect(text).toBe("hello");
     expect(resolve).not.toHaveBeenCalled();
     expect(seen).toEqual([]);

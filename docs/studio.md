@@ -149,7 +149,8 @@ CoWork counts the frames on your disk. An agent cannot report a frame as done th
 - A folder can hold two renders of a shot under the same names, such as EXR after PNG. The shot
   goes over to the newer one, in an equal or better file type, once it has as many frames. Until
   then it says **Count uncertain** and how many are left out. A job counts the file type it drew.
-- OpenEXR, TIFF and DPX frames need `ffmpeg` on your computer to be shown.
+- OpenEXR, TIFF and DPX frames need `ffmpeg` on your computer to be shown. Of an OpenEXR file with
+  several layers you see the combined picture. When no layer is named so, you see the brightest one.
 - Only you can approve a shot.
 
 ## The crew

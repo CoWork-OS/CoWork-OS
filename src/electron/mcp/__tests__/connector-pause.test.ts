@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Worker } from "node:worker_threads";
 import * as pause from "../connector-pause";
 import { mcpReadReviewRoute } from "../configuration-authority";
 import { MCPServerConnection } from "../client/MCPServerConnection";
@@ -90,12 +92,14 @@ describe("connector pause", () => {
     });
     afterEach(() => writer.close());
 
-    // A writer blocks the start of the transaction. A reader blocks only its commit.
-    it.each([
-      ["writer", "BEGIN IMMEDIATE"],
-      ["reader", "BEGIN; SELECT count(*) FROM changes"],
-    ])("records a pause once after waiting for a %s, and keeps checks working", async (_, hold) => {
-      writer.exec("ROLLBACK; " + hold);
+    it("records a pause while another process is reading, without waiting for it", async () => {
+      writer.exec("ROLLBACK; BEGIN; SELECT count(*) FROM changes");
+      await store.pauseAsync(scope, "operator", []);
+      expect(store.revision()).toBe(1);
+      expect(() => store.check(call, 0)).toThrow(/paused/);
+    });
+
+    it("records a pause once after waiting for a writer, and keeps checks working", async () => {
       let settled = false;
       const paused = store.pauseAsync(scope, "operator", []).finally(() => {
         settled = true;
@@ -221,12 +225,69 @@ describe("connector pause", () => {
     // Every commit waits for the disk several times. With one commit per table, a slow
     // disk outlasted the wait for the journal to open.
     const file = join(dir, "new-journal.sqlite");
-    // SQLite counts committed changes in bytes 24 to 27 of the file.
-    const commits = () => readFileSync(file).readUInt32BE(24);
-    new pause.ConnectorPauseStore(file).close();
+    // In SQLite's log, a 32 byte header is followed by pages of 4096 bytes, each after 24 bytes
+    // of its own. Bytes 4 to 7 of those are zero except on the last page of a commit.
+    const commits = () => {
+      const log = existsSync(file + "-wal") ? readFileSync(file + "-wal") : Buffer.alloc(0);
+      let count = 0;
+      for (let at = 32; at < log.length; at += 24 + 4096) count += +(log.readUInt32BE(at + 4) > 0);
+      return count;
+    };
+    const first = new pause.ConnectorPauseStore(file);
     expect(commits()).toBe(1);
-    new pause.ConnectorPauseStore(file).close();
-    expect(commits()).toBe(1);
+    first.close();
+    const second = new pause.ConnectorPauseStore(file);
+    expect(commits()).toBe(0);
+    second.close();
+  });
+
+  describe("a journal from an earlier release", () => {
+    const mode = () => {
+      const db = new DatabaseSync(join(dir, "pause.db"));
+      try {
+        return db.prepare("PRAGMA journal_mode").get()?.journal_mode;
+      } finally {
+        db.close();
+      }
+    };
+    let old: DatabaseSync;
+    beforeEach(() => {
+      store.pause(scope, "operator", []);
+      store.close();
+      old = new DatabaseSync(join(dir, "pause.db"));
+      old.exec("PRAGMA journal_mode=DELETE");
+      expect(mode()).toBe("delete");
+    });
+    afterEach(() => old.close());
+
+    it("moves to the write-ahead log and keeps its pauses while the earlier release has it open", () => {
+      store = openJournal();
+      expect(mode()).toBe("wal");
+      const [active] = store.status("sales").pauses;
+      expect(active).toMatchObject({ actor: "operator", revision: 1 });
+      // Both keep seeing each other's changes and share the writer lock.
+      store.resume(active, "operator");
+      expect(old.prepare("SELECT max(revision) AS last FROM changes").get()?.last).toBe(2);
+      store.authorize(call, 2, () => {
+        expect(() => old.exec("BEGIN IMMEDIATE")).toThrow(/locked/);
+      });
+      old.exec("BEGIN IMMEDIATE; ROLLBACK");
+    });
+
+    it("opens while another process is reading it, and moves at the latest the next time", async () => {
+      const reader = new Worker(join(__dirname, "helpers", "hold-journal.mjs"), {
+        workerData: { file: join(dir, "pause.db") },
+      });
+      const gone = once(reader, "exit");
+      await once(reader, "message");
+      store = openJournal();
+      await gone;
+      store.resume(store.status("sales").pauses[0], "operator");
+      store.close();
+      store = openJournal();
+      expect(mode()).toBe("wal");
+      expect(store.revision()).toBe(2);
+    });
   });
 
   it("fails closed on unreadable existing state", () => {

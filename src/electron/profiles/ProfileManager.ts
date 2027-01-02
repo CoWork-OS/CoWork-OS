@@ -1,6 +1,8 @@
 import * as fs from "fs/promises";
 import * as fsSync from "fs";
 import path from "path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { app } from "electron";
 import { createLogger } from "../utils/logger";
 import {
@@ -24,6 +26,25 @@ type ProfileMetadata = {
   createdAt?: number;
   updatedAt?: number;
 };
+
+/** Copies a profile without the named entries, in a process of its own: see profile-copy.ts. */
+async function copyProfile(source: string, destination: string, without: string[]): Promise<void> {
+  const script = path.join(__dirname, `profile-copy.${__filename.endsWith(".ts") ? "ts" : "js"}`);
+  try {
+    // Electron reads scripts inside app.asar also when it runs as plain Node.
+    await promisify(execFile)(
+      process.execPath,
+      ["--no-warnings", script, source, destination, ...without],
+      {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "" },
+        windowsHide: true,
+      },
+    );
+  } catch (error) {
+    const reason = String((error as { stderr?: unknown }).stderr ?? "").trim();
+    throw new Error(`The profile could not be exported. ${reason}`.trim(), { cause: error });
+  }
+}
 
 async function readProfileMetadata(profileDir: string): Promise<ProfileMetadata | null> {
   try {
@@ -159,18 +180,11 @@ export class ProfileManager {
       suffix += 1;
     }
 
-    await fs.cp(summary.userDataDir, bundlePath, {
-      recursive: true,
-      errorOnExist: true,
-      filter: (source) => {
-        const resolved = path.resolve(source);
-        // Files of sessions without a folder can be tens of gigabytes and are deleted after a while.
-        if (resolved === path.resolve(summary.userDataDir, TEMP_WORKSPACE_ROOT_DIR_NAME)) {
-          return false;
-        }
-        return !summary.isDefault || resolved !== path.resolve(summary.userDataDir, "profiles");
-      },
-    });
+    await copyProfile(summary.userDataDir, bundlePath, [
+      // Files of sessions without a folder can be tens of gigabytes and are deleted after a while.
+      TEMP_WORKSPACE_ROOT_DIR_NAME,
+      ...(summary.isDefault ? ["profiles"] : []),
+    ]);
     await fs.writeFile(
       path.join(bundlePath, PROFILE_EXPORT_FILE),
       JSON.stringify(

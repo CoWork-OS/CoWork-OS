@@ -341,6 +341,9 @@ class Journal {
     this.db = new DatabaseSync(file);
     this.startRequest(lockDeadline);
     this.db.exec("PRAGMA busy_timeout=0");
+    this.useWriteAheadLog();
+    // With the write-ahead log, FULL still waits for the disk before every commit returns, so a
+    // reservation survives a power cut. NORMAL would not.
     this.db.exec("PRAGMA synchronous=FULL");
     // One transaction for the whole setup. Separate commits each wait for the disk
     // several times, which on a slow disk outlasts the caller's wait for this reply.
@@ -362,6 +365,17 @@ class Journal {
       initAffectedRecords(this.db);
       initializeCoverage(this.db);
     });
+  }
+  // A commit then waits for the disk once instead of about four times. A handoff commits its
+  // reservation within the caller's 500 ms, which a slow disk could use up. The file keeps the
+  // setting, and the switch needs it to itself for a moment: while another process is busy with
+  // it, this run goes on with the old mode, which is as safe and only slower.
+  private useWriteAheadLog() {
+    try {
+      this.db.exec("PRAGMA journal_mode=WAL");
+    } catch (error) {
+      if (!isBusy(error)) throw error;
+    }
   }
   // Every lock wait in a request shares the caller's deadline (process.hrtime, in ms).
   // Separate limits would add up when a request takes the lock more than once, and a
@@ -450,8 +464,8 @@ class Journal {
     this.waitForLock(() => this.db.exec("BEGIN IMMEDIATE"), extraWait);
     try {
       const result = fn();
-      // Committing waits again, for readers in other processes. A busy commit leaves
-      // the transaction open.
+      // Without the write-ahead log, committing waits again, for readers in other
+      // processes. A busy commit leaves the transaction open.
       this.waitForLock(() => this.db.exec("COMMIT"), extraWait);
       return result;
     } catch (error) {

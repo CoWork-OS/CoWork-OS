@@ -23,14 +23,14 @@ const QUESTION = {
   question: "Which color should the title get?",
   options: ["Green", "Yellow"].map((label) => ({ label, description: `A ${label} pear` })),
 };
-const findClaude = () =>
+export const findClaude = () =>
   // The driver gives this process another home folder.
   [path.join(os.userInfo().homedir, ".local/bin/claude"), "/opt/homebrew/bin/claude"].find((file) =>
     fs.existsSync(file),
   );
 
 /** Answers each request with the next of `steps`, for Claude Code and for Codex. */
-async function startModel() {
+export async function startModel() {
   const model = { steps: [], heard: "", count: 0 };
   const server = http.createServer(async (request, response) => {
     const chunks = [];

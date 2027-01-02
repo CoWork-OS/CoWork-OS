@@ -29,8 +29,8 @@ export { countLineChanges };
  * Turns are cut at the task's user messages, so a turn's changes can be listed and put back.
  *
  * Stored as one JSON line per change in `<root>/<taskId>.jsonl`. What the person's own agent
- * programs change comes from AgentFileChanges. Commands the agent runs in a shell and files
- * written by other tools are not recorded, so they are never undone.
+ * programs change comes from AgentFileChanges, also files that Claude Code deletes with `rm`. What
+ * else commands change and files written by other tools are not recorded, so they are never undone.
  */
 
 /**
@@ -56,6 +56,8 @@ interface ChangeLine {
   path: string;
   before: FileState;
   after: FileState;
+  /** Set when a command did it, not a file tool. */
+  by?: "command";
 }
 
 interface UndoLine {
@@ -112,11 +114,32 @@ function sameState(a: FileState, b: FileState): boolean {
   return a.sha256 === b.sha256;
 }
 
+const exists = (filePath: string): Promise<boolean> =>
+  fs.lstat(filePath).then(
+    () => true,
+    () => false,
+  );
+
 function isText(bytes: Buffer): boolean {
   return !bytes.subarray(0, 8192).includes(0);
 }
 
-type FileStates = Map<string, { before: FileState; after: FileState }>;
+interface FileStatesEntry {
+  before: FileState;
+  after: FileState;
+  /** Only commands changed it. */
+  byCommand: boolean;
+}
+type FileStates = Map<string, FileStatesEntry>;
+
+function addChange(states: FileStates, line: ChangeLine): void {
+  const existing = states.get(line.path);
+  const byCommand = line.by === "command";
+  if (existing) {
+    existing.after = line.after;
+    existing.byCommand &&= byCommand;
+  } else states.set(line.path, { before: line.before, after: line.after, byCommand });
+}
 
 /** Finds the turn a moment belongs to. */
 function turnFinder(turnStarts: readonly TurnStart[]): (at: number) => string {
@@ -220,9 +243,17 @@ export class TurnChangeJournal {
     before: FileState,
     after: FileState,
     at = this.now(),
+    by?: "command",
   ): Promise<void> {
     if (sameState(before, after)) return;
-    await this.append(taskId, { kind: "change", at, path: path.resolve(filePath), before, after });
+    await this.append(taskId, {
+      kind: "change",
+      at,
+      path: path.resolve(filePath),
+      before,
+      after,
+      ...(by ? { by } : {}),
+    });
   }
 
   /** The journal's clock, for callers that record a change later than they made it. */
@@ -246,10 +277,8 @@ export class TurnChangeJournal {
       }
       if (line.kind !== "change") continue;
       const key = turnOf(line.at);
-      const files = turns.get(key) ?? new Map();
-      const existing = files.get(line.path);
-      if (existing) existing.after = line.after;
-      else files.set(line.path, { before: line.before, after: line.after });
+      const files: FileStates = turns.get(key) ?? new Map();
+      addChange(files, line);
       turns.set(key, files);
     }
     return turns;
@@ -288,8 +317,11 @@ export class TurnChangeJournal {
     undoneAt: number | undefined,
   ): Promise<TurnChangeSet | null> {
     const changes: TurnFileChange[] = [];
-    for (const [filePath, { before, after }] of files) {
+    for (const [filePath, { before, after, byCommand }] of files) {
       if (sameState(before, after)) continue;
+      // Such as a build folder that was cleared and built again later. The file is back, and must
+      // not stand in the way of undoing the rest.
+      if (byCommand && !after.exists && !undoneAt && (await exists(filePath))) continue;
       const inside = !!workspaceRoot && isAccessPathWithin(workspaceRoot, filePath);
       const displayPath = inside
         ? path
@@ -470,11 +502,6 @@ export class TurnChangeJournal {
     );
     const files: FileStates = new Map();
     const turns = new Map<string, FileStates>();
-    const add = (states: FileStates, line: ChangeLine) => {
-      const existing = states.get(line.path);
-      if (existing) existing.after = line.after;
-      else states.set(line.path, { before: line.before, after: line.after });
-    };
     for (const line of lines) {
       if (line.kind === "revise") {
         const own = turns.get(line.turnKey)?.get(line.path);
@@ -486,10 +513,10 @@ export class TurnChangeJournal {
       if (line.kind !== "change" || line.at < since) continue;
       const key = turnOf(line.at);
       if (undone.has(key)) continue;
-      const own = turns.get(key) ?? new Map();
+      const own: FileStates = turns.get(key) ?? new Map();
       turns.set(key, own);
-      add(own, line);
-      add(files, line);
+      addChange(own, line);
+      addChange(files, line);
     }
     return { files, turns };
   }

@@ -111,6 +111,7 @@ for (const step of resumed && process.env.FAKE_RESUME_STEPS
     const allowed = decision.behavior === "allow";
     // The real program writes only after the yes.
     if (allowed && step.write) fs.writeFileSync(input.file_path, step.write);
+    if (allowed && step.remove) fs.rmSync(step.remove);
     print({
       type: "user",
       message: {

@@ -74,8 +74,8 @@ export function describeUndoBlock(changeSet: TurnChangeSet): string | null {
 export function describeUndoLimit(commandCount: number): string {
   if (commandCount === 0) return "Changes made by commands or other apps are not undone.";
   return commandCount === 1
-    ? "This turn also ran a command. What it changed is not undone."
-    : `This turn also ran ${commandCount} commands. What they changed is not undone.`;
+    ? "This turn also ran a command. Only the files listed here are put back, not what else it changed."
+    : `This turn also ran ${commandCount} commands. Only the files listed here are put back, not what else they changed.`;
 }
 
 const KIND_TEXT: Record<TurnFileChange["kind"], string> = {
@@ -424,7 +424,7 @@ export function TurnOutputsRow({
           title={
             undoBlock ??
             (partial
-              ? "Only changes made with file tools can be undone here. See the full branch for what commands changed."
+              ? "Only changes CoWork OS kept a copy for can be undone here. See the full branch for what commands changed."
               : "Put the files this turn changed back as they were")
           }
           onClick={() => {

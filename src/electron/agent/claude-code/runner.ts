@@ -646,6 +646,8 @@ export class ClaudeCodeRunner {
       if (file) {
         const target = resolveInWorkspace(this.input.getWorkspace().path, file);
         await changes.allowed(id || target, [target]);
+      } else if (tool === "Bash") {
+        await changes.allowedCommand(text(input.command), this.input.getWorkspace().path);
       }
       if (!id) return;
       allowedCalls.add(id);

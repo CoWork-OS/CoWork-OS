@@ -103,11 +103,20 @@ Claude Code gets the result, never a connector's address or sign-in, so what a c
 
 ### Undo
 
-A turn in which Claude Code wrote files ends with **Review** and **Undo**. CoWork keeps a copy of each file before Claude Code writes, edits or creates it, and **Undo** puts all files of the turn back. Claude Code hears about it with your next message. What a command changes is not covered, and the question before the undo says when the turn ran some. See [Undoing a turn's file changes](getting-started.md#undoing-a-turns-file-changes).
+A turn in which Claude Code wrote files ends with **Review** and **Undo**. CoWork keeps a copy of each file before Claude Code writes, edits or creates it, and **Undo** puts all files of the turn back. Claude Code hears about it with your next message.
+
+A file that Claude Code deletes with `rm` comes back too, in every access mode, as it was right before the command. CoWork keeps copies only of files in the session's folder that the command names, by name, folder or wildcard. These don't come back:
+
+- files that a script or another command deletes, such as `find -delete` or `git clean`
+- a folder or wildcard that brings one command over 500 files or 50 MB, and single files over 25 MB
+- links, files that may hold secrets, such as `.env`, and folders for caches and temporary files, such as `node_modules` and `tmp`
+- files that a command of the same turn had made
+
+What else a command changes is not covered, and the question before the undo says when the turn ran some. See [Undoing a turn's file changes](getting-started.md#undoing-a-turns-file-changes).
 
 ### Deletes in Full access
 
-In Full access Claude Code deletes files and folders with `rm`, and puts back files that `git checkout <branch> -- <file>` or `git restore <file>` names, without asking. These are commands, so **Undo** doesn't bring the files back. It still asks before `rm` on:
+In Full access Claude Code deletes files and folders with `rm`, and puts back files that `git checkout <branch> -- <file>` or `git restore <file>` names, without asking. [Undo](#undo) brings back most files deleted with `rm`, but not what `git` overwrote. It still asks before `rm` on:
 
 - the home folder, a folder in it, or a folder directly in Documents, Downloads and the like
 - the session's own folder as a whole, or a folder above it

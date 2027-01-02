@@ -30,7 +30,7 @@ export interface TurnOutputSummary {
   changeKey: string;
   /** Empty for a turn that only deleted files. */
   files: TurnOutputFile[];
-  /** How many commands the turn ran. Undo doesn't cover what they changed. */
+  /** How many commands the turn ran. Undo covers only files they deleted that it has a copy of. */
   commandCount: number;
   /** Event-stream index range [startIndex, endIndex] the turn covers. */
   startIndex: number;
@@ -161,7 +161,8 @@ function summarizeTurn(
           : isSameOutputPath(file.path, path),
       ),
   );
-  if (files.length === 0 && !deletes) return null;
+  // A command may have deleted files that Undo has a copy of; the line shows only when it has.
+  if (files.length === 0 && !deletes && commands.size === 0) return null;
   if (reviews.size) {
     for (const file of files) {
       const key = normalizeWorkspacePathKey(workspacePath, file.path);

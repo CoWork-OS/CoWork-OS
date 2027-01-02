@@ -3,16 +3,21 @@
  * that Undo works for its turns too. The program writes its files itself, so CoWork has to look at
  * a file before that. The one safe moment is while the program waits for CoWork's answer.
  *
- * What the program's commands and helpers change is not known here, so it is not undone.
+ * Of what the program's commands do, only files that an `rm` names and that are gone when the turn
+ * ends are known here. What else commands and helpers change is not undone.
  */
 import * as fs from "node:fs/promises";
+import { createLogger } from "../utils/logger";
 import { modifiedSince } from "../utils/file-freshness";
+import { filesNamedByDeletes, isKept } from "./files-named-by-deletes";
 import {
   getActiveTurnChangeJournal,
   UNKNOWN_STATE,
   type FileState,
   type TurnChangeJournal,
 } from "./turn-change-journal";
+
+const log = createLogger("AgentFileChanges");
 
 /** How a file was before an action. Undefined when it could not be read. */
 type Before = Promise<FileState | undefined>;
@@ -26,6 +31,8 @@ export class AgentFileChanges {
   private looks = 0;
   /** How this turn last left a file. */
   private readonly left = new Map<string, FileState>();
+  /** Files that an allowed command may delete, as they were before it, and when that was. */
+  private readonly named = new Map<string, { before: FileState; at: number }>();
   private recording: Promise<void> = Promise.resolve();
 
   constructor(private readonly taskId: string) {}
@@ -38,7 +45,39 @@ export class AgentFileChanges {
     const own = this.filesOf(action);
     for (const [file, before] of now) own.set(file, before);
     this.looked.set(action, (this.looks += 1));
-    await Promise.all(now.map(([, before]) => before));
+    for (const [file, before] of now) {
+      // A command deleted it before this action makes it again: that comes first in the record.
+      if ((await before)?.exists === false) this.recordDeleted(file, Promise.resolve(true));
+    }
+  }
+
+  /**
+   * A command was allowed and the program waits for that answer. Keeps a copy of the files it
+   * names to `rm`. Never throws: without copies the command runs as it always did.
+   */
+  async allowedCommand(command: string, workspace: string): Promise<void> {
+    const journal = getActiveTurnChangeJournal();
+    if (!journal) return;
+    // Until then it is not known which files the turn itself wrote.
+    await this.recording;
+    try {
+      const files = [...(await filesNamedByDeletes(command, workspace))];
+      await Promise.all(
+        files.map(async ([file, stat]) => {
+          const ofTurn =
+            this.left.has(file) || [...this.open.values()].some((own) => own.has(file));
+          // Without a copy it would only stand in the way of undoing the rest. When a command of
+          // this turn made it, there is nothing to go back to.
+          const counts = isKept(file, stat) && !modifiedSince(stat.birthtimeMs, this.startedAt);
+          if (!ofTurn && !counts) return;
+          const at = journal.timestamp();
+          const before = await stateOf(journal, file);
+          if (before?.exists && !this.named.has(file)) this.named.set(file, { before, at });
+        }),
+      );
+    } catch (error) {
+      log.warn("Could not keep copies of the files a command deletes:", error);
+    }
   }
 
   /** An action was refused. What happens to its files from here on is not its doing. */
@@ -74,7 +113,22 @@ export class AgentFileChanges {
   /** The turn is over. Records actions that never reported an end, as after Stop. */
   async settle(): Promise<void> {
     for (const action of this.open.keys()) this.finished(action, false);
+    for (const file of this.named.keys()) this.recordDeleted(file, isGone(file));
     await this.recording;
+  }
+
+  /** Records that a command deleted a file, when it is gone. */
+  private recordDeleted(file: string, gone: Promise<boolean>): void {
+    const deleted = this.named.get(file);
+    const journal = getActiveTurnChangeJournal();
+    if (!deleted || !journal) return;
+    this.named.delete(file);
+    this.recording = this.recording.then(async () => {
+      if (!(await gone)) return;
+      await journal
+        .record(this.taskId, file, deleted.before, { exists: false }, deleted.at, "command")
+        .catch(() => {});
+    });
   }
 
   /**
@@ -134,3 +188,9 @@ export class AgentFileChanges {
 
 const stateOf = (journal: TurnChangeJournal, file: string): Before =>
   journal.captureState(file).catch(() => undefined);
+
+const isGone = (file: string): Promise<boolean> =>
+  fs.lstat(file).then(
+    () => false,
+    (error: NodeJS.ErrnoException) => error.code === "ENOENT" || error.code === "ENOTDIR",
+  );

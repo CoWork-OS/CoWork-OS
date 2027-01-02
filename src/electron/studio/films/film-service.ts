@@ -3,6 +3,7 @@
  * it is moved, renamed or written here. Counts come from the files and never from an agent.
  */
 import { randomUUID } from "node:crypto";
+import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import {
   isShotCounted,
@@ -505,18 +506,29 @@ export class FilmService extends ProjectService implements FilmPort, StudioPart 
   }
 
   /** The path comes from a session's events, so it is checked like any other. */
-  async workspacePicture(filmId: string, file: string, width: number): Promise<FramePicture> {
+  async workspacePicture(
+    filmId: string,
+    file: string,
+    width: number,
+    inProject = false,
+  ): Promise<FramePicture> {
     const project = await this.deps.store.getFilm(filmId);
     if (!project) return { problem: "This project is not there anymore." };
     try {
       const workspace = (await this.workspaceOf(project.workspaceId)).path;
-      const relative = path.relative(workspace, path.resolve(workspace, file));
-      const found = await resolveInside(
-        await realPath(workspace),
-        relative,
-        "This picture is outside the project's folder.",
-      );
-      return await this.pictures.get(found, width);
+      const root = await realPath(workspace);
+      const find = (folder: string) =>
+        resolveInside(
+          root,
+          path.relative(workspace, path.resolve(workspace, folder, file)),
+          "This picture is outside the project's folder.",
+        );
+      if (inProject) {
+        const own = await find(project.folder).catch(() => null);
+        if (own && (await fs.stat(own).catch(() => null))?.isFile())
+          return await this.pictures.get(own, width);
+      }
+      return await this.pictures.get(await find(""), width);
     } catch (error) {
       this.closing.signal.throwIfAborted();
       return { problem: describePathProblem(error) };

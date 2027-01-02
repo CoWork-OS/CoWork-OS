@@ -286,11 +286,16 @@ export interface FilmPort extends ProjectPort {
   }): Promise<StudioCut>;
   /** A small JPEG of a picture file as a data URL; the result is kept on disk. */
   picture(absolutePath: string, width: number): Promise<{ dataUrl: string } | { problem: string }>;
-  /** The same for a picture of a session, which may lie anywhere in the project's workspace. */
+  /**
+   * The same for a picture of a session, which may lie anywhere in the project's workspace. With
+   * `inProject` the project's own folder is tried first: agents write names from there or from
+   * the workspace.
+   */
   workspacePicture(
     filmId: string,
     file: string,
     width: number,
+    inProject?: boolean,
   ): Promise<{ dataUrl: string } | { problem: string }>;
 }
 

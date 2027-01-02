@@ -31766,6 +31766,7 @@ You are continuing a previous conversation. The context from the previous conver
     if (!answer || !request) return;
 
     this.deliveredAnswerShortfall = "";
+    const runId = this.task.runId ?? this.task.id;
     const operation = "Review the delivered answer";
     try {
       const response: LLMResponse = await this.callLLMWithRetry(
@@ -31784,6 +31785,7 @@ You are continuing a previous conversation. The context from the previous conver
                     answer,
                     toolFailures: this.collectRunToolFailures(),
                     files: this.describeRunFiles(),
+                    commands: (this.commandOutcomes || []).filter((entry) => entry.runId === runId),
                   }),
                 },
               ],

@@ -66,6 +66,23 @@ describe("reviewing the answer before a task completes", () => {
     );
   });
 
+  it("shows the review that a failed command was followed by one that worked", async () => {
+    const { executor, stub } = executorForReview({
+      collectRunToolFailures: () => ["run_command: Python was not found"],
+      commandOutcomes: [
+        { runId: "other-run", command: "echo earlier", passed: true, output: "earlier" },
+        { runId: "task-1", command: "python3 sum.py", passed: false, output: "not found" },
+        { runId: "task-1", command: "Import-Csv orders.csv", passed: true, output: "TOTAL: 12" },
+      ],
+    });
+
+    await executor.reviewDeliveredAnswer();
+
+    expect(stub.lastPrompt).toContain("[failed] python3 sum.py");
+    expect(stub.lastPrompt).toContain('[passed] Import-Csv orders.csv Output ends: "TOTAL: 12"');
+    expect(stub.lastPrompt).not.toContain("echo earlier");
+  });
+
   it("records nothing when the answer does what was asked", async () => {
     const { executor } = executorForReview({}, "MET");
 

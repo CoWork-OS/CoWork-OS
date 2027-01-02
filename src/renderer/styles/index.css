@@ -21002,6 +21002,11 @@ html.platform-win32 .title-bar {
   padding-left: 12px;
 }
 
+/* On one line with the minimize, maximize and close buttons. */
+html.platform-win32 .title-bar-actions {
+  padding-top: 0;
+}
+
 /* Native OS frames already provide draggable title chrome. */
 html.platform-native-frame {
   --title-bar-height: 0px;

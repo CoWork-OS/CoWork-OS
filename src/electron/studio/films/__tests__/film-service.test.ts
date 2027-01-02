@@ -106,6 +106,27 @@ describe("paths of a film", () => {
     }
   });
 
+  it("looks in the project's own folder first for a picture that a text names", async () => {
+    const shown = async (file: string, inProject?: boolean) => {
+      const answer = await films.workspacePicture("film-1", file, 320, inProject);
+      return "dataUrl" in answer
+        ? Buffer.from(answer.dataUrl.split(",")[1], "base64").toString()
+        : answer.problem;
+    };
+    await put(workspace, { "foundry/own.png": "a", "foundry/both.png": "a", "root.png": "a" });
+    await put(workspace, { "both.png": "a" });
+    expect(await shown("own.png", true)).toBe("own.png");
+    expect(await shown("root.png", true)).toBe("root.png");
+    expect(await shown("foundry/own.png", true)).toBe("own.png");
+    expect(await shown("own.png")).not.toBe("own.png");
+    const asked = vi.spyOn(films["pictures"], "get");
+    await shown("both.png", true);
+    expect(asked.mock.lastCall?.[0]).toContain(path.join("foundry", "both.png"));
+    const secret = path.join("..", "..", "outside", "secret.png");
+    await fs.writeFile(path.join(outside, "secret.png"), "picture");
+    expect(await shown(secret, true)).toBe("This picture is outside the project's folder.");
+  });
+
   it("refuses a film whose folder leads out of the workspace", async () => {
     await fs.symlink(outside, path.join(workspace, "linked"));
     await expect(films.projectPath(filmOf({ folder: "linked" }))).rejects.toThrow("workspace");

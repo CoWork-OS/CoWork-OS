@@ -1,7 +1,8 @@
 /** Studio messages are untrusted prose. No raw HTML, embedded resources or in-app navigation.
+ * A picture shows its words, unless `picture` has one of the project's own for that address.
  * Only literal web addresses are clickable. Message previews and stored instructions stay separate.
  */
-import { Children, memo, useMemo, type ReactNode } from "react";
+import { Children, createContext, memo, useContext, useMemo, type ReactNode } from "react";
 import type { Components } from "react-markdown";
 import { MarkdownRenderer } from "../MarkdownRenderer";
 import { MarkdownTable } from "../MarkdownTable";
@@ -14,6 +15,18 @@ export interface StudioMarkdownProps {
   tabIndex?: number;
   /** Document reviews show the destination without opening it. */
   inert?: boolean;
+  /** Draws a picture of the project; null leaves its words. Never gets to load the address. */
+  picture?: (address: string, words: string) => ReactNode;
+}
+
+/** By context, so that a new list of pictures does not build the ones on screen again. */
+const PictureContext = createContext<StudioMarkdownProps["picture"]>(undefined);
+
+function MarkdownPicture({ alt, src }: { alt?: string; src?: string | Blob }) {
+  const picture = useContext(PictureContext);
+  const words = alt || "Image";
+  const shown = typeof src === "string" ? picture?.(src, words) : null;
+  return shown ?? <span className="fs-quiet">[{words}]</span>;
 }
 
 function heading({ children }: { children?: ReactNode }) {
@@ -24,7 +37,7 @@ function messageComponents({
   handles,
   tabIndex,
   inert,
-}: Omit<StudioMarkdownProps, "text">): Components {
+}: Omit<StudioMarkdownProps, "text" | "picture">): Components {
   // Process only the text children of prose. Mentions inside code and URLs stay literal.
   function mentions(children: ReactNode) {
     if (!handles?.size) return children;
@@ -51,7 +64,7 @@ function messageComponents({
     p: ({ children }) => <p>{mentions(children)}</p>,
     li: ({ children, className }) => <li className={className}>{mentions(children)}</li>,
     table: MarkdownTable,
-    img: ({ alt }) => <span className="fs-quiet">[{alt || "Image"}]</span>,
+    img: MarkdownPicture,
     a: ({ children, href }) => {
       if (!href || href.startsWith("#") || href.startsWith("mailto:")) return <>{children}</>;
       const address =
@@ -89,6 +102,7 @@ export const StudioMarkdown = memo(function StudioMarkdown({
   handles,
   tabIndex,
   inert,
+  picture,
 }: StudioMarkdownProps) {
   const components = useMemo(
     () => messageComponents({ handles, tabIndex, inert }),
@@ -96,9 +110,11 @@ export const StudioMarkdown = memo(function StudioMarkdown({
   );
   return (
     <div className="fs-markdown">
-      <MarkdownRenderer components={components} withBreaks>
-        {text}
-      </MarkdownRenderer>
+      <PictureContext.Provider value={picture}>
+        <MarkdownRenderer components={components} withBreaks>
+          {text}
+        </MarkdownRenderer>
+      </PictureContext.Provider>
     </div>
   );
 });

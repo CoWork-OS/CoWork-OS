@@ -5,7 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import * as path from "node:path";
-import type { StudioTurn } from "../../../shared/studio";
+import { pictureFileOf, STUDIO_PICTURE_FILE, type StudioTurn } from "../../../shared/studio";
 import type { SessionUpdate } from "../contracts";
 
 /** Session events an update is made of. */
@@ -30,7 +30,8 @@ export interface UpdateEvent {
 const STRETCH_MS = 5 * 60_000;
 const UPDATES_KEPT = 40;
 const TEXT_LENGTH = 12_000;
-const PICTURE = /\.(png|jpe?g|webp|gif|bmp|tiff?|exr)$/i;
+/** `![words](file)`, up to the end of the file's name. It can stand in angle brackets. */
+const PICTURE_IN_TEXT = /!\[[^\]\n]{0,400}\]\(\s*(?:<([^<>\n]+)>|((?:[^\s()<>]|\([^\s()]*\))+))/g;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -38,6 +39,22 @@ const textOf = (value: unknown): string => (typeof value === "string" ? value.tr
 
 const pictureId = (file: string, at: number) =>
   createHash("sha256").update(`${file}\0${at}`).digest("hex").slice(0, 24);
+
+/** The pictures that an agent shows in what it wrote, each once. */
+function picturesInText({ text = "", at }: SessionUpdate): SessionUpdate["pictures"] {
+  const files = new Set<string>();
+  for (const [, bracketed, plain] of text.matchAll(PICTURE_IN_TEXT)) {
+    const file = pictureFileOf(bracketed ?? plain);
+    if (file) files.add(file);
+  }
+  return [...files].map((file) => ({
+    id: pictureId(`text\0${file}`, at),
+    name: file,
+    seen: false,
+    inText: true,
+    file,
+  }));
+}
 
 /** Counted for the line under an update. Files and pictures come with their own events. */
 function kindOfStep(tool: string): "commands" | "reads" | "pages" | null {
@@ -134,7 +151,7 @@ export function updatesOfSession(events: readonly UpdateEvent[]): SessionUpdate[
         const file = renamed ? textOf(payload.to) : textOf(payload.path);
         if (!file || payload.type === "directory") break;
         if (renamed) forget(renamed);
-        if (PICTURE.test(file)) addPicture(event, file, file, false);
+        if (STUDIO_PICTURE_FILE.test(file)) addPicture(event, file, file, false);
         else {
           const { files } = during(event);
           const name = path.basename(file);
@@ -144,6 +161,8 @@ export function updatesOfSession(events: readonly UpdateEvent[]): SessionUpdate[
       }
     }
   }
+  // Files fetched with a command have no event, so the text is what tells of them.
+  for (const update of updates) update.pictures.push(...picturesInText(update));
   // A renamed picture can have been all there was to an update.
   const filled = updates.filter(
     ({ text, commands, reads, pages, files, pictures }) =>

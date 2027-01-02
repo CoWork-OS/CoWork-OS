@@ -595,7 +595,7 @@ export class StudioService implements StudioPart {
           .flatMap(({ pictures }) => pictures)
           .find(({ id }) => id === pictureId);
         if (!picture) return { problem: "The agent has a newer version of this picture." };
-        return films.workspacePicture(filmId, picture.file, width);
+        return films.workspacePicture(filmId, picture.file, width, picture.inText);
       },
       "seats.ofSession": async ({ taskId }) => {
         const found = await crew.seatForTask(taskId);

@@ -228,8 +228,10 @@ export function describeDelivery(
 export function describeWork(
   work: Pick<StudioUpdate, "commands" | "reads" | "pages" | "files" | "pictures">,
 ): string | null {
-  const seen = work.pictures.filter((picture) => picture.seen).length;
-  const made = work.pictures.length - seen;
+  // One in the text is there to be seen, and is often counted where it was made.
+  const pictures = work.pictures.filter((picture) => !picture.inText);
+  const seen = pictures.filter((picture) => picture.seen).length;
+  const made = pictures.length - seen;
   const files =
     work.files.length <= 3
       ? joinNames(work.files)

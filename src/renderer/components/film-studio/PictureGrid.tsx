@@ -1,8 +1,10 @@
 /**
  * Small pictures of an agent's session (`seatId`) or of a message (`messageId`). A click opens
  * one large, and from there the others. Each is asked for once it is on screen.
+ *   PictureGrid    beside one another, under the text
+ *   PictureInText  one where the text names it
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { studioRequest } from "../../state/film-studio-store";
 import { ImageLightbox } from "../ImageLightbox";
 import {
@@ -95,6 +97,52 @@ function Thumbnail({
       {answer && "dataUrl" in answer && <img src={answer.dataUrl} alt="" draggable={false} />}
       {problem && <span className="fs-frame-note">{fileName(picture.name)}</span>}
     </button>
+  );
+}
+
+/** A picture in the middle of a text. `words` say what it shows, and stand there when it is gone. */
+export function PictureInText({
+  picture,
+  words,
+  ...owner
+}: Owner & { picture: Picture; words: string }): ReactNode {
+  const ref = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const answer = usePicture(useOnScreen(ref), {
+    ...owner,
+    pictureId: picture.id,
+    width: PICTURE_LARGE,
+  });
+  if (answer && "problem" in answer) {
+    return (
+      <span className="fs-quiet" title={`${picture.name}: ${answer.problem}`}>
+        [{words}]
+      </span>
+    );
+  }
+  return (
+    <>
+      <button
+        ref={ref}
+        type="button"
+        className="fs-frame fs-text-picture"
+        data-empty={!answer || undefined}
+        title={picture.name}
+        aria-label={`Open ${words}`}
+        onClick={() => setOpen(true)}
+      >
+        {answer && <img src={answer.dataUrl} alt={words} draggable={false} />}
+      </button>
+      {open && (
+        <LargePicture
+          owner={owner}
+          pictures={[picture]}
+          index={0}
+          onSelect={() => undefined}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
   );
 }
 

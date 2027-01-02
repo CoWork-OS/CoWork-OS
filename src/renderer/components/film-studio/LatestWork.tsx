@@ -4,14 +4,19 @@
  * the channel. Words selected here can be quoted in a message to the agent that wrote them.
  */
 import { memo, useCallback, useRef, useState } from "react";
-import { STUDIO_LIMITS, type StudioSeat, type StudioUpdate } from "../../../shared/studio";
+import {
+  pictureFileOf,
+  STUDIO_LIMITS,
+  type StudioSeat,
+  type StudioUpdate,
+} from "../../../shared/studio";
 import { useStudioUpdates } from "../../state/film-studio-store";
 import { formatCount } from "../../utils/plural";
 import { SelectionReplyPopover } from "../MainContent/SelectionReplyPopover";
 import { LongText } from "./ChannelMessage";
 import { describeSend, describeWork, quoteMessage } from "./crew-model";
 import { formatClock, formatNumber } from "./format";
-import { PictureGrid } from "./PictureGrid";
+import { PictureGrid, PictureInText } from "./PictureGrid";
 import { AgentName, Button, InlineError, Section } from "./primitives";
 import type { ProjectPageContext } from "./studio-page";
 
@@ -32,7 +37,19 @@ const Update = memo(function Update({
   const [all, setAll] = useState(false);
   const at = new Date(update.at);
   const work = describeWork(update);
-  const more = update.pictures.length - PICTURES_AT_FIRST;
+  const { seatId, pictures } = update;
+  const below = pictures.filter(({ inText }) => !inText);
+  const more = below.length - PICTURES_AT_FIRST;
+  const pictureInText = useCallback(
+    (address: string, words: string) => {
+      const file = pictureFileOf(address);
+      const picture = pictures.find(({ inText, name }) => inText && name === file);
+      return picture ? (
+        <PictureInText filmId={filmId} seatId={seatId} picture={picture} words={words} />
+      ) : null;
+    },
+    [filmId, seatId, pictures],
+  );
   return (
     <li className="fs-update">
       <div className="fs-message-head">
@@ -42,13 +59,13 @@ const Update = memo(function Update({
         </time>
       </div>
       <div className="fs-update-content" data-reply-source="" data-reply-seat-id={update.seatId}>
-        {update.text && <LongText text={update.text} handles={handles} />}
+        {update.text && <LongText text={update.text} handles={handles} picture={pictureInText} />}
         {work && <p className="fs-message-note">{work}</p>}
-        {update.pictures.length > 0 && (
+        {below.length > 0 && (
           <PictureGrid
             filmId={filmId}
             seatId={update.seatId}
-            pictures={update.pictures}
+            pictures={below}
             shown={all ? undefined : PICTURES_AT_FIRST}
             describe={({ seen }) => (seen ? "Looked at" : "Made")}
           />

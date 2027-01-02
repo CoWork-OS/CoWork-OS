@@ -215,7 +215,8 @@ server get only the project's own tools from CoWork OS, also when
 
 **Latest work**, under the agents, shows what they do in their own sessions, newest first: what
 each one wrote about its work, a line with what it ran, read and wrote since, and the pictures it
-made or looked at. Click a picture to see it large. An agent that works for a while without a word
+made or looked at. A picture from the project's folder that an agent shows in its text appears there,
+however the file was made or downloaded. Click a picture to see it large. An agent that works for a while without a word
 gets a new entry every five minutes. An agent on a server has no pictures here and shows the time
 at which its turn began. What agents write to one another is in the channel.
 

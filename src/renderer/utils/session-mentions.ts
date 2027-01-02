@@ -1,5 +1,6 @@
 import { sessionTitle } from "../../shared/session-title";
 import type { Task } from "../../shared/types";
+import { formatShortDate } from "./short-date";
 
 export interface SessionMentionCandidate {
   id: string;
@@ -62,5 +63,5 @@ export function sessionMentionWhen(updatedAt: number, now = Date.now()): string 
   const day = (value: number) => new Date(value).toDateString();
   if (day(updatedAt) === day(now)) return "Today";
   if (day(updatedAt) === day(now - 86_400_000)) return "Yesterday";
-  return new Date(updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return formatShortDate(updatedAt, now);
 }

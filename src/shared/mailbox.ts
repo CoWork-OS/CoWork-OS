@@ -269,6 +269,8 @@ export interface MailboxSignature {
 
 export interface MailboxSyncStatus {
   connected: boolean;
+  /** Something to sync from is set up, also when no account was synced yet. */
+  hasMailboxSource?: boolean;
   primaryProvider?: MailboxProvider;
   accounts: MailboxAccount[];
   lastSyncedAt?: number;

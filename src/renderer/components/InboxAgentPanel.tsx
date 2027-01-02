@@ -593,6 +593,26 @@ function ActionBtn({
   );
 }
 
+/** The button under an empty list: there is nothing to sync until a mailbox is connected. */
+export function EmptyListAction({
+  noMailbox,
+  onConnectMailbox,
+  onSync,
+}: {
+  noMailbox: boolean;
+  onConnectMailbox?: () => void;
+  onSync: () => void;
+}) {
+  if (!noMailbox) {
+    return (
+      <ActionBtn onClick={onSync} icon={<RefreshCcw size={13} />} label="Sync now" size="sm" />
+    );
+  }
+  return onConnectMailbox ? (
+    <ActionBtn onClick={onConnectMailbox} label="Connect a mailbox" variant="primary" size="sm" />
+  ) : null;
+}
+
 function IconBtn({
   onClick,
   icon,
@@ -669,13 +689,17 @@ export type InboxAgentPanelProps = {
   onOpenMissionControlIssue?: (companyId: string, issueId: string) => void;
   /** Open a session, such as the one Create task started from a message. */
   onOpenTask?: (taskId: string) => void;
+  /** Open the settings page where a mailbox is connected. */
+  onConnectMailbox?: () => void;
 };
 
 // ─── main component ───────────────────────────────────────────────────────────
 
 export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
-  const { externalAskRequest, onOpenMissionControlIssue, onOpenTask } = props;
+  const { externalAskRequest, onOpenMissionControlIssue, onOpenTask, onConnectMailbox } = props;
   const [status, setStatus] = useState<MailboxSyncStatus | null>(null);
+  // An account is listed only after its first sync, so a mailbox can be set up without one.
+  const noMailbox = status?.accounts.length === 0 && !status.hasMailboxSource;
   const [mailboxClientState, setMailboxClientState] = useState<MailboxClientState | null>(null);
   const [digest, setDigest] = useState<MailboxDigestSnapshot | null>(null);
   const [senderCleanupDigest, setSenderCleanupDigest] = useState<MailboxSenderCleanupDigest | null>(
@@ -3189,15 +3213,15 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                 <div className="ibx-empty">
                   <Inbox size={28} strokeWidth={1.4} />
                   <div className="ibx-empty-title">
-                    {status && status.accounts.length === 0
+                    {noMailbox
                       ? "No mailbox connected"
                       : listIsNarrowed
                         ? "Nothing matches"
                         : emptyTriage.title}
                   </div>
                   <div className="ibx-empty-text">
-                    {status && status.accounts.length === 0
-                      ? "Connect AgentMail, Gmail, or the Email channel in Settings → Tools & Integrations → Connectors, then sync."
+                    {noMailbox
+                      ? "Connect AgentMail or Gmail, or set up Email in Settings > Channels. Then come back and sync to bring in your mail."
                       : listIsNarrowed
                         ? "Try a different filter or search."
                         : listTriageTab && listTriageTab !== "primary"
@@ -3206,11 +3230,10 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                             ? "No threads yet for this account. Sync to pull in new mail."
                             : "No threads yet. Sync to pull in new mail."}
                   </div>
-                  <ActionBtn
-                    onClick={() => void syncMailboxWithProgress()}
-                    icon={<RefreshCcw size={13} />}
-                    label="Sync now"
-                    size="sm"
+                  <EmptyListAction
+                    noMailbox={noMailbox}
+                    onConnectMailbox={onConnectMailbox}
+                    onSync={() => void syncMailboxWithProgress()}
                   />
                 </div>
               )}

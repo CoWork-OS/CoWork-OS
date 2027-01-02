@@ -2,6 +2,7 @@ import { classifyRunOutcome } from "../../shared/run-outcome";
 import type { Task } from "../../shared/types";
 import { isAutomatedTaskLike } from "../../shared/automated-task-detection";
 import { getSidebarSessionTitle, shouldShowTaskInSidebarSessions } from "../components/Sidebar";
+import { formatShortDate } from "./short-date";
 import { withAttentionOverlay } from "./sidebar-session-state";
 
 export interface HomeSessionSummary {
@@ -103,5 +104,5 @@ export function formatHomeSessionTime(timestamp: number, now: number): string {
   const date = new Date(timestamp);
   const days = Math.floor(hours / 24);
   if (days < 7) return date.toLocaleDateString(undefined, { weekday: "short" });
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return formatShortDate(timestamp, now);
 }

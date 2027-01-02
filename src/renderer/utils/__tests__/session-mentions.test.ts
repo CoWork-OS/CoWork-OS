@@ -66,5 +66,7 @@ describe("session mentions", () => {
     expect(sessionMentionWhen(now - 60_000, now)).toBe("Today");
     expect(sessionMentionWhen(now - 86_400_000, now)).toBe("Yesterday");
     expect(sessionMentionWhen(0, now)).toBe("");
+    expect(sessionMentionWhen(new Date(2026, 1, 26, 12).getTime(), now)).not.toContain("2026");
+    expect(sessionMentionWhen(new Date(2025, 1, 26, 12).getTime(), now)).toContain("2025");
   });
 });

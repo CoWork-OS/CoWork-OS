@@ -11280,6 +11280,9 @@ export function App() {
                     void selectTaskAfterDraftFlush(taskId);
                     setCurrentView("main");
                   }}
+                  onConnectMailbox={() =>
+                    handleCommandMenuOpenSetting({ tab: "integrations", sub: "connectors" })
+                  }
                 />
               ) : currentView === "agents" ? (
                 <main className="main-content">

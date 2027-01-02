@@ -27,6 +27,7 @@ import { getProactiveSuggestionStore } from "../memory/ProactiveSuggestionStore"
 import { getCronStorePath, loadCronStoreSync } from "../cron/store";
 import type { EventTriggerService } from "../triggers/EventTriggerService";
 import { GitService } from "../git/GitService";
+import { sshHosts } from "../git/ssh-host-alias";
 import { getUserDataDir } from "../utils/user-data-dir";
 import { createLogger } from "../utils/logger";
 import type { NotificationType, Workspace } from "../../shared/types";
@@ -1390,7 +1391,7 @@ export class SubconsciousLoopService {
           remoteName: preferredRemote?.name,
           remoteUrl: preferredRemote?.url,
           repoIdentity: normalizeRepoIdentity(
-            GitService.normalizeGithubRepoIdentity(preferredRemote?.url || ""),
+            await sshHosts.gitHubName(preferredRemote?.url || ""),
           ),
         };
       }),
@@ -1437,6 +1438,12 @@ export class SubconsciousLoopService {
       };
       for (const candidate of candidates) {
         targetsByWorkspaceId.set(candidate.workspace.id, target);
+        // Kept under its folder until the repository's name was known, such as behind an SSH alias.
+        if (primary.repoIdentity)
+          await this.rekeyTargetRecords(
+            buildCodeTargetKey({ repoRoot: candidate.repoRoot }),
+            target,
+          );
       }
     }
 

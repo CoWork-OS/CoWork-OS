@@ -31,6 +31,7 @@ import { askGitLab, glabProblem } from "./gitlab";
 import type { HostCliOutput } from "./host-cli";
 import { listRepositoryFolders } from "./project-repositories";
 import { ghProblem, type RunGh } from "./pull-request-status";
+import { sshHosts, type SshHosts } from "./ssh-host-alias";
 
 /** An answer younger than this is used again. */
 export const GITHUB_WORK_FRESH_MS = 60_000;
@@ -64,7 +65,7 @@ export function gitHubRepositoryOf(
     else if (entry[1] === "gh-resolved" || entry[2] === "base") current.resolved = entry[2];
   }
   const parse = (address: string | undefined) => {
-    // An SSH alias such as github.com-work is how people keep two accounts apart.
+    // Named like this by convention, when ssh could not say which server the alias means.
     const onGitLab = /^(?:altssh\.)?gitlab\.com(?:-[\w-]+)?\/(.+)$/i.exec(address ?? "");
     if (onGitLab)
       return parsePullRequestUrl(`https://gitlab.com/${onGitLab[1]}/-/merge_requests/1`);
@@ -134,6 +135,7 @@ export class GitHubWorkReader {
       /** GitLab's CLI. Without it GitLab projects say that it is missing. */
       runGlab?: RunGh;
       configOf?: (folder: string) => Promise<string | undefined>;
+      ssh?: Pick<SshHosts, "resolveConfig">;
       now?: () => number;
     },
   ) {}
@@ -150,7 +152,9 @@ export class GitHubWorkReader {
     const read = async (at: string, folder?: string): Promise<GitHubProject[] | undefined> => {
       const config = await configOf(at).catch(() => undefined);
       if (config === undefined) return undefined;
-      const repository = gitHubRepositoryOf(config);
+      const repository = gitHubRepositoryOf(
+        await (this.deps.ssh ?? sshHosts).resolveConfig(config),
+      );
       return repository
         ? [{ ...repository, workspaceId: id, name, ...(folder ? { folder } : {}) }]
         : [];

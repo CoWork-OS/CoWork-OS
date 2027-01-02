@@ -572,6 +572,8 @@ export interface SessionPort {
    * the turn read it before its end; null when the turn takes no message.
    */
   tellTurn(taskId: string, text: string): Promise<boolean> | null;
+  /** Whether a message is queued in this session for its next step or turn. */
+  messageWaits(taskId: string): boolean;
   /** Called when a session's state or step changed. */
   onChanged(listener: (taskId: string) => void): () => void;
   /** Called when the person wrote to a session in the app's own window. */

@@ -102,6 +102,7 @@ export type SessionDaemon = Pick<
   | "cancelTask"
   | "cancelTaskRecord"
   | "tellRunningTurn"
+  | "hasDeliverableFollowUp"
   | "takeOnUntrustedSources"
 > & {
   on(event: string, listener: (event: unknown) => void): unknown;
@@ -527,6 +528,10 @@ export class StudioSessions implements SessionPort {
 
   tellTurn(taskId: string, text: string): Promise<boolean> | null {
     return this.deps.daemon.tellRunningTurn(taskId, text);
+  }
+
+  messageWaits(taskId: string): boolean {
+    return this.deps.daemon.hasDeliverableFollowUp(taskId);
   }
 
   async stop(taskId: string): Promise<void> {

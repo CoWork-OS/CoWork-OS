@@ -1060,6 +1060,7 @@ export class CrewService implements CrewPort, StudioPart {
         await this.deps.store.setValue(wroteKey(seat.id), String(at));
         await this.deps.store.setValue(heldKey(seat.id), null);
         await this.moveOn(seat.id);
+        this.waiters.get(seat.id)?.settle({ kind: "session" });
       })(),
     );
   }
@@ -1198,6 +1199,10 @@ export class CrewService implements CrewPort, StudioPart {
     const waiter = this.waiters.start(seat.id, seconds * 1000, signal);
     // First in the list, then a look: a message that comes in between is not missed.
     await this.serveWaiter(seat.id);
+    // The session hands over what is queued in it only after this call, so do not sit on it.
+    if (seat.taskId && this.deps.sessions.messageWaits(seat.taskId)) {
+      waiter.settle({ kind: "session" });
+    }
     return waiter.result;
   }
 
@@ -1559,6 +1564,8 @@ export class CrewService implements CrewPort, StudioPart {
         permit,
         ...(fromAgents ? { fromAgents } : {}),
       });
+      // The agent can have begun to wait while its session took the message.
+      this.waiters.get(seat.id)?.settle({ kind: "session" });
       if (opening) await this.acceptOpening(seat.id, opening);
       else await this.confirmTurn(seat.id, messages);
       return;

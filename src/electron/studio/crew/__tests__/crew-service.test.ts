@@ -1194,6 +1194,43 @@ describe("studio_wait", () => {
     expect(f.sent).toHaveLength(0);
   });
 
+  it("does not sit on a message that the agent's own session holds for its next step", async () => {
+    await f.crew.start();
+    const b = await f.seat("light", undefined, "working");
+    // The session took the director's message just before the agent began to wait.
+    f.queued.add(b.taskId!);
+    const { ok, text } = await waitFor(b, 300);
+    expect(ok).toBe(true);
+    expect(text).toContain("has arrived in this session");
+
+    // And the person can write in the session's own window while the agent waits.
+    f.queued.clear();
+    const waiting = waitFor(b, 300);
+    await pass(5_000);
+    f.wrote(b.taskId!);
+    await pass(100);
+    expect((await waiting).text).toContain("has arrived in this session");
+  });
+
+  it("ends when the session takes the director's message after the wait began", async () => {
+    const b = await f.seat("light", undefined, "working");
+    const send = f.deps.sessions.sendAsPerson;
+    let waiting: ReturnType<typeof waitFor> | undefined;
+    f.deps.sessions.sendAsPerson = async (input) => {
+      waiting = waitFor(b, 300);
+      // Until the wait is open: only promises lie between, no timers.
+      for (let i = 0; i < 100; i++) await Promise.resolve();
+      await send(input);
+    };
+    await f.crew.sendMessage(
+      { filmId: "film", body: "Darker", toSeatIds: [b.id], toEveryone: false },
+      permitFor,
+    );
+    await pass(1_000);
+    expect(f.sent).toHaveLength(1);
+    expect((await waiting!).text).toContain("has arrived in this session");
+  });
+
   it.each(["studio_wait", "studio_inbox"] as const)(
     "%s says that a message is the director's",
     async (tool) => {

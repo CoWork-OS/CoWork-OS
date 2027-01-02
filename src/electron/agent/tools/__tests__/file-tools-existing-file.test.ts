@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../../../../shared/types";
 import { describeExistingFileLoss } from "../existing-file-guard";
 import { FileTools } from "../file-tools";
+import { TaskExecutor } from "../../executor";
+import { ToolFailureTracker } from "../../executor-helpers";
+import { FileMutationVerifier } from "../../file-mutation-verifier";
 
 const NOTES = "Meeting notes\n- Ship on Friday\n- Ask Ana about pricing\n";
 const SUMMARY = "Ship Friday; ask Ana about pricing.\n";
@@ -76,5 +79,36 @@ describe("what counts as losing a file", () => {
     expect(loss("a\nb\nc\n", "")).toContain("3 of its 3 lines");
     expect(loss(null, "short", 2_000_000)).toContain("2000000 bytes");
     expect(loss(null, "x".repeat(1_500_000), 2_000_000)).toBeNull();
+  });
+});
+
+describe("what a refused write leaves behind", () => {
+  const refusal = describeExistingFileLoss({
+    path: "notes.txt",
+    previousContent: NOTES,
+    previousSize: NOTES.length,
+    content: SUMMARY,
+  })!;
+
+  it("does not disable write_file, however many files it concerns", () => {
+    const tracker = new ToolFailureTracker();
+    for (let file = 0; file < 20; file += 1)
+      expect(tracker.recordFailure("write_file", refusal, { path: `${file}.txt` })).toBe(false);
+  });
+
+  it("does not put a failed change in the final answer", () => {
+    const executor: Any = Object.create(TaskExecutor.prototype);
+    executor.fileMutationVerifier = new FileMutationVerifier();
+    const record = (error: string) =>
+      executor.recordFileOperation(
+        "write_file",
+        { path: "notes.txt", content: SUMMARY },
+        { success: false, error },
+      );
+
+    record(refusal);
+    expect(executor.fileMutationVerifier.buildAdvisoryFooter()).toBeNull();
+    record("Failed to write file: disk is full");
+    expect(executor.fileMutationVerifier.buildAdvisoryFooter()).toContain("disk is full");
   });
 });

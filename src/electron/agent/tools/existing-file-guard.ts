@@ -1,5 +1,15 @@
 import { countLineChanges } from "../../../shared/line-change-stats";
 
+const HOW_TO_REPLACE = "call write_file again with replace_existing: true";
+
+/**
+ * Whether a failed write is this guard's refusal: a question back to the agent, which neither
+ * shows a broken tool nor leaves a change undone.
+ */
+export function isExistingFileRefusal(error: unknown): boolean {
+  return String(error ?? "").includes(HOW_TO_REPLACE);
+}
+
 /** Below this a file is a value more than a text, and changing it replaces every line. */
 const MIN_LINES = 3;
 
@@ -33,6 +43,6 @@ export function describeExistingFileLoss(write: ExistingFileReplacement): string
   return (
     `"${write.path}" already exists and this task did not create it. This write would remove ${lost}, so nothing was written. ` +
     "To save a result, use a new file name. To change part of the file, use edit_file. " +
-    "If the user asked for this file itself to be rewritten, call write_file again with replace_existing: true."
+    `If the user asked for this file itself to be rewritten, ${HOW_TO_REPLACE}.`
   );
 }

@@ -262,6 +262,7 @@ import {
   splitDocumentForAnalysis,
   type DocumentAnalysisChunk,
 } from "./document-analysis-pipeline";
+import { isExistingFileRefusal } from "./tools/existing-file-guard";
 import { ToolRegistry } from "./tools/registry";
 import { getPluginRegistry } from "../extensions/registry";
 import {
@@ -13406,7 +13407,8 @@ ${transcript}
     // Record mutation result for the file mutation verifier (Hermes-style over-claiming detection).
     if (
       (mutatingTools.has(toolName) || this.isFileMutationTool(toolName)) &&
-      this.fileMutationVerifier
+      this.fileMutationVerifier &&
+      (toolSucceeded || !isExistingFileRefusal(result?.error || result?.message))
     ) {
       this.fileMutationVerifier.recordMutationResult({
         toolName,

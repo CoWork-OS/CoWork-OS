@@ -12,6 +12,7 @@
  * - Utility functions (timeout, backoff, sleep, date formatting, question detection)
  */
 
+import { isExistingFileRefusal } from "./tools/existing-file-guard";
 import { createHash } from "crypto";
 import * as path from "path";
 import { isGpuJobId, isGpuRentalToolName, isGpuToolName } from "../../shared/gpu-machines";
@@ -1347,6 +1348,8 @@ export class ToolFailureTracker {
     input?: Record<string, Any>,
     failure?: Any,
   ): boolean {
+    // A refusal that asks "did you mean this file?" is answered by the next call.
+    if (toolName === "write_file" && isExistingFileRefusal(errorMessage)) return false;
     const filesystemError = /^(?:ENOENT|ENOTDIR|EISDIR|EACCES|EPERM)$/;
     if (
       [failure?.code, failure?.cause?.code, failure?.error?.code].some((code) =>

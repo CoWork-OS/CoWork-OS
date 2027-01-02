@@ -1407,6 +1407,12 @@ html:root .film-studio .fs-film-bar {
 }
 
 /* What an agent asks the person: in view on every tab, and never taller than half the page. */
+/* Every frame of the sweep draws its text anew. A crew works for hours with several such lines on
+   the page, so here it moves 12 times a second, for about a third of the work. */
+html:root .film-studio .work-sweep {
+  animation-timing-function: steps(38);
+}
+
 html:root .film-studio .fs-requests {
   display: flex;
   flex-shrink: 0;

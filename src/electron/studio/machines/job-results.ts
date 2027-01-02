@@ -65,7 +65,6 @@ export async function resultsOnlyThere(
   if (clock.exitCode !== 0 || !now) throw new Error(`${machine.name} did not tell its time.`);
   const since = now - startedAgoSeconds;
   const shared = othersStartedAgoSeconds === undefined ? Infinity : now - othersStartedAgoSeconds;
-  // The clock gives whole seconds, so what was written just now can look a second newer.
   const beside = new Set<HeldBack>();
   let held = false;
   const found: JobResults = { files: 0, bytes: 0, example: "" };
@@ -101,6 +100,7 @@ export async function resultsOnlyThere(
     }
   }
   if (beside.size > 0) found.beside = [...beside].map(({ name, seatId }) => ({ name, seatId }));
+  // The clock gives whole seconds, so what was written just now can look a second newer.
   return {
     ...(found.files > 0 ? { left: found } : {}),
     keys,

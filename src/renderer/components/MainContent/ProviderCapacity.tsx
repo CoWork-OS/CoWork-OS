@@ -78,6 +78,8 @@ function isFreeModel(key: string | undefined): boolean {
 export function providerAccess(
   provider: LLMProviderType,
   model?: Partial<Pick<LLMModelInfo, "key" | "openaiAuthMethod">>,
+  /** Carries out the steps when `model` only plans. */
+  stepModel?: string,
 ) {
   const descriptor = getModelAccessDescriptor(provider);
   const kind =
@@ -90,7 +92,7 @@ export function providerAccess(
     case "account":
       return { label: "Account", detail: "Your plan applies. Remaining quota is unavailable." };
     case "api":
-      if (isFreeModel(model?.key)) {
+      if (isFreeModel(model?.key) && (!stepModel || isFreeModel(stepModel))) {
         return {
           label: "Free model",
           detail: "The provider doesn't bill usage of this model. Its usage limits apply.",

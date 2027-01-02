@@ -39,6 +39,9 @@ describe("Provider access and budget cues", () => {
     expect(providerAccess("openrouter", { key: "nvidia/nemotron-3:free" }).label).toBe(
       "Free model",
     );
+    const freePlanner = { key: "openrouter/free" };
+    expect(providerAccess("openrouter", freePlanner, "vendor/paid").label).toBe("Paid API");
+    expect(providerAccess("openrouter", freePlanner, "vendor/small:free").label).toBe("Free model");
     expect(providerAccess("openrouter", { key: "vendor/free-model" }).label).toBe("Paid API");
     expect(providerAccess("ollama").detail).toContain("Hardware");
     expect(providerAccess("openai-compatible").label).toBe("Gateway");

@@ -597,7 +597,7 @@ export function ModelDropdown({
   const currentProviderLabel =
     configuredProviders.find((provider) => provider.type === selectedProvider)?.name ||
     selectedProvider;
-  const currentAccess = providerAccess(selectedProvider, selectedModelInfo);
+  const currentAccess = providerAccess(selectedProvider, selectedModelInfo, stepModel);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!ownLimits) return;

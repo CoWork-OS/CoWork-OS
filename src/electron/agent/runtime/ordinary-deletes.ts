@@ -392,24 +392,27 @@ function withoutProgramText(command: string): string {
   return lines.join("\n");
 }
 
-/**
- * The command with each everyday `rm` blanked out, at the same places, and program text
- * that no shell reads. For the consent check of Full access only.
- */
-export function withoutOrdinaryDeletes(command: string, workspace: string): string {
-  // Paths and quotes are read another way there.
-  if (process.platform === "win32") return command;
-  const text = withoutProgramText(command);
+/** One `rm` in a command, with every place it names. */
+interface Delete {
+  start: number;
+  end: number;
+  targets: string[];
+  recursive: boolean;
+  /** Where the shell is then. Null when that can't be told. */
+  folder: Folder | null;
+}
+
+/** Each `rm` whose places the text tells. Null when there is too much to judge. */
+function readDeletes(text: string, root: string): Delete[] | null {
   const found = [...text.matchAll(RM)];
   if (
     found.length > MAX_DELETES ||
     found.length * text.length > MAX_WORK ||
     (text.match(FOLDER_CHANGE)?.length ?? 0) > MAX_FOLDER_CHANGES
   ) {
-    return text;
+    return null;
   }
-  const root = path.resolve(workspace || "/");
-  let result = text;
+  const deletes: Delete[] = [];
   for (const match of found) {
     const end = match.index + match[0].length;
     const words = readWords(text, end);
@@ -434,8 +437,48 @@ export function withoutOrdinaryDeletes(command: string, workspace: string): stri
     }
     if (!known || targets.length === 0) continue;
     const folder = folderAt(text, match.index, variables, root);
+    deletes.push({ start: match.index, end, targets, recursive, folder });
+  }
+  return deletes;
+}
+
+/**
+ * The command with each everyday `rm` blanked out, at the same places, and program text
+ * that no shell reads. For the consent check of Full access only.
+ */
+export function withoutOrdinaryDeletes(command: string, workspace: string): string {
+  // Paths and quotes are read another way there.
+  if (process.platform === "win32") return command;
+  const text = withoutProgramText(command);
+  const root = path.resolve(workspace || "/");
+  let result = text;
+  for (const { start, end, targets, recursive, folder } of readDeletes(text, root) ?? []) {
     if (!targets.every((target) => isOrdinaryTarget(target, recursive, folder, root))) continue;
-    result = `${result.slice(0, match.index)}${"x".repeat(end - match.index)}${result.slice(end)}`;
+    result = `${result.slice(0, start)}${"x".repeat(end - start)}${result.slice(end)}`;
   }
   return result;
+}
+
+/**
+ * The places that the `rm` in a command names, as full paths that may hold wildcards. For keeping
+ * copies only, never for consent: it leaves out what the text doesn't tell, and a place counts
+ * also when the shell may be elsewhere. Look afterwards which files are really gone.
+ */
+export function placesNamedByDeletes(command: string, workspace: string): string[] {
+  if (process.platform === "win32") return [];
+  const root = path.resolve(workspace || "/");
+  const places = new Set<string>();
+  for (const { targets, folder } of readDeletes(withoutProgramText(command), root) ?? []) {
+    for (const given of targets) {
+      if (!given || /[`{}$]/.test(given)) continue;
+      const target = given
+        .replace(/^~(?=\/|$)/, os.homedir())
+        // Plain text that a wildcard of one character matches too.
+        .replaceAll(GIVEN_WILDCARD, "?");
+      if (target.startsWith("~")) continue;
+      if (target.startsWith("/")) places.add(path.posix.normalize(target));
+      else if (folder) places.add(path.posix.join(folder.path, target));
+    }
+  }
+  return [...places];
 }

@@ -45,6 +45,14 @@ describe("turn change keys", () => {
 });
 
 describe("what a turn did besides writing files", () => {
+  it("keeps a turn that only ran a command, which may have deleted files", () => {
+    const [summary] = collectTurnOutputSummaries(
+      [event("s1", "command_output", { type: "start", commandId: "c1" })],
+      { isTaskWorking: false },
+    );
+    expect(summary).toMatchObject({ commandCount: 1, files: [] });
+  });
+
   it("counts each command once and keeps a turn that only deleted files", () => {
     const [first, second] = collectTurnOutputSummaries(
       [

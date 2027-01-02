@@ -743,7 +743,11 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     });
     setActiveTurnChangeJournal(journal);
     try {
-      for (const name of ["a.md", "no.md"]) fs.writeFileSync(path.join(root, name), "one");
+      for (const name of ["a.md", "no.md", "gone.md"]) {
+        fs.writeFileSync(path.join(root, name), "one");
+        // From before the turn.
+        fs.utimesSync(path.join(root, name), 1, 1);
+      }
       const write = (id: string, name: string, tool_name = "Write") => ({
         approve: {
           tool_use_id: id,
@@ -760,19 +764,24 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
         write("a", "a.md", "Edit"),
         write("b", "new.md"),
         write("c", "no.md"),
+        {
+          approve: { tool_use_id: "d", tool_name: "Bash", input: { command: "rm gone.md" } },
+          remove: path.join(root, "gone.md"),
+        },
         done(),
       );
-      ask.mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      for (const answer of [true, true, false, true]) ask.mockResolvedValueOnce(answer);
       const runner = create();
       await runner.prompt("Go");
       const [{ files, canUndo }] = await journal.list("t1", [], root);
       expect(canUndo).toBe(true);
       expect(files.map(({ displayPath, kind }) => [displayPath, kind])).toEqual([
         ["a.md", "modified"],
+        ["gone.md", "deleted"],
         ["new.md", "created"],
       ]);
       await journal.undo("t1", FIRST_TURN_KEY, [], root);
-      expect(fs.readdirSync(root).sort()).toEqual(["a.md", "no.md"]);
+      expect(fs.readdirSync(root).sort()).toEqual(["a.md", "gone.md", "no.md"]);
       expect(fs.readFileSync(path.join(root, "a.md"), "utf8")).toBe("one");
     } finally {
       setActiveTurnChangeJournal(null);

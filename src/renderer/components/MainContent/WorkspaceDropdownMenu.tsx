@@ -1,3 +1,4 @@
+import { dropSpokenEnding } from "../../utils/forgiving-input";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -42,7 +43,7 @@ function inBodyPortal(node: ReactNode): ReactNode {
 
 /** Case-insensitive match on a folder's name or path, also as shown with "~" for home. */
 export function filterWorkspaces(workspaces: Workspace[], query: string): Workspace[] {
-  const needle = query.trim().toLowerCase();
+  const needle = dropSpokenEnding(query).trim().toLowerCase();
   if (!needle) return workspaces;
   return workspaces.filter(
     (w) =>

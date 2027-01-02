@@ -1,3 +1,4 @@
+import { dropSpokenEnding } from "../../utils/forgiving-input";
 import type { Task, UnifiedRecallResult } from "../../../shared/types";
 import { sessionTitle } from "../../../shared/session-title";
 import type { WorkspaceFileSearchResult } from "../../../shared/workspace-file-search";
@@ -155,7 +156,7 @@ export function normalizeCommandMenuQuery(value: string): string {
 }
 
 function queryTokens(query: string): string[] {
-  const normalized = normalizeCommandMenuQuery(query);
+  const normalized = normalizeCommandMenuQuery(dropSpokenEnding(query));
   return normalized ? normalized.split(" ") : [];
 }
 

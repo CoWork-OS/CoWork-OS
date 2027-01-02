@@ -1,3 +1,4 @@
+import { dropSpokenEnding } from "../../utils/forgiving-input";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   ArrowRight,
@@ -115,7 +116,7 @@ export function CommandMenu({
     [],
   );
 
-  const normalizedQuery = normalizeCommandMenuQuery(query);
+  const normalizedQuery = normalizeCommandMenuQuery(dropSpokenEnding(query));
   const foundSettings = useMemo(
     () =>
       normalizedQuery

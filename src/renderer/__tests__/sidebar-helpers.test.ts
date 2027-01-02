@@ -459,6 +459,9 @@ describe("filterTaskTreeBySearch", () => {
       },
     ];
 
+    expect(filterTaskTreeBySearch(tree, "Release notes.")).toEqual(
+      filterTaskTreeBySearch(tree, "release notes"),
+    );
     expect(filterTaskTreeBySearch(tree, "release notes").map((node) => node.task.id)).toEqual([
       "launch-root",
     ]);

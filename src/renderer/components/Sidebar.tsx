@@ -94,6 +94,7 @@ import { stripAllEmojis } from "../utils/emoji-replacer";
 import { Task, Workspace, UiDensity, isTempWorkspaceId } from "../../shared/types";
 import { isActiveTaskStatus, isIdleFork } from "../../shared/task-status";
 import { formatCount } from "../utils/plural";
+import { dropSpokenEnding } from "../utils/forgiving-input";
 import { titleDirection } from "../utils/text-direction";
 import { sessionOrderFromSidebarRows } from "../utils/session-navigation";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
@@ -658,7 +659,7 @@ function filterTaskTreeBySearchInternal(
 export function createTaskTreeSearch(nodes: TaskTreeNode[]) {
   const searchText = new WeakMap<TaskTreeNode, string>();
   return (query: string): TaskTreeNode[] => {
-    const normalizedQuery = normalizeSidebarSessionSearch(query);
+    const normalizedQuery = normalizeSidebarSessionSearch(dropSpokenEnding(query));
     if (!normalizedQuery) return nodes;
     return filterTaskTreeBySearchInternal(nodes, normalizedQuery, searchText);
   };
@@ -1173,7 +1174,7 @@ function SidebarComponent({
   );
   const deferredSessionSearch = useDeferredValue(sessionSearch);
   const normalizedSessionSearch = useMemo(
-    () => normalizeSidebarSessionSearch(deferredSessionSearch),
+    () => normalizeSidebarSessionSearch(dropSpokenEnding(deferredSessionSearch)),
     [deferredSessionSearch],
   );
   const hasSessionSearch = normalizedSessionSearch.length > 0;

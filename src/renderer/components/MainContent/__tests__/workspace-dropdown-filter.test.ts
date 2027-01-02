@@ -21,6 +21,10 @@ describe("filterWorkspaces", () => {
     expect(filterWorkspaces(folders, "HANDBOOK").map((w) => w.name)).toEqual(["docs"]);
   });
 
+  it("finds a folder whose dictated name ends with a full stop", () => {
+    expect(filterWorkspaces(folders, "Cowork.").map((w) => w.name)).toEqual(["cowork"]);
+  });
+
   it("returns nothing when no folder matches", () => {
     expect(filterWorkspaces(folders, "zzz")).toEqual([]);
   });

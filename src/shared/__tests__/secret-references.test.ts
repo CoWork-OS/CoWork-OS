@@ -34,6 +34,22 @@ describe("parseSecretReference", () => {
     },
   );
 
+  it.each(['"op://Private/OpenAI/credential"', " 'op://Private/OpenAI/credential' "])(
+    "takes the quotes that 1Password copies off %s",
+    (value) => {
+      expect(parseSecretReference(value)).toEqual({
+        ok: true,
+        reference: { source: "onepassword", raw: "op://Private/OpenAI/credential" },
+      });
+      expect(looksLikeSecretReference(value)).toBe(true);
+      expect(secretReferenceSourceLabel(value)).toBe("1Password");
+    },
+  );
+
+  it("keeps the quotes of a plain key", () => {
+    expect(parseSecretReference('"sk-or-v1-abc"')).toBeNull();
+  });
+
   it("reads a Bitwarden Secrets Manager secret id", () => {
     expect(parseSecretReference("bws://3F2504E0-4F89-11D3-9A0C-0305E82C3301")).toEqual({
       ok: true,

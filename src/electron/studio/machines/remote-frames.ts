@@ -217,25 +217,37 @@ export function secondsPerFrame(frames: readonly RemoteFrame[]): number | undefi
 const SLOWER_TIMES = 3;
 /** Below this, a slower frame costs nobody anything. */
 const SLOWER_SECONDS = 10;
+/** Workers that finish together draw in bursts. Twice the frames then take clearly longer each. */
+const UNEVEN = 1.5;
 
 /**
  * The pace now beside the best one this job kept up, when it became much slower. Both are means
- * over several frames, because cards that work side by side finish theirs in bursts.
+ * over several frames, because cards that work side by side finish theirs in bursts. How many
+ * workers share a card is not known, so the span grows until it holds more than a part of a burst.
  */
 export function slowerThanBefore(
   frames: readonly Pick<RemoteFrame, "age">[],
   job: { startedAgo: number; cards: number },
 ): { before: number; now: number } | undefined {
-  const span = Math.max(4, 2 * job.cards);
   const ages = frames
     .map((frame) => frame.age)
     .filter((age) => age < job.startedAgo)
     .sort((a, b) => a - b);
-  if (ages.length < 2 * span + 1) return undefined;
-  const pace = (from: number) => (ages[from + span] - ages[from]) / span;
-  const now = pace(0);
-  let before = Infinity;
-  for (let from = span; from + span < ages.length; from += 1) before = Math.min(before, pace(from));
+  const pace = (from: number, span: number) => (ages[from + span] - ages[from]) / span;
+  /** The newest frames are left out. Infinity when there are too few others. */
+  const best = (newest: number, span: number) => {
+    let least = Infinity;
+    for (let from = newest; from + span < ages.length; from += 1) {
+      least = Math.min(least, pace(from, span));
+    }
+    return least;
+  };
+  let span = Math.max(4, 2 * job.cards);
+  // Zero is the inside of a burst. Without frames to compare, both are Infinity and it ends.
+  while (best(span, span) === 0 || best(span, 2 * span) > UNEVEN * best(span, span)) span *= 2;
+  const before = best(span, span);
+  if (before === Infinity) return undefined;
+  const now = pace(0, span);
   return now >= SLOWER_TIMES * before && now - before >= SLOWER_SECONDS
     ? { before, now }
     : undefined;

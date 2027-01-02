@@ -81,6 +81,30 @@ export function jobEndNotice(job: StudioJob, left?: JobResults): Parameters<Crew
   };
 }
 
+/**
+ * The notice, and one for each other agent whose job can have written some of the files. A message
+ * has one count of hops for all its receivers, so an agent at its limit would hold up the others.
+ */
+export function jobEndNotices(
+  job: StudioJob,
+  left?: JobResults,
+): Array<Parameters<CrewPort["system"]>[0]> {
+  const others = new Set((left?.beside ?? []).flatMap(({ seatId }) => seatId ?? []));
+  if (job.seatId) others.delete(job.seatId);
+  return [
+    jobEndNotice(job, left),
+    ...[...others].map((seatId) => ({
+      eventId: stableId(JSON.stringify(["job-files", job.filmId, job.id, job.state, seatId])),
+      filmId: job.filmId,
+      toSeatIds: [seatId],
+      body: `Found when "${oneLine(job.name, 60)}" ended: ${describeResults(job, {
+        ...left!,
+        beside: left!.beside!.filter((other) => other.seatId === seatId),
+      })}`,
+    })),
+  ];
+}
+
 function describeEndedJob(job: StudioJob): string {
   const name = `The ${job.frames ? "render" : "job"} "${job.name}" on ${job.machineName}`;
   const total = job.frames ? job.frames.end - job.frames.start + 1 : 0;
@@ -100,8 +124,13 @@ function describeEndedJob(job: StudioJob): string {
   }
 }
 
+const MAX_NAMED_JOBS = 3;
+
 /** The name comes from a program, so it stays on one line. */
-function describeResults(job: StudioJob, { files, bytes, example }: JobResults): string {
+function describeResults(
+  job: StudioJob,
+  { files, bytes, example, beside = [] }: JobResults,
+): string {
   const mib = bytes / 1024 ** 2;
   const size =
     mib >= 1024 ? `${(mib / 1024).toFixed(1)} GiB` : mib >= 1 ? `${Math.round(mib)} MiB` : "";
@@ -110,7 +139,13 @@ function describeResults(job: StudioJob, { files, bytes, example }: JobResults):
     files === 1
       ? `The new file ${name}${size && ` (${size})`} is`
       : `${files} new files${size && ` (${size})`}, such as ${name}, are`;
-  return `${what} only on ${job.machineName}: just the numbered pictures of a render's folder are copied back.`;
+  const names = [...new Set(beside.map((other) => `"${oneLine(other.name, 60)}"`))];
+  const others = [
+    ...names.slice(0, MAX_NAMED_JOBS),
+    ...(names.length > MAX_NAMED_JOBS ? [`${names.length - MAX_NAMED_JOBS} more`] : []),
+  ].join(", ");
+  const mixed = others && ` Some can be from ${others}, which ran at the same time.`;
+  return `${what} only on ${job.machineName}: just the numbered pictures of a render's folder are copied back.${mixed}`;
 }
 
 /** Sent to several agents at once, so it says how they avoid doing the same work twice. */

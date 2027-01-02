@@ -1034,6 +1034,11 @@ export interface StudioMethods {
    * taking back one that was made again since.
    */
   "cuts.state": Method<InFilm & { cutId: string; state: StudioCutState } & StudioSeenCut, void>;
+  /** A small picture of a cut, one frame of it when it is a video. */
+  "cuts.picture": Method<
+    InFilm & { cutId: string; width: number },
+    { dataUrl: string } | { problem: string }
+  >;
   "cuts.remove": Method<InFilm & { cutId: string }, void>;
   /** Adds a note. With an `id` it changes that one, and only in the fields that are sent. */
   "notes.save": Method<

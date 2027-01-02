@@ -6,7 +6,15 @@
  * turn. The old picture stays until the new one is here. Use PICTURE_SMALL for everything up to
  * 160 px wide and PICTURE_LARGE for the big one, so that the same picture is made once.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import type { StudioCut } from "../../../shared/studio";
 import { useThrottledValue } from "../../hooks/useThrottledValue";
 import { studioRequest } from "../../state/film-studio-store";
 
@@ -20,12 +28,14 @@ export interface FrameRequest {
   width: number;
   /** Names the state of the file (`pictureVersion`); a frame drawn again gets a new picture. */
   version?: string | number;
+  /** A version of the shot to show instead of a frame. */
+  cutId?: string;
 }
 
 export type FrameAnswer = { dataUrl: string } | { problem: string };
 
-const frameKeyOf = ({ filmId, shotId, frame, width, version = "" }: FrameRequest) =>
-  `${filmId}/${shotId}/${frame}/${width}/${version}`;
+const frameKeyOf = ({ filmId, shotId, frame, width, version = "", cutId = "" }: FrameRequest) =>
+  `${filmId}/${shotId}/${frame}/${width}/${version}/${cutId}`;
 
 interface Waiting<R> {
   request: R;
@@ -137,8 +147,10 @@ export class FramePictureLoader extends PictureLoader<FrameRequest> {
   }
 }
 
-const pictures = new FramePictureLoader(({ filmId, shotId, frame, width }) =>
-  studioRequest("shots.frame", { filmId, shotId, frame, width }),
+const pictures = new FramePictureLoader(({ filmId, shotId, frame, width, cutId }) =>
+  cutId
+    ? studioRequest("cuts.picture", { filmId, cutId, width })
+    : studioRequest("shots.frame", { filmId, shotId, frame, width }),
 );
 
 /** While frames are being drawn, the newest one changes often; a picture every 5 s is enough. */
@@ -147,18 +159,22 @@ const NEWEST_EVERY_MS = 5_000;
 export function FramePicture({
   filmId,
   shotId,
-  frame,
-  version,
+  frame: finished,
+  cut,
+  version: frameVersion,
   width = PICTURE_SMALL,
   alt = "",
   explain = false,
   live = false,
+  fallback,
   className,
 }: {
   filmId: string;
   shotId: string;
   /** Null draws an empty frame. */
   frame: number | null;
+  /** A version to show instead of a frame, for a shot without frames. */
+  cut?: StudioCut;
   version?: string | number;
   width?: number;
   /** Empty when the text beside it already says which frame it is. */
@@ -167,11 +183,16 @@ export function FramePicture({
   explain?: boolean;
   /** It follows the newest frame, so it changes at most every five seconds. */
   live?: boolean;
+  /** Shown while there is no picture. */
+  fallback?: ReactNode;
   className?: string;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const onScreen = useOnScreen(ref);
-  const wanted = frame === null ? "" : JSON.stringify({ filmId, shotId, frame, width, version });
+  const frame = cut ? 0 : finished;
+  const version = cut ? (cut.fileVersion ?? cut.createdAt) : frameVersion;
+  const wanted =
+    frame === null ? "" : JSON.stringify({ filmId, shotId, frame, width, version, cutId: cut?.id });
   const asked = useThrottledValue(wanted, live ? NEWEST_EVERY_MS : 0);
   const [shown, setShown] = useState<{
     shot: string;
@@ -218,6 +239,9 @@ export function FramePicture({
       data-stale={stale || undefined}
     >
       {answer && "dataUrl" in answer && <img src={answer.dataUrl} alt={alt} draggable={false} />}
+      {fallback && !(answer && "dataUrl" in answer) && (
+        <span className="fs-frame-note">{fallback}</span>
+      )}
       {problem && explain && <span className="fs-frame-note">{problem}</span>}
       {explain && !answer && loading && (
         <span className="fs-frame-note loading-note">Making the picture…</span>

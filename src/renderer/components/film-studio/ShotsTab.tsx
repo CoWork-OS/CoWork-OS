@@ -16,6 +16,7 @@ import { Film, FolderSearch, Plus } from "lucide-react";
 import {
   shotFrameCount,
   STUDIO_LIMITS,
+  type StudioCut,
   type StudioSeat,
   type StudioShot,
   type StudioShotProgress,
@@ -27,6 +28,7 @@ import { FindShotsDialog } from "./FindShots";
 import {
   countedProgress,
   filmTotals,
+  newestPicture,
   pictureVersion,
   progressOf,
   seatOf,
@@ -176,6 +178,7 @@ export function ShotsTab({ page, selectedShotId, onSelect, onRender }: ShotsTabP
                     shot={shot}
                     progress={progressOf(snapshot, shot.id)}
                     versions={shotVersions(shot, snapshot.cuts).length}
+                    cut={newestPicture(shot, snapshot.cuts)}
                     owner={seatOf(snapshot, shot.ownerSeatId)}
                     selected={shot.id === selected?.id}
                     tabStop={shot.id === tabStop}
@@ -234,6 +237,7 @@ export const ShotRow = memo(function ShotRow({
   shot,
   progress,
   versions,
+  cut,
   owner,
   selected,
   tabStop,
@@ -244,6 +248,8 @@ export const ShotRow = memo(function ShotRow({
   progress: StudioShotProgress | undefined;
   /** Videos it was handed in as, when it has no frames to count (`shotVersions`). */
   versions: number;
+  /** The one of them to show (`newestPicture`). */
+  cut: StudioCut | undefined;
   owner: StudioSeat | undefined;
   selected: boolean;
   /** Tab reaches this row; the arrow keys reach the others. */
@@ -279,7 +285,7 @@ export const ShotRow = memo(function ShotRow({
           tabIndex={tabStop ? 0 : -1}
           onClick={() => onOpen(shot.id)}
         />
-        {versions > 0 ? (
+        {versions > 0 && !cut ? (
           <span className="fs-frame fs-shot-video" data-empty aria-hidden="true">
             <Film size={16} />
           </span>
@@ -288,6 +294,8 @@ export const ShotRow = memo(function ShotRow({
             filmId={shot.filmId}
             shotId={shot.id}
             frame={counted?.newest?.frame ?? null}
+            cut={cut}
+            fallback={cut && <Film size={16} aria-hidden="true" />}
             version={pictureVersion(shot, counted)}
             live
           />

@@ -466,6 +466,7 @@ export function FilmPage({
           filmId={filmId}
           shots={snapshot.shots}
           progress={snapshot.progress}
+          cuts={snapshot.cuts}
           selectedShotId={selectedShotId}
           onSelect={openShot}
         />

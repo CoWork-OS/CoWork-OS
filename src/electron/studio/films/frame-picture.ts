@@ -26,6 +26,7 @@ const AT_ONCE = 2;
 const MAX_REMEMBERED_FAILURES = 500;
 
 const SHOWN_BY_APP = new Set([".png", ".jpg", ".jpeg", ".webp"]);
+const VIDEOS = new Set([".mp4", ".mov", ".m4v", ".webm", ".mkv"]);
 const NEEDS_FFMPEG = new Map([
   [".exr", "OpenEXR"],
   [".tif", "TIFF"],
@@ -81,7 +82,8 @@ export class FramePictures {
   /** `file` was checked by the caller; it is never written to. */
   async get(file: string, width: number): Promise<FramePicture> {
     const extension = path.extname(file).toLowerCase();
-    if (!SHOWN_BY_APP.has(extension) && !NEEDS_FFMPEG.has(extension)) {
+    const bySystem = SHOWN_BY_APP.has(extension) || VIDEOS.has(extension);
+    if (!bySystem && !NEEDS_FFMPEG.has(extension)) {
       return { problem: "CoWork OS can't show this kind of picture." };
     }
     let stats: { size: number; mtimeMs: number; isFile(): boolean };
@@ -125,10 +127,10 @@ export class FramePictures {
     return this.slots.run(async () => {
       if (this.closing.signal.aborted) return { problem: "CoWork OS is closing." };
       let made: Buffer | null = null;
-      if (SHOWN_BY_APP.has(extension)) made = await this.thumbnail(file, width);
+      if (!NEEDS_FFMPEG.has(extension)) made = await this.thumbnail(file, width);
       if (!made) {
         const ffmpeg = await this.deps.findProgram("ffmpeg");
-        const kind = NEEDS_FFMPEG.get(extension);
+        const kind = VIDEOS.has(extension) ? "video" : NEEDS_FFMPEG.get(extension);
         if (!ffmpeg) {
           // Not remembered: the person may install it now.
           return {
@@ -304,7 +306,9 @@ const SRGB =
 
 /** Ways to read the file with ffmpeg, tried in turn. Each prints one JPEG. */
 export function pictureArgs(file: string, extension: string, width: number): string[][] {
-  const scale = `scale=w='min(${width},iw)':h=-2`;
+  const isVideo = VIDEOS.has(extension);
+  // Of a video, the frame most like the others of its first second, and not one still black.
+  const scale = `${isVideo ? "thumbnail=24," : ""}scale=w='min(${width},iw)':h=-2`;
   const command = (input: string[], filter: string) => [
     "-v",
     "error",
@@ -313,10 +317,7 @@ export function pictureArgs(file: string, extension: string, width: number): str
     "2",
     ...input,
     // Without a pattern, a percent sign in the name of a folder stays a percent sign.
-    "-f",
-    "image2",
-    "-pattern_type",
-    "none",
+    ...(isVideo ? [] : ["-f", "image2", "-pattern_type", "none"]),
     "-i",
     file,
     "-frames:v",

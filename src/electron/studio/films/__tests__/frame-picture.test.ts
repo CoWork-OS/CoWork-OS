@@ -101,6 +101,21 @@ describe("FramePictures", () => {
     expect(started).toHaveLength(2);
   });
 
+  it("takes a frame of a video, with ffmpeg when the system has no picture of it", async () => {
+    await put(root, { "1.mp4": "video" });
+    const system = setup();
+    expect(await system.pictures.get(file("1.mp4"), 320)).toHaveProperty("dataUrl");
+    expect(system.started).toEqual([]);
+    await fs.rm(file("pictures"), { recursive: true });
+    const { pictures, started } = setup({ imageThumbnail: async () => null });
+    const result = pictures.get(file("1.mp4"), 320);
+    await waitForProcesses(started, 1);
+    expect(started[0].args.join(" ")).toContain("thumbnail=24,");
+    expect(started[0].args).not.toContain("-pattern_type");
+    started[0].process.end(0, JPEG);
+    expect(await result).toHaveProperty("dataUrl");
+  });
+
   it("asks for ffmpeg, and works as soon as it is installed", async () => {
     await put(root, { "1.exr": "a" });
     let ffmpeg: string | null = null;

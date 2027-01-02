@@ -5,6 +5,7 @@ import {
   type ManualComposeMode,
 } from "./InboxManualCompose";
 import type { CSSProperties } from "react";
+import { useUnsyncedMailbox } from "./inbox-mailbox-source";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { remarkGfm } from "../utils/remark-gfm";
@@ -698,6 +699,9 @@ export type InboxAgentPanelProps = {
 export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
   const { externalAskRequest, onOpenMissionControlIssue, onOpenTask, onConnectMailbox } = props;
   const [status, setStatus] = useState<MailboxSyncStatus | null>(null);
+  const noAccounts = status?.accounts.length === 0;
+  const unsyncedMailbox = useUnsyncedMailbox(noAccounts);
+  const noMailbox = noAccounts && !unsyncedMailbox;
   const [mailboxClientState, setMailboxClientState] = useState<MailboxClientState | null>(null);
   const [digest, setDigest] = useState<MailboxDigestSnapshot | null>(null);
   const [senderCleanupDigest, setSenderCleanupDigest] = useState<MailboxSenderCleanupDigest | null>(
@@ -3211,15 +3215,15 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                 <div className="ibx-empty">
                   <Inbox size={28} strokeWidth={1.4} />
                   <div className="ibx-empty-title">
-                    {status && status.accounts.length === 0
+                    {noMailbox
                       ? "No mailbox connected"
                       : listIsNarrowed
                         ? "Nothing matches"
                         : emptyTriage.title}
                   </div>
                   <div className="ibx-empty-text">
-                    {status && status.accounts.length === 0
-                      ? "Connect AgentMail, Gmail or the Email channel. Then press the sync button at the top of this list to bring in your mail."
+                    {noMailbox
+                      ? "Connect AgentMail or Gmail, or set up Email in Settings > Channels. Then come back and sync to bring in your mail."
                       : listIsNarrowed
                         ? "Try a different filter or search."
                         : listTriageTab && listTriageTab !== "primary"
@@ -3229,7 +3233,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                             : "No threads yet. Sync to pull in new mail."}
                   </div>
                   <EmptyListAction
-                    noMailbox={status?.accounts.length === 0}
+                    noMailbox={noMailbox}
                     onConnectMailbox={onConnectMailbox}
                     onSync={() => void syncMailboxWithProgress()}
                   />

@@ -198,8 +198,9 @@ const TOOL_PROMPT_METADATA_BY_NAME: Record<string, LLMToolPromptMetadata> = {
   })),
   browser_screenshot: createPromptMetadata(() => ({
     appendDescription:
-      "Capture visual evidence when layout, images, or rendered state matter, or when text extraction is insufficient.",
-    compactDescription: "Capture visual page evidence when layout or rendered state matters.",
+      "Capture visual evidence when layout, images, or rendered state matter, or when text extraction is insufficient. The result is the path of a saved file, not a picture you can see: to judge it, call analyze_image with that path.",
+    compactDescription:
+      "Capture visual page evidence when layout or rendered state matters. Returns a file path; call analyze_image with it to see the picture.",
   })),
   screen_context_resolve: createPromptMetadata(() => ({
     appendDescription:

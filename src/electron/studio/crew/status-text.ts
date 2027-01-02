@@ -289,6 +289,16 @@ export function statusText(input: StatusInput): string {
   );
 }
 
+/** "Not copied back" alone made an agent start a second job for a frame that was on its way. */
+function notCopiedText(job: StudioJob): string {
+  if (!job.bringsBack)
+    return "CoWork OS does not copy them back by itself. The director can bring them back in Studio.";
+  if (!job.framesDone && job.endedAt) return "CoWork OS found no finished frame to copy back.";
+  return job.framesDone
+    ? "None of them is on the director's computer yet. CoWork OS copies finished frames there by itself, which can take a few minutes, also after the job is over. Don't start another job for that."
+    : "None is finished yet. CoWork OS copies finished frames to the director's computer by itself.";
+}
+
 export function jobText(
   job: StudioJob,
   handles: ReadonlyMap<string, string>,
@@ -297,7 +307,7 @@ export function jobText(
   const sync = job.sync;
   const back =
     sync.state === "none"
-      ? "Frames are not copied back."
+      ? notCopiedText(job)
       : sync.state === "verified"
         ? `All ${sync.total} frames are on the director's computer and identical.`
         : `On the director's computer: ${sync.same} of ${sync.total} frames, ${sync.state}${sync.error ? ` (${oneLine(sync.error, 200)})` : ""}.`;

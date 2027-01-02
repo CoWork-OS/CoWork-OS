@@ -512,6 +512,8 @@ export interface StudioJob {
   newestFrame?: number;
   /** The machine still draws it, but no new frame came for much longer than usual. */
   stalled?: boolean;
+  /** Finished frames are brought back by themselves. False: only when the person asks for them. */
+  bringsBack?: boolean;
   /** Bringing the frames back to the shot's folder. */
   sync: StudioJobSync;
 }

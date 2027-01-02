@@ -150,6 +150,47 @@ describe("reviewing the answer before a task completes", () => {
 
     expect(executor.deliveredAnswerShortfall).toBe("");
   });
+
+  describe("the run's own provider stop", () => {
+    /** The review goes through the real retry loop, and its request ends as given. */
+    async function stopAfterReview(before: string | undefined, request: () => Promise<Any>) {
+      const task: Any = { id: "task-1", agentConfig: {}, providerStop: before };
+      const { executor } = executorForReview({
+        task,
+        provider: { type: "openrouter" },
+        reportUsageLimit: () => {},
+        recordObservedOutputThroughput: () => {},
+        failoverToNextProvider: () => false,
+        createMessageWithTimeout: request,
+      });
+      delete executor.callLLMWithRetry;
+      await executor.reviewDeliveredAnswer();
+      return task.providerStop;
+    }
+    const timeOut = async () => {
+      throw new Error("LLM request timed out after 120000ms");
+    };
+
+    it.each([undefined, "end_turn", "max_tokens"])(
+      "stays %s when the review times out",
+      async (before) => {
+        expect(await stopAfterReview(before, timeOut)).toBe(before);
+      },
+    );
+
+    it("is not replaced by a review that was cut off", async () => {
+      const cutOff = async () => ({
+        content: [{ type: "text", text: "MET" }],
+        stopReason: "max_tokens",
+      });
+      expect(await stopAfterReview("end_turn", cutOff)).toBe("end_turn");
+    });
+
+    it("still records a refusal", async () => {
+      const refused = async () => ({ content: [], stopReason: "refusal" });
+      expect(await stopAfterReview("end_turn", refused)).toBe("refusal");
+    });
+  });
 });
 
 describe("what the user is told about a shortfall", () => {

@@ -55,7 +55,9 @@ export function PilotReport({ request }: { request: PilotRequest | null }) {
   if (window.coworkBrowserHost) return null;
   if (!request)
     return (
-      <p className="settings-description">Select one workspace to review the case closure pilot.</p>
+      <p className="settings-description">
+        Select one workspace to see the outcomes and cost of its support case updates.
+      </p>
     );
   async function load() {
     if (!request || pending) return;

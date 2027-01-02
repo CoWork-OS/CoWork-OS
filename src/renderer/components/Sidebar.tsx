@@ -94,6 +94,7 @@ import { stripAllEmojis } from "../utils/emoji-replacer";
 import { Task, Workspace, UiDensity, isTempWorkspaceId } from "../../shared/types";
 import { isActiveTaskStatus, isIdleFork } from "../../shared/task-status";
 import { formatCount } from "../utils/plural";
+import { titleDirection } from "../utils/text-direction";
 import { sessionOrderFromSidebarRows } from "../utils/session-navigation";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { promptForText } from "./TextPromptDialog";
@@ -590,6 +591,7 @@ function SidebarWordBoundaryTitle({
     <span
       ref={ref}
       className={`${className}${isTruncated ? " cli-task-title--faded" : ""}`}
+      dir={titleDirection(normalizedText)}
       title={title}
     >
       {displayText}
@@ -3159,7 +3161,11 @@ function SidebarComponent({
                     })()}
                   </span>
                 ) : isCalm ? (
-                  <span className="cli-task-title" title={sessionTitle}>
+                  <span
+                    className="cli-task-title"
+                    dir={titleDirection(sessionTitle)}
+                    title={sessionTitle}
+                  >
                     {sessionTitle}
                   </span>
                 ) : (

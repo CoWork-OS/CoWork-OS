@@ -231,6 +231,9 @@ const ALWAYS_VISIBLE_TOOLS = new Set([
   "withdraw_task_proposal",
   // The person can ask for another session in any words and any language.
   "start_session",
+  // The only way to a tool that is not offered, such as those of a large connector. Wording that
+  // misses such a tool must not hide the search for it too.
+  "tool_search",
   // Defined only while an integration the person set up is signed out, and only where they
   // can answer the card; the request's wording rarely names sign-in.
   "connect_integration",

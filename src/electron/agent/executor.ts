@@ -49265,8 +49265,9 @@ Return ONLY a JSON object:
    * the person paused the crew. It is no message of the queue: one the turn ends without reading
    * starts nothing. Resolves to whether it was read; null when the turn takes none now.
    */
-  tellOutsideTurn(text: string): Promise<boolean> | null {
+  tellOutsideTurn(text: string, onlyIfItWaits = false): Promise<boolean> | null {
     const runner = this.acpxRuntimeRunner;
+    if (onlyIfItWaits && !(runner && "onlyWaits" in runner && runner.onlyWaits)) return null;
     if (!this.isRunning || !runner || !("addMessage" in runner) || !runner.takesMessages) {
       return null;
     }

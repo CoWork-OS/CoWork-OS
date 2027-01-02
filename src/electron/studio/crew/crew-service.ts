@@ -59,6 +59,7 @@ import {
   handoverId,
   includesOutsideText,
   machineOpenedText,
+  WAITING_NOTE,
   oneLine,
 } from "./message-text";
 import { GO_ON_MESSAGE, goesOnAfterPause, inATurn, PAUSE_NOTE, type PauseAsk } from "./pause";
@@ -165,6 +166,8 @@ export class CrewService implements CrewPort, StudioPart {
   private readonly admitting = new Map<string, Set<string>>();
   /** First turns still awaiting confirmation. Keep them out of the agent's inbox meanwhile. */
   private readonly openings = new Map<string, LocalOpening>();
+  /** The newest message that a turn waiting for its own commands was told of, by seat. */
+  private readonly toldOf = new Map<string, number>();
   /** Reuse the scheduler's decision when the window reads seats, without polling every queue. */
   private readonly wakeHolds = new Map<string, NonNullable<StudioSeat["wakeHold"]>>();
   private readonly projectChanges = new Map<string, number>();
@@ -1314,13 +1317,14 @@ export class CrewService implements CrewPort, StudioPart {
         this.wakeHolds.delete(seatId);
         return;
       }
-      const decision = decideWake({
+      const rules = {
         wakesItself: true,
         state: (await this.reading(seat)).state,
         paused: film.paused,
         wakesLastHour: await this.deps.store.countWakes(seatId, now - WAKE_WINDOW_MS),
         waiting,
-      });
+      };
+      const decision = decideWake(rules);
       if (!film.paused && (await this.deps.store.getValue(pausedKey(film.id)))) {
         await this.deps.store.setValue(pausedKey(film.id), null);
       }
@@ -1335,12 +1339,39 @@ export class CrewService implements CrewPort, StudioPart {
         } else this.wakeHolds.delete(seatId);
         if (decision.reason) await this.tellHeld(film, seat, decision.reason);
         if (decision.reason === "rate") this.considerSoon(seatId, RETRY_MS);
-        if (decision.reason === "working") this.considerSoon(seatId, STILL_WORKING_MS);
+        if (decision.reason === "working") {
+          // Where a turn of its own would be allowed, the one that only waits may go on as well.
+          if (decideWake({ ...rules, state: "idle" }).wake)
+            await this.tellWaitingTurn(seat, waiting);
+          this.considerSoon(seatId, STILL_WORKING_MS);
+        }
         return;
       }
       this.wakeHolds.delete(seatId);
       await this.wakeSeat(film, seat, decision.wake, stopped, cancelled);
     });
+  }
+
+  /**
+   * A turn stays open while a command of its own runs in the background, which can take an hour.
+   * It is told that something waits, and reads that with its own tool: the note holds no words of
+   * another agent. It counts as an automatic start, because the model goes on for it.
+   */
+  private async tellWaitingTurn(
+    seat: StoredSeat,
+    waiting: readonly UnreadMessage[],
+  ): Promise<void> {
+    if (!seat.taskId || seat.runtime.kind === "server") return;
+    const newest = Math.max(...waiting.map((message) => message.seq));
+    if ((this.toldOf.get(seat.id) ?? 0) >= newest) return;
+    const reading = this.deps.sessions.tellTurn(seat.taskId, WAITING_NOTE, true);
+    if (!reading) return;
+    this.toldOf.set(seat.id, newest);
+    void reading.then((read) => {
+      // The turn came to its end first. The next one brings the message, or is told again.
+      if (!read && this.toldOf.get(seat.id) === newest) this.toldOf.delete(seat.id);
+    });
+    await this.deps.store.recordWake(seat.id, this.deps.now());
   }
 
   private async wakeSeat(

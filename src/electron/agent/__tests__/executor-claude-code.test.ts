@@ -198,6 +198,9 @@ describe("a task that runs in the person's Claude Code", () => {
 
     it("tells a running turn something that starts nothing when nobody read it", async () => {
       const { executor, queue, add } = setUp();
+      // It works, so a note for a turn that only waits is not for it.
+      expect(executor.tellOutsideTurn("A message waits.", true)).toBeNull();
+      expect(add).not.toHaveBeenCalled();
       const told = executor.tellOutsideTurn("Stop after this step.");
       expect(add).toHaveBeenCalledExactlyOnceWith(
         "Stop after this step.",

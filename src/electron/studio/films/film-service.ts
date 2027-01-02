@@ -474,7 +474,7 @@ export class FilmService extends ProjectService implements FilmPort, StudioPart 
   }
 
   /** `shots.frame`: a small picture of one finished frame. */
-  async frame(filmId: string, value: unknown): Promise<FramePicture> {
+  async frame(filmId: string, value: unknown): Promise<FramePicture & { path?: string }> {
     const input = parseInput(pictureInputSchema, value);
     const film = await this.mediaProject(filmId);
     const shot = (await this.deps.store.listShots(filmId)).find(({ id }) => id === input.shotId);
@@ -495,7 +495,24 @@ export class FilmService extends ProjectService implements FilmPort, StudioPart 
       if (!frame.size) return { problem: `Frame ${input.frame} is still empty.` };
       // Again through the check: the file itself can be a link.
       const file = await resolveInside(root, path.join(shot.framesDir, frame.name));
-      return await this.pictures.get(file, input.width);
+      const picture = await this.pictures.get(file, input.width);
+      if ("dataUrl" in picture) return picture;
+      return { ...picture, path: path.posix.join(film.folder, shot.framesDir, frame.name) };
+    } catch (error) {
+      this.closing.signal.throwIfAborted();
+      return { problem: describePathProblem(error) };
+    }
+  }
+
+  /** `cuts.picture`: a small picture of a version, one frame of it when it is a video. */
+  async cutPicture(filmId: string, cutId: string, width: number): Promise<FramePicture> {
+    const film = await this.mediaProject(filmId);
+    const cut = (await this.deps.store.listCuts(filmId)).find(({ id }) => id === cutId);
+    if (!cut) return { problem: "This cut is not in the film anymore." };
+    await this.reads.settled(filmId);
+    try {
+      const workspace = await realPath((await this.workspaceOf(film.workspaceId)).path);
+      return await this.pictures.get(await resolveInside(workspace, cut.path), width);
     } catch (error) {
       this.closing.signal.throwIfAborted();
       return { problem: describePathProblem(error) };

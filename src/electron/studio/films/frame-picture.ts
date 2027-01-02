@@ -9,6 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { Readable } from "node:stream";
 import { createLogger } from "../../utils/logger";
+import { copyExrPart, readExr, UnsupportedPictureError } from "./exr-parts";
 import { Slots } from "./frame-scan";
 
 const logger = createLogger("StudioPictures");
@@ -24,6 +25,13 @@ const MIN_WIDTH = 32;
 const MAX_WIDTH = 2_560;
 const AT_ONCE = 2;
 const MAX_REMEMBERED_FAILURES = 500;
+/** Of a file whose layers say nothing about which is the picture, this many are compared. */
+const MAX_LAYERS = 16;
+const MAX_REMEMBERED_LAYERS = 200;
+const CLEARLY_BRIGHTER = 1.02;
+const UNREADABLE = "This picture could not be read. It may be damaged or not finished yet.";
+/** What ffmpeg says about a file of a kind that it has no decoder for. */
+const NO_DECODER = /not yet implemented|is not implemented/i;
 
 const SHOWN_BY_APP = new Set([".png", ".jpg", ".jpeg", ".webp"]);
 const NEEDS_FFMPEG = new Map([
@@ -32,6 +40,8 @@ const NEEDS_FFMPEG = new Map([
   [".tiff", "TIFF"],
   [".dpx", "DPX"],
 ]);
+
+const VIDEOS = new Set([".mp4", ".mov", ".m4v", ".webm", ".mkv"]);
 
 export type FramePicture = { dataUrl: string } | { problem: string };
 
@@ -73,6 +83,10 @@ export class FramePictures {
   private readonly running = new Map<string, Promise<FramePicture>>();
   private readonly failures = new Map<string, string>();
   private readonly closing = new AbortController();
+  /** The layer shown for frames of one folder with the same layers. */
+  private readonly layers = new Map<string, string>();
+  /** Older versions of ffmpeg know no alpha mode, and don't need it. */
+  private alphaMode = true;
   private unmeasuredBytes = PRUNE_AFTER_BYTES;
   private pruning: Promise<void> | null = null;
 
@@ -81,7 +95,8 @@ export class FramePictures {
   /** `file` was checked by the caller; it is never written to. */
   async get(file: string, width: number): Promise<FramePicture> {
     const extension = path.extname(file).toLowerCase();
-    if (!SHOWN_BY_APP.has(extension) && !NEEDS_FFMPEG.has(extension)) {
+    const known = SHOWN_BY_APP.has(extension) || NEEDS_FFMPEG.has(extension);
+    if (!known && !VIDEOS.has(extension)) {
       return { problem: "CoWork OS can't show this kind of picture." };
     }
     let stats: { size: number; mtimeMs: number; isFile(): boolean };
@@ -124,6 +139,7 @@ export class FramePictures {
 
     return this.slots.run(async () => {
       if (this.closing.signal.aborted) return { problem: "CoWork OS is closing." };
+      if (VIDEOS.has(extension)) return this.ofVideo(file, width, key, kept);
       let made: Buffer | null = null;
       if (SHOWN_BY_APP.has(extension)) made = await this.thumbnail(file, width);
       if (!made) {
@@ -138,8 +154,17 @@ export class FramePictures {
           };
         }
         try {
-          made = await this.convert(ffmpeg, file, extension, width);
+          made =
+            extension === ".exr"
+              ? await this.convertExr(ffmpeg, file, width, key)
+              : await this.convert(ffmpeg, pictureArgs(file, extension, width), kind);
         } catch (error) {
+          if (error instanceof UnsupportedPictureError) {
+            return this.fail(
+              key,
+              `CoWork OS can't show this kind of picture: ${error.message}. Another program may open it.`,
+            );
+          }
           if (!this.closing.signal.aborted) {
             logger.debug("ffmpeg did not get to a frame:", error);
             // Not remembered: a render that takes every core says nothing about the file.
@@ -155,14 +180,42 @@ export class FramePictures {
   }
 
   /** The same file with the same date will not become readable, so it is not tried again. */
-  private fail(key: string): FramePicture {
-    const problem = "This picture could not be read. It may be damaged or not finished yet.";
+  private fail(key: string, problem = UNREADABLE): FramePicture {
     this.failures.set(key, problem);
     for (const oldest of this.failures.keys()) {
       if (this.failures.size <= MAX_REMEMBERED_FAILURES) break;
       this.failures.delete(oldest);
     }
     return { problem };
+  }
+
+  private async ofVideo(
+    file: string,
+    width: number,
+    key: string,
+    kept: string,
+  ): Promise<FramePicture> {
+    const ffmpeg = await this.deps.findProgram("ffmpeg");
+    let made: Buffer | null = null;
+    let unreadable = false;
+    if (ffmpeg) {
+      try {
+        made = await this.run(ffmpeg, videoArgs(file, width));
+      } catch (error) {
+        unreadable = error instanceof UnreadablePictureError;
+        logger.debug("ffmpeg could not read a video:", error);
+      }
+    }
+    // The system shows the first frame, which is black in a video that fades in.
+    if (!made?.length && !this.closing.signal.aborted) made = await this.thumbnail(file, width);
+    if (this.closing.signal.aborted) return { problem: "CoWork OS is closing." };
+    if (made?.length) {
+      await this.store(kept, made);
+      return asDataUrl(made);
+    }
+    if (unreadable) return this.fail(key);
+    // Not remembered: ffmpeg may be installed now, or be less busy.
+    return { problem: "There is no picture of this video. Installing ffmpeg can help." };
   }
 
   private async thumbnail(file: string, width: number): Promise<Buffer | null> {
@@ -183,23 +236,117 @@ export class FramePictures {
     }
   }
 
+  private async convertExr(
+    ffmpeg: string,
+    file: string,
+    width: number,
+    key: string,
+  ): Promise<Buffer | null> {
+    const exr = await readExr(file).catch((error: unknown) => {
+      if (error instanceof UnsupportedPictureError) throw error;
+      return null;
+    });
+    const layers = exr?.parts.flatMap((part, index) =>
+      part.layers.map((layer) => ({ layer, index })),
+    );
+    // ffmpeg can't read several parts either.
+    if (exr?.multipart && !layers?.length) {
+      throw new UnsupportedPictureError("OpenEXR without a layer in colour");
+    }
+    if (!exr || !layers?.length) return this.convert(ffmpeg, pictureArgs(file, ".exr", width));
+    if (!exr.multipart) {
+      const layer = await this.pickLayer(ffmpeg, file, layers, async () => file);
+      return this.convert(ffmpeg, [exrArgs(file, layer.layer, pictureOutput(width))]);
+    }
+    const made = new Map<number, string>();
+    const partOf = async (index: number) => {
+      const known = made.get(index);
+      if (known) return known;
+      const copy = path.join(this.deps.dir, `${key}.${index}.part`);
+      made.set(index, copy);
+      await copyExrPart(file, exr, index, copy, this.closing.signal);
+      return copy;
+    };
+    try {
+      await fs.mkdir(this.deps.dir, { recursive: true });
+      const { layer, index } = await this.pickLayer(ffmpeg, file, layers, partOf);
+      return await this.convert(ffmpeg, [
+        exrArgs(await partOf(index), layer, pictureOutput(width)),
+      ]);
+    } catch (error) {
+      if (error instanceof RangeError) return null;
+      throw error;
+    } finally {
+      for (const copy of made.values()) await fs.rm(copy, { force: true }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * The layer that is the picture: the one without a name, or Blender's combined one. Without them
+   * it is the brightest. A whole picture holds all the light, a layer with one light only a part.
+   */
+  private async pickLayer<Layer extends { layer: string; index: number }>(
+    ffmpeg: string,
+    file: string,
+    layers: readonly Layer[],
+    fileOf: (index: number) => Promise<string>,
+  ): Promise<Layer> {
+    const named =
+      layers.find(({ layer }) => layer === "") ??
+      layers.find(({ layer }) => /(?:^|\.)Combined$/i.test(layer));
+    if (named || layers.length === 1) return named ?? layers[0];
+    const place = [path.dirname(file), ...layers.map(({ layer }) => layer)].join("\0");
+    const known = layers.find(({ layer }) => layer === this.layers.get(place));
+    if (known) return known;
+    let best = layers[0];
+    let most = -1;
+    let second = -1;
+    for (const candidate of layers.slice(0, MAX_LAYERS)) {
+      const grey = await this.convert(ffmpeg, [
+        exrArgs(await fileOf(candidate.index), candidate.layer, GREY_OUTPUT),
+      ]);
+      const light = grey ? grey.reduce((sum, value) => sum + value, 0) / grey.length : -1;
+      if (light > most) [best, second, most] = [candidate, most, light];
+      else second = Math.max(second, light);
+    }
+    if (this.layers.size >= MAX_REMEMBERED_LAYERS) this.layers.clear();
+    // With the engine off, one light can be the whole picture. That says nothing about other frames.
+    if (most > second * CLEARLY_BRIGHTER) this.layers.set(place, best.layer);
+    return best;
+  }
+
   /** Null when ffmpeg read the file and found no picture; throws when it could not work. */
   private async convert(
     ffmpeg: string,
-    file: string,
-    extension: string,
-    width: number,
+    ways: string[][],
+    kind = "OpenEXR",
   ): Promise<Buffer | null> {
-    for (const args of pictureArgs(file, extension, width)) {
+    let noDecoder = false;
+    for (const args of ways) {
       try {
-        const made = await this.run(ffmpeg, args);
+        const made = await this.runWithAlpha(ffmpeg, args);
         if (made.length > 0) return made;
       } catch (error) {
         if (this.closing.signal.aborted || !(error instanceof UnreadablePictureError)) throw error;
         logger.debug("ffmpeg could not read a frame:", error);
+        noDecoder ||= NO_DECODER.test(error.message);
       }
     }
+    if (noDecoder) throw new UnsupportedPictureError(`${kind} of a kind that ffmpeg can't read`);
     return null;
+  }
+
+  private async runWithAlpha(ffmpeg: string, args: string[]): Promise<Buffer> {
+    const without = args.map((value) => value.replace(ALPHA_AS_IT_IS, ""));
+    if (!this.alphaMode) return this.run(ffmpeg, without);
+    try {
+      return await this.run(ffmpeg, args);
+    } catch (error) {
+      if (!(error instanceof UnreadablePictureError) || !/alpha_mode/.test(error.message))
+        throw error;
+      this.alphaMode = false;
+      return this.run(ffmpeg, without);
+    }
   }
 
   private run(command: string, args: string[]): Promise<Buffer> {
@@ -302,43 +449,60 @@ class UnreadablePictureError extends Error {}
 const SRGB =
   "(if(lte(val/maxval,0.0031308),12.92*val/maxval,1.055*pow(val/maxval,1/2.4)-0.055))*maxval";
 
-/** Ways to read the file with ffmpeg, tried in turn. Each prints one JPEG. */
+/**
+ * ffmpeg 9 divides the colours by the alpha channel on the way, and leaves dark lines where the work
+ * was split between cores. The picture is shown on black, so the colours are right as they are.
+ */
+const ALPHA_AS_IT_IS = "setparams=alpha_mode=straight,";
+
+const fitted = (width: number) => `scale=w='min(${width},iw)':h=-2`;
+// OpenEXR holds linear light. The curve is applied here and not with the decoder's own option,
+// which newer versions of ffmpeg no longer have.
+const inSrgb = (filter: string) =>
+  `${ALPHA_AS_IT_IS}${filter},format=gbrp16le,lutrgb=r='${SRGB}':g='${SRGB}':b='${SRGB}'`;
+const JPEG = ["-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe"];
+const pictureOutput = (width: number) => ["-vf", inSrgb(fitted(width)), ...JPEG];
+/** One byte for the light of each of 64 x 64 places. */
+const GREY_OUTPUT = ["-vf", `${inSrgb("scale=64:64")},format=gray`, "-f", "rawvideo"];
+
+const command = (input: string[], file: string, output: string[]) => [
+  "-v",
+  "error",
+  "-nostdin",
+  "-threads",
+  "2",
+  ...input,
+  // Without a pattern, a percent sign in the name of a folder stays a percent sign.
+  "-f",
+  "image2",
+  "-pattern_type",
+  "none",
+  "-i",
+  file,
+  "-frames:v",
+  "1",
+  ...output,
+  "pipe:1",
+];
+
+/** The name of the file need not say that it is OpenEXR. */
+const exrArgs = (file: string, layer: string, output: string[]) =>
+  command(["-c:v", "exr", ...(layer ? ["-layer", layer] : [])], file, output);
+
+/** Ways to read a file with ffmpeg, tried in turn. Each prints one JPEG. */
 export function pictureArgs(file: string, extension: string, width: number): string[][] {
-  const scale = `scale=w='min(${width},iw)':h=-2`;
-  const command = (input: string[], filter: string) => [
-    "-v",
-    "error",
-    "-nostdin",
-    "-threads",
-    "2",
-    ...input,
-    // Without a pattern, a percent sign in the name of a folder stays a percent sign.
-    "-f",
-    "image2",
-    "-pattern_type",
-    "none",
-    "-i",
-    file,
-    "-frames:v",
-    "1",
-    "-vf",
-    filter,
-    "-c:v",
-    "mjpeg",
-    "-q:v",
-    "4",
-    "-f",
-    "image2pipe",
-    "pipe:1",
-  ];
-  if (extension !== ".exr") return [command([], scale)];
-  // OpenEXR holds linear light. The curve is applied here and not with the decoder's own option,
-  // which newer versions of ffmpeg no longer have.
-  const curve = `${scale},format=gbrp16le,lutrgb=r='${SRGB}':g='${SRGB}':b='${SRGB}'`;
+  if (extension !== ".exr") return [command([], file, ["-vf", fitted(width), ...JPEG])];
+  return ["", "ViewLayer.Combined"].map((layer) => exrArgs(file, layer, pictureOutput(width)));
+}
+
+/** The frame most like the others of the first three seconds, so not one that is still black. */
+function videoArgs(file: string, width: number): string[] {
+  const filter = `scale=w='min(${width},iw)':h=-2,thumbnail=72`;
+  const output = ["-frames:v", "1", "-vf", filter, "-c:v", "mjpeg", "-q:v", "4"];
   return [
-    command([], curve),
-    // Blender's multilayer files have no picture without the name of a layer.
-    command(["-layer", "ViewLayer.Combined"], curve),
+    ...["-v", "error", "-nostdin", "-threads", "2", "-i", file],
+    ...output,
+    ...["-f", "image2pipe", "pipe:1"],
   ];
 }
 

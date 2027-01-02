@@ -326,6 +326,7 @@ export const STUDIO_REQUEST_SCHEMAS: Schemas = {
 
   "cuts.add": z.object({ ...inFilm, shotId: id.nullable() }).strict(),
   "cuts.detect": z.object(inFilm).strict(),
+  "cuts.picture": z.object({ ...inFilm, cutId: id, width }).strict(),
   "cuts.addPaths": z
     .object({ ...inFilm, paths: z.array(relativePath).min(1).max(60), shotId: id.nullable() })
     .strict(),
@@ -477,6 +478,7 @@ const RATE_LIMITS: Partial<Record<StudioMethodName, RateLimit>> = {
   "seats.picture": perMinute(900),
   "seats.sound": RATE_LIMIT_CONFIGS.frequent,
   "messages.picture": perMinute(900),
+  "cuts.picture": perMinute(900),
   // Every session that is opened asks once.
   "seats.ofSession": RATE_LIMIT_CONFIGS.frequent,
   "messages.older": RATE_LIMIT_CONFIGS.frequent,

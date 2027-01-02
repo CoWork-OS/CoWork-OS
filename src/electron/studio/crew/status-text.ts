@@ -4,6 +4,7 @@
  * they are put on one line, so none of them can pass for a line of this report.
  */
 import {
+  pickedFrames,
   STUDIO_MAC_GPU_CLAIM,
   shotFrameCount,
   type StudioClaim,
@@ -21,7 +22,7 @@ import {
 } from "../../../shared/studio";
 import type { CrewRental } from "../contracts";
 import { doubtOf, fitLines } from "./briefing";
-import { clipText, clockTime, oneLine, pickedFrames } from "./message-text";
+import { clipText, clockTime, oneLine } from "./message-text";
 
 export const TOOL_TEXT_LIMIT = 6_000;
 const LOG_TAIL = 2_000;

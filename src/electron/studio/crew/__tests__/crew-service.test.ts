@@ -718,6 +718,44 @@ describe("messages between agents", () => {
     expect(f.sql.waitingCounts("film")[b.id]).toBe(1);
   });
 
+  it("reach a turn that only waits for its own background command", async () => {
+    f.setFilm({ planStarts: true });
+    const [a, b] = [await f.seat("scenes"), await f.seat("opus", CLAUDE_CODE, "working")];
+    await f.say(a, ["opus"], "Use card 3");
+    await pass(5_000);
+    // It works, so it is left alone.
+    expect(f.told).toHaveLength(0);
+    f.waitingTurns.add(b.taskId!);
+    await pass(61_000);
+    expect(f.told.map(({ taskId }) => taskId)).toEqual([b.taskId]);
+    expect(f.told[0].text).toContain("studio_inbox");
+    expect(f.told[0].text).not.toContain("card 3");
+    expect(f.sql.countWakes(b.id, 0)).toBe(1);
+    expect(f.woken).toHaveLength(0);
+    // Once for each message, and again when the turn did not read it.
+    await pass(3 * 60_000);
+    expect(f.told).toHaveLength(1);
+    f.told[0].read(false);
+    await pass(61_000);
+    expect(f.told).toHaveLength(2);
+  });
+
+  it.each(["paused", "hops", "rate", "switch"] as const)(
+    "leave a turn that only waits alone when the %s forbids a start",
+    async (reason) => {
+      f.setFilm({ planStarts: reason !== "switch", paused: reason === "paused" });
+      const [a, b] = [await f.seat("scenes"), await f.seat("opus", CLAUDE_CODE, "working")];
+      f.waitingTurns.add(b.taskId!);
+      if (reason === "hops") f.sql.setValue(`crew.hop.${a.id}`, String(STUDIO_LIMITS.wakeHops));
+      if (reason === "rate") {
+        for (let i = 0; i < STUDIO_LIMITS.wakesPerHour; i++) f.sql.recordWake(b.id, Date.now());
+      }
+      await f.say(a, ["opus"], "Use card 3");
+      await pass(3 * 60_000);
+      expect(f.told).toHaveLength(0);
+    },
+  );
+
   it("stop at the hourly limit and go on when the hour has passed", async () => {
     const [a, b] = [await f.seat("scenes"), await f.seat("light")];
     for (let i = 0; i < STUDIO_LIMITS.wakesPerHour; i++) f.sql.recordWake(b.id, Date.now());

@@ -7,7 +7,7 @@
  * written, so no writer can know the code.
  */
 import { createHash } from "node:crypto";
-import type { StudioJob } from "../../../shared/studio";
+import { pickedFrames, type StudioJob } from "../../../shared/studio";
 import type { CrewPort, UnreadMessage } from "../contracts";
 import type { JobResults } from "../machines/job-results";
 
@@ -81,20 +81,6 @@ export function jobEndNotice(job: StudioJob, left?: JobResults): Parameters<Crew
   };
 }
 
-/**
- * A finished job with only some frames of its range. Only the first and the last frame are known, so
- * a job for frames 125, 165 and 250 looks like one that stopped early; its command ended well.
- */
-export function pickedFrames(
-  job: StudioJob,
-): { done: number; start: number; end: number } | undefined {
-  const { frames, framesDone: done } = job;
-  if (job.state !== "finished" || !frames || !done) return undefined;
-  return done < frames.end - frames.start + 1
-    ? { done, start: frames.start, end: frames.end }
-    : undefined;
-}
-
 function describeEndedJob(job: StudioJob): string {
   const name = `The ${job.frames ? "render" : "job"} "${job.name}" on ${job.machineName}`;
   const total = job.frames ? job.frames.end - job.frames.start + 1 : 0;
@@ -131,6 +117,10 @@ function describeResults(job: StudioJob, { files, bytes, example }: JobResults):
 export function machineOpenedText(machineName: string): string {
   return `The GPU machine "${oneLine(machineName, 60)}" is ready and open to the crew now. The Studio status shows it and when it ends. Before you prepare or start anything on it, look at what the others reserved and reserve your own part. If you have no work for it, end your turn without an answer.`;
 }
+
+/** For a turn that is done but for a command of its own that still runs in the background. */
+export const WAITING_NOTE =
+  "From CoWork OS Studio: a message from the crew waits for you. Call studio_inbox now and deal with it. Your background commands go on meanwhile, and you still hear when they end.";
 
 function stableId(text: string): string {
   const hex = digest(text);

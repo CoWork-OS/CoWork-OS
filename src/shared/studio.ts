@@ -766,6 +766,20 @@ export interface StudioRentalTask {
   kept?: string;
 }
 
+/**
+ * A finished job with only some frames of its range. Only the first and the last frame are known, so
+ * a job for frames 125, 165 and 250 looks like one that stopped early; its command ended well.
+ */
+export function pickedFrames(
+  job: Pick<StudioJob, "frames" | "framesDone" | "state">,
+): { done: number; start: number; end: number } | undefined {
+  const { frames, framesDone: done } = job;
+  if (job.state !== "finished" || !frames || !done) return undefined;
+  return done < frames.end - frames.start + 1
+    ? { done, start: frames.start, end: frames.end }
+    : undefined;
+}
+
 /** Recovered rows have no agreed price to fall back on. Zero is also used by older ledgers. */
 export function rentalPriceUnknown(rental: Pick<StudioRental, "recovered" | "hourlyUsd">): boolean {
   return rental.recovered === true && !(rental.hourlyUsd > 0);
@@ -984,7 +998,8 @@ export interface StudioMethods {
   /** A small picture of a finished frame, also for OpenEXR when ffmpeg is installed. */
   "shots.frame": Method<
     InFilm & { shotId: string; frame: number; width: number },
-    { dataUrl: string } | { problem: string }
+    /** `path` (in the workspace) when the file is there and could not be shown. */
+    { dataUrl: string } | { problem: string; path?: string }
   >;
 
   "seats.add": Method<StudioSeatInput, StudioSeat>;
@@ -1039,6 +1054,11 @@ export interface StudioMethods {
    * taking back one that was made again since.
    */
   "cuts.state": Method<InFilm & { cutId: string; state: StudioCutState } & StudioSeenCut, void>;
+  /** A small picture of a cut, one frame of it when it is a video. */
+  "cuts.picture": Method<
+    InFilm & { cutId: string; width: number },
+    { dataUrl: string } | { problem: string }
+  >;
   "cuts.remove": Method<InFilm & { cutId: string }, void>;
   /** Adds a note. With an `id` it changes that one, and only in the fields that are sent. */
   "notes.save": Method<

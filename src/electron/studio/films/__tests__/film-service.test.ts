@@ -502,6 +502,15 @@ describe("progress", () => {
     await put(film(), { "s1/shot.0009.png": "x" });
     expect(await frame(9)).toHaveProperty("dataUrl");
   });
+
+  it("names the file of a frame that can't be shown, so that it can be opened", async () => {
+    await put(film(), { "s1/0001.exr": "x" });
+    store.shots.set("a", shotOf({ id: "a" }));
+    expect(await films.frame("film-1", { shotId: "a", frame: 1, width: 96 })).toEqual({
+      problem: expect.any(String),
+      path: expect.stringMatching(/s1\/0001\.exr$/),
+    });
+  });
 });
 
 describe("cuts and notes", () => {
@@ -516,6 +525,19 @@ describe("cuts and notes", () => {
     });
 
   beforeEach(() => put(film(), { "out/film.mp4": "video", "out/notes.txt": "x" }));
+
+  it("gives a small picture of a version, and says why there is none", async () => {
+    const { id } = await add();
+    const picture = (cutId: string) => films.cutPicture("film-1", cutId, 320);
+    expect(await picture(id)).toEqual({
+      dataUrl: `data:image/jpeg;base64,${Buffer.from("film.mp4").toString("base64")}`,
+    });
+    await fs.rm(film("out/film.mp4"));
+    expect(await picture(id)).toEqual({ problem: expect.any(String) });
+    expect(await picture("another")).toEqual({
+      problem: "This cut is not in the film anymore.",
+    });
+  });
 
   it("stores paths from the workspace, whoever adds the cut", async () => {
     expect((await add()).path).toBe("foundry/out/film.mp4");

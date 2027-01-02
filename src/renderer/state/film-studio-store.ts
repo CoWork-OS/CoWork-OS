@@ -527,6 +527,7 @@ const READ_ONLY = new Set<StudioMethodName>([
   "messages.older",
   "messages.picture",
   "cuts.detect",
+  "cuts.picture",
   "machines.get",
   "jobs.preview",
   "jobs.log",

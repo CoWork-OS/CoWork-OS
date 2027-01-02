@@ -584,9 +584,10 @@ export interface SessionPort {
   stop(taskId: string): Promise<void>;
   /**
    * Tells a turn that runs now something, without a permit: it can't start one. Resolves to whether
-   * the turn read it before its end; null when the turn takes no message.
+   * the turn read it before its end; null when the turn takes no message. `onlyIfItWaits`: only a
+   * turn that is done but for its own background commands, so nothing it works on is disturbed.
    */
-  tellTurn(taskId: string, text: string): Promise<boolean> | null;
+  tellTurn(taskId: string, text: string, onlyIfItWaits?: boolean): Promise<boolean> | null;
   /** Whether a message is queued in this session for its next step, not for after the turn. */
   messageWaits(taskId: string): boolean;
   /** Called when a session's state or step changed. */

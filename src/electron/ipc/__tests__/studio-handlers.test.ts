@@ -106,6 +106,7 @@ const VALID: Record<StudioMethodName, Record<string, unknown>> = {
   "claims.release": { ...film, claimId: "c" },
   "cuts.add": { ...film, shotId: null },
   "cuts.detect": film,
+  "cuts.picture": { ...film, cutId: "c", width: 320 },
   "cuts.addPaths": { ...film, paths: ["out/v2.mp4"], shotId: null },
   "cuts.state": { ...film, cutId: "c", state: "approved", createdAt: 1, fileVersion: "5-1700" },
   "cuts.remove": { ...film, cutId: "c" },

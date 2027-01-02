@@ -13,6 +13,7 @@ import {
   missingFrames,
   nextShotCode,
   pictureVersion,
+  newestPicture,
   shotVersions,
   shotWithoutClick,
   suggestedFolders,
@@ -210,6 +211,10 @@ describe("a shot handed in as videos", () => {
     expect(shotVersions(sound, all).map(({ id }) => id)).toEqual(["v3", "v2", "v1"]);
     expect(shotVersions({ ...sound, framesDir: "kareler/sound" }, all)).toEqual([]);
     expect(shotVersions(shots[0], all)).toEqual([]);
+    // Its card shows the newest version whose file is still there.
+    const gone = all.map((cut) => (cut.id === "v3" ? { ...cut, missing: true } : cut));
+    expect(newestPicture(sound, gone)?.id).toBe("v2");
+    expect(newestPicture(shots[0], all)).toBeUndefined();
   });
 });
 

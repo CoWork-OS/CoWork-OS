@@ -1,4 +1,5 @@
 import { cronTaskResult } from "./task-result";
+import { draftModelConfig } from "../../shared/draft-model";
 import { RESPONSIBILITY_SIGNAL_ALREADY_ADMITTED } from "../../shared/bot-responsibility";
 /**
  * CronService - Manages scheduled task execution
@@ -101,6 +102,7 @@ interface CronServiceState {
       | "executeWorkflow"
       | "beforeExecuteJob"
       | "beforeDeliverJob"
+      | "modelProblem"
     >
   > & {
     nowMs: () => number;
@@ -123,6 +125,7 @@ interface CronServiceState {
     executeWorkflow?: CronServiceDeps["executeWorkflow"];
     beforeExecuteJob?: CronServiceDeps["beforeExecuteJob"];
     beforeDeliverJob?: CronServiceDeps["beforeDeliverJob"];
+    modelProblem?: CronServiceDeps["modelProblem"];
   };
   store: CronStoreFile | null;
   timer: ReturnType<typeof setTimeout> | null;
@@ -528,6 +531,7 @@ export class CronService {
         threadAutomation: input.threadAutomation,
         // Advanced options
         timeoutMs: input.timeoutMs,
+        ...(input.model ? { model: input.model } : {}),
         modelKey: input.modelKey,
         maxHistoryEntries: input.maxHistoryEntries,
         delivery: input.delivery,
@@ -639,6 +643,7 @@ export class CronService {
       if (patch.threadAutomation !== undefined) job.threadAutomation = patch.threadAutomation;
       // Apply patch - advanced options
       if (patch.timeoutMs !== undefined) job.timeoutMs = patch.timeoutMs;
+      if (patch.model !== undefined) job.model = patch.model ?? undefined;
       if (patch.modelKey !== undefined) job.modelKey = patch.modelKey;
       if (patch.maxHistoryEntries !== undefined) job.maxHistoryEntries = patch.maxHistoryEntries;
       if (patch.delivery !== undefined) job.delivery = patch.delivery;
@@ -1329,6 +1334,8 @@ export class CronService {
             : {}),
         };
 
+        const modelProblem = job.model ? deps.modelProblem?.(job.model) : undefined;
+
         if (job.runMode === "workflow") {
           shouldPollTaskStatus = false;
           const routineId = job.workflowRoutineId?.trim();
@@ -1407,8 +1414,12 @@ export class CronService {
               }
             }
           }
+        } else if (modelProblem) {
+          // Never fall back to another model, and so another account, that nobody chose.
+          shouldPollTaskStatus = false;
+          status = "needs_user_action";
+          errorMsg = modelProblem;
         } else {
-          // Create a task with optional model override
           const result = await deps.createTask({
             jobId: job.id,
             title: job.taskTitle || `Scheduled: ${job.name}`,
@@ -1417,7 +1428,12 @@ export class CronService {
             assignedAgentRoleId: job.assignedAgentRoleId,
             modelKey: job.modelKey,
             allowUserInput: job.allowUserInput ?? false,
-            agentConfig: { ...agentConfig, scheduledJobId: job.id, scheduledRunAtMs: nowMs },
+            agentConfig: {
+              ...agentConfig,
+              ...draftModelConfig(job.model),
+              scheduledJobId: job.id,
+              scheduledRunAtMs: nowMs,
+            },
           });
 
           taskId = result.id;

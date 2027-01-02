@@ -1109,6 +1109,61 @@ describe("CronService", () => {
       await runPromise;
     });
 
+    describe("with its own model", () => {
+      const model = {
+        providerType: "anthropic",
+        modelKey: "sonnet-5-6",
+        reasoningEffort: "low",
+      } as const;
+      const job = {
+        name: "Digest",
+        enabled: true,
+        workspaceId: "ws-1",
+        taskPrompt: "Summarize",
+        schedule: { kind: "every", everyMs: 60_000 },
+        model,
+      } satisfies CronJobCreate;
+      const startedWith = () =>
+        (mockCreateTask as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0].agentConfig;
+
+      it("pins the model, so the run does not follow the global one", async () => {
+        service = createService({ modelProblem: () => undefined });
+        await service.start();
+        await service.add(job);
+        await service.run("job-1", "force");
+        expect(startedWith()).toMatchObject({
+          providerType: "anthropic",
+          modelKey: "sonnet-5-6",
+          modelPinned: true,
+          modelOptions: { reasoningEffort: "low" },
+        });
+      });
+
+      it("follows the global model again once the choice is cleared", async () => {
+        service = createService();
+        await service.start();
+        await service.add(job);
+        await service.update("job-1", { name: "Renamed" });
+        expect((await service.get("job-1"))?.model).toEqual(model);
+        await service.update("job-1", { model: null });
+        await service.run("job-1", "force");
+        expect(startedWith()).not.toHaveProperty("modelPinned");
+        expect(startedWith()).not.toHaveProperty("modelKey");
+      });
+
+      it("starts nothing on another model when the chosen one can't run", async () => {
+        service = createService({ modelProblem: () => "Anthropic isn't connected" });
+        await service.start();
+        await service.add(job);
+        await service.run("job-1", "force");
+        expect(mockCreateTask).not.toHaveBeenCalled();
+        expect((await service.get("job-1"))?.state).toMatchObject({
+          lastStatus: "needs_user_action",
+          lastError: "Anthropic isn't connected",
+        });
+      });
+    });
+
     it("should run a job and create a task", async () => {
       service = createService({ nowMs: () => 1000000 });
       await service.start();

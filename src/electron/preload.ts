@@ -7,6 +7,7 @@ import {
   type ReceiveHandoffRequest,
   type ReceiveHandoffResult,
 } from "../shared/session-handoff-receive";
+import type { DraftModel } from "../shared/draft-model";
 import type { RecoveryCommand, RecoveryResult } from "../shared/run-recovery";
 import type {
   ApproveCompletedTaskSkill,
@@ -1065,6 +1066,7 @@ interface CronJob {
   taskPrompt: string;
   taskTitle?: string;
   timeoutMs?: number;
+  model?: DraftModel;
   modelKey?: string;
   maxHistoryEntries?: number;
   delivery?: CronDeliveryConfig;
@@ -1085,6 +1087,7 @@ interface CronJobCreate {
   taskPrompt: string;
   taskTitle?: string;
   timeoutMs?: number;
+  model?: DraftModel;
   modelKey?: string;
   maxHistoryEntries?: number;
   delivery?: CronDeliveryConfig;
@@ -1104,6 +1107,7 @@ interface CronJobPatch {
   taskPrompt?: string;
   taskTitle?: string;
   timeoutMs?: number;
+  model?: DraftModel | null;
   modelKey?: string;
   maxHistoryEntries?: number;
   delivery?: CronDeliveryConfig;

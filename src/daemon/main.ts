@@ -67,6 +67,7 @@ import { getExposureStatus } from "../electron/tailscale";
 import { MCPClientManager } from "../electron/mcp/client/MCPClientManager";
 import { CronService, setCronService, getCronStorePath } from "../electron/cron";
 import { resolveTaskResultText } from "../electron/cron/result-text";
+import { scheduledModelProblem } from "../electron/cron/scheduled-model";
 import { TaskEventRepository } from "../electron/database/repositories";
 import {
   TaskEventReplayRepository,
@@ -617,6 +618,7 @@ async function main(): Promise<void> {
         if (!botAutomation) throw new Error("The host's automation runtime is unavailable.");
         return botAutomation.routines.runScheduledWorkflow(routineId, jobId, runAtMs, agentConfig);
       },
+      modelProblem: scheduledModelProblem,
       createTask: async (params) => {
         const allowUserInput = params.allowUserInput ?? false;
         const mergedAgentConfig = {

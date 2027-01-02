@@ -3174,6 +3174,14 @@ const CronThreadAutomationSchema = z
   })
   .strict();
 
+const CronModelSchema = z
+  .object({
+    providerType: z.enum(LLM_PROVIDER_TYPES),
+    modelKey: z.string().trim().min(1).max(200),
+    reasoningEffort: z.enum(TASK_REASONING_EFFORTS).optional(),
+  })
+  .strict();
+
 /**
  * Renderer-supplied scheduled-task definition. Runtime `state`, `taskAgentConfig`
  * and `chatContext` are main-process-owned and are rejected rather than accepted
@@ -3199,13 +3207,16 @@ export const CronJobCreateSchema = z
     workflowRoutineId: z.string().min(1).max(MAX_CRON_ID_LENGTH).optional(),
     threadAutomation: CronThreadAutomationSchema.optional(),
     timeoutMs: z.number().int().min(1000).max(MAX_CRON_TIMEOUT_MS).optional(),
+    model: CronModelSchema.optional(),
     modelKey: z.string().min(1).max(200).optional(),
     maxHistoryEntries: z.number().int().min(1).max(500).optional(),
     delivery: CronDeliveryConfigSchema.optional(),
   })
   .strict();
 
-export const CronJobPatchSchema = CronJobCreateSchema.partial().strict();
+export const CronJobPatchSchema = CronJobCreateSchema.partial()
+  .extend({ model: CronModelSchema.nullable().optional() })
+  .strict();
 
 export const CronListOptionsSchema = z
   .object({ includeDisabled: z.boolean().optional() })

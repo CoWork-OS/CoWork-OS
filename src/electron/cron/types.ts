@@ -5,6 +5,7 @@
 import type { ChannelType } from "../gateway/channels/types";
 import type { AgentConfig, SensitiveSourceRef, TaskProviderStop } from "../../shared/types";
 import type { AccessProfileId } from "../../shared/access-profiles";
+import type { DraftModel } from "../../shared/draft-model";
 import type { CronOutcomeCountMap, CronOutcomeCounts } from "../../shared/cron-outcomes";
 
 import type { CronSchedule, CronSchedulerObservation } from "../../shared/cron-schedule";
@@ -153,7 +154,13 @@ export interface CronJob {
   threadAutomation?: CronThreadAutomationConfig;
   // Advanced options
   timeoutMs?: number; // Maximum execution time (default: no timeout)
-  modelKey?: string; // Specific model to use (e.g., 'sonnet-3-5', 'opus-3')
+  /**
+   * The model every new-task run uses. Without one, a run follows Settings or its bot's model.
+   * Thread follow-ups and workflows keep the model of their own conversation or steps.
+   */
+  model?: DraftModel;
+  /** @deprecated A key without its provider; runs ignore it. Use `model`. */
+  modelKey?: string;
   maxHistoryEntries?: number; // Max run history entries to keep (default: 10)
   // Agent config (tool restrictions, gateway context, etc.)
   taskAgentConfig?: AgentConfig;
@@ -214,7 +221,9 @@ export type CronJobCreate = Omit<CronJob, "id" | "createdAtMs" | "updatedAtMs" |
 /**
  * Input for updating an existing cron job
  */
-export type CronJobPatch = Partial<Omit<CronJob, "id" | "createdAtMs" | "state">> & {
+export type CronJobPatch = Partial<Omit<CronJob, "id" | "createdAtMs" | "state" | "model">> & {
+  /** `null` goes back to the default model. */
+  model?: DraftModel | null;
   state?: Partial<CronJobState>;
 };
 
@@ -294,6 +303,8 @@ export interface CronServiceBaseDeps {
     nowMs: number;
     phase: "add" | "run";
   }) => Promise<CronWorkspaceContext | null | undefined>;
+  /** Why a job's chosen model can't run now, or undefined when it can. Checked before a run. */
+  modelProblem?: (model: DraftModel) => string | undefined;
   createTask: (params: {
     jobId?: string;
     title: string;

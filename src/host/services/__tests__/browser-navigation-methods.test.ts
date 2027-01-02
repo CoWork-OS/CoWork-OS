@@ -466,6 +466,15 @@ describe("browser navigation desktop methods", () => {
       "cron-job-1",
       { notify: "none" },
     ]);
+    const model = { providerType: "anthropic", modelKey: "sonnet-5-6" };
+    expect(add({ ...job, model })).toEqual([{ ...job, model }]);
+    expect(defs.updateCronJob?.validate?.(["cron-job-1", { model: null }])).toEqual([
+      "cron-job-1",
+      { model: null },
+    ]);
+    expect(() => add({ ...job, model: null })).toThrow();
+    expect(() => add({ ...job, model: { ...model, providerType: "nobody" } })).toThrow();
+    expect(() => add({ ...job, model: { ...model, apiKey: "x" } })).toThrow();
     expect(() => add({ ...job, notify: "everyone" })).toThrow();
     expect(() => add({ ...job, notify: ["all"] })).toThrow();
     expect(() => add({ ...job, schedule: { ...job.schedule, endAtMs: "soon" } })).toThrow();

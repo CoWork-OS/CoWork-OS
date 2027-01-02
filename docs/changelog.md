@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Choose the model of a scheduled task.** The editor under **Settings > Automations > Scheduled Tasks** has a **Model** choice with an optional effort, and an agent can set it when you ask, as in "run this every morning on Haiku". If that model's provider isn't connected when a run is due, the run waits for you instead of using another model. See [Task Automations](task-automations.md#schedule-presets).
+
 ## [0.5.71]
 
 See [Release Notes 0.5.71](release-notes-0.5.71.md) for highlights and upgrade notes.

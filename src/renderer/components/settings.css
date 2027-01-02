@@ -4204,6 +4204,25 @@ html.visual-calm
   min-width: 220px;
 }
 
+/* Scheduled task editor: the model every run uses. */
+.scheduled-task-model-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.scheduled-task-model-row .settings-select {
+  flex: 1 1 140px;
+  width: auto;
+  min-width: 0;
+}
+
+.scheduled-task-model-hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
 /* Scheduled task editor: a repeating schedule's optional end date. */
 .scheduled-task-end {
   display: flex;

@@ -16,7 +16,13 @@ import {
   type AccessProfileDefinition,
   type AccessProfileId,
 } from "../../shared/access-profiles";
+import type { DraftModel } from "../../shared/draft-model";
 import { endOfLocalDay, formatLocalDateInput } from "../utils/schedule-end-date";
+import {
+  describeScheduledModel,
+  ScheduledTaskModelField,
+  type ScheduledModelChoice,
+} from "./ScheduledTaskModelField";
 
 const logger = createRendererLogger("ScheduledTasks");
 
@@ -106,6 +112,7 @@ interface CronJob {
   taskTitle?: string;
   runMode?: CronJobRunMode;
   targetTaskId?: string;
+  model?: DraftModel;
   delivery?: CronDeliveryConfig;
   state: CronJobState;
 }
@@ -1768,6 +1775,15 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                       <span style={styles.detailLabel}>Workspace</span>
                       <span style={styles.detailValue}>{workspace?.name || job.workspaceId}</span>
 
+                      {job.model && (!job.runMode || job.runMode === "new_task") && (
+                        <>
+                          <span style={styles.detailLabel}>Model</span>
+                          <span style={styles.detailValue}>
+                            {describeScheduledModel(job.model)}
+                          </span>
+                        </>
+                      )}
+
                       <span style={styles.detailLabel}>Prompt</span>
                       <span
                         style={{
@@ -1919,6 +1935,9 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
     job?.accessProfileId ?? (job ? "legacy" : BUILTIN_ACCESS_PROFILE_IDS.askForApproval),
   );
   const [accessProfiles, setAccessProfiles] = useState<AccessProfileDefinition[]>([]);
+  const [model, setModel] = useState<ScheduledModelChoice | undefined>(job?.model);
+  // A follow-up keeps the model of the conversation it continues.
+  const choosesModel = !job?.runMode || job.runMode === "new_task";
   const [allowUserInput, setAllowUserInput] = useState(job?.allowUserInput ?? false);
   const [deleteAfterRun, setDeleteAfterRun] = useState(job?.deleteAfterRun ?? false);
   const [notify, setNotify] = useState<"all" | "attention" | "none">(job?.notify ?? "all");
@@ -2043,6 +2062,11 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
       setError("Task prompt is required");
       return;
     }
+    if (choosesModel && model && !model.modelKey) {
+      setError("Choose a model, or go back to the default model");
+      return;
+    }
+    const chosenModel = model?.modelKey ? { ...model, modelKey: model.modelKey } : undefined;
 
     if (deliveryEnabled) {
       if (!deliveryChannelDbId) {
@@ -2122,6 +2146,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
           allowUserInput,
           deleteAfterRun,
           notify,
+          ...(choosesModel ? { model: chosenModel ?? null } : {}),
           // Sending an unchanged schedule would recalculate the next run.
           ...(schedule !== previousSchedule ? { schedule } : {}),
           delivery,
@@ -2144,6 +2169,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
           allowUserInput,
           deleteAfterRun,
           notify,
+          ...(chosenModel ? { model: chosenModel } : {}),
           schedule,
           delivery,
         });
@@ -2517,6 +2543,13 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
             </>
           )}
         </div>
+
+        {choosesModel && (
+          <div style={modalStyles.field}>
+            <label style={modalStyles.label}>Model</label>
+            <ScheduledTaskModelField value={model} onChange={setModel} />
+          </div>
+        )}
 
         {/* Options */}
         <div style={modalStyles.field}>

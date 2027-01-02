@@ -658,6 +658,8 @@ export function BuildPanel({
               <ModelDropdown
                 {...model}
                 {...programPicker}
+                // An approach of a comparison runs on one model.
+                stepModel={comparing ? undefined : model.stepModel}
                 repositoryDraft={comparing || Boolean(firstProgram)}
                 scopeLabel={comparing ? "Approach A" : model.scopeLabel}
                 variant="label"

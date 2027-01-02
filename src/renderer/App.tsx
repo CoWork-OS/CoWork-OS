@@ -1181,6 +1181,7 @@ type SelectedTaskWorkspaceViewProps = {
   activeInputRequest: InputRequest | null;
   pendingInputRequests: InputRequest[];
   selectedModel: string;
+  stepModel?: string;
   selectedProvider: LLMProviderType;
   selectedReasoningEffort?: LLMReasoningEffort;
   availableModels: LLMModelInfo[];
@@ -1408,6 +1409,7 @@ const SelectedTaskWorkspaceView = memo(
     activeInputRequest,
     pendingInputRequests,
     selectedModel,
+    stepModel,
     selectedProvider,
     selectedReasoningEffort,
     availableModels,
@@ -2480,6 +2482,7 @@ const SelectedTaskWorkspaceView = memo(
                   onTasksChanged={onTasksChanged}
                   onTaskUpdated={onTaskUpdated}
                   selectedModel={selectedModel}
+                  stepModel={stepModel}
                   selectedProvider={selectedProvider}
                   selectedReasoningEffort={selectedReasoningEffort}
                   availableModels={availableModels}
@@ -2808,6 +2811,7 @@ const SelectedTaskWorkspaceView = memo(
     getInputRequestsSignature(prev.pendingInputRequests) ===
       getInputRequestsSignature(next.pendingInputRequests) &&
     prev.selectedModel === next.selectedModel &&
+    prev.stepModel === next.stepModel &&
     prev.selectedProvider === next.selectedProvider &&
     prev.selectedReasoningEffort === next.selectedReasoningEffort &&
     prev.availableModels === next.availableModels &&
@@ -11405,6 +11409,7 @@ export function App() {
                   model={{
                     models: buildPicker.models,
                     selectedModel: buildPicker.modelKey,
+                    stepModel: buildPicker.stepModel,
                     selectedProvider: buildPicker.providerType,
                     selectedReasoningEffort: buildPicker.reasoningEffort,
                     providers: availableProviders,
@@ -11495,6 +11500,7 @@ export function App() {
                     activeInputRequest={activeInputRequest}
                     pendingInputRequests={pendingInputRequests}
                     selectedModel={threadModel.modelKey}
+                    stepModel={threadModel.stepModel}
                     selectedProvider={threadModel.providerType}
                     selectedReasoningEffort={threadModel.reasoningEffort}
                     availableModels={threadModel.models}

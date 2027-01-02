@@ -74,6 +74,8 @@ interface QuickModelPickerProps {
   accessDetail: string;
   accessLabel: string;
   selectedModelLabel: string;
+  /** Says which of two models does what, while profile-based routing is on. */
+  routingNote?: string;
   selectedModelInfo?: LLMModelInfo;
   selectedReasoningEffort?: LLMReasoningEffort;
   reasoningEffortOptions: ReasoningEffortOption[];
@@ -94,6 +96,7 @@ function QuickModelPicker({
   accessDetail,
   accessLabel,
   selectedModelLabel,
+  routingNote,
   selectedModelInfo,
   selectedReasoningEffort,
   reasoningEffortOptions,
@@ -157,6 +160,7 @@ function QuickModelPicker({
         {modelCopy}
         {claudeCode && <Check size={15} aria-label="In use" />}
       </div>
+      {routingNote && <span className="picker-access-detail">{routingNote}</span>}
 
       {reasoningEffortOptions.length > 0 ? (
         <div className="model-quick-effort-control" aria-label="Reasoning effort">
@@ -427,6 +431,8 @@ export interface ModelDropdownProps {
   sessionAccessLabel?: string;
   models: LLMModelInfo[];
   selectedModel: string;
+  /** With profile-based routing, the model that carries out the steps; `selectedModel` plans. */
+  stepModel?: string;
   selectedProvider: LLMProviderType;
   selectedReasoningEffort?: LLMReasoningEffort;
   providers?: LLMProviderInfo[];
@@ -455,6 +461,7 @@ export function ModelDropdown({
   sessionAccessLabel,
   models,
   selectedModel,
+  stepModel,
   selectedProvider,
   selectedReasoningEffort,
   providers = [],
@@ -572,7 +579,16 @@ export function ModelDropdown({
   const selectedModelInfo =
     currentProviderModels.find((model) => model.key === selectedModel) ||
     models.find((model) => model.key === selectedModel);
-  const selectedModelLabel = selectedModelInfo?.displayName || selectedModel || "Select Model";
+  const planModelLabel = selectedModelInfo?.displayName || selectedModel || "Select Model";
+  const stepModelLabel =
+    stepModel &&
+    (currentProviderModels.find((model) => model.key === stepModel)?.displayName || stepModel);
+  const selectedModelLabel = stepModelLabel
+    ? `${planModelLabel} + ${stepModelLabel}`
+    : planModelLabel;
+  const routingNote = stepModelLabel
+    ? `${planModelLabel} plans, ${stepModelLabel} carries out the steps. Choosing a model here uses only that one, and changing the effort uses only ${planModelLabel}.`
+    : undefined;
   const claudeCodeChosen = claudeCode?.chosen === true;
   const agent = agents?.chosen ?? null;
   const agentModel = agent && describeAgentModel(agent, agents?.choices ?? {});
@@ -876,6 +892,7 @@ export function ModelDropdown({
               accessDetail={currentAccess.detail}
               accessLabel={currentAccess.label}
               selectedModelLabel={selectedModelLabel}
+              routingNote={routingNote}
               selectedModelInfo={selectedModelInfo}
               selectedReasoningEffort={effectiveReasoningEffort}
               reasoningEffortOptions={reasoningEffortOptions}

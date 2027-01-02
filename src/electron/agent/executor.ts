@@ -9089,6 +9089,7 @@ ${transcript}
     this.cachedLlmSettings = LLMProviderFactory.loadSettings();
     const llmSelection = LLMProviderFactory.resolveTaskModelSelection(this.modelSelectionConfig(), {
       isVerificationTask,
+      allowProfileRouting: true,
     });
     this.applyResolvedProviderSelection(llmSelection);
     this.rebuildProviderFailoverSelections(llmSelection, this.llmProfileUsed);
@@ -35311,6 +35312,7 @@ ${this.formatGoalStatusMessage()}`;
 
     // Verified mode: use strong model for planning phase
     if (this.isVerifiedMode() && this.llmProfileUsed !== "strong") {
+      this.refreshProviderIfSettingsChanged("strong");
       this.llmProfileUsed = "strong";
       this.emitEvent("log", {
         message: `[verified-mode] Planning requested the strong profile. Active model: ${this.modelId}.`,
@@ -37457,11 +37459,10 @@ Return ONLY a JSON object:
     const verificationRewindAlreadyAttempted = (step as Any).__verificationRewindAttempted === true;
     await this.toolRegistry?.refreshStudioSeat?.();
     await this.toolRegistry?.refreshUnreachableTools?.();
-    // Planning uses the strong profile, but ordinary execution should prefer the
-    // cheap/execution profile. Verification stays on strong when profile routing
-    // is enabled so the settings contract ("Strong / Planning", "Cheap / Execution")
-    // actually takes effect during task execution.
-    this.llmProfileUsed = step.kind === "verification" ? "strong" : "cheap";
+    // The plan came from the strong model; a step runs on the cheap one, unless it verifies.
+    // Switch now, so the step's context is sized for the model that gets it.
+    this.llmProfileUsed = this.workProfile(step.kind === "verification");
+    if (this.provider) this.refreshProviderIfSettingsChanged(this.llmProfileUsed);
     this.ensureVerificationOutcomeSets();
     const isPlanVerifyStep = this.isVerificationStep(step);
     const stepContract = this.resolveStepExecutionContract(step);
@@ -45038,6 +45039,19 @@ Return ONLY a JSON object:
     );
   }
 
+  /** The profile for a step, or for work on a follow-up with `fallback` as the task's own. */
+  private workProfile(verifying: boolean, fallback: LlmProfile = "cheap"): LlmProfile {
+    if (verifying || this.isVerificationTaskRoute()) {
+      const settings = LLMProviderFactory.loadSettings();
+      const providerType = this.provider?.type ?? settings.providerType;
+      return LLMProviderFactory.getProviderRoutingSettings(settings, providerType)
+        .preferStrongForVerification
+        ? "strong"
+        : "cheap";
+    }
+    return this.task.agentConfig?.llmProfile ?? fallback;
+  }
+
   private takeModelHandoffNote(): string | null {
     const handoff = this.pendingModelHandoff;
     if (!handoff) return null;
@@ -45131,7 +45145,9 @@ Return ONLY a JSON object:
     forceProfile?: LlmProfile,
     opts?: { requiresImageInput?: boolean },
   ): void {
-    this.providerFailoverRequiresImageInput = opts?.requiresImageInput === true;
+    // A change of model between planning and steps doesn't take the pictures away.
+    this.providerFailoverRequiresImageInput =
+      (opts?.requiresImageInput ?? this.providerFailoverRequiresImageInput) === true;
     this.providerFailoverSelections =
       this.task?.agentConfig?.secondOpinion?.patch || this.task?.agentConfig?.agentHandoff
         ? [primarySelection]
@@ -45155,6 +45171,7 @@ Return ONLY a JSON object:
       return;
     }
 
+    const current = this.providerFailoverSelections?.[this.providerFailoverIndex];
     this.rebuildProviderFailoverSelections(
       {
         providerType: this.provider.type,
@@ -45162,7 +45179,11 @@ Return ONLY a JSON object:
         modelKey: this.modelKey,
         llmProfileUsed: this.llmProfileUsed,
         resolvedModelKey: this.resolvedModelKey,
-        modelSource: "provider_default",
+        // A routed model stays one, so a fallback also outlasts the change from plan to steps.
+        modelSource:
+          current?.providerType === this.provider.type && current.modelId === this.modelId
+            ? current.modelSource
+            : "provider_default",
         warnings: [],
       },
       this.llmProfileUsed,
@@ -45357,9 +45378,13 @@ Return ONLY a JSON object:
       return false;
     }
 
+    // The next phase's model on the provider that just failed is no way back either.
+    const nextPhaseOfPrimary =
+      newSelection.modelSource === "profile_model" &&
+      primarySelection.modelSource === "profile_model";
     const refreshWouldRevertToPrimary =
       newSelection.providerType === primarySelection.providerType &&
-      newSelection.modelId === primarySelection.modelId &&
+      (newSelection.modelId === primarySelection.modelId || nextPhaseOfPrimary) &&
       (primarySelection.providerType !== activeFailoverSelection.providerType ||
         primarySelection.modelId !== activeFailoverSelection.modelId);
 
@@ -45367,9 +45392,9 @@ Return ONLY a JSON object:
   }
 
   /**
-   * Refreshes the active provider/model route from current settings.
-   * Runtime profiles may affect logging and planning metadata, but they do not
-   * select a different model from the globally configured provider/model.
+   * Refreshes the active provider/model route from current settings. With profile-based
+   * routing on, the profile chooses between the strong and the cheap model, unless the task
+   * has a model of its own.
    */
   private refreshProviderIfSettingsChanged(forceProfile?: LlmProfile): void {
     const currentSettings = LLMProviderFactory.loadSettings();
@@ -45393,7 +45418,12 @@ Return ONLY a JSON object:
     const newSelection = LLMProviderFactory.resolveTaskModelSelection(selectionConfig, {
       forceProfile: desiredProfile,
       isVerificationTask: this.isVerificationTaskRoute(),
+      allowProfileRouting: true,
     });
+    const routeReason: LLMRoutingReason =
+      providerChangedInSettings || newSelection.modelSource === "profile_model"
+        ? "profile_routing"
+        : "manual_override";
 
     if (this.shouldPreserveActiveFailoverSelection(newSelection)) {
       logger.info(
@@ -45426,7 +45456,7 @@ Return ONLY a JSON object:
             `profile=${this.getEffectiveModelProfile() ?? "default"}, model=${newSelection.modelId}`,
         });
         this.emitRoutingState({
-          routeReason: providerChangedInSettings ? "profile_routing" : "manual_override",
+          routeReason,
           fallbackChain: [],
           fallbackOccurred: false,
           manualOverride: this.hasExplicitTaskRouteOverride(),
@@ -45440,7 +45470,7 @@ Return ONLY a JSON object:
       this.llmProfileUsed = newSelection.llmProfileUsed;
       this.rebuildProviderFailoverSelections(newSelection, desiredProfile);
       this.emitRoutingState({
-        routeReason: providerChangedInSettings ? "profile_routing" : "manual_override",
+        routeReason,
         fallbackChain: [],
         fallbackOccurred: false,
         manualOverride: this.hasExplicitTaskRouteOverride(),
@@ -45846,7 +45876,10 @@ Return ONLY a JSON object:
         ? "person"
         : undefined;
     if (this.studioTurn) this.assertStudioTurn();
-    this.refreshProviderIfSettingsChanged();
+    // A new message starts on the task's own profile, not on the one of the last step.
+    this.refreshProviderIfSettingsChanged(
+      this.workProfile(false, this.task.agentConfig?.llmProfileHint),
+    );
     this.ensureProviderFailoverSelectionsContext(this.hasImageAttachments(images));
     const previousStatus = persistedTask?.status || this.task.status;
     this.followUpPriorInputPause =

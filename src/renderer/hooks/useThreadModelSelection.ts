@@ -17,7 +17,9 @@ export interface ThreadModelSelection {
   pinned: boolean;
   /** Where the model comes from: this conversation, its bot, the setting for automated
    * tasks, or the global default. */
-  source: "draft" | "thread" | "bot" | "automated" | "global";
+  source: "draft" | "thread" | "bot" | "automated" | "routed" | "global";
+  /** With profile-based routing, the model that carries out the steps; `modelKey` plans. */
+  stepModel?: string;
 }
 
 /** A bot's own model (`AgentRole.modelKey` / `providerType`); empty means the default. */
@@ -28,7 +30,8 @@ export interface BotModelChoice {
 
 /**
  * The model a conversation runs on: its own pinned choice, then its bot's model, then for
- * an automated task the model Settings names for those, otherwise the global default. Tasks
+ * an automated task the model Settings names for those, then the two models of profile-based
+ * routing, otherwise the global default. Tasks
  * without any follow the global model, even if they carry an
  * old modelKey.
  */
@@ -38,6 +41,7 @@ export function resolveThreadModelSelection(
   globalProvider: LLMProviderType,
   botModel?: BotModelChoice | null,
   automatedModel?: string,
+  routedModels?: LLMProviderInfo["routedModels"],
 ): ThreadModelSelection {
   const config = task?.agentConfig;
   const modelKey = config?.modelPinned ? config.modelKey?.trim() : undefined;
@@ -60,6 +64,15 @@ export function resolveThreadModelSelection(
       providerType: globalProvider,
       pinned: false,
       source: "automated",
+    };
+  }
+  if (routedModels) {
+    return {
+      modelKey: routedModels.strong,
+      stepModel: routedModels.cheap,
+      providerType: globalProvider,
+      pinned: false,
+      source: "routed",
     };
   }
   return { modelKey: globalModel, providerType: globalProvider, pinned: false, source: "global" };
@@ -120,6 +133,7 @@ export function useThreadModelSelection(options: {
     task?.agentConfig?.modelPinned ? undefined : task?.assignedAgentRoleId,
   );
   const draft = task ? undefined : options.draft;
+  const globalInfo = options.globalProviders?.find((provider) => provider.type === globalProvider);
   const selection: ThreadModelSelection = draft
     ? { modelKey: draft.modelKey, providerType: draft.providerType, pinned: true, source: "draft" }
     : resolveThreadModelSelection(
@@ -127,8 +141,8 @@ export function useThreadModelSelection(options: {
         globalModel,
         globalProvider,
         botModel,
-        options.globalProviders?.find((provider) => provider.type === globalProvider)
-          ?.automatedTaskModelKey,
+        globalInfo?.automatedTaskModelKey,
+        globalInfo?.routedModels,
       );
   const effort =
     draft?.reasoningEffort ??

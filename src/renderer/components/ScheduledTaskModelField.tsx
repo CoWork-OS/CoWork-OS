@@ -142,7 +142,7 @@ export function ScheduledTaskModelField({
       <p className="scheduled-task-model-hint">
         {value
           ? "Every run uses this model. If its provider isn’t connected when a run is due, the run doesn’t start and asks for your attention."
-          : "Each run uses the model of the agent it is assigned to, the Automated Tasks Model if one is set in AI & Models, or else the model selected in CoWork OS."}
+          : "Each run uses the model of the agent it is assigned to, the Automated Tasks Model if one is set in AI & Models, or else the same models as other tasks."}
       </p>
     </>
   );

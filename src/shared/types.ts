@@ -10318,7 +10318,7 @@ export interface ProviderRoutingSettings {
   profileRoutingEnabled?: boolean;
   strongModelKey?: string;
   cheapModelKey?: string;
-  /** Optional model for automated tasks (scheduled, heartbeat, improvement) that have none of their own. Without it they use the selected model. */
+  /** Optional model for automated tasks (scheduled, heartbeat, improvement) that have none of their own. Without it they use the same models as other tasks. */
   automatedTaskModelKey?: string;
   preferStrongForVerification?: boolean;
   reasoningEffort?: LLMReasoningEffort;
@@ -10668,6 +10668,8 @@ export interface LLMProviderInfo {
   reasoningEffort?: LLMReasoningEffort;
   /** The model chosen for automated tasks on this provider, while profile-based routing is on. */
   automatedTaskModelKey?: string;
+  /** The models for planning and for carrying out steps, while routing uses two. */
+  routedModels?: { strong: string; cheap: string };
 }
 
 export interface LLMModelInfo {

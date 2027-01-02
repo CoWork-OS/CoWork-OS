@@ -1917,6 +1917,21 @@ export class LLMProviderFactory {
     return routing.profileRoutingEnabled ? routing.automatedTaskModelKey : undefined;
   }
 
+  /**
+   * The two models profile-based routing chooses between, when it makes a difference: with the
+   * same model for both there is nothing to route and the selected model is used.
+   */
+  static getRoutedModels(
+    settings: LLMSettings,
+    providerType: LLMProviderType,
+  ): { strong: string; cheap: string } | undefined {
+    const routing = this.getProviderRoutingSettings(settings, providerType);
+    const { strongModelKey: strong, cheapModelKey: cheap } = routing;
+    return routing.profileRoutingEnabled && strong && cheap && strong !== cheap
+      ? { strong, cheap }
+      : undefined;
+  }
+
   static getProviderFailoverSettings(
     settings: LLMSettings,
     providerType: LLMProviderType,
@@ -2150,7 +2165,11 @@ export class LLMProviderFactory {
         modelSource = "profile_model";
         resolvedModelKey = capabilityModelKey;
       }
-    } else if (options?.allowProfileRouting && routing.profileRoutingEnabled) {
+    } else if (
+      options?.allowProfileRouting &&
+      routing.profileRoutingEnabled &&
+      (!routing.strongModelKey || routing.strongModelKey !== routing.cheapModelKey)
+    ) {
       const profileModelKey =
         llmProfileUsed === "strong" ? routing.strongModelKey : routing.cheapModelKey;
       const normalizedProfileModelKey = normalizeModelKey(profileModelKey);
@@ -3205,6 +3224,7 @@ export class LLMProviderFactory {
       configured: boolean;
       reasoningEffort?: LLMReasoningEffort;
       automatedTaskModelKey?: string;
+      routedModels?: { strong: string; cheap: string };
     }>;
     models: Array<{
       key: string;
@@ -3245,6 +3265,7 @@ export class LLMProviderFactory {
     const modelStatus = this.getProviderModelStatus(settings);
     const routingSettings = this.getProviderRoutingSettings(settings, settings.providerType);
     const currentModel = modelStatus.currentModel;
+    const routed = this.getRoutedModels(settings, settings.providerType);
     return {
       currentProvider: settings.providerType,
       currentModel,
@@ -3253,10 +3274,12 @@ export class LLMProviderFactory {
       providers: this.getAvailableProviders().map((provider) => {
         const effort = this.getProviderRoutingSettings(settings, provider.type).reasoningEffort;
         const automated = this.automatedTaskModelKeyFor(settings, provider.type);
+        const routedModels = this.getRoutedModels(settings, provider.type);
         return {
           ...provider,
           ...(effort ? { reasoningEffort: effort } : {}),
           ...(automated ? { automatedTaskModelKey: automated } : {}),
+          ...(routedModels ? { routedModels } : {}),
         };
       }),
       models: modelStatus.models,
@@ -3264,12 +3287,16 @@ export class LLMProviderFactory {
         currentProvider: settings.providerType,
         currentModel,
         activeProvider: settings.providerType,
-        activeModel: currentModel,
-        routeReason: routingSettings.profileRoutingEnabled ? "profile_routing" : "manual_override",
+        activeModel: routed?.cheap ?? currentModel,
+        routeReason: routed ? "profile_routing" : "manual_override",
         fallbackChain: [],
         fallbackOccurred: false,
         manualOverride: false,
-        profileHint: this.getEffectiveModelProfile(settings, settings.providerType, currentModel),
+        profileHint: this.getEffectiveModelProfile(
+          settings,
+          settings.providerType,
+          routed?.cheap ?? currentModel,
+        ),
         updatedAt: Date.now(),
       },
     };

@@ -20,11 +20,11 @@ import {
   type PlayerCommand,
 } from "./cut-playback";
 import { CutPlayer, type CutMarker, type CutPlayerHandle } from "./CutPlayer";
-import { countedProgress, pictureVersion, progressOf, seatOf } from "./film-model";
+import { seatOf } from "./film-model";
 import { showFolder } from "./FilmHeader";
 import { FindCutsDialog } from "./FindCuts";
 import { CUT_STATE, cutLabel, decisionOn, isReplaced, waitsForDecision } from "./format";
-import { FramePicture, PICTURE_SMALL } from "./FramePicture";
+import { FramePicture } from "./FramePicture";
 import { draftFrame, NoteList } from "./NoteList";
 import {
   AgentName,
@@ -219,8 +219,6 @@ export function CutRow({
   onChoose: (id: string) => void;
 }) {
   const seat = seatOf(snapshot, cut.fromSeatId);
-  const shot = snapshot.shots.find(({ id }) => id === cut.shotId);
-  const counted = shot && countedProgress(shot, progressOf(snapshot, shot.id));
   const open = snapshot.notes.filter((note) => note.cutId === cut.id && !note.done).length;
   const state = isReplaced(cut, snapshot.cuts)
     ? ({ label: "Replaced", tone: "neutral" } as const)
@@ -235,17 +233,10 @@ export function CutRow({
         onClick={() => onChoose(cut.id)}
       />
       <span className="fs-cut-thumb" aria-hidden="true">
-        {shot && counted?.newest ? (
-          <FramePicture
-            filmId={cut.filmId}
-            shotId={shot.id}
-            frame={counted.newest.frame}
-            version={pictureVersion(shot, counted)}
-            width={PICTURE_SMALL}
-            alt=""
-          />
-        ) : (
+        {cut.missing ? (
           <Film size={16} />
+        ) : (
+          <FramePicture filmId={cut.filmId} shotId={cut.shotId ?? ""} frame={null} cut={cut} />
         )}
       </span>
       <span className="fs-cut-text">

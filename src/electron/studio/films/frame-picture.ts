@@ -498,12 +498,8 @@ export function pictureArgs(file: string, extension: string, width: number): str
 /** The frame most like the others of the first three seconds, so not one that is still black. */
 function videoArgs(file: string, width: number): string[] {
   const filter = `scale=w='min(${width},iw)':h=-2,thumbnail=72`;
-  const output = ["-frames:v", "1", "-vf", filter, "-c:v", "mjpeg", "-q:v", "4"];
-  return [
-    ...["-v", "error", "-nostdin", "-threads", "2", "-i", file],
-    ...output,
-    ...["-f", "image2pipe", "pipe:1"],
-  ];
+  const input = ["-v", "error", "-nostdin", "-threads", "2", "-i", file];
+  return [...input, "-frames:v", "1", "-vf", filter, ...JPEG, "pipe:1"];
 }
 
 function asDataUrl(picture: Buffer): FramePicture {

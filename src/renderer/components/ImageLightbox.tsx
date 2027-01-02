@@ -79,9 +79,10 @@ const ZOOM_STEP = 1.25;
 
 const clampScale = (value: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, value));
 
-/** The image after (or before) `index`, going round at either end. */
-export function stepGalleryIndex(index: number, count: number, direction: 1 | -1): number {
-  return (index + direction + count) % count;
+/** The image after (or before) `index`, or null when there is none on that side. */
+export function stepGalleryIndex(index: number, count: number, direction: 1 | -1): number | null {
+  const next = index + direction;
+  return next >= 0 && next < count ? next : null;
 }
 
 /**
@@ -309,10 +310,11 @@ export function ImageLightbox({
 
   // Pins belong to the image on screen, so stepping is off while commenting.
   const canStep = Boolean(gallery && gallery.count > 1 && !commentMode);
+  const stepTarget = (direction: 1 | -1) =>
+    gallery && canStep ? stepGalleryIndex(gallery.index, gallery.count, direction) : null;
   const stepGallery = (direction: 1 | -1) => {
-    if (gallery && canStep) {
-      gallery.onSelect(stepGalleryIndex(gallery.index, gallery.count, direction));
-    }
+    const target = stepTarget(direction);
+    if (target !== null) gallery?.onSelect(target);
   };
   const stepGalleryRef = useRef(stepGallery);
   stepGalleryRef.current = stepGallery;
@@ -523,6 +525,8 @@ export function ImageLightbox({
         </div>
       </div>
 
+      {/* At either end the button stays, dimmed: a click meant for it would otherwise land on
+          the backdrop and close the viewer. aria-disabled also keeps its keyboard focus. */}
       {canStep && (
         <>
           <button
@@ -534,6 +538,7 @@ export function ImageLightbox({
             }}
             title="Previous image (←)"
             aria-label="Previous image"
+            aria-disabled={stepTarget(-1) === null}
           >
             <ChevronLeft size={22} />
           </button>
@@ -546,6 +551,7 @@ export function ImageLightbox({
             }}
             title="Next image (→)"
             aria-label="Next image"
+            aria-disabled={stepTarget(1) === null}
           >
             <ChevronRight size={22} />
           </button>

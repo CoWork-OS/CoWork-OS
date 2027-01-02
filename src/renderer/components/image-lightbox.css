@@ -65,6 +65,14 @@
   pointer-events: none;
 }
 
+/* The name shares a row with the macOS window buttons (trafficLightPosition 18,18 in main.ts),
+   which stay above the page. A video in full screen has none. */
+html.platform-darwin:not(.platform-native-frame)
+  .image-lightbox:not(:fullscreen)
+  > .image-lightbox-topbar {
+  padding-left: 88px;
+}
+
 .image-lightbox-topbar > * {
   pointer-events: auto;
 }
@@ -183,6 +191,15 @@
 .image-lightbox-step:hover:not(:disabled),
 .image-lightbox-step:focus-visible {
   background: rgba(64, 64, 70, 0.85);
+}
+
+/* No more images on this side. */
+.image-lightbox-step[aria-disabled="true"],
+.image-lightbox-step[aria-disabled="true"]:hover {
+  background: rgba(32, 32, 36, 0.72);
+  color: rgba(255, 255, 255, 0.82);
+  opacity: 0.35;
+  cursor: default;
 }
 
 .image-lightbox-step.is-previous {

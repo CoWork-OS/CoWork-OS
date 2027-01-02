@@ -206,6 +206,7 @@ import {
 } from "./cron";
 import { resolveTaskResultText } from "./cron/result-text";
 import { shouldNotifyCronRun } from "./cron/run-notify";
+import { scheduledModelProblem } from "./cron/scheduled-model";
 import {
   StrategicPlannerService,
   setStrategicPlannerService,
@@ -3523,6 +3524,7 @@ if (isMacSafeStorageMigrationWorker) {
             }
             return routineService.runScheduledWorkflow(routineId, jobId, runAtMs, agentConfig);
           },
+          modelProblem: scheduledModelProblem,
           createTask: async (params) => {
             await automationRuntime.assertOwnership();
             const schedulerFence = automationRuntime.captureFence();

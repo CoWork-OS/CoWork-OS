@@ -84,6 +84,7 @@ import type {
   Task,
   Workspace,
 } from "../../shared/types";
+import { normalizeDraftModel, type DraftModel } from "../../shared/draft-model";
 import { isTempWorkspaceId } from "../../shared/types";
 import type { ChannelGateway } from "../../electron/gateway";
 import type { BrowserDesktopDefinitions, BrowserDesktopDefinition } from "./browser-desktop-rpc";
@@ -1196,6 +1197,7 @@ const CRON_JOB_FIELDS = [
   "workflowRoutineId",
   "threadAutomation",
   "timeoutMs",
+  "model",
   "modelKey",
   "maxHistoryEntries",
   "notify",
@@ -1243,6 +1245,11 @@ function validateCronJobFields(value: unknown, partial: boolean): RecordLike {
     optionalBoolean(thread.includeContextBrief);
   }
   if (input.timeoutMs !== undefined) integerArg(input.timeoutMs, 1_000, 24 * 60 * 60 * 1000);
+  // `null` in an update goes back to the default model.
+  if (input.model !== undefined && !(partial && input.model === null)) {
+    const model = requireRecord(input.model, ["providerType", "modelKey", "reasoningEffort"]);
+    if (!normalizeDraftModel(model as unknown as DraftModel)) return invalidRequest();
+  }
   if (input.modelKey !== undefined) textArg(input.modelKey, 200);
   if (input.maxHistoryEntries !== undefined) integerArg(input.maxHistoryEntries, 1, 500);
   if (input.notify !== undefined && !["all", "attention", "none"].includes(input.notify as string))

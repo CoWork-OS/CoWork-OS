@@ -12,7 +12,10 @@ import {
 } from "../security/untrusted-content-source";
 import { AgentDaemon } from "../daemon";
 import { LLMTool } from "../llm/types";
+import type { DraftModel } from "../../../shared/draft-model";
+import { TASK_REASONING_EFFORTS } from "../../../shared/task-model-options";
 import { getCronService } from "../../cron";
+import { findScheduledModel } from "../../cron/scheduled-model";
 import { CHANNEL_TYPES } from "../../gateway/channels/types";
 import type {
   CronJob,
@@ -118,6 +121,8 @@ export class CronTools {
     };
     enabled?: boolean;
     deleteAfterRun?: boolean;
+    model?: string;
+    effort?: string;
     delivery?: {
       enabled: boolean;
       channelType?: string;
@@ -151,6 +156,14 @@ export class CronTools {
     const deliveryChannelError = unsupportedDeliveryChannelError(params.delivery?.channelType);
     if (deliveryChannelError) {
       return { success: false, error: deliveryChannelError };
+    }
+
+    let model: DraftModel | undefined;
+    try {
+      const followsUp = params.target === "current_thread" || params.target === "task";
+      model = this.chosenModel(params, followsUp) ?? undefined;
+    } catch (error) {
+      return { success: false, error: (error as Error).message };
     }
 
     // Parse the schedule into CronSchedule format
@@ -218,6 +231,7 @@ export class CronTools {
       workspaceId: this.workspace.id,
       taskPrompt: params.prompt,
       taskTitle: params.name,
+      ...(model ? { model } : {}),
       ...(inheritedAccessProfileId ? { accessProfileId: inheritedAccessProfileId } : {}),
       ...(taskAgentConfig ? { taskAgentConfig } : {}),
       ...(sourceRoleId ? { assignedAgentRoleId: sourceRoleId } : {}),
@@ -298,6 +312,8 @@ export class CronTools {
       };
       target?: "new_task" | "current_thread" | "task";
       targetTaskId?: string;
+      model?: string;
+      effort?: string;
     };
   }): Promise<{ success: boolean; job?: CronJob; error?: string }> {
     this.daemon.logEvent(this.taskId, "tool_call", {
@@ -362,6 +378,20 @@ export class CronTools {
       }
     }
 
+    if (params.updates.model || params.updates.effort) {
+      const saved = await service.get(jobId);
+      const runMode = patch.runMode ?? saved?.runMode;
+      try {
+        patch.model = this.chosenModel(
+          params.updates,
+          runMode === "thread_follow_up" || runMode === "workflow",
+          saved?.model,
+        );
+      } catch (error) {
+        return { success: false, error: (error as Error).message };
+      }
+    }
+
     if (params.updates.schedule) {
       try {
         patch.schedule = this.parseSchedule(params.updates.schedule);
@@ -416,6 +446,32 @@ export class CronTools {
       });
       return { success: false, error: result.error };
     }
+  }
+
+  /**
+   * The model an agent named for a schedule: undefined when it named none, null for "default".
+   * An effort alone changes the effort of the model already saved.
+   */
+  private chosenModel(
+    input: { model?: string; effort?: string },
+    keepsOwnModel: boolean,
+    saved?: DraftModel,
+  ): DraftModel | null | undefined {
+    const name = input.model?.trim();
+    const effort = input.effort?.trim() || undefined;
+    if (!name && !effort) return undefined;
+    if (keepsOwnModel) {
+      throw new Error(
+        "This schedule continues work that has its own model. Leave model and effort out, or use target new_task.",
+      );
+    }
+    if (name?.toLowerCase() === "default") {
+      if (effort)
+        throw new Error("The default model keeps its own effort. Name a model to set one.");
+      return null;
+    }
+    if (!name && !saved) throw new Error("Name the model that this effort is for.");
+    return findScheduledModel(name || `${saved!.providerType}/${saved!.modelKey}`, effort);
   }
 
   /**
@@ -833,6 +889,17 @@ export class CronTools {
               type: "boolean",
               description: 'Delete the task after it runs once (default: true for "once" type)',
             },
+            model: {
+              type: "string",
+              description:
+                'Model for every run of a new_task schedule, e.g. "provider/model-key". Set it only when the user asks for a model; otherwise runs use the default model. An unknown name returns the available ones.',
+            },
+            effort: {
+              type: "string",
+              enum: [...TASK_REASONING_EFFORTS],
+              description:
+                "Reasoning effort for that model. Set it only when the user asks for one.",
+            },
             delivery: {
               type: "object",
               description:
@@ -930,6 +997,12 @@ export class CronTools {
                   type: "string",
                   description: 'Required when updates.target is "task".',
                 },
+                model: {
+                  type: "string",
+                  description:
+                    'Change the model of every later run. "default" goes back to the default model.',
+                },
+                effort: { type: "string", enum: [...TASK_REASONING_EFFORTS] },
               },
             },
           },
@@ -958,6 +1031,8 @@ export class CronTools {
     };
     enabled?: boolean;
     deleteAfterRun?: boolean;
+    model?: string;
+    effort?: string;
     delivery?: {
       enabled: boolean;
       channelType?: string;
@@ -994,6 +1069,8 @@ export class CronTools {
       };
       target?: "new_task" | "current_thread" | "task";
       targetTaskId?: string;
+      model?: string;
+      effort?: string;
     };
   }): Promise<Any> {
     switch (input.action) {
@@ -1016,6 +1093,8 @@ export class CronTools {
           schedule: input.schedule,
           enabled: input.enabled,
           deleteAfterRun: input.deleteAfterRun,
+          model: input.model,
+          effort: input.effort,
           delivery: input.delivery,
         });
 

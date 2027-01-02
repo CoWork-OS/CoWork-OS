@@ -174,4 +174,19 @@ describe("cron IPC schemas", () => {
     expect(() => validateInput(CronRunModeSchema, "now")).toThrow();
     expect(validateInput(CronJobIdSchema, JOB_ID)).toBe(JOB_ID);
   });
+
+  it("accepts a model with its provider, and null only to clear a saved one", () => {
+    const model = { providerType: "anthropic", modelKey: "sonnet-5-6", reasoningEffort: "low" };
+    expect(validateInput(CronJobCreateSchema, editorPayload({ model })).model).toEqual(model);
+    expect(validateInput(CronJobPatchSchema, { model: null })).toEqual({ model: null });
+    expect(() => validateInput(CronJobCreateSchema, editorPayload({ model: null }))).toThrow();
+    for (const bad of [
+      { modelKey: "sonnet-5-6" },
+      { ...model, providerType: "nobody" },
+      { ...model, reasoningEffort: "enormous" },
+      { ...model, apiKey: "x" },
+    ]) {
+      expect(() => validateInput(CronJobPatchSchema, { model: bad })).toThrow();
+    }
+  });
 });

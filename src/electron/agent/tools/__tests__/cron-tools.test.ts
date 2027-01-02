@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CronService, setCronService } from "../../../cron";
+import { LLMProviderFactory } from "../../llm/provider-factory";
 import { CronTools } from "../cron-tools";
 import { TEMP_WORKSPACE_ID, type Workspace } from "../../../../shared/types";
 
@@ -463,5 +464,102 @@ describe("CronTools.schedule_create workspace behavior", () => {
       error: "Unsupported delivery channel type: twitch",
     });
     expect((await service.get(created.job!.id))?.delivery?.channelType).toBe("telegram");
+  });
+});
+
+describe("schedule_task model choice", () => {
+  const workspace: Workspace = {
+    id: "ws-1",
+    name: "Work",
+    path: "/work",
+    createdAt: 0,
+    permissions: { read: true, write: true, delete: false, network: true, shell: false },
+  };
+  const catalog: Record<string, Any[]> = {
+    openai: [
+      { key: "gpt-a", displayName: "GPT A", reasoningEfforts: ["low", "high"] },
+      { key: "shared", displayName: "Shared", reasoningEfforts: [] },
+    ],
+    openrouter: [
+      { key: "shared", displayName: "Shared", reasoningEfforts: [] },
+      { key: "lab/only", displayName: "Only", reasoningEfforts: [] },
+    ],
+  };
+  const schedule = { type: "interval" as const, every: "1h" };
+  let dir: string;
+  let service: CronService;
+  let tools: CronTools;
+
+  beforeEach(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-cron-model-test-"));
+    vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue({ providerType: "openai" } as Any);
+    vi.spyOn(LLMProviderFactory, "getAvailableProviders").mockReturnValue([
+      { type: "openai", name: "OpenAI", configured: true },
+      { type: "openrouter", name: "OpenRouter", configured: true },
+      { type: "gemini", name: "Gemini", configured: false },
+    ]);
+    vi.spyOn(LLMProviderFactory, "getProviderModelStatus").mockImplementation(
+      (settings) => ({ currentModel: "", models: catalog[settings.providerType] ?? [] }) as Any,
+    );
+    service = new CronService({
+      cronEnabled: true,
+      storePath: path.join(dir, "jobs.json"),
+      createTask: async () => ({ id: "task-1" }),
+      log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      nowMs: () => 1000,
+    });
+    setCronService(service);
+    await service.start();
+    tools = new CronTools(workspace, { logEvent: vi.fn() } as Any, "task-1");
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    setCronService(null);
+    await service.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const create = (input: Any) =>
+    tools.executeAction({ action: "create", name: "Digest", prompt: "Go", schedule, ...input });
+
+  it("saves the model it named, and shows it in the result", async () => {
+    const saved = await create({ model: "gpt a", effort: "high" });
+    expect(saved.job.model).toEqual({
+      providerType: "openai",
+      modelKey: "gpt-a",
+      reasoningEffort: "high",
+    });
+    expect((await create({})).job).not.toHaveProperty("model");
+    expect((await create({ model: "shared" })).job.model.providerType).toBe("openai");
+    expect((await create({ model: "openrouter/shared" })).job.model.providerType).toBe(
+      "openrouter",
+    );
+  });
+
+  it("refuses what would be ignored, and says what is available", async () => {
+    expect((await create({ model: "gpt-z" })).error).toContain("openai/gpt-a");
+    expect((await create({ model: "gpt-a", effort: "max" })).error).toContain("low, high");
+    expect((await create({ effort: "high" })).error).toContain("Name the model");
+    expect((await create({ model: "gpt-a", target: "current_thread" })).error).toContain(
+      "its own model",
+    );
+    expect(await service.list({ includeDisabled: true })).toHaveLength(0);
+  });
+
+  it("changes the model or only its effort, and goes back to the default", async () => {
+    const id = (await create({ model: "gpt-a" })).job.id;
+    const update = (updates: Any) => tools.executeAction({ action: "update", id, updates });
+    expect((await update({ effort: "low" })).job.model).toEqual({
+      providerType: "openai",
+      modelKey: "gpt-a",
+      reasoningEffort: "low",
+    });
+    expect((await update({ model: "lab/only" })).job.model).toEqual({
+      providerType: "openrouter",
+      modelKey: "lab/only",
+    });
+    expect((await update({ prompt: "Again" })).job.model.modelKey).toBe("lab/only");
+    expect((await update({ model: "default" })).job.model).toBeUndefined();
   });
 });

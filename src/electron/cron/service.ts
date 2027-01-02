@@ -1,4 +1,5 @@
 import { cronTaskResult } from "./task-result";
+import { draftModelConfig } from "../../shared/draft-model";
 import { RESPONSIBILITY_SIGNAL_ALREADY_ADMITTED } from "../../shared/bot-responsibility";
 /**
  * CronService - Manages scheduled task execution
@@ -101,6 +102,7 @@ interface CronServiceState {
       | "executeWorkflow"
       | "beforeExecuteJob"
       | "beforeDeliverJob"
+      | "modelProblem"
     >
   > & {
     nowMs: () => number;
@@ -123,6 +125,7 @@ interface CronServiceState {
     executeWorkflow?: CronServiceDeps["executeWorkflow"];
     beforeExecuteJob?: CronServiceDeps["beforeExecuteJob"];
     beforeDeliverJob?: CronServiceDeps["beforeDeliverJob"];
+    modelProblem?: CronServiceDeps["modelProblem"];
   };
   store: CronStoreFile | null;
   timer: ReturnType<typeof setTimeout> | null;
@@ -528,6 +531,7 @@ export class CronService {
         threadAutomation: input.threadAutomation,
         // Advanced options
         timeoutMs: input.timeoutMs,
+        ...(input.model ? { model: input.model } : {}),
         modelKey: input.modelKey,
         maxHistoryEntries: input.maxHistoryEntries,
         delivery: input.delivery,
@@ -639,6 +643,7 @@ export class CronService {
       if (patch.threadAutomation !== undefined) job.threadAutomation = patch.threadAutomation;
       // Apply patch - advanced options
       if (patch.timeoutMs !== undefined) job.timeoutMs = patch.timeoutMs;
+      if (patch.model !== undefined) job.model = patch.model ?? undefined;
       if (patch.modelKey !== undefined) job.modelKey = patch.modelKey;
       if (patch.maxHistoryEntries !== undefined) job.maxHistoryEntries = patch.maxHistoryEntries;
       if (patch.delivery !== undefined) job.delivery = patch.delivery;
@@ -1265,6 +1270,7 @@ export class CronService {
       let taskId: string | undefined;
       let status: CronJobStatus = "ok";
       let errorMsg: string | undefined;
+      let modelProblem: string | undefined;
       let skippedReason: "no-signal" | "future-paused" = "no-signal";
       let resultText: string | undefined;
       let outcomeDetail: string | undefined;
@@ -1328,6 +1334,10 @@ export class CronService {
               }
             : {}),
         };
+
+        if (job.model && (job.runMode ?? "new_task") === "new_task") {
+          modelProblem = deps.modelProblem?.(job.model);
+        }
 
         if (job.runMode === "workflow") {
           shouldPollTaskStatus = false;
@@ -1407,17 +1417,26 @@ export class CronService {
               }
             }
           }
+        } else if (modelProblem) {
+          // Never fall back to another model, and so another account, that nobody chose.
+          shouldPollTaskStatus = false;
+          status = "needs_user_action";
+          errorMsg = modelProblem;
         } else {
-          // Create a task with optional model override
           const result = await deps.createTask({
             jobId: job.id,
             title: job.taskTitle || `Scheduled: ${job.name}`,
             prompt: renderedPrompt,
             workspaceId: workspaceIdForRun,
             assignedAgentRoleId: job.assignedAgentRoleId,
-            modelKey: job.modelKey,
+            modelKey: job.model ? undefined : job.modelKey,
             allowUserInput: job.allowUserInput ?? false,
-            agentConfig: { ...agentConfig, scheduledJobId: job.id, scheduledRunAtMs: nowMs },
+            agentConfig: {
+              ...agentConfig,
+              ...draftModelConfig(job.model),
+              scheduledJobId: job.id,
+              scheduledRunAtMs: nowMs,
+            },
           });
 
           taskId = result.id;
@@ -1521,8 +1540,8 @@ export class CronService {
         job.maxHistoryEntries ?? deps.maxHistoryEntries,
       );
 
-      // Handle one-shot jobs
-      if (job.deleteAfterRun) {
+      // Handle one-shot jobs. One whose model couldn't run stays, so the person can fix and run it.
+      if (job.deleteAfterRun && !modelProblem) {
         const index = store.jobs.findIndex((j) => j.id === job.id);
         if (index !== -1) {
           store.jobs.splice(index, 1);

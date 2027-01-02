@@ -118,14 +118,25 @@ describe("the loopback server", () => {
     open.push(server);
     return server;
   };
-  const ask = async (server: ApprovalServer, method: string, params = {}, signal?: AbortSignal) => {
+  const ask = async (
+    server: ApprovalServer,
+    method: string,
+    params = {},
+    { signal, onText }: { signal?: AbortSignal; onText?: (text: string) => void } = {},
+  ) => {
     const response = await fetch(server.url, {
       method: "POST",
       headers: { authorization: `Bearer ${server.token}` },
       body: JSON.stringify({ jsonrpc: "2.0", id: 7, method, params }),
       signal,
     });
-    return { type: response.headers.get("content-type"), body: await response.text() };
+    let body = "";
+    const decoder = new TextDecoder();
+    for await (const chunk of response.body!) {
+      body += decoder.decode(chunk, { stream: true });
+      onText?.(body);
+    }
+    return { type: response.headers.get("content-type"), body };
   };
   const resultOf = (body: string) => {
     const data = body.split("\n").find((line) => line.startsWith("data: "));
@@ -186,15 +197,21 @@ describe("the loopback server", () => {
 
   it("keeps a long wait alive and ends it when the caller hangs up", async () => {
     let gone: AbortSignal | undefined;
+    // The tool answers only once the caller has seen three signs of life, however slow they are.
+    let enough = () => {};
+    const seen = new Promise<void>((resolve) => (enough = resolve));
+    const onText = (text: string) => {
+      if (text.split(": waiting").length > 3) enough();
+    };
     const call = vi.fn<StudioTurnTools["call"]>(async (_tool, _input, signal) => {
       gone = signal;
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await seen;
       return { ok: true, text: "A message" };
     });
     const server = await serve(crew(call));
     const wait = { name: "studio_wait", arguments: { seconds: 60 } };
-    const { body } = await ask(server, "tools/call", wait);
-    expect(body.match(/: waiting/g)!.length).toBeGreaterThan(2);
+    const { body } = await ask(server, "tools/call", wait, { onText });
+    expect(resultOf(body).content[0].text).toBe("A message");
     expect(gone?.aborted).toBe(false);
 
     call.mockImplementation(async (_tool, _input, signal) => {
@@ -203,7 +220,9 @@ describe("the loopback server", () => {
       return { ok: false, text: "Stopped" };
     });
     const caller = new AbortController();
-    const waiting = ask(server, "tools/call", wait, caller.signal).catch(() => "hung up");
+    const waiting = ask(server, "tools/call", wait, { signal: caller.signal }).catch(
+      () => "hung up",
+    );
     await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(2));
     caller.abort();
     expect(await waiting).toBe("hung up");

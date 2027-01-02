@@ -10,7 +10,12 @@ interface Reply {
 function send(
   server: ApprovalServer,
   body: unknown,
-  options: { method?: string; path?: string; headers?: Record<string, string> } = {},
+  options: {
+    method?: string;
+    path?: string;
+    headers?: Record<string, string>;
+    onText?: (text: string) => void;
+  } = {},
 ): Promise<Reply> {
   const url = new URL(server.url);
   return new Promise((resolve, reject) => {
@@ -24,7 +29,10 @@ function send(
       },
       (response) => {
         let text = "";
-        response.on("data", (chunk) => (text += chunk));
+        response.on("data", (chunk) => {
+          text += chunk;
+          options.onText?.(text);
+        });
         response.on("end", () => resolve({ status: response.statusCode ?? 0, body: text }));
       },
     );
@@ -78,14 +86,17 @@ describe("Claude Code approval server", () => {
   });
 
   it("keeps the connection alive while the person decides", async () => {
-    decide.mockImplementation(
-      () =>
-        new Promise((resolve) =>
-          setTimeout(() => resolve({ behavior: "deny", message: "no" }), 60),
-        ),
-    );
-    const reply = await send(server, call({ tool_name: "Bash", input: {} }));
-    expect(reply.body.match(/: waiting/g)!.length).toBeGreaterThan(2);
+    // The person answers only once the caller has seen three signs of life, however slow they are.
+    let enough = () => {};
+    const seen = new Promise<void>((resolve) => (enough = resolve));
+    const onText = (text: string) => {
+      if (text.split(": waiting").length > 3) enough();
+    };
+    decide.mockImplementation(async () => {
+      await seen;
+      return { behavior: "deny", message: "no" };
+    });
+    const reply = await send(server, call({ tool_name: "Bash", input: {} }), { onText });
     expect(decisionOf(reply)).toEqual({ behavior: "deny", message: "no" });
   });
 

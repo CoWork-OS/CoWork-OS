@@ -1,3 +1,4 @@
+import os from "os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLAUDE_CODE_RUNTIME_CONFIG } from "../../../shared/claude-code-runtime";
 import type { AgentConfig } from "../../../shared/types";
@@ -33,7 +34,7 @@ describe("a task that runs in the person's Claude Code", () => {
       task,
       workspace: {
         id: "ws",
-        path: "/repo",
+        path: os.tmpdir(),
         permissions: {
           read: true,
           write: true,

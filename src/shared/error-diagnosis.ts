@@ -27,6 +27,7 @@ export type ErrorCategory =
   | "approval_timeout"
   | "machine_unreachable"
   | "outcome_unknown"
+  | "folder_missing"
   | "unknown";
 
 export type ErrorNextStep =
@@ -193,6 +194,12 @@ const TEXT: Record<ErrorCategory, { title: string; detail: string; steps: ErrorN
     detail: "It may have gone through. Check whether it did before you try again.",
     steps: ["diagnostics"],
   },
+  folder_missing: {
+    title: "This session's folder isn't there",
+    detail:
+      "If you moved or renamed it, put it back, or start a new session in the new place. If it is on an external drive, connect the drive. Then try again.",
+    steps: ["retry"],
+  },
   unknown: {
     title: "Something went wrong",
     detail: "Try again. If it keeps failing, the diagnostics report shows what happened.",
@@ -220,6 +227,10 @@ const UNMET_CHECK_TEXT =
 /** The independent verifier's report when it was stopped (`VerificationRuntime`). */
 const VERIFIER_TIMEOUT_TEXT = /^independent verification did not complete: the verifier timed out/i;
 
+/** The project's folder was moved, renamed or deleted (`assertProjectFolderExists`). */
+const MISSING_FOLDER_TEXT =
+  /^this session's folder (?:isn't there any more|is now a file): (.+?)\. (?:If you moved|Put the folder)/i;
+
 /**
  * Time and step limits that CoWork sets itself, and its own checks, by the words the code starts
  * these errors with. Only a known start counts, because the model provider's time-outs also say
@@ -227,6 +238,7 @@ const VERIFIER_TIMEOUT_TEXT = /^independent verification did not complete: the v
  */
 const OWN_ERROR_TEXT: ReadonlyArray<readonly [RegExp, ErrorCategory]> = [
   [VERIFIER_TIMEOUT_TEXT, "check_timeout"],
+  [MISSING_FOLDER_TEXT, "folder_missing"],
   // A check command without an exit code, or one that threw, was cut off. With an exit code it
   // finished, and "timed out" is then the command's own output.
   [
@@ -283,6 +295,8 @@ export function failureReasonForDisplay(message: string): string {
   const text = message.trim();
   // The diagnosis says all of this in plainer words.
   if (VERIFIER_TIMEOUT_TEXT.test(text)) return "";
+  const folder = MISSING_FOLDER_TEXT.exec(text)?.[1];
+  if (folder) return folder;
   const internal = UNMET_CHECK_TEXT.exec(text);
   if (!internal) return text;
   const steps = /^\s+-\s+([\s\S]+)$/.exec(text.slice(internal[0].length))?.[1]?.trim();

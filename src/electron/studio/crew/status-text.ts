@@ -311,12 +311,14 @@ export function jobText(
   log: { log: string } | { problem: string },
 ): string {
   const sync = job.sync;
+  const picked = pickedFrames(job);
+  const wanted = picked ? `${Math.max(picked.done, sync.same)} finished` : sync.total;
   const back =
     sync.state === "none"
       ? notCopiedText(job)
       : sync.state === "verified"
         ? `All ${sync.total} frames are on the director's computer and identical.`
-        : `On the director's computer: ${sync.same} of ${sync.total} frames, ${sync.state}${sync.error ? ` (${oneLine(sync.error, 200)})` : ""}.`;
+        : `On the director's computer: ${sync.same} of ${wanted} frames, ${sync.state}${sync.error ? ` (${oneLine(sync.error, 200)})` : ""}.`;
   const lines = [
     jobLine(job, handles).slice(2),
     ...(job.endedAt

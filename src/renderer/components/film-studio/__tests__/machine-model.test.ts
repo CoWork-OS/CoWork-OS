@@ -319,4 +319,26 @@ describe("the frames of a job", () => {
     expect(jobFramesText({ frames, framesDone: 3, state: "failed" })).toBe("3 / 126");
     expect(jobFramesText({ state: "finished" })).toBe("");
   });
+
+  it("is no fraction either while a job draws frames far apart", () => {
+    const wide = { remoteDir: "frames/full1", start: 3515, end: 14697 };
+    const picks = { frames: wide, framesDone: 7, scattered: true };
+    expect(jobFramesText({ ...picks, state: "running" })).toBe("7 in 3515–14697");
+    const sync = { state: "partial" as const, same: 5, total: 11_183, conflicts: [], at: 1 };
+    const text = (change: Partial<StudioJob>) =>
+      describeSync({ ...picks, state: "running", sync, ...change })?.text;
+    expect(text({})).toBe("5 of 7 finished frames are here and identical");
+    expect(text({ sync: { ...sync, state: "copying" } })).toBe(
+      "Bringing frames back, 5 of 7 finished ones are here",
+    );
+    const all = { ...sync, same: 7 };
+    expect(text({ sync: all })).toBe("All 7 finished frames are here and identical");
+    // Its end says as much as the distance between the frames.
+    expect(text({ sync: all, state: "finished", scattered: undefined })).toBe(
+      "All 7 finished frames are here and identical",
+    );
+    expect(text({ sync: all, scattered: undefined })).toBe(
+      "7 of 11,183 frames are here and identical",
+    );
+  });
 });

@@ -322,7 +322,10 @@ function RenderActions({
   const prepares = unstarted && onPrepare !== undefined;
   const sent = job.sendCode || job.upload.length > 0;
   const conflicts = job.sync.conflicts;
-  const missing = total !== null && job.framesDone !== undefined && job.framesDone < total;
+  const picked = pickedFrames(job);
+  const missing =
+    total !== null && !picked && job.framesDone !== undefined && job.framesDone < total;
+  const rest = job.sync.same > 0 && !(picked && job.sync.same >= picked.done);
   const repeating = actions.isPending(keys.again);
   const runAgain = async () => {
     const answer = await actions.request(keys.again, "jobs.again", ids);
@@ -366,7 +369,7 @@ function RenderActions({
             pending={actions.isPending(keys.sync)}
             onClick={() => bringBack(false)}
           >
-            {job.sync.same > 0 ? "Bring back the rest" : "Bring frames back"}
+            {rest ? "Bring back the rest" : "Bring frames back"}
           </Button>
         )}
         {conflicts.length > 0 && !machineGone && (

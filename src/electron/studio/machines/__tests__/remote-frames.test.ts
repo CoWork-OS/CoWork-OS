@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  areScattered,
   clearEmptyFrames,
   listRemoteFrames,
   secondsPerFrame,
@@ -198,6 +199,20 @@ describe("frames on a machine", () => {
       box.exists(`home/cowork/film/out/s 1/${name}.exr`),
     );
     expect(left).toEqual(["0002", "0003", "0004"]);
+  });
+});
+
+describe("frames far apart", () => {
+  const at = (...frames: number[]) => frames.map((frame) => ({ frame }));
+
+  it("are those of a job for some frames, not of one that draws a whole range", () => {
+    expect(areScattered(at(3515, 5000, 6200, 7800, 9000, 11000, 14697))).toBe(true);
+    expect(areScattered(at(250, 125, 165))).toBe(true);
+    expect(areScattered(at())).toBe(false);
+    expect(areScattered(at(3515))).toBe(false);
+    // Eight workers in turn, and two cards with a half each.
+    expect(areScattered(at(1, 9, 17, 25, 2, 10, 18, 26))).toBe(false);
+    expect(areScattered(at(1, 2, 3, 5000, 5001, 5002))).toBe(false);
   });
 });
 

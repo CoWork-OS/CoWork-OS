@@ -214,6 +214,19 @@ export function secondsPerFrame(frames: readonly RemoteFrame[]): number | undefi
   return (ages[ages.length - 1] - ages[0]) / (ages.length - 1);
 }
 
+/** Workers that take frames in turn leave shorter gaps between those that are done. */
+const WIDE_GAP = 16;
+
+/**
+ * Whether most frames lie far apart. A job for a whole range soon has frames beside one another,
+ * also when several cards draw a part of it each.
+ */
+export function areScattered(frames: readonly Pick<RemoteFrame, "frame">[]): boolean {
+  const numbers = frames.map(({ frame }) => frame).sort((a, b) => a - b);
+  const wide = numbers.filter((number, i) => i > 0 && number - numbers[i - 1] > WIDE_GAP);
+  return wide.length > 0 && wide.length > (numbers.length - 1) / 2;
+}
+
 const SLOWER_TIMES = 3;
 /** Below this, a slower frame costs nobody anything. */
 const SLOWER_SECONDS = 10;

@@ -551,6 +551,8 @@ export interface StudioJob {
   costUsd?: number;
   framesDone?: number;
   newestFrame?: number;
+  /** Its frames so far lie far apart, as of a job that draws only some frames of its range. */
+  scattered?: boolean;
   /** It draws much slower than it did before: seconds per frame then and now. */
   slower?: { before: number; now: number };
   /** The machine still draws it, but no new frame came for much longer than usual. */
@@ -767,14 +769,15 @@ export interface StudioRentalTask {
 }
 
 /**
- * A finished job with only some frames of its range. Only the first and the last frame are known, so
- * a job for frames 125, 165 and 250 looks like one that stopped early; its command ended well.
+ * A job with only some frames of its range. Only the first and the last frame are known, so a job
+ * for frames 125, 165 and 250 looks like one that stopped early. It is none when its command ended
+ * well, or when its frames lie far apart.
  */
 export function pickedFrames(
-  job: Pick<StudioJob, "frames" | "framesDone" | "state">,
+  job: Pick<StudioJob, "frames" | "framesDone" | "state" | "scattered">,
 ): { done: number; start: number; end: number } | undefined {
   const { frames, framesDone: done } = job;
-  if (job.state !== "finished" || !frames || !done) return undefined;
+  if ((job.state !== "finished" && !job.scattered) || !frames || !done) return undefined;
   return done < frames.end - frames.start + 1
     ? { done, start: frames.start, end: frames.end }
     : undefined;

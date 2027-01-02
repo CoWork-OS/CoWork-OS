@@ -572,7 +572,7 @@ describe("a render", () => {
         onToggle={noop}
       />,
     );
-    expect(words(html)).toContain("The machine is gone; 40 of 144 frames are here");
+    expect(words(html)).toContain("The machine is gone; 40 of 48 finished frames are here");
     expect(words(html)).not.toMatch(/Bring|Draw what|Run it again|Fetching/);
   });
 

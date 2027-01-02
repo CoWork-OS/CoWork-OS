@@ -31,6 +31,19 @@ describe("the frames of a job that is over", () => {
     expect(jobEndNotice(job({ state: "failed" })).body).toContain("3 of 126 frames are done.");
     expect(jobFramesText(job({ state: "running" }))).toBe("3/126 frames");
   });
+
+  it("names no fraction of the range for a job whose frames lie far apart", () => {
+    expect(jobFramesText(job({ state: "running", scattered: true }))).toBe(
+      "3 of the frames 125-250",
+    );
+    expect(jobEndNotice(job({ state: "stopped", scattered: true })).body).toBe(
+      'The render "s3 picks" on Lambda 1 was stopped. 3 of the frames 125 to 250 are there.',
+    );
+    const sync = { state: "partial" as const, same: 3, total: 126, conflicts: [] };
+    expect(jobText(job({ sync, startedAt: 1 }), new Map(), { log: "" })).toContain(
+      "On the director's computer: 3 of 3 finished frames, partial.",
+    );
+  });
 });
 
 describe("frames that are not on the director's computer", () => {

@@ -169,7 +169,7 @@ export function FramePicture({
   shotId: string;
   /** Null draws an empty frame. */
   frame: number | null;
-  /** A version to show instead of a frame, for a shot without frames. */
+  /** A version to show instead of a frame. */
   cut?: StudioCut;
   version?: string | number;
   width?: number;

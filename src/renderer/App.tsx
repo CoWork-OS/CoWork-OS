@@ -10,6 +10,7 @@ import {
 import { OPEN_TERMINAL_TAB_EVENT, type OpenTerminalTabRequest } from "./utils/code-block-runs";
 import { SessionFolderContext, getSessionFolderState } from "./utils/preview-files";
 import { OPEN_CREW_EVENT } from "./utils/open-crew";
+import { inputNoticeText } from "./utils/input-request-visibility";
 import { OPEN_SESSION_EVENT, type OpenSessionRequest } from "./utils/session-links";
 import type { TerminalTabFocusRequest } from "./components/TerminalTabsDock";
 import { requestBotMemoryContext } from "./components/memory/memory-hub-focus";
@@ -5969,10 +5970,9 @@ export function App() {
             ? "Input needed"
             : "Action needed";
         const title = task?.title ? `${baseTitle} · ${task.title}` : baseTitle;
-        const requestQuestion =
-          isInputRequest && Array.isArray(event.payload?.request?.questions)
-            ? event.payload.request.questions[0]?.question
-            : undefined;
+        const requestQuestion = isInputRequest
+          ? inputNoticeText(event.payload?.request)
+          : undefined;
         const message =
           (isApproval
             ? event.payload?.approval?.description

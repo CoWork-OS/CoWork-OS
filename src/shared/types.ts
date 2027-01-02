@@ -5926,6 +5926,11 @@ export interface RequestUserInputQuestion {
    */
   rentalCard?: import("./approval-rental-card").ApprovalRentalCard;
   /**
+   * An approval that counts as a no when nobody answers for this long after it was asked. Set only
+   * by the main process, which does the counting; here it is for the person to see.
+   */
+  lapsesAfterMs?: number;
+  /**
    * The integration a "connect" card asks the person to sign in to. Set only by the main
    * process (src/shared/connector-connect.ts); the server connecting answers the card.
    */

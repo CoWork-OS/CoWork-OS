@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { ASSISTANT_APPROVAL_QUESTION_ID } from "../../../shared/approval-draft-presentation";
 import type { InputRequest, Task } from "../../../shared/types";
-import { isPlainApprovalCard, showsInputRequest } from "../input-request-visibility";
+import {
+  inputNoticeText,
+  isPlainApprovalCard,
+  showsInputRequest,
+} from "../input-request-visibility";
 
 const tasks = [
   { id: "main" },
@@ -43,4 +47,20 @@ it("tells an approval that explains itself from one with a card of its own", () 
     const questions = [{ ...approval.questions[0], ...card }] as InputRequest["questions"];
     expect(isPlainApprovalCard({ ...approval, questions })).toBe(false);
   }
+});
+
+describe("the notice of a request", () => {
+  const ask = (lapsesAfterMs?: number) => ({
+    questions: [
+      { id: "approval_decision", header: "", question: "Run rm?", options: [], lapsesAfterMs },
+    ],
+  });
+
+  it("begins with the deadline when there is one", () => {
+    expect(inputNoticeText(ask(900_000))).toBe(
+      "Without an answer within 15 minutes this counts as a no. Run rm?",
+    );
+    expect(inputNoticeText(ask())).toBe("Run rm?");
+    expect(inputNoticeText(undefined)).toBeUndefined();
+  });
 });

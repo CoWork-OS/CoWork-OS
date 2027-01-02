@@ -7,7 +7,12 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { StudioSeat } from "../../../shared/studio";
 import type { InputRequest, InputRequestResponse, Task } from "../../../shared/types";
-import { isPermissionCard, showsInputRequest } from "../../utils/input-request-visibility";
+import {
+  isPermissionCard,
+  lapsesAt,
+  showsInputRequest,
+} from "../../utils/input-request-visibility";
+import { useStudioNow } from "../../state/film-studio-store";
 import { InputRequestCard } from "../MainContent/InputRequestCard";
 import { AgentName, Button, IconButton, RelativeTime } from "./primitives";
 
@@ -70,6 +75,7 @@ export function AgentRequests({
           {isPermissionCard(request) ? "asks for your permission" : "asks you"}
         </p>
         <RelativeTime at={request.requestedAt} />
+        <Deadline at={lapsesAt(request)} />
         <span className="fs-requests-actions">
           {waiting.length > 1 && (
             <>
@@ -96,6 +102,20 @@ export function AgentRequests({
         onOpenIntegrations={onOpenIntegrations}
       />
     </section>
+  );
+}
+
+/** An agent in Full access goes on without the step when nobody answers, and waits until then. */
+function Deadline({ at }: { at: number | null }) {
+  const now = useStudioNow(10_000);
+  if (at === null) return null;
+  const minutes = Math.ceil((at - now) / 60_000);
+  return (
+    <span className="fs-requests-deadline fs-num">
+      {minutes > 1
+        ? `Counts as a no in ${minutes} min. The agent waits until then.`
+        : "Counts as a no within a minute."}
+    </span>
   );
 }
 

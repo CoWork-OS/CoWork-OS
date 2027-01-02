@@ -99,6 +99,15 @@ describe("AgentRequests", () => {
     expect(text).not.toContain("1 of");
   });
 
+  it("says when an unanswered permission counts as a no", () => {
+    const asked = permission("p", "task-opus", STUDIO_NOW - 4 * 60_000);
+    asked.questions[0].lapsesAfterMs = 15 * 60_000;
+    expect(words(draw([asked]))).toContain("Counts as a no in 11 min.");
+    asked.requestedAt = STUDIO_NOW - 14.5 * 60_000;
+    expect(words(draw([asked]))).toContain("Counts as a no within a minute.");
+    expect(words(draw([permission("p", "task-opus")]))).not.toContain("Counts as a no");
+  });
+
   it("shows one of several at a time", () => {
     const text = words(draw([permission("p", "task-light", 20), question("q", "task-opus", 10)]));
     expect(text).toContain("@opus asks you");

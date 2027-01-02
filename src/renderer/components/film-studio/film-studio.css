@@ -1449,6 +1449,12 @@ html:root .film-studio .fs-requests > header > time {
   font-size: var(--fs-text-s);
 }
 
+html:root .film-studio .fs-requests-deadline {
+  min-width: 0;
+  color: var(--fs-attention);
+  font-size: var(--fs-text-s);
+}
+
 html:root .film-studio .fs-requests-actions {
   display: flex;
   flex-shrink: 0;

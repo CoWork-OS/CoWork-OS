@@ -32,6 +32,22 @@ export function isPlainApprovalCard(request: InputRequest): boolean {
   );
 }
 
+/** When an unanswered permission counts as a no; null when the usual long wait holds. */
+export function lapsesAt(request: Pick<InputRequest, "questions" | "requestedAt">): number | null {
+  const after = request.questions?.[0]?.lapsesAfterMs;
+  return after ? request.requestedAt + after : null;
+}
+
+/** The text of an "Input needed" notice, with the deadline first: a long question is cut. */
+export function inputNoticeText(
+  request: Partial<Pick<InputRequest, "questions">> | undefined,
+): string | undefined {
+  const question = request?.questions?.[0];
+  if (!question?.lapsesAfterMs) return question?.question;
+  const minutes = Math.round(question.lapsesAfterMs / 60_000);
+  return `Without an answer within ${minutes} minutes this counts as a no. ${question.question}`;
+}
+
 /** Whether a task's chat shows this request: its own, a team lane's, or a helper's permission card. */
 export function showsInputRequest(request: InputRequest, taskId: string, tasks: Task[]): boolean {
   if (request.taskId === taskId) return true;

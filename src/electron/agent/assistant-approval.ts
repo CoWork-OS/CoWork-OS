@@ -331,6 +331,8 @@ export function buildAssistantApprovalRequest(
     : (approvalActionCardFromDetails(detailsRecord) ?? approvalEmailCardFromDetails(detailsRecord));
   const appCard = requiresExactWriteReview ? undefined : approvalAppCard(details);
   const rentalCard = requiresExactWriteReview ? undefined : approvalRentalCard(details);
+  // `requestApproval` in daemon.ts takes this from its caller's options only.
+  const lapsesAfterMs = detailsRecord?.answerWithinMs;
   const operation =
     APPROVAL_OPERATION_NOUNS[approvalType] ??
     (normalizeText(approvalType, 80).replace(/_/g, " ") || "operation");
@@ -393,6 +395,7 @@ export function buildAssistantApprovalRequest(
         ...(actionCard ? { actionCard } : {}),
         ...(appCard ? { appCard } : {}),
         ...(rentalCard ? { rentalCard } : {}),
+        ...(typeof lapsesAfterMs === "number" ? { lapsesAfterMs } : {}),
         options,
       },
     ],

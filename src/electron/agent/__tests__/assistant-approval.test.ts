@@ -482,6 +482,16 @@ describe("calendar action cards", () => {
   });
 });
 
+describe("an approval that lapses", () => {
+  const question = (details: Record<string, unknown>) =>
+    buildAssistantApprovalRequest("run_command", "Run a command?", details).questions[0];
+
+  it("tells the card how long it waits, and nothing when it waits as usual", () => {
+    expect(question({ command: "ls", answerWithinMs: 900_000 }).lapsesAfterMs).toBe(900_000);
+    expect(question({ command: "ls" })).not.toHaveProperty("lapsesAfterMs");
+  });
+});
+
 describe("app cards", () => {
   const card = (details: Record<string, unknown>) =>
     buildAssistantApprovalRequest("computer_use", "Open TextEdit on this computer?", details)

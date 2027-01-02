@@ -526,8 +526,8 @@ export class StudioSessions implements SessionPort {
     }
   }
 
-  tellTurn(taskId: string, text: string): Promise<boolean> | null {
-    return this.deps.daemon.tellRunningTurn(taskId, text);
+  tellTurn(taskId: string, text: string, onlyIfItWaits = false): Promise<boolean> | null {
+    return this.deps.daemon.tellRunningTurn(taskId, text, onlyIfItWaits);
   }
 
   messageWaits(taskId: string): boolean {

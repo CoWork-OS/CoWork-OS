@@ -118,6 +118,10 @@ export function machineOpenedText(machineName: string): string {
   return `The GPU machine "${oneLine(machineName, 60)}" is ready and open to the crew now. The Studio status shows it and when it ends. Before you prepare or start anything on it, look at what the others reserved and reserve your own part. If you have no work for it, end your turn without an answer.`;
 }
 
+/** For a turn that is done but for a command of its own that still runs in the background. */
+export const WAITING_NOTE =
+  "From CoWork OS Studio: a message from the crew waits for you. Call studio_inbox now and deal with it. Your background commands go on meanwhile, and you still hear when they end.";
+
 function stableId(text: string): string {
   const hex = digest(text);
   return [

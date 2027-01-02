@@ -93,6 +93,8 @@ export function createCrew(overrides: Partial<CrewDeps> = {}) {
   const told: Array<{ taskId: string; text: string; read: (read: boolean) => void }> = [];
   /** Sessions whose program takes no message during a turn. */
   const deaf = new Set<string>();
+  /** Sessions whose turn only waits for its own background commands. */
+  const waitingTurns = new Set<string>();
   // Pending and running sessions both look busy, but only a real start leaves a receipt.
   const linkSession = async (input: Parameters<SessionPort["create"]>[0]) => {
     input.permit?.spend(input.seatId);
@@ -125,8 +127,10 @@ export function createCrew(overrides: Partial<CrewDeps> = {}) {
     async stop(taskId) {
       states.set(taskId, "stopped");
     },
-    tellTurn: (taskId, text) =>
-      deaf.has(taskId) ? null : new Promise((read) => void told.push({ taskId, text, read })),
+    tellTurn: (taskId, text, onlyIfItWaits) =>
+      deaf.has(taskId) || (onlyIfItWaits && !waitingTurns.has(taskId))
+        ? null
+        : new Promise((read) => void told.push({ taskId, text, read })),
     messageWaits: (taskId) => queued.has(taskId),
     onChanged(listener) {
       listeners.add(listener);
@@ -293,6 +297,7 @@ export function createCrew(overrides: Partial<CrewDeps> = {}) {
     woken,
     told,
     deaf,
+    waitingTurns,
     turns,
     cuts,
     started,

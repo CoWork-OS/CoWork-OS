@@ -9818,8 +9818,9 @@ export class AgentDaemon extends EventEmitter {
   }
 
   /** See `TaskExecutor.tellOutsideTurn`. Null also when nothing runs in this task. */
-  tellRunningTurn(taskId: string, text: string): Promise<boolean> | null {
-    return this.activeTasks.get(taskId)?.executor.tellOutsideTurn(text) ?? null;
+  tellRunningTurn(taskId: string, text: string, onlyIfItWaits = false): Promise<boolean> | null {
+    const executor = this.activeTasks.get(taskId)?.executor;
+    return executor?.tellOutsideTurn(text, onlyIfItWaits) ?? null;
   }
 
   /** Whether the running turn of this task takes a queued message at its next step. */

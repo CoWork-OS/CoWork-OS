@@ -521,6 +521,7 @@ function DecisionPromptCard({
       ? [
           activeQuestion.preview?.why ?? "",
           /\bnetwork\b/i.test(activeQuestion.question) ? "May use the network" : "",
+          /\bno OS sandbox\b/i.test(activeQuestion.question) ? "Runs without a sandbox" : "",
           /\bin the background\b/i.test(activeQuestion.question) ? "Keeps running" : "",
         ]
           .filter(Boolean)

@@ -299,6 +299,9 @@ function shouldUsePersistentShell(command: string): boolean {
   );
 }
 
+const UNSANDBOXED_APPROVAL_TEXT =
+  "This computer has no OS sandbox for shell commands, so this command would run with your full user permissions, outside the workspace limits. Approve only if you trust it.";
+
 function shouldSandboxShellCommand(input: {
   persistentShellAllowed: boolean;
   requireSandboxForShell: boolean;
@@ -951,6 +954,62 @@ export class ShellTools {
     return canEnableSubprocessNetwork(this.workspace.permissions, policies, invocationApproved);
   }
 
+  /** Whether policy lets the user approve one command to run without an OS sandbox. */
+  private canAskToRunUnsandboxed(policies: AdminPolicies): boolean {
+    return (
+      !policies.runtime.requireSandboxForShell && policies.runtime.allowUnsandboxedShell === true
+    );
+  }
+
+  /** Whether a command must go through `acquireCommandSandbox` before it may run. */
+  private needsCommandSandbox(
+    command: string,
+    policies: AdminPolicies,
+    networkApproved: boolean,
+  ): boolean {
+    return (
+      this.workspace.permissions.sandboxType === "space" ||
+      shouldSandboxShellCommand({
+        persistentShellAllowed: shouldUsePersistentShell(command),
+        requireSandboxForShell: policies.runtime.requireSandboxForShell,
+        accessSandboxMode: this.workspace.permissions.accessSandboxMode,
+        accessApprovalPolicy: this.workspace.permissions.accessApprovalPolicy,
+        hasScopedAccessRules:
+          hasEffectiveFilesystemScope(this.workspace.path, this.workspace.permissions) ||
+          (this.workspace.permissions.accessDomainRules?.length || 0) > 0,
+      }) ||
+      !this.shouldAllowShellNetwork(policies, networkApproved)
+    );
+  }
+
+  /**
+   * Whether `acquireCommandSandbox` would ask to run this command without a sandbox. Known
+   * before the command's own approval, one card can say both things and be answered once.
+   */
+  private async willAskToRunUnsandboxed(
+    command: string,
+    policies: AdminPolicies,
+  ): Promise<boolean> {
+    if (
+      !this.canAskToRunUnsandboxed(policies) ||
+      this.allowUnsandboxedShellFallback(policies) ||
+      !this.shouldAllowShellNetwork(policies, true) ||
+      !this.needsCommandSandbox(command, policies, true)
+    )
+      return false;
+    try {
+      const sandbox = await createSandbox(
+        this.workspace,
+        this.workspace.permissions.sandboxType || "auto",
+      );
+      await sandbox.cleanup();
+      return sandbox.type === "none";
+    } catch {
+      // The command meets the same error when it gets its sandbox, and reports it there.
+      return false;
+    }
+  }
+
   /**
    * The OS sandbox a shell command must run in. Returns null when policy lets
    * the command run without one (the caller then spawns it directly) and throws
@@ -965,6 +1024,7 @@ export class ShellTools {
       signal?: AbortSignal;
       background?: boolean;
       networkApproved: boolean;
+      unsandboxedApproved?: boolean;
     },
   ): Promise<ISandbox | null> {
     const sandbox = await createSandbox(
@@ -1004,24 +1064,24 @@ export class ShellTools {
         // every command. The prompt cannot be auto-approved, bundled or answered by a
         // "never ask" profile (that denies, failing closed).
         const unsandboxedApprovalAllowed =
-          sandbox.type === "none" &&
-          !policies.runtime.requireSandboxForShell &&
-          policies.runtime.allowUnsandboxedShell === true;
+          sandbox.type === "none" && this.canAskToRunUnsandboxed(policies);
         if (unsandboxedApprovalAllowed) {
-          const approvedUnsandboxed = await this.daemon.requestApproval(
-            this.taskId,
-            "run_command",
-            "This computer has no OS sandbox for shell commands, so this command would run with your full user permissions, outside the workspace limits. Approve only if you trust it.",
-            {
-              command,
-              cwd: options.cwd,
-              ...(options.background ? { background: true } : { timeout: options.timeout }),
-              approvalPreview: { label: "Command", text: command },
-              unsandboxed: true,
-              reason: "no_os_sandbox_available",
-            },
-            { allowAutoApprove: false, requireExplicitApproval: true, signal: options.signal },
-          );
+          const approvedUnsandboxed =
+            options.unsandboxedApproved === true ||
+            (await this.daemon.requestApproval(
+              this.taskId,
+              "run_command",
+              UNSANDBOXED_APPROVAL_TEXT,
+              {
+                command,
+                cwd: options.cwd,
+                ...(options.background ? { background: true } : { timeout: options.timeout }),
+                approvalPreview: { label: "Command", text: command },
+                unsandboxed: true,
+                reason: "no_os_sandbox_available",
+              },
+              { allowAutoApprove: false, requireExplicitApproval: true, signal: options.signal },
+            ));
           if (approvedUnsandboxed) {
             this.daemon.logEvent(this.taskId, "shell_sandbox_bypassed", {
               command,
@@ -1106,6 +1166,7 @@ export class ShellTools {
       signal?: AbortSignal;
       beforeEffect: () => Promise<void>;
       networkApproved: boolean;
+      unsandboxedApproved: boolean;
     },
   ): Promise<{
     success: boolean;
@@ -1509,11 +1570,8 @@ export class ShellTools {
     const manager = getBackgroundProcessManager();
     // Refuse before asking anyone to approve a command that could not start.
     manager.assertCanStart(this.taskId);
-    const { cwd, policies, beforeEffect, networkApproved } = await this.authorizeCommand(
-      command,
-      options,
-      true,
-    );
+    const { cwd, policies, beforeEffect, networkApproved, unsandboxedApproved } =
+      await this.authorizeCommand(command, options, true);
     // Authorize the original spelling (including deny rules) before normalizing it.
     if (process.platform !== "win32") command = trailingBackgroundCommand(command) ?? command;
     manager.assertCanStart(this.taskId);
@@ -1521,15 +1579,6 @@ export class ShellTools {
       throw new Error("Command execution cancelled after approval expired");
     }
 
-    const shouldSandboxCommand = shouldSandboxShellCommand({
-      persistentShellAllowed: shouldUsePersistentShell(command),
-      requireSandboxForShell: policies.runtime.requireSandboxForShell,
-      accessSandboxMode: this.workspace.permissions.accessSandboxMode,
-      accessApprovalPolicy: this.workspace.permissions.accessApprovalPolicy,
-      hasScopedAccessRules:
-        hasEffectiveFilesystemScope(this.workspace.path, this.workspace.permissions) ||
-        (this.workspace.permissions.accessDomainRules?.length || 0) > 0,
-    });
     const started: { processId?: string } = {};
     const onListenerViolation = (violation: LoopbackListenerViolation) => {
       if (!started.processId) return;
@@ -1541,17 +1590,14 @@ export class ShellTools {
         .catch(() => undefined);
     };
     let launch: BackgroundProcessLaunch | null = null;
-    if (
-      this.workspace.permissions.sandboxType === "space" ||
-      shouldSandboxCommand ||
-      !this.shouldAllowShellNetwork(policies, networkApproved)
-    ) {
+    if (this.needsCommandSandbox(command, policies, networkApproved)) {
       const sandbox = await this.acquireCommandSandbox(command, {
         cwd,
         policies,
         signal: options?.signal,
         background: true,
         networkApproved,
+        unsandboxedApproved,
       });
       if (sandbox) {
         try {
@@ -1840,10 +1886,8 @@ export class ShellTools {
       verifyShellContext?: () => Promise<void>;
     },
   ): Promise<RunCommandResult> {
-    const { cwd, policies, beforeEffect, networkApproved } = await this.authorizeCommand(
-      command,
-      options,
-    );
+    const { cwd, policies, beforeEffect, networkApproved, unsandboxedApproved } =
+      await this.authorizeCommand(command, options);
     const workbooks = await snapshotWorkbooks(command, cwd, [cwd, this.workspace.path]);
     const stopTracking = await this.trackCommandFiles(command, cwd);
     try {
@@ -1853,6 +1897,7 @@ export class ShellTools {
         policies,
         beforeEffect,
         networkApproved,
+        unsandboxedApproved,
         options,
       );
       const hinted = withTimeoutHint(
@@ -1961,6 +2006,7 @@ export class ShellTools {
     policies: AdminPolicies;
     beforeEffect: () => Promise<void>;
     networkApproved: boolean;
+    unsandboxedApproved: boolean;
   }> {
     const approvedScope = this.getShellAccessScopeFingerprint(this.workspace);
     if (options?.signal?.aborted) {
@@ -2106,9 +2152,18 @@ export class ShellTools {
     const backgroundNotice = background
       ? " It keeps running in the background until it is stopped or the task is cancelled."
       : "";
-    const approvalDescription = networkRequiresApproval
+    // Only the approval below that a person must answer, every time, can also carry this consent.
+    const asksUnsandboxed =
+      networkRequiresApproval && (await this.willAskToRunUnsandboxed(command, policies));
+    const unsandboxedDetails = asksUnsandboxed
+      ? { unsandboxed: true, reason: "no_os_sandbox_available" }
+      : {};
+    const networkDescription = networkRequiresApproval
       ? "Approve this shell command and its potential network access for this invocation. Shell scripts can access the network even when the command text does not show it."
       : "Review the shell command below before approving.";
+    const approvalDescription = asksUnsandboxed
+      ? `${networkDescription} ${UNSANDBOXED_APPROVAL_TEXT}`
+      : networkDescription;
 
     if (typedAuthorizationAvailable) {
       // The daemon is the single execution authority.  In-scope commands are
@@ -2126,6 +2181,7 @@ export class ShellTools {
           approvalMode,
           bundleScope: bundleEligible ? "safe_commands_in_this_task" : undefined,
           network: networkCommand || networkRequiresApproval,
+          ...unsandboxedDetails,
           // The card shows exactly what will run, so the user can review it before approving.
           approvalPreview: { label: "Command", text: command },
         },
@@ -2200,6 +2256,7 @@ export class ShellTools {
             approvalMode,
             bundleScope: bundleEligible ? "safe_commands_in_this_task" : undefined,
             network: networkCommand || networkRequiresApproval,
+            ...unsandboxedDetails,
             approvalPreview: { label: "Command", text: command },
           },
           {
@@ -2259,7 +2316,13 @@ export class ShellTools {
       ...(background ? { background: true } : {}),
     });
     // This grant is local to this admitted invocation, never stored on the tool instance.
-    return { cwd, policies, beforeEffect, networkApproved: networkRequiresApproval };
+    return {
+      cwd,
+      policies,
+      beforeEffect,
+      networkApproved: networkRequiresApproval,
+      unsandboxedApproved: asksUnsandboxed,
+    };
   }
 
   private async runAuthorizedCommand(
@@ -2268,6 +2331,7 @@ export class ShellTools {
     policies: AdminPolicies,
     beforeEffect: () => Promise<void>,
     networkApproved: boolean,
+    unsandboxedApproved: boolean,
     options?: {
       timeout?: number;
       env?: Record<string, string>;
@@ -2309,20 +2373,7 @@ export class ShellTools {
     const promptPrefix = dirName ? `$ ${dirName} % ` : `$ `;
     const timeout = Math.min(options?.timeout || DEFAULT_TIMEOUT, MAX_TIMEOUT);
     const persistentShellAllowed = shouldUsePersistentShell(command);
-    const shouldSandboxCommand = shouldSandboxShellCommand({
-      persistentShellAllowed,
-      requireSandboxForShell: policies.runtime.requireSandboxForShell,
-      accessSandboxMode: this.workspace.permissions.accessSandboxMode,
-      accessApprovalPolicy: this.workspace.permissions.accessApprovalPolicy,
-      hasScopedAccessRules:
-        hasEffectiveFilesystemScope(this.workspace.path, this.workspace.permissions) ||
-        (this.workspace.permissions.accessDomainRules?.length || 0) > 0,
-    });
-    if (
-      this.workspace.permissions.sandboxType === "space" ||
-      shouldSandboxCommand ||
-      !this.shouldAllowShellNetwork(policies, networkApproved)
-    ) {
+    if (this.needsCommandSandbox(command, policies, networkApproved)) {
       const sandboxResult = await this.runCommandInSandbox(command, {
         cwd,
         timeout,
@@ -2332,6 +2383,7 @@ export class ShellTools {
         signal: options?.signal,
         beforeEffect,
         networkApproved,
+        unsandboxedApproved,
       });
       if (sandboxResult) {
         return this.recordVerificationCommandResult(verificationCommandKey, sandboxResult);

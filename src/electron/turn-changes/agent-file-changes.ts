@@ -58,6 +58,8 @@ export class AgentFileChanges {
   async allowedCommand(command: string, workspace: string): Promise<void> {
     const journal = getActiveTurnChangeJournal();
     if (!journal) return;
+    // Until then it is not known which files the turn itself wrote.
+    await this.recording;
     try {
       const files = [...(await filesNamedByDeletes(command, workspace))];
       await Promise.all(

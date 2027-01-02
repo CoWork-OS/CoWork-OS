@@ -745,9 +745,9 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     try {
       for (const name of ["a.md", "no.md", "gone.md"]) {
         fs.writeFileSync(path.join(root, name), "one");
-        // From before the turn.
-        fs.utimesSync(path.join(root, name), 1, 1);
       }
+      // So that they count as made before the turn.
+      await new Promise((resolve) => setTimeout(resolve, 100));
       const write = (id: string, name: string, tool_name = "Write") => ({
         approve: {
           tool_use_id: id,

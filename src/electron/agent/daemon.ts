@@ -9815,9 +9815,9 @@ export class AgentDaemon extends EventEmitter {
     return this.activeTasks.get(taskId)?.executor.tellOutsideTurn(text) ?? null;
   }
 
-  /** Whether a queued message waits for this task's next step or turn. */
-  hasDeliverableFollowUp(taskId: string): boolean {
-    return this.activeTasks.get(taskId)?.executor.hasDeliverableFollowUp === true;
+  /** Whether the running turn of this task takes a queued message at its next step. */
+  hasDrainableFollowUp(taskId: string): boolean {
+    return this.activeTasks.get(taskId)?.executor.runtime.hasDrainableFollowUp === true;
   }
 
   /**

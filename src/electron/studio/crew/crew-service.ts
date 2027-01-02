@@ -207,7 +207,7 @@ export class CrewService implements CrewPort, StudioPart {
       const { sessions } = this.deps;
       const ends = [
         sessions.onChanged((taskId) => this.taskChanged(taskId)),
-        sessions.onPersonWrote((taskId) => this.personWrote(taskId)),
+        sessions.onPersonWrote((taskId, afterTurn) => this.personWrote(taskId, afterTurn)),
       ];
       this.detach = () => ends.forEach((end) => end());
     }
@@ -1047,7 +1047,7 @@ export class CrewService implements CrewPort, StudioPart {
    * The person wrote to an agent in its session instead of the channel. They stepped in there as
    * well, so the count begins again for this agent and for what waits for it by now.
    */
-  private personWrote(taskId: string): void {
+  private personWrote(taskId: string, afterTurn: boolean): void {
     if (this.closed || this.seatOfTask.get(taskId) === null) return;
     const at = this.deps.now();
     this.inBackground(
@@ -1060,7 +1060,7 @@ export class CrewService implements CrewPort, StudioPart {
         await this.deps.store.setValue(wroteKey(seat.id), String(at));
         await this.deps.store.setValue(heldKey(seat.id), null);
         await this.moveOn(seat.id);
-        this.waiters.get(seat.id)?.settle({ kind: "session" });
+        if (!afterTurn) this.waiters.get(seat.id)?.settle({ kind: "session" });
       })(),
     );
   }

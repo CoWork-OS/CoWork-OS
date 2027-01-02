@@ -82,7 +82,7 @@ export function createCrew(overrides: Partial<CrewDeps> = {}) {
 
   const states = new Map<string, StudioSeatState>();
   const listeners = new Set<(taskId: string) => void>();
-  const writeListeners = new Set<(taskId: string) => void>();
+  const writeListeners = new Set<(taskId: string, afterTurn: boolean) => void>();
   /** Sessions with a message that comes at their next step. */
   const queued = new Set<string>();
   const created: Array<Parameters<SessionPort["create"]>[0] & { taskId: string }> = [];
@@ -304,7 +304,8 @@ export function createCrew(overrides: Partial<CrewDeps> = {}) {
     changed: (taskId: string) => listeners.forEach((listener) => listener(taskId)),
     /** The person writes to an agent in its own session. */
     queued,
-    wrote: (taskId: string) => writeListeners.forEach((listener) => listener(taskId)),
+    wrote: (taskId: string, afterTurn = false) =>
+      writeListeners.forEach((listener) => listener(taskId, afterTurn)),
     setFilm: (change: Partial<StudioFilm>) =>
       sql.putFilm({ ...requireFilm(sql.getFilm("film")!), ...change }),
     /** An agent with a session that is idle, unless said otherwise. */

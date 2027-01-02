@@ -1207,6 +1207,12 @@ describe("studio_wait", () => {
     f.queued.clear();
     const waiting = waitFor(b, 300);
     await pass(5_000);
+    // One for after the turn leaves the wait alone.
+    let over = false;
+    void waiting.then(() => (over = true));
+    f.wrote(b.taskId!, true);
+    await pass(100);
+    expect(over).toBe(false);
     f.wrote(b.taskId!);
     await pass(100);
     expect((await waiting).text).toContain("has arrived in this session");

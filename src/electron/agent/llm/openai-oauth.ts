@@ -68,9 +68,9 @@ function ensureNodeFetchProxySupport(): void {
   }
 
   // pi-ai <= 0.55.x set up Undici's env-based proxy agent as an OAuth import side effect.
-  proxyBootstrapPromise = import("undici")
-    .then(({ EnvHttpProxyAgent, setGlobalDispatcher }) => {
-      setGlobalDispatcher(new EnvHttpProxyAgent());
+  proxyBootstrapPromise = Promise.all([import("undici"), import("../../utils/system-proxy")])
+    .then(([{ setGlobalDispatcher }, { createFetchDispatcher }]) => {
+      setGlobalDispatcher(createFetchDispatcher());
     })
     .catch((error) => {
       logger.warn("Failed to initialize HTTP proxy support:", error);

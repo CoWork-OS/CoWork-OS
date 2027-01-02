@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Model requests use the computer's proxy settings**, including a setup script and its exceptions, when CoWork OS is opened from the Dock or the Start menu. Before, only the `HTTP_PROXY` and `HTTPS_PROXY` variables counted, and they still come first. Models on this computer are always reached directly. Web page reading, connectors over HTTP and commands the agent runs don't use these settings yet.
 - **Remote connectors can be added by their address alone.** Under **Remote (OAuth)**, a client ID is needed only if the provider gave you one. CoWork OS registers itself with the server, and it can now also sign in to servers that don't register apps but read an app's public description.
 - **The image viewer stops at the first and last image** of a set. Before, the arrows and the left and right keys went round to the other end. The arrow with nothing on its side is now dimmed.
 - **Repositories cloned through an SSH alias** are recognized as GitHub or GitLab. If you keep two accounts apart with a `Host` in your SSH config, such as `git@github-work:acme/widgets.git`, the project now appears in **Work**, and a pull request finds its checkout. Before, only names such as `github.com-work` worked, and only in **Work**.

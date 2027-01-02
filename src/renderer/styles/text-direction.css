@@ -1,0 +1,48 @@
+/* Right-to-left text (Arabic, Hebrew, Persian, Urdu) in an app that is laid out left to right.
+   rehype-text-direction.ts and titleDirection() decide where `dir` and the class go. */
+
+/* Each line of a message being written reads in its own direction. */
+textarea,
+.prompt-composer-input {
+  unicode-bidi: plaintext;
+}
+
+/* An item or cell in another language than its list or table keeps its place by the marker. */
+.markdown-content .text-own-direction.text-own-direction {
+  unicode-bidi: plaintext;
+  text-align: left;
+}
+
+.markdown-content .text-own-direction.text-in-right-to-left {
+  text-align: right;
+}
+
+/* Code and file paths read left to right whatever is around them. */
+[dir="rtl"] :is(pre, .code-block-wrapper) {
+  direction: ltr;
+  text-align: left;
+}
+
+[dir="rtl"] :is(code, .clickable-file-path),
+.text-own-direction :is(code, .clickable-file-path) {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+/* A session title keeps its place on the left. One that is cut ends, and fades, on the left too. */
+.cli-task-title[dir="rtl"] {
+  text-align: left;
+}
+
+.cli-task-title--faded[dir="rtl"] {
+  -webkit-mask-image: linear-gradient(
+    to left,
+    #000 calc(100% - var(--sidebar-title-fade-width)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to left,
+    #000 calc(100% - var(--sidebar-title-fade-width)),
+    transparent 100%
+  );
+}

@@ -7726,7 +7726,7 @@ button.collab-timeline-thought-agent:hover {
 .markdown-content ul,
 .markdown-content ol {
   margin: 8px 0;
-  padding-left: 24px;
+  padding-inline-start: 24px;
 }
 
 .markdown-content li {
@@ -8132,9 +8132,9 @@ button.collab-timeline-thought-agent:hover {
 }
 
 .markdown-content blockquote {
-  border-left: 3px solid var(--color-accent);
+  border-inline-start: 3px solid var(--color-accent);
   margin: 8px 0;
-  padding-left: 12px;
+  padding-inline-start: 12px;
   color: var(--color-text-secondary);
 }
 
@@ -8278,7 +8278,7 @@ button.collab-timeline-thought-agent:hover {
 
 .markdown-content :is(th, td) {
   padding: 9px 14px;
-  text-align: left;
+  text-align: start;
   vertical-align: top;
   white-space: normal;
   word-break: normal;
@@ -14568,7 +14568,7 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
   .chat-bubble-content.markdown-content
   :is(ul, ol):not(.answer-surface *) {
   margin: 6px 0 16px;
-  padding-left: 24px;
+  padding-inline-start: 24px;
 }
 
 .chat-message.assistant-message .chat-bubble-content.markdown-content ul:not(.answer-surface *) {
@@ -14578,7 +14578,7 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
 .chat-message.assistant-message .chat-bubble-content.markdown-content li:not(.answer-surface *) {
   position: static;
   margin: 0 0 6px;
-  padding-left: 4px;
+  padding-inline-start: 4px;
 }
 
 /* Native markers replace the visual-oblivion drawn dot, which sat too large and heavy. */
@@ -14669,8 +14669,8 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
   .chat-bubble-content.markdown-content
   blockquote:not(.answer-surface *) {
   margin: 10px 0 16px;
-  border-left: 2px solid var(--color-border);
-  padding-left: 14px;
+  border-inline-start: 2px solid var(--color-border);
+  padding-inline-start: 14px;
 }
 
 .bot-conversation .chat-message.assistant-message .chat-bubble.assistant-bubble {

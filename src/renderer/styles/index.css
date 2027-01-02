@@ -18788,18 +18788,18 @@ a,
 
 .visual-oblivion .markdown-content ul {
   list-style: none;
-  padding-left: 20px;
+  padding-inline-start: 20px;
 }
 
 .visual-oblivion .markdown-content ul li {
   position: relative;
-  padding-left: 12px;
+  padding-inline-start: 12px;
 }
 
 .visual-oblivion .markdown-content ul li::before {
   content: "";
   position: absolute;
-  left: 0;
+  inset-inline-start: 0;
   top: 0.6em;
   width: 6px;
   height: 6px;

@@ -96,11 +96,13 @@ export function jobFrameTotal(job: Pick<StudioJob, "frames">): number | null {
   return job.frames ? Math.max(0, job.frames.end - job.frames.start + 1) : null;
 }
 
+type FramesOfJob = Pick<StudioJob, "frames" | "framesDone" | "state" | "scattered">;
+
 /**
- * How much of its range a job has drawn. A job that ended well with fewer frames may have drawn
- * all it was asked for, so that is no fraction.
+ * How much of its range a job has drawn. One that draws only some frames of it may have them all,
+ * so that is no fraction.
  */
-export function jobFramesText(job: Pick<StudioJob, "frames" | "framesDone" | "state">): string {
+export function jobFramesText(job: FramesOfJob): string {
   const total = jobFrameTotal(job);
   if (total === null) return "";
   const picked = pickedFrames(job);
@@ -169,13 +171,16 @@ export function framesHere({ sync }: Pick<StudioJob, "sync">): number | null {
  * `machineGone`: the machine was ended or taken off the list, and its disk with it.
  */
 export function describeSync(
-  job: Pick<StudioJob, "sync" | "frames" | "state" | "exitCode" | "framesDone">,
+  job: FramesOfJob & Pick<StudioJob, "sync" | "exitCode">,
   machineGone = false,
 ): { text: string; tone: StudioTone } | null {
   const total = jobFrameTotal(job);
   if (total === null) return null;
   const { sync } = job;
-  const wanted = sync.total || total;
+  const picked = pickedFrames(job);
+  const finished = picked && Math.max(picked.done, sync.same);
+  const wanted = finished ?? (sync.total || total);
+  const kind = picked ? "finished frames" : "frames";
   if (sync.state !== "verified") {
     if (neverStarted(job)) {
       return { text: "It never started, so it drew no frames", tone: "neutral" };
@@ -186,7 +191,7 @@ export function describeSync(
         text:
           here === null
             ? "The machine is gone, and no frame was brought back from it"
-            : `The machine is gone; ${formatNumber(here)} of ${formatNumber(wanted)} frames are here`,
+            : `The machine is gone; ${formatNumber(here)} of ${formatNumber(wanted)} ${kind} are here`,
         tone: "warning",
       };
     }
@@ -199,12 +204,15 @@ export function describeSync(
       };
     case "copying":
       return {
-        text: `Bringing frames back, ${formatNumber(sync.same)} of ${formatNumber(wanted)} are here`,
+        text: `Bringing frames back, ${formatNumber(sync.same)} of ${formatNumber(wanted)}${picked ? " finished ones" : ""} are here`,
         tone: "accent",
       };
     case "partial":
       return {
-        text: `${formatNumber(sync.same)} of ${formatNumber(wanted)} frames are here and identical`,
+        text:
+          sync.same === finished
+            ? `All ${formatNumber(wanted)} ${kind} are here and identical`
+            : `${formatNumber(sync.same)} of ${formatNumber(wanted)} ${kind} are here and identical`,
         tone: "neutral",
       };
     case "conflict":

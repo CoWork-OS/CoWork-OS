@@ -610,6 +610,7 @@ export class MachineService implements MachinePort, StudioPart {
         "A machine no longer in Settings",
       ...(costUsd === undefined ? {} : { costUsd }),
       ...(slower ? { slower } : {}),
+      ...(this.tracker.isScattered(job.id) ? { scattered: true } : {}),
       ...(this.tracker.goesOn(job.id)
         ? {
             lastLine: `The command is over, but new frames still appear: ${job.framesDone ?? 0} of ${frameTotal(stored)}.`,

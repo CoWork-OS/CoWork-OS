@@ -24,6 +24,7 @@ import { HashLedger } from "./hash-ledger";
 import {
   listRemoteFrames,
   secondsPerFrame,
+  areScattered,
   slowerThanBefore,
   spanOf,
   type RemoteFrame,
@@ -78,6 +79,8 @@ interface JobRecord {
   frames?: RemoteFrames;
   /** The command is over, but workers it left behind still add frames. */
   goesOn: boolean;
+  /** Most of its frames lie far apart. Worked out again after a restart, too. */
+  scattered?: boolean;
   /** Much slower than it was. Worked out from the frames again after a restart. */
   slower?: StudioJob["slower"];
   /** All frames that count are older than the job. Absent until the first look. */
@@ -222,6 +225,10 @@ export class JobTracker {
 
   goesOn(id: string): boolean {
     return this.records.get(id)?.goesOn ?? false;
+  }
+
+  isScattered(id: string): boolean {
+    return this.records.get(id)?.scattered === true;
   }
 
   slower(id: string): StudioJob["slower"] {
@@ -484,6 +491,7 @@ export class JobTracker {
       newest.age < Math.max(QUIET_SECONDS, 3 * (usual ?? 0));
     const waited = Math.min(newest?.age ?? Infinity, (now - job.startedAt) / 1000);
     const patience = usual === undefined ? STALL_UNKNOWN_SECONDS : 5 * usual;
+    record.scattered = areScattered(listing.frames);
     const stalled =
       job.state === "running" && missing && waited > Math.max(STALL_SECONDS, patience);
     if (

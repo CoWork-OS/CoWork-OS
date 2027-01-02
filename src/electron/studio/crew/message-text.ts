@@ -110,7 +110,7 @@ function describeEndedJob(job: StudioJob): string {
   const total = job.frames ? job.frames.end - job.frames.start + 1 : 0;
   const picked = pickedFrames(job);
   const frames = picked
-    ? ` ${picked.done} of the frames ${picked.start} to ${picked.end} ${picked.done === 1 ? "is" : "are"} there. That is complete if the job was to draw only some of them.`
+    ? ` ${picked.done} of the frames ${picked.start} to ${picked.end} ${picked.done === 1 ? "is" : "are"} there.${job.state === "finished" ? " That is complete if the job was to draw only some of them." : ""}`
     : total > 0
       ? ` ${job.framesDone ?? 0} of ${total} frames are done.`
       : "";

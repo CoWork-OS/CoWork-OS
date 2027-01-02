@@ -1023,6 +1023,18 @@ describe("following", () => {
     expect(service.alerts().map(({ kind }) => kind)).not.toContain("job_slower");
   });
 
+  it("knows a running job whose frames lie far apart", async () => {
+    runningRemote();
+    const draw = (number: number) =>
+      box.write(`home/${WORK}/out/s1/${String(number).padStart(5, "0")}.exr`, "frame", 30);
+    for (const number of [3515, 5000, 9000]) draw(number);
+    await open(stored({ frames: { remoteDir: "out/s1", start: 3515, end: 14697 } }));
+    expect(await job()).toMatchObject({ framesDone: 3, scattered: true });
+    for (let number = 3516; number < 3530; number += 1) draw(number);
+    await later(MINUTE);
+    expect((await job()).scattered).toBeUndefined();
+  });
+
   it("warns of a job that draws nothing new for much longer than usual", async () => {
     runningRemote();
     frame(1, 4_000);

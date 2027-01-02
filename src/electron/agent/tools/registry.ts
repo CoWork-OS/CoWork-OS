@@ -4321,6 +4321,7 @@ export class ToolRegistry {
           approvalBarrier: this.attemptSource?.().reviewedWriteBarrier(
             readToolAttempt(request.runtime),
           ),
+          protectExisting: request.input.replace_existing !== true,
         }),
       exclusiveSchedulerSpec,
     );
@@ -7087,6 +7088,7 @@ ${skillDescriptions}`;
         signal: _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,
         timeoutMs: typeof _runtime?.timeoutMs === "number" ? _runtime.timeoutMs : undefined,
         approvalBarrier: this.attemptSource?.().reviewedWriteBarrier(readToolAttempt(_runtime)),
+        protectExisting: input.replace_existing !== true,
       });
     if (name === "copy_file")
       return await this.fileTools.copyFile(input.sourcePath, input.destPath);
@@ -10452,6 +10454,11 @@ ${skillDescriptions}`;
             content: {
               type: "string",
               description: 'Content to write to the file. Pass "" to create an empty file.',
+            },
+            replace_existing: {
+              type: "boolean",
+              description:
+                "Set true only when the user asked for this existing file to be rewritten. Without it, a write that would remove most of a file this task did not create is refused. Never use it to save a result over a file you were given to read.",
             },
           },
           required: ["path", "content"],

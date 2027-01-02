@@ -502,6 +502,15 @@ describe("progress", () => {
     await put(film(), { "s1/shot.0009.png": "x" });
     expect(await frame(9)).toHaveProperty("dataUrl");
   });
+
+  it("names the file of a frame that can't be shown, so that it can be opened", async () => {
+    await put(film(), { "s1/0001.exr": "x" });
+    store.shots.set("a", shotOf({ id: "a" }));
+    expect(await films.frame("film-1", { shotId: "a", frame: 1, width: 96 })).toEqual({
+      problem: expect.any(String),
+      path: expect.stringMatching(/s1\/0001\.exr$/),
+    });
+  });
 });
 
 describe("cuts and notes", () => {

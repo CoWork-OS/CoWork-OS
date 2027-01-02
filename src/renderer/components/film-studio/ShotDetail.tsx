@@ -293,6 +293,7 @@ function FrameViewer({
           width={PICTURE_LARGE}
           alt={words}
           live={picked === null}
+          workspacePath={page.snapshot.workspacePath}
           explain
         />
         {frame === null && (

@@ -101,6 +101,18 @@ describe("FramePictures", () => {
     expect(started).toHaveLength(2);
   });
 
+  it("does not call a file damaged that ffmpeg has no decoder for", async () => {
+    await put(root, { "1.dpx": "whole" });
+    const { pictures, started } = setup();
+    const result = pictures.get(file("1.dpx"), 200);
+    await waitForProcesses(started, 1);
+    started[0].process.stderr.write("Not yet implemented in FFmpeg, patches welcome");
+    started[0].process.end(1);
+    expect(await result).toEqual({
+      problem: expect.stringContaining("DPX of a kind that ffmpeg can't read"),
+    });
+  });
+
   it("asks for ffmpeg, and works as soon as it is installed", async () => {
     await put(root, { "1.exr": "a" });
     let ffmpeg: string | null = null;

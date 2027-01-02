@@ -474,7 +474,7 @@ export class FilmService extends ProjectService implements FilmPort, StudioPart 
   }
 
   /** `shots.frame`: a small picture of one finished frame. */
-  async frame(filmId: string, value: unknown): Promise<FramePicture> {
+  async frame(filmId: string, value: unknown): Promise<FramePicture & { path?: string }> {
     const input = parseInput(pictureInputSchema, value);
     const film = await this.mediaProject(filmId);
     const shot = (await this.deps.store.listShots(filmId)).find(({ id }) => id === input.shotId);
@@ -495,7 +495,9 @@ export class FilmService extends ProjectService implements FilmPort, StudioPart 
       if (!frame.size) return { problem: `Frame ${input.frame} is still empty.` };
       // Again through the check: the file itself can be a link.
       const file = await resolveInside(root, path.join(shot.framesDir, frame.name));
-      return await this.pictures.get(file, input.width);
+      const picture = await this.pictures.get(file, input.width);
+      if ("dataUrl" in picture) return picture;
+      return { ...picture, path: path.posix.join(film.folder, shot.framesDir, frame.name) };
     } catch (error) {
       this.closing.signal.throwIfAborted();
       return { problem: describePathProblem(error) };

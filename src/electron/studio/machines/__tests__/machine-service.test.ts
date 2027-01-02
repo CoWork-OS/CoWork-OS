@@ -9,8 +9,8 @@ import type {
   StudioJob,
   StudioJobInput,
 } from "../../../../shared/studio";
-import { jobEndNotice } from "../../crew/message-text";
-import type { RemoteRunner } from "../../../gpu-machines/ssh";
+import { jobEndNotice, jobEndNotices } from "../../crew/message-text";
+import { remoteScript, type RemoteRunner } from "../../../gpu-machines/ssh";
 import type { FilmPort, StoredJob, StoredRental, StudioStore } from "../../contracts";
 import { MachineService } from "../machine-service";
 import { MachineActivity } from "../machine-activity";
@@ -842,7 +842,11 @@ describe("following", () => {
     expect(of.id).toBe("dust");
     expect(left).toMatchObject({ files: 2, beside: [{ name: "check", seatId: "seat-check" }] });
     const notice = jobEndNotice(of, left);
-    expect(notice.toSeatIds).toEqual(["seat-dust", "seat-check"]);
+    expect(notice.toSeatIds).toEqual(["seat-dust"]);
+    expect(jobEndNotices(of, left).map(({ toSeatIds }) => toSeatIds)).toEqual([
+      ["seat-dust"],
+      ["seat-check"],
+    ]);
     expect(notice.body).toContain('Some can be from "check", which ran at the same time.');
   });
 
@@ -869,6 +873,80 @@ describe("following", () => {
       files: 1,
       example: "check/late.csv",
       beside: [{ name: "check", seatId: "seat-check" }],
+    });
+  });
+
+  describe("files that wait for another job's notice", () => {
+    const remoteId = (name: string) => `film1234-${name}-abcdef`;
+    const task = (name: string, minutesAgo: number, change: Partial<StoredJob> = {}) =>
+      stored({
+        id: name,
+        name,
+        seatId: `seat-${name}`,
+        frames: undefined,
+        remoteJobId: remoteId(name),
+        startedAt: Date.now() - minutesAgo * MINUTE,
+        ...change,
+      });
+    const notices = () =>
+      ended.mock.calls.map(([of, left]) => [of.id, left?.files ?? 0, left?.beside ?? []]);
+
+    it("do not wait for a job that still sends its files", async () => {
+      remote(exit(0), remoteId("dust"));
+      box.write(`home/${WORK}/dust/last.vdb`, "dust", 240);
+      await open(task("dust", 10));
+      ended.mockClear();
+      service = create();
+      const { tracker } = service as unknown as {
+        tracker: { add: (job: StoredJob) => Promise<void> };
+      };
+      jobs.set("dust", task("dust", 10));
+      await tracker.add(task("render", 5, { state: "starting" }));
+      await service.start();
+      await later(MINUTE);
+      expect(notices()).toEqual([["dust", 1, []]]);
+    });
+
+    it("are named when the job they waited for turns out never to have begun", async () => {
+      remote(exit(0), remoteId("dust"));
+      box.write(`home/${WORK}/dust/last.vdb`, "dust", 240);
+      let silent = true;
+      run = (on, script, options) =>
+        silent && JSON.stringify([script, options]).includes(remoteId("render"))
+          ? Promise.reject(new Error("no answer"))
+          : box.run(on, script, options);
+      await open(task("dust", 10), task("render", 5, { state: "starting" }));
+      await later(MINUTE);
+      expect(notices()).toEqual([["dust", 0, []]]);
+      ended.mockClear();
+      silent = false;
+      // Only the app's clock goes on here, so no more than the age of the file.
+      await later(2 * MINUTE);
+      expect(notices()).toEqual([["render", 1, [{ name: "dust", seatId: "seat-dust" }]]]);
+    });
+
+    it("stay for the next notice when the machine could not list them", async () => {
+      remote(exit(0), remoteId("dust"));
+      box.write(`home/${WORK}/dust/last.vdb`, "dust", 240);
+      let failing = true;
+      run = (on, script, options) =>
+        failing && script === remoteScript("date +%s")
+          ? Promise.reject(new Error("too slow"))
+          : box.run(on, script, options);
+      await open(task("dust", 10));
+      await later(MINUTE);
+      expect(notices()).toEqual([["dust", 0, []]]);
+      ended.mockClear();
+      failing = false;
+      remote(exit(0, 0), remoteId("check"));
+      const { tracker } = service as unknown as {
+        tracker: { add: (job: StoredJob) => Promise<void>; begun: (id: string) => void };
+      };
+      // It began after the file was written.
+      await tracker.add(task("check", 0, { startedAt: Date.now() + ahead }));
+      tracker.begun("check");
+      await later(2 * MINUTE);
+      expect(notices()).toEqual([["check", 1, [{ name: "dust", seatId: "seat-dust" }]]]);
     });
   });
 

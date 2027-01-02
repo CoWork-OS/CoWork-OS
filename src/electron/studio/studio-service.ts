@@ -47,7 +47,7 @@ import type {
 } from "./contracts";
 import { setStudioBridge } from "./crew/bridge";
 import { CrewService } from "./crew/crew-service";
-import { jobEndNotice } from "./crew/message-text";
+import { jobEndNotices } from "./crew/message-text";
 import { StudioMcpServer } from "./crew/mcp-server";
 import { createStudioBridge } from "./crew/studio-bridge";
 import { messagePicturePath } from "./projects/message-pictures";
@@ -202,7 +202,9 @@ export class StudioService implements StudioPart {
       settings: deps.machineSettings,
       rentalOfMachine: (machineId) => this.rentals.rentalOfMachine(machineId),
       isPastAgreedEnd: (machineId) => this.rentals.isPastAgreedEnd(machineId),
-      onJobEnded: (job, left) => this.crew.system(jobEndNotice(job, left)),
+      onJobEnded: async (job, left) => {
+        for (const notice of jobEndNotices(job, left)) await this.crew.system(notice);
+      },
       onMachinesChanged: () => this.publish({ scope: "machines" }),
     });
     const taskFiles = new TaskFiles(deps.store, deps.run);

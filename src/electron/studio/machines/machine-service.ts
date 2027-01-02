@@ -49,7 +49,7 @@ import { frameTotal, isOver, JobTracker, neverRan, remoteFolderOf } from "./job-
 import { withSentRecord } from "./sent-record";
 import { filesOnlyThere, type FilesLeft } from "./left-behind";
 import { fetchFiles, mayHoldKeys, remoteManifest } from "./remote-files";
-import { resultsOnlyThere, type HeldBack, type JobResults } from "./job-results";
+import { resultsOnlyThere, type JobResults } from "./job-results";
 import { clearEmptyFrames, listRemoteFrames } from "./remote-frames";
 import { BUSY_PERCENT, MachineTelemetry } from "./telemetry";
 import type { MachineActivity } from "./machine-activity";
@@ -82,7 +82,8 @@ interface JobReports {
   told: Set<string>;
   /** Jobs that ended and whose notice is not out yet. */
   telling: Set<string>;
-  heldBack: HeldBack[];
+  /** Jobs whose files no notice named yet, and when they were written. */
+  heldBack: Array<{ name: string; seatId: string | null; from: number; to: number }>;
   /** The notice being written. */
   last: Promise<void>;
 }
@@ -168,11 +169,15 @@ export class MachineService implements MachinePort, StudioPart {
           .then(async () => {
             const others = this.jobsBeside(job, report);
             const results = await this.resultsOf(job, report, others);
+            const to = base.now();
             await deps.onJobEnded(this.jobView(job), ...(results?.left ? [results.left] : []));
-            for (const key of results?.keys ?? []) report.told.add(key);
-            if (others.length === 0) report.heldBack = [];
-            if (results?.held) {
-              report.heldBack.push({ name: job.name, seatId: job.seatId, ...results.held });
+            if (!results) return;
+            for (const key of results.keys) report.told.add(key);
+            // Kept when the files could not be listed: the next notice names them then.
+            if (results.listed && others.length === 0) report.heldBack = [];
+            if (results.held && !neverRan(job)) {
+              const { name, seatId, startedAt: from } = job;
+              report.heldBack.push({ name, seatId, from, to });
             }
           })
           .finally(() => report.telling.delete(job.id));
@@ -419,7 +424,10 @@ export class MachineService implements MachinePort, StudioPart {
     return found;
   }
 
-  /** Other jobs in the same folder that still run, or whose own notice comes later. */
+  /**
+   * Other jobs in the same folder that still run, or whose own notice comes later. One that this
+   * app is only starting wrote nothing yet, and may never begin.
+   */
   private jobsBeside(job: StoredJob, { telling }: JobReports): StoredJob[] {
     return this.tracker
       .known()
@@ -428,7 +436,7 @@ export class MachineService implements MachinePort, StudioPart {
           other.id !== job.id &&
           other.filmId === job.filmId &&
           other.machineId === job.machineId &&
-          (!isOver(other.state) ||
+          ((!isOver(other.state) && !this.tracker.isStarting(other.id)) ||
             (WROTE.has(other.state) &&
               !neverRan(other) &&
               (telling.has(other.id) || this.tracker.isUnannounced(other.id)))),
@@ -436,8 +444,9 @@ export class MachineService implements MachinePort, StudioPart {
   }
 
   /**
-   * Files the job wrote that stay on the machine; nothing when that can't be told. Nobody knows
-   * which job wrote a file, so those that one of the `others` can have written wait for its notice.
+   * Files the job wrote that stay on the machine, and those that earlier notices left out; nothing
+   * when there is nothing to look for. Nobody knows which job wrote a file, so those that one of
+   * the `others` can have written wait for its notice.
    */
   private async resultsOf(
     job: StoredJob,
@@ -446,9 +455,10 @@ export class MachineService implements MachinePort, StudioPart {
   ) {
     const { run, films, base } = this.deps;
     const machine = this.machine(job.machineId);
-    // Nobody else would name what earlier jobs left to one that was lost.
-    const wrote = WROTE.has(job.state) || heldBack.length > 0;
-    if (!machine || !wrote || neverRan(job)) return undefined;
+    const ran = !neverRan(job);
+    // Nobody else would name what earlier jobs left to one that was lost or never began.
+    const wanted = (WROTE.has(job.state) && ran) || heldBack.length > 0;
+    if (!machine || !wanted) return undefined;
     const secondsSince = (at: number) => (base.now() - at) / 1000;
     try {
       const film = await films.project(job.filmId);
@@ -456,10 +466,10 @@ export class MachineService implements MachinePort, StudioPart {
         .known()
         .filter((other) => other.filmId === job.filmId && other.machineId === job.machineId)
         .flatMap((other) => (other.frames && other.bringBack ? [other.frames.remoteDir] : []));
-      return await resultsOnlyThere(run, machine, {
+      const found = await resultsOnlyThere(run, machine, {
         ...filmPlace(film, undefined),
         root: await films.projectPath(film),
-        startedAgoSeconds: secondsSince(job.startedAt),
+        ...(ran ? { startedAgoSeconds: secondsSince(job.startedAt) } : {}),
         ...(others.length > 0
           ? { othersStartedAgoSeconds: secondsSince(Math.min(...others.map((o) => o.startedAt))) }
           : {}),
@@ -467,12 +477,18 @@ export class MachineService implements MachinePort, StudioPart {
           folders.map((folder) => path.posix.normalize(folder).replace(/\/+$/, "")),
         ),
         told,
-        heldBack,
+        // The machine tells its time a little later than now, at most when the listing gives up.
+        heldBack: heldBack.map(({ from, to, ...earlier }) => ({
+          ...earlier,
+          fromAgo: secondsSince(from) + RESULTS_MS / 1000,
+          toAgo: secondsSince(to),
+        })),
         signal: AbortSignal.any([this.closing.signal, AbortSignal.timeout(RESULTS_MS)]),
       });
+      return { ...found, listed: true };
     } catch (error) {
       log.warn(`Could not look for other files of ${job.name}:`, error);
-      return undefined;
+      return { left: undefined, keys: [], held: true, listed: false };
     }
   }
 

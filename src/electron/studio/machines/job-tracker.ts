@@ -191,6 +191,11 @@ export class JobTracker {
     return [...this.records.values()].map((record) => this.current(record.job));
   }
 
+  /** This process still sends its files or waits for the machine to begin it. */
+  isStarting(id: string): boolean {
+    return this.records.get(id)?.starting === true;
+  }
+
   /** It ended, and the crew was not told yet. */
   isUnannounced(id: string): boolean {
     return this.unannounced.has(id);

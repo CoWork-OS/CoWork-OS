@@ -71,15 +71,38 @@ export function handoverId(
 /** A receipt write can fail after the channel insert. Use the same id on retry,
  * but keep a later correction (for example lost to finished) as its own event. */
 export function jobEndNotice(job: StudioJob, left?: JobResults): Parameters<CrewPort["system"]>[0] {
-  const seats = [job, ...(left?.beside ?? [])].flatMap(({ seatId }) => seatId ?? []);
   return {
     eventId: stableId(JSON.stringify(["job-ended", job.filmId, job.id, job.state])),
     filmId: job.filmId,
     body: describeEndedJob(job) + (left ? ` ${describeResults(job, left)}` : ""),
-    ...(seats.length > 0 ? { toSeatIds: [...new Set(seats)] } : {}),
+    ...(job.seatId ? { toSeatIds: [job.seatId] } : {}),
     ...(job.shotId ? { shotId: job.shotId } : {}),
     forDirector: job.state !== "finished" && job.state !== "stopped",
   };
+}
+
+/**
+ * The notice, and one for each other agent whose job can have written some of the files. A message
+ * has one count of hops for all its receivers, so an agent at its limit would hold up the others.
+ */
+export function jobEndNotices(
+  job: StudioJob,
+  left?: JobResults,
+): Array<Parameters<CrewPort["system"]>[0]> {
+  const others = new Set((left?.beside ?? []).flatMap(({ seatId }) => seatId ?? []));
+  if (job.seatId) others.delete(job.seatId);
+  return [
+    jobEndNotice(job, left),
+    ...[...others].map((seatId) => ({
+      eventId: stableId(JSON.stringify(["job-files", job.filmId, job.id, job.state, seatId])),
+      filmId: job.filmId,
+      toSeatIds: [seatId],
+      body: `Found when "${oneLine(job.name, 60)}" ended: ${describeResults(job, {
+        ...left!,
+        beside: left!.beside!.filter((other) => other.seatId === seatId),
+      })}`,
+    })),
+  ];
 }
 
 function describeEndedJob(job: StudioJob): string {

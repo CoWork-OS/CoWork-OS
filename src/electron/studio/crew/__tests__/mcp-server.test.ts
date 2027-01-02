@@ -44,6 +44,7 @@ function send(
     headers?: http.OutgoingHttpHeaders;
     method?: string;
     path?: string;
+    onText?: (text: string) => void;
   } = {},
 ): Promise<{ status: number; text: string; type: string }> {
   return new Promise((resolve, reject) => {
@@ -59,7 +60,10 @@ function send(
       },
       (response) => {
         let text = "";
-        response.setEncoding("utf8").on("data", (chunk: string) => (text += chunk));
+        response.setEncoding("utf8").on("data", (chunk: string) => {
+          text += chunk;
+          options.onText?.(text);
+        });
         response.on("end", () =>
           resolve({
             status: response.statusCode ?? 0,
@@ -225,12 +229,26 @@ describe("the Studio's MCP server", () => {
   it("keeps a long wait open and reports progress to programs that ask for it", async () => {
     await server.close();
     await start({ keepaliveMs: 10 });
-    answer = () => new Promise((resolve) => setTimeout(resolve, 80, { ok: true, text: "came" }));
-    const quiet = await send(rpc("tools/call", { name: "studio_wait" }));
-    expect(quiet.text.match(/: working/g)!.length).toBeGreaterThan(2);
+    // The tool answers only once the program has seen enough signs of life, however slow they are.
+    const waitFor = (sign: string, times: number) => {
+      let enough = () => {};
+      const seen = new Promise<void>((resolve) => (enough = resolve));
+      answer = async () => {
+        await seen;
+        return { ok: true, text: "came" };
+      };
+      return (text: string) => {
+        if (text.split(sign).length > times) enough();
+      };
+    };
+    const quiet = await send(rpc("tools/call", { name: "studio_wait" }), {
+      onText: waitFor(": working", 3),
+    });
+    expect(lastEvent(quiet.text).result.content[0].text).toBe("came");
     const params = { name: "studio_wait", _meta: { progressToken: "p" } };
-    const loud = await send(rpc("tools/call", params));
-    expect(loud.text).toContain('"method":"notifications/progress"');
+    const loud = await send(rpc("tools/call", params), {
+      onText: waitFor('"method":"notifications/progress"', 1),
+    });
     expect(lastEvent(loud.text).result.content[0].text).toBe("came");
   });
 

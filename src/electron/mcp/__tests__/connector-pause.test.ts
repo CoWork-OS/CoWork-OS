@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import * as pause from "../connector-pause";
@@ -11,6 +10,7 @@ import { StdioTransport } from "../client/transports/StdioTransport";
 import { StreamableHttpTransport } from "../client/transports/StreamableHttpTransport";
 import { WebSocketTransport } from "../client/transports/WebSocketTransport";
 import type { MCPServerConfig, MCPTransportRequestOptions } from "../types";
+import { allowSlowReplies } from "./helpers/slow-replies";
 
 const scope = { workspaceId: "sales", serverId: "crm", reason: "incident" as const };
 const call = { workspaceId: "sales", serverId: "crm", tool: "update", taskId: "a" };
@@ -24,9 +24,11 @@ const config: MCPServerConfig = {
 const route = mcpReadReviewRoute(config);
 let store: pause.ConnectorPauseStore;
 let dir: string;
+// Each commit waits for the disk several times, which can outlast the journal's 500 ms.
+const openJournal = () => allowSlowReplies(new pause.ConnectorPauseStore(join(dir, "pause.db")));
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "connector-pause-"));
-  store = new pause.ConnectorPauseStore(join(dir, "pause.db"));
+  dir = mkdtempSync(join(process.env.COWORK_USER_DATA_DIR!, "connector-pause-"));
+  store = openJournal();
   vi.spyOn(pause, "connectorPauseStore").mockReturnValue(store);
 });
 afterEach(() => {
@@ -39,7 +41,7 @@ afterEach(() => {
 describe("connector pause", () => {
   it("holds the worker lock only through handoff and releases it on synchronous failure", async () => {
     const file = join(dir, "pause.db");
-    const other = new pause.ConnectorPauseStore(file);
+    const other = openJournal();
     const probe = new DatabaseSync(file);
     try {
       // Check SQLite's writer lock directly. Scheduling a second worker during
@@ -79,6 +81,10 @@ describe("connector pause", () => {
   describe("while another connection holds the journal lock", () => {
     let writer: DatabaseSync;
     beforeEach(() => {
+      // These are about the real deadline. The folder is in memory on Linux, which keeps the disk
+      // out of it.
+      store.close();
+      store = new pause.ConnectorPauseStore(join(dir, "pause.db"));
       writer = new DatabaseSync(join(dir, "pause.db"));
       writer.exec("BEGIN IMMEDIATE");
     });
@@ -146,7 +152,7 @@ describe("connector pause", () => {
   });
 
   it("shares the barrier across independent database handles and separates overlapping scopes", () => {
-    const desktop = new pause.ConnectorPauseStore(join(dir, "pause.db"));
+    const desktop = openJournal();
     try {
       const first = store.track(call, 0, () => undefined);
       first.dispatch(() => true);

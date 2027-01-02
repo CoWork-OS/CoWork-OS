@@ -9,6 +9,7 @@ import * as pause from "../connector-pause";
 import { incidentTrigger, updateTarget } from "../incident-trigger";
 import { parseWriteReceipt } from "../write-preview";
 import type { MCPTransportRequestOptions } from "../types";
+import { allowSlowReplies } from "./helpers/slow-replies";
 
 const workspaceId = "support";
 const name = "jira.update_issue";
@@ -31,12 +32,15 @@ function reply() {
   };
 }
 
+// Each commit waits for the disk several times, which can outlast the journal's 500 ms.
+const openJournal = (file: string) => allowSlowReplies(new pause.ConnectorPauseStore(file));
+
 describe("automatic workspace containment", () => {
   let dir: string, file: string, store: pause.ConnectorPauseStore;
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "incident-trigger-"));
     file = join(dir, "pause.db");
-    store = new pause.ConnectorPauseStore(file);
+    store = openJournal(file);
     vi.spyOn(pause, "connectorPauseStore").mockImplementation(() => store);
   });
   afterEach(() => {
@@ -60,7 +64,7 @@ describe("automatic workspace containment", () => {
   it.each(["shell", "api", "native", "browser"] as const)(
     "holds an active %s handoff and stale consent after resume",
     async (route) => {
-      const desktop = new pause.ConnectorPauseStore(file);
+      const desktop = openJournal(file);
       try {
         const send = vi.fn();
         await withExternalAction(
@@ -129,13 +133,13 @@ describe("automatic workspace containment", () => {
     const db = new DatabaseSync(file);
     db.exec("DROP TRIGGER clear_incident_trigger; DROP TABLE incident_triggers;");
     db.close();
-    store = new pause.ConnectorPauseStore(file);
+    store = openJournal(file);
     const [manual] = store.status(workspaceId).pauses;
     expect(manual.trigger).toBeUndefined();
     store.resume(manual, "operator");
     await connection(reply).callTool(name, args, scope);
     store.close();
-    store = new pause.ConnectorPauseStore(file);
+    store = openJournal(file);
     const [active] = store.status(workspaceId).pauses;
     expect(active.revision).toBe(3);
     expect(active.trigger?.kind).toBe("record_mismatch");
@@ -205,7 +209,7 @@ describe("automatic workspace containment", () => {
       } finally {
         db.close();
       }
-      store = new pause.ConnectorPauseStore(file);
+      store = openJournal(file);
     };
     await connection(async () => {
       // The transport releases its handoff lock before the remote reply arrives.

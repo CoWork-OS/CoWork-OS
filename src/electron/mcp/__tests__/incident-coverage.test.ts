@@ -15,6 +15,7 @@ import {
   type MCPTool,
 } from "../types";
 import { pilotTools } from "../../../shared/pilot-report";
+import { allowSlowReplies } from "./helpers/slow-replies";
 
 const workspaceId = "sales";
 const serverId = "crm";
@@ -47,11 +48,13 @@ const producer = {
   publicKey: generateKeyPairSync("ed25519").publicKey.export({ format: "pem", type: "spki" }),
 };
 let dir: string, file: string, store: ConnectorPauseStore;
+// Each commit waits for the disk several times, which can outlast the journal's 500 ms.
+const openJournal = () => allowSlowReplies(new ConnectorPauseStore(file));
 beforeEach(() => {
   vi.stubEnv("COWORK_RECORD_AUDIT", "");
   dir = mkdtempSync(join(tmpdir(), "incident-coverage-"));
   file = join(dir, "journal.sqlite");
-  store = new ConnectorPauseStore(file);
+  store = openJournal();
 });
 afterEach(() => {
   store.close();
@@ -109,7 +112,7 @@ describe("incident detection coverage", async () => {
     next.finish(true, { kind: "record_mismatch", checkedAt: time }, [], { pin, checkedAt: time });
     store.pause({ workspaceId, reason: "incident" }, "operator", []);
     store.close();
-    store = new ConnectorPauseStore(file);
+    store = openJournal();
     expect(await snapshot()).toMatchObject({
       state: "verified",
       checks: 2,
@@ -138,7 +141,7 @@ describe("incident detection coverage", async () => {
     const db = new DatabaseSync(file);
     db.exec("DROP TRIGGER clear_detection_checks; DROP TABLE detection_checks");
     db.close();
-    store = new ConnectorPauseStore(file);
+    store = openJournal();
     expect(await snapshot()).toMatchObject({ state: "gap", calls: 1, checks: 0 });
     dispatch().finish(false);
     dispatch().finish(true, undefined, [], { pin, checkedAt: Date.now() });

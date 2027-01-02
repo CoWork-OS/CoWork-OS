@@ -88,6 +88,10 @@ export default async function run({ model, page, seeded, shot }) {
   assert.deepEqual(routed.work, [CHEAP], "The cheap model carries out the steps");
   assert.match(await picker.innerText(), new RegExp(`${STRONG} \\+ ${CHEAP}`));
 
+  await picker.click();
+  await page.getByText(/changing the effort uses only strong-model/).waitFor();
+  await page.keyboard.press("Escape");
+
   const own = await session("Tides with one model", {
     providerType: "openai-compatible",
     modelKey: main,

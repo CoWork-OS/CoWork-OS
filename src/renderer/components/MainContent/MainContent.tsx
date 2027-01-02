@@ -8709,7 +8709,7 @@ function MainContentComponent({
         planLimits={claudeCodeState?.limits}
         models={availableModels}
         selectedModel={selectedModel}
-        stepModel={stepModel}
+        stepModel={comparing ? undefined : stepModel}
         selectedProvider={selectedProvider}
         selectedReasoningEffort={selectedReasoningEffort}
         providers={availableProviders}

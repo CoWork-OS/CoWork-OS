@@ -75,15 +75,16 @@ describe("TaskExecutor profile-based routing", () => {
     expect(stepModel(executorFor())).toBe("gpt-main");
   });
 
-  it("stays on the fallback when the next phase would go back to the provider that failed", () => {
-    openai.fallbackProviders = [{ providerType: "openai", modelKey: "gpt-spare" }];
+  it.each([false, true])("stays on the fallback in the next phase (picture: %s)", (picture) => {
+    openai.fallbackProviders = [{ providerType: "openai", modelKey: "gpt-4o" }];
     const executor = executorFor();
     modelFor(executor, "strong");
+    executor.ensureProviderFailoverSelectionsContext(picture);
     executor.providerFailoverIndex = 1;
     executor.providerFailoverPreserveUntil = Date.now() + 60_000;
-    executor.modelId = "gpt-spare";
-    expect(executor.providerFailoverSelections[1].modelId).toBe("gpt-spare");
-    expect(stepModel(executor)).toBe("gpt-spare");
+    executor.modelId = "gpt-4o";
+    expect(executor.providerFailoverSelections[1].modelId).toBe("gpt-4o");
+    expect(stepModel(executor)).toBe("gpt-4o");
     executor.providerFailoverPreserveUntil = 0;
     expect(stepModel(executor)).toBe("gpt-cheap");
   });

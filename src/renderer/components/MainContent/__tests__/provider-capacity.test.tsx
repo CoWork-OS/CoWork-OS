@@ -144,4 +144,19 @@ describe("Provider access and budget cues", () => {
     expect(markup).toContain('aria-label="Connect AI"');
     expect(markup).not.toContain("hidden-model");
   });
+
+  it("names both models of profile-based routing", () => {
+    const button = (stepModel?: string) =>
+      renderToStaticMarkup(
+        <ModelDropdown
+          models={[{ key: "strong", displayName: "Strong", description: "" }]}
+          selectedModel="strong"
+          stepModel={stepModel}
+          selectedProvider="openai"
+          onModelChange={vi.fn()}
+        />,
+      );
+    expect(button("cheap")).toContain("Strong + cheap");
+    expect(button()).not.toContain("Strong +");
+  });
 });

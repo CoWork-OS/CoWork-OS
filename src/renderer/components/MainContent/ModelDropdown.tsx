@@ -587,7 +587,7 @@ export function ModelDropdown({
     ? `${planModelLabel} + ${stepModelLabel}`
     : planModelLabel;
   const routingNote = stepModelLabel
-    ? `${planModelLabel} plans, ${stepModelLabel} carries out the steps. Choosing a model here uses only that one.`
+    ? `${planModelLabel} plans, ${stepModelLabel} carries out the steps. Choosing a model here uses only that one, and changing the effort uses only ${planModelLabel}.`
     : undefined;
   const claudeCodeChosen = claudeCode?.chosen === true;
   const agent = agents?.chosen ?? null;

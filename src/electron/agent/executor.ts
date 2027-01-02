@@ -45167,6 +45167,7 @@ Return ONLY a JSON object:
       return;
     }
 
+    const current = this.providerFailoverSelections?.[this.providerFailoverIndex];
     this.rebuildProviderFailoverSelections(
       {
         providerType: this.provider.type,
@@ -45174,7 +45175,11 @@ Return ONLY a JSON object:
         modelKey: this.modelKey,
         llmProfileUsed: this.llmProfileUsed,
         resolvedModelKey: this.resolvedModelKey,
-        modelSource: "provider_default",
+        // A routed model stays one, so a fallback also outlasts the change from plan to steps.
+        modelSource:
+          current?.providerType === this.provider.type && current.modelId === this.modelId
+            ? current.modelSource
+            : "provider_default",
         warnings: [],
       },
       this.llmProfileUsed,

@@ -147,6 +147,26 @@ describe("project jobs", () => {
     );
     expect(words(row)).toContain("Server files");
   });
+  it("shows that a running render became slower, and by how much", () => {
+    const job: StudioJob = { ...filmSnapshot().jobs[0], state: "running", stalled: undefined };
+    const row = (change: Partial<StudioJob>) =>
+      words(
+        draw(
+          <RenderRow
+            job={{ ...job, ...change }}
+            shotCode="s1"
+            seat={null}
+            open
+            onToggle={noop}
+            actions={quietActions}
+          />,
+        ),
+      );
+    const text = row({ slower: { before: 21, now: 100 } });
+    expect(text).toContain("Slower than before");
+    expect(text).toMatch(/A frame takes about 100 s now\. Before it was 21 s/);
+    expect(row({})).not.toContain("Slower than before");
+  });
   it("keeps file retrieval available but prevents new work while a server is shutting down", () => {
     const [lambda, workshop] = machinesSnapshot().machines;
     const startBlocked = "This machine is shutting down. Choose another machine.";

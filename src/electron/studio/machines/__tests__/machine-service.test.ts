@@ -822,6 +822,25 @@ describe("following", () => {
     expect(ended).toHaveBeenCalledTimes(1);
   });
 
+  it("shows a running job that became much slower, until it recovers", async () => {
+    runningRemote();
+    const wide = { remoteDir: "out/s1", start: 1, end: 90 };
+    const draw = (number: number, age: number) =>
+      box.write(`home/${WORK}/out/s1/${String(number).padStart(4, "0")}.exr`, "frame", age);
+    for (let i = 0; i < 12; i++) draw(i + 1, 400 + (11 - i) * 15);
+    for (let i = 0; i < 5; i++) draw(13 + i, (4 - i) * 80);
+    await open(stored({ frames: wide }));
+    expect((await job()).slower?.now).toBeCloseTo(80, 0);
+    expect((await job()).slower?.before).toBeCloseTo(15, 0);
+    expect(service.alerts()).toContainEqual(
+      expect.objectContaining({ kind: "job_slower", jobId: "job-1" }),
+    );
+    for (let i = 0; i < 17; i++) draw(i + 1, (16 - i) * 15);
+    await later(MINUTE);
+    expect((await job()).slower).toBeUndefined();
+    expect(service.alerts().map(({ kind }) => kind)).not.toContain("job_slower");
+  });
+
   it("warns of a job that draws nothing new for much longer than usual", async () => {
     runningRemote();
     frame(1, 4_000);

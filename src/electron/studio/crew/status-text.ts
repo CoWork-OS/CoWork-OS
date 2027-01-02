@@ -124,6 +124,11 @@ export function jobLine(job: StudioJob, handles: ReadonlyMap<string, string>): s
   return `- ${oneLine(job.name, 80)} (${job.id.slice(0, 8)}) on ${oneLine(job.machineName, 60)}: ${[
     job.stalled ? `${job.state}, but no new frame for a long time` : job.state,
     ...(frames ? [frames] : []),
+    ...(job.slower
+      ? [
+          `much slower than before: ${Math.round(job.slower.now)} s a frame, was ${Math.max(1, Math.round(job.slower.before))} s`,
+        ]
+      : []),
     `started by ${by} ${clockTime(job.startedAt)}`,
   ].join(", ")}`;
 }

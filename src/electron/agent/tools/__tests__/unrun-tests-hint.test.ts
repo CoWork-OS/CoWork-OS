@@ -39,6 +39,8 @@ describe("unrunTestsHint", () => {
 
   it.each([
     "python3 tests/test_app.py",
+    "py tests/test_app.py",
+    "py -3 tests/test_app.py",
     "test -f app.py; python3 -u tests/test_app.py && echo OK",
     "cd tests && python3 test_app.py",
   ])("speaks up for: %s", async (command) => {

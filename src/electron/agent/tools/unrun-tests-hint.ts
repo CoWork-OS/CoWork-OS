@@ -7,7 +7,7 @@ const MAX_TEST_FILE_BYTES = 1024 * 1024;
 
 /** `python3 -u tests/test_app.py`, but not `python3 -m pytest tests/test_app.py`. */
 const PYTHON_SCRIPT =
-  /(?:^|[\s;&|(/])python[\d.]*\s+(?:-[A-Za-ln-z]+\s+)*(["']?)([^\s"';&|()<>]+\.py)\1/g;
+  /(?:^|[\s;&|(/])(?:python[\d.]*|py(?:\s+-3[\d.]*)?)\s+(?:-[A-Za-ln-z]+\s+)*(["']?)([^\s"';&|()<>]+\.py)\1/g;
 
 /** The file defines pytest tests, and nothing in it calls or collects them. */
 export function definesTestsButRunsNone(source: string): boolean {

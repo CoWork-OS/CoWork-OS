@@ -110,6 +110,7 @@ describe("step-contract path extraction", () => {
 describe("step-contract token classification", () => {
   it("flags CLI snippets as commands", () => {
     expect(isLikelyCommandSnippet("python3 -m http.server")).toBe(true);
+    expect(isLikelyCommandSnippet("py -m http.server")).toBe(true);
     expect(isLikelyCommandSnippet("npm run build")).toBe(true);
   });
 

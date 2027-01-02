@@ -40,6 +40,7 @@ describe("findUnresolvedTestCommandFailures", () => {
     ).toBeNull();
     expect(find(runs(["npx vitest run src/a.test.ts", false], ["npm test", true]))).toBeNull();
     expect(find(runs(["pytest tests/test_a.py", false], ["python -m pytest", true]))).toBeNull();
+    expect(find(runs(["pytest tests/test_a.py", false], ["py -3 -m pytest", true]))).toBeNull();
   });
 
   it("does not let a narrower pass resolve a broader failure", () => {

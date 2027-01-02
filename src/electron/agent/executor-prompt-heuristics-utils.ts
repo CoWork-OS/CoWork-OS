@@ -115,7 +115,7 @@ const TEST_COMMAND_PATTERNS: RegExp[] = [
   // Runner names count at command position only, so "cat jest.config.js" or
   // "pip install pytest-xdist" is not mistaken for a test run.
   /(?:^|[\s/;&|(])(?:vitest|jest|pytest|rspec|phpunit|ctest|tox|nox|mocha)(?=[\s@]|$)/i,
-  /\bpython3?\s+-m\s+(?:pytest|unittest|nose2?)\b/i,
+  /\b(?:python3?|py(?:\s+-3[\d.]*)?)\s+-m\s+(?:pytest|unittest|nose2?)\b/i,
   /\b(?:go|cargo|dotnet|swift|deno|mix|flutter|dart|bazel(?:isk)?)\s+test\b/i,
   /\bcargo\s+nextest\b/i,
   /\bmvnw?\b[^|;&\n]*\b(?:test|verify)\b/i,
@@ -136,7 +136,7 @@ const BUILD_CHECK_COMMAND_PATTERNS: RegExp[] = [
   /\b(?:npm|pnpm|yarn|bun)\b(?:\s+(?:-{1,2}[\w-]+(?:=\S+)?|(?:workspace|--filter|-F|--prefix|-C|--dir)\s+\S+|run|run-script|-r|--recursive))*\s+(?:build|lint|typecheck|type-check|check|compile)(?:[:-][\w:-]+)?(?=\s|$)/i,
   // Compilers, type checkers and linters count at command position only, so
   // "pip install mypy" or "cat tsconfig.json" is not mistaken for a check.
-  /(?:^|[;&|(]\s*|\b(?:npx|bunx|pnpm(?:\s+(?:exec|dlx))?|yarn|uv\s+run|poetry\s+run|python3?\s+-m)\s+)(?:[\w.-]*\/)*(?:tsc|eslint|oxlint|mypy|pyright|ruff|flake8|pylint|golangci-lint)(?=\s|$)/i,
+  /(?:^|[;&|(]\s*|\b(?:npx|bunx|pnpm(?:\s+(?:exec|dlx))?|yarn|uv\s+run|poetry\s+run|python3?\s+-m|py(?:\s+-3[\d.]*)?\s+-m)\s+)(?:[\w.-]*\/)*(?:tsc|eslint|oxlint|mypy|pyright|ruff|flake8|pylint|golangci-lint)(?=\s|$)/i,
   /\b(?:go|cargo|dotnet|swift)\s+(?:build|check|vet|clippy)\b/i,
   /\bmvnw?\b[^|;&\n]*\b(?:compile|package)\b/i,
   /\bgradlew?\b[^|;&\n]*\b(?:build|assemble)\b/i,

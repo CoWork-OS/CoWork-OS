@@ -25,7 +25,7 @@ export interface UnresolvedTestCommandFailures {
 const FULL_SUITE_PATTERNS: RegExp[] = [
   /^(?:npm|pnpm|yarn|bun)(?: run)? test$/,
   /^(?:(?:npx|bunx|pnpm exec|yarn) )?(?:vitest|jest|mocha)(?: run)?$/,
-  /^(?:python3? -m )?pytest$/,
+  /^(?:(?:python3?|py(?: -3[\d.]*)?) -m )?pytest$/,
   /^go test \.\/\.\.\.$/,
   /^cargo test$/,
 ];

@@ -81,6 +81,21 @@ describe("game spend latch across a registry rebuild", () => {
     );
   });
 
+  it("keeps the crew seat and the swarm membership when the registry is rebuilt", () => {
+    const workspace = tempWorkspace();
+    const executor = makeExecutor(workspace);
+    const first: ToolRegistry = executor.buildToolRegistry(workspace);
+    (first as Any).studioSeat = "film";
+    first.setSwarmToolsAvailable(true);
+    executor.toolRegistry = first;
+
+    const rebuilt: ToolRegistry = executor.buildToolRegistry(workspace);
+    expect(rebuilt.hasFilmSeat()).toBe(true);
+    const names = rebuilt.getTools().map((tool) => tool.name);
+    expect(names).toEqual(expect.arrayContaining(["studio_wait", "gemini_create_media"]));
+    expect((rebuilt as Any).swarmToolsAvailable).toBe(true);
+  });
+
   it("re-latches a rebuilt registry from the task's game activation", () => {
     const workspace = tempWorkspace();
     const executor = makeExecutor(workspace);

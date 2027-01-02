@@ -37,6 +37,15 @@ describe("renderToolDescription", () => {
     );
   });
 
+  it("says that a browser screenshot is a file, and what shows its picture", () => {
+    const shot = BrowserTools.getToolDefinitions().find(
+      ({ name }) => name === "browser_screenshot",
+    )!;
+    expect(renderToolDescription(withToolPromptMetadata(shot), context)).toContain(
+      "call analyze_image with that path",
+    );
+  });
+
   it("keeps both the canonical description and the guidance when together they are long", () => {
     const base = `${"Canonical behaviour detail. ".repeat(13)}Returns immediately with a task id.`;
     const guidance = `${"Contextual guidance detail. ".repeat(10)}Set worker_role explicitly.`;

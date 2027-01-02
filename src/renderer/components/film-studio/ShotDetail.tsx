@@ -27,6 +27,7 @@ import {
   type StudioShot,
   type StudioShotProgress,
 } from "../../../shared/studio";
+import { jobFramesText } from "./machine-model";
 import type { StudioActions } from "../../state/film-studio-store";
 import { useThrottledValue } from "../../hooks/useThrottledValue";
 import { formatCount } from "../../utils/plural";
@@ -225,10 +226,7 @@ export function ShotDetail({ page, shot, shots, onRender, onRemoved }: ShotDetai
                   {job.name} <span className="fs-quiet">on {job.machineName}</span>
                 </span>
                 <span className="fs-quiet fs-num">
-                  {job.frames
-                    ? formatOf(job.framesDone ?? 0, job.frames.end - job.frames.start + 1)
-                    : ""}{" "}
-                  <RelativeTime at={job.endedAt ?? job.startedAt} />
+                  {jobFramesText(job)} <RelativeTime at={job.endedAt ?? job.startedAt} />
                 </span>
                 <Chip tone={job.stalled ? "warning" : JOB_STATE[job.state].tone}>
                   {job.stalled ? "No new frames" : JOB_STATE[job.state].label}

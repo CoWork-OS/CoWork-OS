@@ -5,7 +5,7 @@
  */
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDownToLine, ChevronRight, RotateCw, Square } from "lucide-react";
-import type { StudioJob, StudioSeat } from "../../../shared/studio";
+import { pickedFrames, type StudioJob, type StudioSeat } from "../../../shared/studio";
 import { useThrottledValue } from "../../hooks/useThrottledValue";
 import { JobFilesDialog } from "./ServerFilesDialog";
 import { useStudioNow, type StudioActions } from "../../state/film-studio-store";
@@ -19,13 +19,13 @@ import {
   formatRange,
   formatUsd,
   JOB_STATE,
-  UNKNOWN,
 } from "./format";
 import {
   describeHere,
   describeSent,
   describeSync,
   formatPrice,
+  jobFramesText,
   jobFrameTotal,
   neverStarted,
 } from "./machine-model";
@@ -93,10 +93,7 @@ export const RenderRow = memo(function RenderRow({
   const state = JOB_STATE[job.state];
   const sync = describeSync(job, machineGone);
   const seconds = ((job.endedAt ?? now) - job.startedAt) / 1_000;
-  const count =
-    total === null
-      ? "Command"
-      : `${job.framesDone === undefined ? UNKNOWN : formatNumber(job.framesDone)} / ${formatNumber(total)}`;
+  const count = jobFramesText(job) || "Command";
   const label = job.stalled && isJobRunning(job) ? "No new frames" : state.label;
   const error = ["stop", "sync", "again"]
     .map((action) => actions.errorOf(`job-${action}:${job.id}`))
@@ -129,7 +126,7 @@ export const RenderRow = memo(function RenderRow({
               </span>
             )}
           </span>
-          {total !== null && (
+          {total !== null && !pickedFrames(job) && (
             <ProgressBar
               label={`Frames of ${job.name}`}
               done={job.framesDone ?? null}

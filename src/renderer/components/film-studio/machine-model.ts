@@ -5,6 +5,7 @@
 import {
   STUDIO_CLOUD_KEY_PAGES,
   STUDIO_CLOUD_LABELS,
+  pickedFrames,
   rentalPriceUnknown,
   shotFrameCount,
   type StudioAlert,
@@ -20,7 +21,14 @@ import {
 } from "../../../shared/studio";
 import { formatCount } from "../../utils/plural";
 import { isJobOpen } from "./film-model";
-import { formatHourly, formatNumber, formatUsd, UNKNOWN, type StudioTone } from "./format";
+import {
+  formatHourly,
+  formatNumber,
+  formatRange,
+  formatUsd,
+  UNKNOWN,
+  type StudioTone,
+} from "./format";
 
 // ---- Cards -----------------------------------------------------------------------------------
 
@@ -86,6 +94,19 @@ export function describeLoad(history: ReadonlyArray<number | null>): string {
 
 export function jobFrameTotal(job: Pick<StudioJob, "frames">): number | null {
   return job.frames ? Math.max(0, job.frames.end - job.frames.start + 1) : null;
+}
+
+/**
+ * How much of its range a job has drawn. A job that ended well with fewer frames may have drawn
+ * all it was asked for, so that is no fraction.
+ */
+export function jobFramesText(job: Pick<StudioJob, "frames" | "framesDone" | "state">): string {
+  const total = jobFrameTotal(job);
+  if (total === null) return "";
+  const picked = pickedFrames(job);
+  return picked
+    ? `${formatNumber(picked.done)} in ${formatRange([picked.start, picked.end])}`
+    : `${job.framesDone === undefined ? UNKNOWN : formatNumber(job.framesDone)} / ${formatNumber(total)}`;
 }
 
 /** Running ones first, then what ended last. */

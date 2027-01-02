@@ -5,6 +5,7 @@ import { LLMProviderFactory } from "../llm/provider-factory";
 import {
   effectiveTaskModelConfig,
   effectiveTaskModelConfigFor,
+  ownTaskModelConfigFor,
   taskModelConfig,
 } from "../task-model-config";
 
@@ -105,6 +106,14 @@ describe("taskModelConfig", () => {
     expect(taskModelConfig(task({ agentConfig: own }), undefined)).toBe(own);
     const bot = { providerType: "anthropic" as const, modelKey: "opus-4-5" };
     expect(taskModelConfig(task({}), bot)).toMatchObject(bot);
+  });
+
+  it("is followed by sub-agents, and not handed to them as their own model", async () => {
+    settings(chosen);
+    const parent = await ownTaskModelConfigFor(task({}), () => undefined);
+    expect(LLMProviderFactory.resolveDelegatedModelConfig(parent)).toEqual({});
+    const child = task({ source: undefined, agentConfig: { automatedTaskModel: true } });
+    expect(taskModelConfig(child, undefined)?.modelKey).toBe("gpt-small");
   });
 
   it("does nothing without a choice, or while Settings hides it", () => {

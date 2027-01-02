@@ -48,6 +48,14 @@ export function isAutomatedTaskLike(task: Task | null | undefined): boolean {
 }
 
 /**
+ * Whether the "Automated Tasks Model" from Settings applies to this task when neither it nor
+ * its bot has a model: an automated task, and every sub-agent that one started.
+ */
+export function usesAutomatedTaskModel(task: Task | null | undefined): boolean {
+  return task?.agentConfig?.automatedTaskModel === true || isAutomatedTaskLike(task);
+}
+
+/**
  * A finished turn does not end a root conversation (Desktop, gateway, bot or a headless
  * client): a later message opens a new turn. A child agent, an automation run and a one-shot
  * CLI run end with their turn.

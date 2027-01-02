@@ -280,7 +280,7 @@ import {
   resolvePersonalityPreference,
 } from "../../../shared/agent-preferences";
 import { ModelCapabilityRegistry } from "../llm/ModelCapabilityRegistry";
-import { effectiveTaskModelConfigFor } from "../task-model-config";
+import { ownTaskModelConfigFor } from "../task-model-config";
 import { LLMProviderFactory } from "../llm/provider-factory";
 import {
   createConfiguredJevProvider,
@@ -14671,7 +14671,7 @@ ${skillDescriptions}`;
     const parentTask = await this.getDelegationParentTask();
 
     const parentModelConfig = parentTask
-      ? await effectiveTaskModelConfigFor(parentTask, (id) => this.daemon.getAgentRoleById(id))
+      ? await ownTaskModelConfigFor(parentTask, (id) => this.daemon.getAgentRoleById(id))
       : undefined;
     const requestedModelKey =
       modelPref === "same"

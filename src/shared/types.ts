@@ -2759,6 +2759,11 @@ export interface AgentConfig {
    * providerType/modelKey authoritative; otherwise tasks follow the global model.
    */
   modelPinned?: boolean;
+  /**
+   * Set on the sub-agents of an automated task that follows the "Automated Tasks Model" from
+   * Settings, so they follow it too. Not a pin: the setting is read for each turn.
+   */
+  automatedTaskModel?: boolean;
   /** Request settings for the pinned model; ignored unless `modelPinned` is set. */
   modelOptions?: TaskModelOptions;
   /**

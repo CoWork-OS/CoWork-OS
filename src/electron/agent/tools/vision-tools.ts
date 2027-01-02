@@ -11,7 +11,7 @@ import { visualPdfPageRange } from "../../../shared/visual-consent";
 import { AgentDaemon } from "../daemon";
 import { LLMTool, MODELS } from "../llm/types";
 import { LLMProviderFactory, type LLMSettings } from "../llm/provider-factory";
-import { taskModelConfig } from "../task-model-config";
+import { effectiveTaskModelConfig } from "../task-model-config";
 import {
   createAnthropicClient,
   loadAwsIniCredentialProvider,
@@ -551,7 +551,9 @@ export class VisionTools {
       ? this.daemon.getAgentRoleById(task.assignedAgentRoleId)
       : undefined;
     const { providerType, modelId, modelSource } = LLMProviderFactory.resolveTaskModelSelection(
-      taskModelConfig(task, role),
+      // Without the model for automated tasks: nobody chose that one for pictures, and it may
+      // not see them. It is on the same provider as the default.
+      effectiveTaskModelConfig(task.agentConfig, role),
     );
     return {
       providerType,

@@ -1,8 +1,10 @@
-import { isAutomatedTaskLike } from "../../shared/automated-task-detection";
+import { usesAutomatedTaskModel } from "../../shared/automated-task-detection";
 import type { AgentConfig, AgentRole, Task } from "../../shared/types";
 import { LLMProviderFactory } from "./llm/provider-factory";
 
 type ModelTask = Pick<Task, "agentConfig" | "assignedAgentRoleId"> & Partial<Task>;
+type RoleModel = Pick<AgentRole, "modelKey" | "providerType"> | null | undefined;
+type RoleLookup = (roleId: string) => RoleModel | Promise<RoleModel>;
 
 /**
  * The model config a task runs on: the person's choice for this conversation (`modelPinned`)
@@ -37,9 +39,17 @@ export function taskModelConfig(
   role: Pick<AgentRole, "modelKey" | "providerType"> | null | undefined,
 ): AgentConfig | undefined {
   const config = effectiveTaskModelConfig(task.agentConfig, role);
-  if (config?.modelPinned === true || !isAutomatedTaskLike(task as Task)) return config;
+  if (config?.modelPinned === true || !usesAutomatedTaskModel(task as Task)) return config;
   const automated = LLMProviderFactory.getAutomatedTaskModel();
   return automated ? { ...config, ...automated, modelPinned: true } : config;
+}
+
+/** Whether this task takes its model from that setting, so its sub-agents should too. */
+export function followsAutomatedTaskModel(task: ModelTask, role: RoleModel): boolean {
+  return (
+    usesAutomatedTaskModel(task as Task) &&
+    effectiveTaskModelConfig(task.agentConfig, role)?.modelPinned !== true
+  );
 }
 
 /**
@@ -49,20 +59,28 @@ export function taskModelConfig(
  */
 export async function effectiveTaskModelConfigFor(
   task: ModelTask,
-  lookupRole: (
-    roleId: string,
-  ) =>
-    | Pick<AgentRole, "modelKey" | "providerType">
-    | null
-    | undefined
-    | Promise<Pick<AgentRole, "modelKey" | "providerType"> | null | undefined>,
+  lookupRole: RoleLookup,
 ): Promise<AgentConfig | undefined> {
+  return taskModelConfig(task, await roleOf(task, lookupRole));
+}
+
+/**
+ * The same without the setting for automated tasks: what a sub-agent is given as its own
+ * model. It follows the setting by itself (`AgentConfig.automatedTaskModel`); a stored copy
+ * would outlive a change to the setting and give up the fallback providers.
+ */
+export async function ownTaskModelConfigFor(
+  task: ModelTask,
+  lookupRole: RoleLookup,
+): Promise<AgentConfig | undefined> {
+  return effectiveTaskModelConfig(task.agentConfig, await roleOf(task, lookupRole));
+}
+
+async function roleOf(task: ModelTask, lookupRole: RoleLookup): Promise<RoleModel> {
   const roleId = task.assignedAgentRoleId;
-  let role: Pick<AgentRole, "modelKey" | "providerType"> | null | undefined;
   try {
-    role = roleId ? await lookupRole(roleId) : undefined;
+    return roleId ? await lookupRole(roleId) : undefined;
   } catch {
-    role = undefined;
+    return undefined;
   }
-  return taskModelConfig(task, role);
 }

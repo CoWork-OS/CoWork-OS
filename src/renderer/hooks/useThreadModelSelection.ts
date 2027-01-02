@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { BOT_PROFILE_UPDATED_EVENT } from "../components/BotProfileDialog";
-import { isAutomatedTaskLike } from "../../shared/automated-task-detection";
+import { usesAutomatedTaskModel } from "../../shared/automated-task-detection";
 import type { DraftModel } from "../../shared/draft-model";
 import type {
   LLMModelInfo,
@@ -54,7 +54,7 @@ export function resolveThreadModelSelection(
       source: "bot",
     };
   }
-  if (automatedModel && isAutomatedTaskLike(task as Task | undefined)) {
+  if (automatedModel && usesAutomatedTaskModel(task as Task | undefined)) {
     return {
       modelKey: automatedModel,
       providerType: globalProvider,

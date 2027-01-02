@@ -75,6 +75,39 @@ describe("AgentDaemon.createChildTask", () => {
     ]);
   });
 
+  it("lets sub-agents of an automated task follow its model setting, without a stored model", async () => {
+    const childOf = async (parent: Any, agentConfig?: Any) => {
+      const daemonLike = {
+        taskRepo: {
+          findById: vi.fn(() => ({ id: "parent", status: "executing", ...parent })),
+          update: vi.fn(),
+          create: vi.fn((task: Any) => ({ id: "child", ...task })),
+        },
+        startTask: vi.fn(),
+        ensureCollaborativeRunForParentTask: vi.fn(),
+      } as Any;
+      const child = await AgentDaemon.prototype.createChildTask.call(daemonLike, {
+        title: "Helper",
+        prompt: "Help",
+        workspaceId: "ws",
+        parentTaskId: "parent",
+        agentType: "sub",
+        agentConfig,
+      });
+      return child.agentConfig;
+    };
+    const first = await childOf({ source: "cron" });
+    expect(first.automatedTaskModel).toBe(true);
+    expect(first.modelPinned).toBeUndefined();
+    // A sub-agent's own sub-agent too.
+    expect((await childOf({ agentConfig: first })).automatedTaskModel).toBe(true);
+    const pin = { providerType: "openai", modelKey: "gpt-main", modelPinned: true };
+    const withPin = await childOf({ source: "cron", agentConfig: pin });
+    expect(withPin?.automatedTaskModel).toBeUndefined();
+    const own = await childOf({ source: "manual" }, { automatedTaskModel: true });
+    expect(own?.automatedTaskModel).toBeUndefined();
+  });
+
   it("keeps connectors the user turned off for the parent off for the child", async () => {
     const taskRepo = {
       findById: vi.fn(() => ({

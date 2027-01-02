@@ -2759,6 +2759,11 @@ export interface AgentConfig {
    * providerType/modelKey authoritative; otherwise tasks follow the global model.
    */
   modelPinned?: boolean;
+  /**
+   * Set on the sub-agents of an automated task that follows the "Automated Tasks Model" from
+   * Settings, so they follow it too. Not a pin: the setting is read for each turn.
+   */
+  automatedTaskModel?: boolean;
   /** Request settings for the pinned model; ignored unless `modelPinned` is set. */
   modelOptions?: TaskModelOptions;
   /**
@@ -10308,7 +10313,7 @@ export interface ProviderRoutingSettings {
   profileRoutingEnabled?: boolean;
   strongModelKey?: string;
   cheapModelKey?: string;
-  /** Optional dedicated model for automated tasks (cron, improvement, heartbeat). When set, overrides cheap model for these tasks. */
+  /** Optional model for automated tasks (scheduled, heartbeat, improvement) that have none of their own. Without it they use the selected model. */
   automatedTaskModelKey?: string;
   preferStrongForVerification?: boolean;
   reasoningEffort?: LLMReasoningEffort;
@@ -10656,6 +10661,8 @@ export interface LLMProviderInfo {
   configured: boolean;
   /** The provider's saved reasoning effort (shown when a conversation is pinned to it). */
   reasoningEffort?: LLMReasoningEffort;
+  /** The model chosen for automated tasks on this provider, while profile-based routing is on. */
+  automatedTaskModelKey?: string;
 }
 
 export interface LLMModelInfo {

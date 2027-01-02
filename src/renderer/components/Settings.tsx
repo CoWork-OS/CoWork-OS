@@ -8276,9 +8276,8 @@ export function Settings({
                 <div className="settings-subsection">
                   <h4>Automated Tasks Model</h4>
                   <p className="settings-hint">
-                    Optional. Dedicated model for cron, scheduled, and improvement tasks. When set,
-                    uses faster/cheaper models (e.g. gpt-4o-mini, nano). Leave empty to use the
-                    execution model above.
+                    Optional. The model for scheduled, heartbeat and other automated tasks, for
+                    example a faster or cheaper one. A task or agent with its own model keeps it.
                   </p>
                   <select
                     className="settings-select"
@@ -8289,7 +8288,7 @@ export function Settings({
                       })
                     }
                   >
-                    <option value="">Use execution model</option>
+                    <option value="">Use the selected model</option>
                     {routingModelOptions.map((model) => (
                       <option key={model.key} value={model.key}>
                         {model.displayName}

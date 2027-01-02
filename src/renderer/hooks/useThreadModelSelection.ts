@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { BOT_PROFILE_UPDATED_EVENT } from "../components/BotProfileDialog";
+import { usesAutomatedTaskModel } from "../../shared/automated-task-detection";
 import type { DraftModel } from "../../shared/draft-model";
 import type {
   LLMModelInfo,
@@ -14,8 +15,9 @@ export interface ThreadModelSelection {
   providerType: LLMProviderType;
   /** True when the open conversation has its own model picked in the thread picker. */
   pinned: boolean;
-  /** Where the model comes from: this conversation, its bot, or the global default. */
-  source: "draft" | "thread" | "bot" | "global";
+  /** Where the model comes from: this conversation, its bot, the setting for automated
+   * tasks, or the global default. */
+  source: "draft" | "thread" | "bot" | "automated" | "global";
 }
 
 /** A bot's own model (`AgentRole.modelKey` / `providerType`); empty means the default. */
@@ -25,15 +27,17 @@ export interface BotModelChoice {
 }
 
 /**
- * The model a conversation runs on: its own pinned choice, then its bot's model, otherwise
- * the global default. Tasks without either follow the global model, even if they carry an
+ * The model a conversation runs on: its own pinned choice, then its bot's model, then for
+ * an automated task the model Settings names for those, otherwise the global default. Tasks
+ * without any follow the global model, even if they carry an
  * old modelKey.
  */
 export function resolveThreadModelSelection(
-  task: Pick<Task, "agentConfig"> | undefined,
+  task: (Pick<Task, "agentConfig"> & Partial<Task>) | undefined,
   globalModel: string,
   globalProvider: LLMProviderType,
   botModel?: BotModelChoice | null,
+  automatedModel?: string,
 ): ThreadModelSelection {
   const config = task?.agentConfig;
   const modelKey = config?.modelPinned ? config.modelKey?.trim() : undefined;
@@ -48,6 +52,14 @@ export function resolveThreadModelSelection(
       providerType: botModel.providerType,
       pinned: false,
       source: "bot",
+    };
+  }
+  if (automatedModel && usesAutomatedTaskModel(task as Task | undefined)) {
+    return {
+      modelKey: automatedModel,
+      providerType: globalProvider,
+      pinned: false,
+      source: "automated",
     };
   }
   return { modelKey: globalModel, providerType: globalProvider, pinned: false, source: "global" };
@@ -94,7 +106,7 @@ function useBotModel(roleId: string | undefined): BotModelChoice | null {
  * that differs from the global one, so the picker labels and effort options match it.
  */
 export function useThreadModelSelection(options: {
-  task: Pick<Task, "id" | "agentConfig" | "assignedAgentRoleId"> | undefined;
+  task: (Pick<Task, "id" | "agentConfig" | "assignedAgentRoleId"> & Partial<Task>) | undefined;
   draft?: DraftModel;
   globalModel: string;
   globalProvider: LLMProviderType;
@@ -110,7 +122,14 @@ export function useThreadModelSelection(options: {
   const draft = task ? undefined : options.draft;
   const selection: ThreadModelSelection = draft
     ? { modelKey: draft.modelKey, providerType: draft.providerType, pinned: true, source: "draft" }
-    : resolveThreadModelSelection(task, globalModel, globalProvider, botModel);
+    : resolveThreadModelSelection(
+        task,
+        globalModel,
+        globalProvider,
+        botModel,
+        options.globalProviders?.find((provider) => provider.type === globalProvider)
+          ?.automatedTaskModelKey,
+      );
   const effort =
     draft?.reasoningEffort ??
     (selection.pinned ? task?.agentConfig?.modelOptions?.reasoningEffort : undefined);

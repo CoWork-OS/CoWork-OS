@@ -1,5 +1,13 @@
-import { describe, expect, it } from "vitest";
-import { effectiveTaskModelConfig, effectiveTaskModelConfigFor } from "../task-model-config";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Task } from "../../../shared/types";
+import { TaskExecutor } from "../executor";
+import { LLMProviderFactory } from "../llm/provider-factory";
+import {
+  effectiveTaskModelConfig,
+  effectiveTaskModelConfigFor,
+  ownTaskModelConfigFor,
+  taskModelConfig,
+} from "../task-model-config";
 
 describe("effectiveTaskModelConfig", () => {
   it("keeps the conversation's own pick over the bot's model", () => {
@@ -45,5 +53,73 @@ describe("effectiveTaskModelConfig", () => {
         throw new Error("db down");
       }),
     ).toBeUndefined();
+  });
+});
+
+describe("taskModelConfig", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const settings = (routing: Record<string, unknown>) =>
+    vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue({
+      providerType: "openai",
+      modelKey: "gpt-main",
+      openai: { apiKey: "test-key", model: "gpt-main", ...routing },
+    } as Any);
+  const task = (over: Partial<Task>) => ({ title: "Digest", source: "cron", ...over }) as Task;
+  const chosen = { profileRoutingEnabled: true, automatedTaskModelKey: "gpt-small" };
+
+  it("runs scheduled and heartbeat tasks on the model Settings names for them", () => {
+    settings(chosen);
+    const config = taskModelConfig(task({}), undefined);
+    expect(config).toEqual({ providerType: "openai", modelKey: "gpt-small", modelPinned: true });
+    expect(LLMProviderFactory.resolveTaskModelSelection(config).modelId).toBe("gpt-small");
+    const heartbeat = task({ source: "api", heartbeatRunId: "run-1" });
+    expect(taskModelConfig(heartbeat, undefined)?.modelKey).toBe("gpt-small");
+  });
+
+  it("keeps the fallback providers from Settings, which a pinned model gives up", () => {
+    settings({
+      ...chosen,
+      fallbackProviders: [{ providerType: "openai", modelKey: "gpt-spare" }],
+    });
+    const chainFor = (over: Partial<Task>) => {
+      const executor = Object.create(TaskExecutor.prototype) as Any;
+      executor.task = task(over);
+      executor.rebuildProviderFailoverSelections(
+        LLMProviderFactory.resolveTaskModelSelection(executor.modelSelectionConfig()),
+      );
+      return executor.providerFailoverSelections.map((entry: Any) => entry.modelId);
+    };
+    expect(chainFor({})).toEqual(["gpt-small", "gpt-spare"]);
+    const pin = { providerType: "openai" as const, modelKey: "gpt-main", modelPinned: true };
+    expect(chainFor({ agentConfig: pin })).toEqual(["gpt-main"]);
+  });
+
+  it("leaves the person's own sessions alone", () => {
+    settings(chosen);
+    expect(taskModelConfig(task({ source: "manual" }), undefined)).toBeUndefined();
+  });
+
+  it("keeps a task's own model, then its bot's", () => {
+    settings(chosen);
+    const own = { providerType: "gemini" as const, modelKey: "flash", modelPinned: true };
+    expect(taskModelConfig(task({ agentConfig: own }), undefined)).toBe(own);
+    const bot = { providerType: "anthropic" as const, modelKey: "opus-4-5" };
+    expect(taskModelConfig(task({}), bot)).toMatchObject(bot);
+  });
+
+  it("is followed by sub-agents, and not handed to them as their own model", async () => {
+    settings(chosen);
+    const parent = await ownTaskModelConfigFor(task({}), () => undefined);
+    expect(LLMProviderFactory.resolveDelegatedModelConfig(parent)).toEqual({});
+    const child = task({ source: undefined, agentConfig: { automatedTaskModel: true } });
+    expect(taskModelConfig(child, undefined)?.modelKey).toBe("gpt-small");
+  });
+
+  it("does nothing without a choice, or while Settings hides it", () => {
+    settings({ profileRoutingEnabled: true });
+    expect(taskModelConfig(task({}), undefined)).toBeUndefined();
+    settings({ ...chosen, profileRoutingEnabled: false });
+    expect(taskModelConfig(task({}), undefined)).toBeUndefined();
   });
 });

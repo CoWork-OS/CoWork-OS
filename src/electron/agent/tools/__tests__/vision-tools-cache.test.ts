@@ -284,6 +284,25 @@ describe("VisionTools cache and page range guards", () => {
     }
   });
 
+  it("does not look at pictures with the model for automated tasks", () => {
+    const spy = vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue({
+      providerType: "openai",
+      modelKey: "gpt-main",
+      openai: {
+        apiKey: "test-key",
+        profileRoutingEnabled: true,
+        automatedTaskModelKey: "text-only",
+      },
+    } as Any);
+    try {
+      const vision = createVisionTools();
+      vision.daemon.getTask = () => ({ id: "task-1", title: "Digest", source: "cron" });
+      expect(vision.ownModel()).toEqual({ providerType: "openai" });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("asks the user to switch when Gemini is the active provider for image analysis", async () => {
     const vision = createVisionTools();
     const loadSettingsSpy = vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue({

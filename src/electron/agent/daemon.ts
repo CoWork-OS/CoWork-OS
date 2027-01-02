@@ -400,6 +400,7 @@ import {
   ResourceConflictError,
 } from "./resource-claims";
 import { isAutomatedTaskLike } from "../../shared/automated-task-detection";
+import { followsAutomatedTaskModel } from "./task-model-config";
 import {
   ComputerUseAppAllowlist,
   computerUseAlwaysAllowCandidate,
@@ -8328,6 +8329,12 @@ export class AgentDaemon extends EventEmitter {
       // the parent's stored ones count; the child's own role adds its limit when it starts.
       delete next.accessCeilingProfileId;
       delete next.inheritedAccessCeilingProfileIds;
+      // Sub-agents of an automated task follow the same model setting as the task itself.
+      const parentRole = parent?.assignedAgentRoleId
+        ? this.getAgentRoleById(parent.assignedAgentRoleId)
+        : undefined;
+      if (parent && followsAutomatedTaskModel(parent, parentRole)) next.automatedTaskModel = true;
+      else delete next.automatedTaskModel;
       // A child works on no more computer than the bot it was delegated from: its own bot's
       // setting and any limit it inherited. A caller cannot set this.
       delete next.inheritedBotWorksOn;

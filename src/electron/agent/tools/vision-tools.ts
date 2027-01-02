@@ -551,6 +551,8 @@ export class VisionTools {
       ? this.daemon.getAgentRoleById(task.assignedAgentRoleId)
       : undefined;
     const { providerType, modelId, modelSource } = LLMProviderFactory.resolveTaskModelSelection(
+      // Without the model for automated tasks: nobody chose that one for pictures, and it may
+      // not see them. It is on the same provider as the default.
       effectiveTaskModelConfig(task.agentConfig, role),
     );
     return {

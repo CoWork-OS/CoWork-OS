@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Choose the model of a scheduled task.** The editor under **Settings > Automations > Scheduled Tasks** has a **Model** choice with an optional effort, and an agent can set it when you ask, as in "run this every morning on Haiku". If that model's provider isn't connected when a run is due, the run doesn't start and the task asks for your attention, instead of using another model. See [Task Automations](task-automations.md#schedule-presets).
 
+### Fixed
+
+- **Automated Tasks Model** under **Settings > AI & Models > Profile-Based Routing** was saved but had no effect. Scheduled, heartbeat and other automated tasks now use it, unless the task or its agent has its own model. If you chose one earlier, those tasks start using it.
+
 ## [0.5.71]
 
 See [Release Notes 0.5.71](release-notes-0.5.71.md) for highlights and upgrade notes.

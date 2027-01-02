@@ -1421,6 +1421,41 @@ describe("ToolRegistry child task control tools", () => {
     }
   });
 
+  it("spawn_agent does not store the model for automated tasks as the sub-agent's own", async () => {
+    const settings = vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue({
+      providerType: "openai",
+      modelKey: "gpt-main",
+      openai: {
+        apiKey: "test-key",
+        profileRoutingEnabled: true,
+        automatedTaskModelKey: "gpt-small",
+      },
+    } as Any);
+    try {
+      const daemon = {
+        getTaskById: vi.fn().mockResolvedValue({
+          id: "parent-task",
+          title: "Digest",
+          prompt: "x",
+          source: "cron",
+          status: "executing",
+          workspaceId: workspace.id,
+          depth: 0,
+        }),
+        getChildTasks: vi.fn().mockResolvedValue([]),
+        createChildTask: vi.fn().mockResolvedValue({ id: "child", status: "pending" }),
+        logEvent: vi.fn(),
+      } as Any;
+      const registry = new ToolRegistry(workspace, daemon, "parent-task");
+      await registry.executeTool("spawn_agent", { prompt: "Summarize the tide tables" });
+      const { agentConfig } = daemon.createChildTask.mock.calls[0][0];
+      expect(agentConfig.modelPinned).toBeUndefined();
+      expect(agentConfig.modelKey).toBeUndefined();
+    } finally {
+      settings.mockRestore();
+    }
+  });
+
   describe("external child admission", () => {
     const input = {
       prompt: "Implement the given change.",

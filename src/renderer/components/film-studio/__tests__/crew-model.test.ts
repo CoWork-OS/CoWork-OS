@@ -117,6 +117,17 @@ describe("who starts", () => {
     expect(handOverState(as(light, { waiting: 1, state: "failed" }))).toBe("ready");
   });
 
+  it("waits for the person to resume an agent that the app's end cut off", () => {
+    const cut = as(checker, { state: "stopped", interrupted: true, waiting: 1 });
+    expect(handOverState(cut)).toBe("none");
+    expect(describeSend([cut])).toBe(
+      "@checker was interrupted. The message waits until you resume it in Crew.",
+    );
+    expect(describeSend([cut, opus])).toBe(
+      "Starts nobody now. @opus gets it next. Waits for @checker, interrupted.",
+    );
+  });
+
   it("says before sending what the message does", () => {
     expect(describeSend([])).toBe("Choose who gets this message.");
     expect(describeSend([checker, as(light, { state: "idle" })])).toBe(

@@ -119,15 +119,18 @@ export type MessageSeat = Pick<StudioSeat, "id" | "handle" | "color" | "state" |
 /** It is not in a turn and nothing but the person brings it back. */
 const NEEDS_A_START: ReadonlySet<StudioSeatState> = new Set(["new", "stopped", "failed"]);
 
-type Waiting = Pick<StudioSeat, "waiting" | "wakesItself" | "wakeHold" | "state" | "runtime">;
+type Waiting = Pick<
+  StudioSeat,
+  "waiting" | "wakesItself" | "wakeHold" | "state" | "runtime" | "interrupted"
+>;
 
 /**
  * Whether the person's click can hand waiting messages to this agent.
  * none: nothing waits, or the agent takes them by itself. busy: a program on a server takes
- * nothing into a turn that runs; it can read its inbox there.
+ * nothing into a turn that runs; it can read its inbox there. One that was cut off is resumed first.
  */
 export function handOverState(seat: Waiting): "none" | "ready" | "busy" {
-  if (seat.waiting === 0) return "none";
+  if (seat.waiting === 0 || seat.interrupted) return "none";
   if (seat.state === "idle" && seat.wakeHold) return "ready";
   if (seat.wakesItself && !NEEDS_A_START.has(seat.state)) return "none";
   if (seat.runtime.kind === "server" && (seat.state === "working" || seat.state === "offline")) {
@@ -140,9 +143,10 @@ export const seatsToHandOver = (seats: readonly StudioSeat[]): StudioSeat[] =>
   seats.filter((seat) => handOverState(seat) === "ready");
 
 /** When an agent gets a message of the person that is sent now. */
-type Arrival = "starts" | "next" | "answered" | "busy" | "away";
+type Arrival = "starts" | "next" | "answered" | "busy" | "away" | "cut";
 
 function arrivalOf(seat: StudioSeat): Arrival {
+  if (seat.interrupted) return "cut";
   if (seat.state === "offline") return "away";
   if (seat.state === "needs_you") return "answered";
   if (seat.state !== "working") return "starts";
@@ -155,6 +159,7 @@ const FOR_ONE: Record<Arrival, (name: string) => string> = {
   answered: (name) => `${name} waits for your answer first.`,
   busy: (name) => `${name} is in a turn. The message waits until it is read or you hand it over.`,
   away: (name) => `${name} can't be reached, so the message waits.`,
+  cut: (name) => `${name} was interrupted. The message waits until you resume it in Crew.`,
 };
 
 /** What sending a message does, before it is sent: who starts, who gets it later, and why. */
@@ -162,14 +167,15 @@ export function describeSend(receivers: readonly StudioSeat[]): string {
   if (receivers.length === 0) return "Choose who gets this message.";
   if (receivers.length === 1) return FOR_ONE[arrivalOf(receivers[0])](`@${receivers[0].handle}`);
   const of = (arrival: Arrival) => receivers.filter((seat) => arrivalOf(seat) === arrival);
-  const [starts, next, answered, busy, away] = (
-    ["starts", "next", "answered", "busy", "away"] as const
+  const [starts, next, answered, busy, away, cut] = (
+    ["starts", "next", "answered", "busy", "away", "cut"] as const
   ).map(of);
   const later = [
     next.length > 0 && `${handleNames(next)} ${next.length === 1 ? "gets" : "get"} it next`,
     answered.length > 0 && `${handleNames(answered)} after your answer`,
     busy.length > 0 && `waits for ${handleNames(busy)}, in a turn`,
     away.length > 0 && `waits for ${handleNames(away)}, not reachable`,
+    cut.length > 0 && `waits for ${handleNames(cut)}, interrupted`,
   ].filter((part): part is string => Boolean(part));
   return [
     starts.length > 0 ? `Starts ${handleNames(starts)}.` : "Starts nobody now.",

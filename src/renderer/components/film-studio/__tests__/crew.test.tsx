@@ -2,12 +2,13 @@
 import type { ComponentProps, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { StudioFilmSnapshot, StudioTurn } from "../../../../shared/studio";
+import type { StudioFilmSnapshot, StudioSeat, StudioTurn } from "../../../../shared/studio";
 import type { StudioActions, StudioRead } from "../../../state/film-studio-store";
 import type { SelectionReplyPopover } from "../../MainContent/SelectionReplyPopover";
 import { AddAgentDialog, describeWaking } from "../AddAgentDialog";
 import { NEW_RUNTIME } from "../agent-runtime";
 import { AgentCard } from "../AgentCard";
+import { resumeSeat } from "../resume-seat";
 import { STUDIO_MEDIA } from "../../../../shared/studio-media";
 import { geminiMediaRequest, mediaRequest } from "../MediaAbilities";
 import { ChannelComposer } from "../ChannelComposer";
@@ -183,6 +184,34 @@ describe("crew", () => {
     expect(words(html)).toContain("The whole project folder");
     expect(words(html)).not.toContain("film folder");
     expect(html).toContain('aria-label="Reserved: Work ch1"');
+  });
+
+  it("offers to resume only an agent that the app's end cut off", () => {
+    const snapshot = filmSnapshot();
+    const withOpus = (change: Partial<StudioSeat>) => {
+      const seats = snapshot.seats.map((seat) =>
+        seat.handle === "opus" ? { ...seat, ...change } : seat,
+      );
+      return words(cardOf(crew(pageOf({ ...snapshot, seats })), "opus"));
+    };
+    const cut = withOpus({ state: "stopped", interrupted: true });
+    expect(cut).toContain("Resume");
+    expect(cut).toContain("2 messages waiting");
+    expect(cut).not.toContain("Hand over");
+    expect(withOpus({ state: "stopped" })).not.toContain("Resume");
+  });
+
+  it("says when a resumed agent did not go on", async () => {
+    const api = (status: string, resumeTask = vi.fn(async () => undefined)) => ({
+      resumeTask,
+      getTask: async () => ({ status }),
+    });
+    const good = api("executing");
+    expect(await resumeSeat("task-1", good)).toBeNull();
+    expect(good.resumeTask).toHaveBeenCalledWith("task-1");
+    expect(await resumeSeat("task-1", api("interrupted"))).toMatch(/could not go on/);
+    const refused = vi.fn().mockRejectedValue(new Error("No access."));
+    expect(await resumeSeat("task-1", api("interrupted", refused))).toBe("No access.");
   });
 
   it("shows what every agent does, holds and waits for", () => {

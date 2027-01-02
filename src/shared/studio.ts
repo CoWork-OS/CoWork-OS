@@ -207,6 +207,8 @@ export interface StudioSeat {
   state: StudioSeatState;
   /** The step it is at, or why it failed. */
   detail?: string;
+  /** The app closed during its turn. It takes no message until the person resumes that turn. */
+  interrupted?: boolean;
   /** Messages it has not read yet. */
   waiting: number;
   /**

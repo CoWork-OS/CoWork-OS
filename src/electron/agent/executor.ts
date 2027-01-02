@@ -10219,6 +10219,28 @@ ${transcript}
     return stop;
   }
 
+  /**
+   * One request that judges work which is already done. When it times out or is cut off, that says
+   * nothing about the work, so it must not become the run's own provider stop: a finished task
+   * would end as failed. A refusal still ends the run, and a request that outlives its run leaves
+   * the next run's stop alone.
+   */
+  private async callReviewModel(
+    requestFn: () => Promise<LLMResponse>,
+    operation: string,
+  ): Promise<LLMResponse> {
+    const stopBefore = this.task.providerStop;
+    const runId = this.task.runId ?? this.task.id;
+    try {
+      return await this.callLLMWithRetry(requestFn, operation, 0);
+    } finally {
+      const stop = this.task.providerStop;
+      if (stop && stop !== "end_turn" && stop !== "refusal" && this.isCurrentProviderRun(runId)) {
+        this.setProviderStop(stopBefore);
+      }
+    }
+  }
+
   private assertProviderTurnOpen(): void {
     // Recovery, planning and critique can each make their own call after a failed turn.
     // Once filtered, none may resubmit the same prompt, even on a different route.
@@ -18133,7 +18155,7 @@ ${transcript}
   ): Promise<boolean> {
     const operation = "Review the repair progress";
     try {
-      const response: LLMResponse = await this.callLLMWithRetry(
+      const response: LLMResponse = await this.callReviewModel(
         () =>
           this.createMessageWithTimeout(
             {
@@ -18155,7 +18177,6 @@ ${transcript}
             operation,
           ),
         operation,
-        0,
       );
       if (response.usage) {
         this.updateTracking(
@@ -31538,7 +31559,7 @@ You are continuing a previous conversation. The context from the previous conver
     const operation = "Review the outcome";
     try {
       const runId = this.task.runId ?? this.task.id;
-      const response: LLMResponse = await this.callLLMWithRetry(
+      const response: LLMResponse = await this.callReviewModel(
         () =>
           this.createMessageWithTimeout(
             {
@@ -31572,7 +31593,6 @@ You are continuing a previous conversation. The context from the previous conver
             operation,
           ),
         operation,
-        0,
       );
       if (response.usage) {
         this.updateTracking(
@@ -31770,7 +31790,7 @@ You are continuing a previous conversation. The context from the previous conver
     const runId = this.task.runId ?? this.task.id;
     const operation = "Review the delivered answer";
     try {
-      const response: LLMResponse = await this.callLLMWithRetry(
+      const response: LLMResponse = await this.callReviewModel(
         () =>
           this.createMessageWithTimeout(
             {
@@ -31795,7 +31815,6 @@ You are continuing a previous conversation. The context from the previous conver
             operation,
           ),
         operation,
-        0,
       );
       if (response.usage) {
         this.updateTracking(

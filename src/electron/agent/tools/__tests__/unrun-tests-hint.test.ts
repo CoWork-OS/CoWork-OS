@@ -39,6 +39,8 @@ describe("unrunTestsHint", () => {
 
   it.each([
     "python3 tests/test_app.py",
+    "py tests/test_app.py",
+    "py -3 tests/test_app.py",
     "test -f app.py; python3 -u tests/test_app.py && echo OK",
     "cd tests && python3 test_app.py",
   ])("speaks up for: %s", async (command) => {
@@ -54,6 +56,15 @@ describe("unrunTestsHint", () => {
     "cat tests/test_app.py",
   ])("stays quiet for: %s", async (command) => {
     expect(await unrunTestsHint(command, root, workspace)).toBeUndefined();
+  });
+
+  it("suggests the Python command that was used", async () => {
+    expect(await unrunTestsHint("py -3 tests/test_app.py", root, workspace)).toContain(
+      '"py -3 -m pytest tests/test_app.py"',
+    );
+    expect(await unrunTestsHint("python tests/test_app.py", root, workspace)).toContain(
+      '"python3 -m pytest tests/test_app.py"',
+    );
   });
 
   it("does not read a file the profile keeps from the agent", async () => {

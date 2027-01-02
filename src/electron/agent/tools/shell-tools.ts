@@ -85,8 +85,12 @@ const INTERPRETER_EXECUTABLES = new Set([
   "deno",
   "bun",
   "python",
+  "python.exe",
   "python2",
   "python3",
+  // The launcher that Python installs on Windows.
+  "py",
+  "py.exe",
   "perl",
   "ruby",
   "php",

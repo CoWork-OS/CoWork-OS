@@ -12,6 +12,7 @@ import { evaluateToolPolicy } from "../../tool-policy-engine";
 import { ruleCouldAllowTool } from "../unreachable-tools";
 import type { MCPServerConfig } from "../../../mcp/types";
 import type { LLMTool } from "../../llm/types";
+import { renderToolDescription } from "../tool-prompting";
 import { resolveWorkerRoleAgentConfig } from "../../runtime/worker-role-registry";
 import {
   applyAccessProfileToWorkspace,
@@ -1324,6 +1325,39 @@ describe("ToolRegistry tool catalog versioning", () => {
     }
     expect(rendered.description).toContain("dev servers and watchers with background: true");
     expect(compact).toContain("background: true");
+  });
+
+  it("warns about the python3 placeholder in run_command on Windows only", () => {
+    const describeOn = (platform: NodeJS.Platform) => {
+      const original = process.platform;
+      Object.defineProperty(process, "platform", { configurable: true, value: platform });
+      try {
+        const registry = new ToolRegistry(createWorkspace(), createDaemon(), "task-python");
+        return registry.getTools().find((tool) => tool.name === "run_command")!.description;
+      } finally {
+        Object.defineProperty(process, "platform", { configurable: true, value: original });
+      }
+    };
+    const unixText =
+      "On macOS/Linux prefer python3 for Python scripts; do not assume a python alias exists or retry python after python3 succeeded.";
+
+    // The model sees a shortened description, so check that text.
+    const shown = (description: string) =>
+      renderToolDescription({ name: "run_command", description } as LLMTool, {} as never);
+
+    const windows = describeOn("win32");
+    expect(windows).not.toContain(unixText);
+    expect(shown(windows)).toMatch(/python3 may be missing or a Store placeholder/);
+    expect(shown(windows)).toMatch(/PowerShell for simple work, or py or python if installed\./);
+    // What followed the hint is still shown.
+    expect(shown(describeOn("linux"))).toContain("parse_document for content");
+    expect(shown(windows)).toContain("parse_document for content");
+
+    for (const platform of ["darwin", "linux"] as const) {
+      const description = describeOn(platform);
+      expect(description).toContain(`workspace directory. ${unixText} Use get_file_info`);
+      expect(description).not.toContain("Store placeholder");
+    }
   });
 
   it("offers background process control exactly when run_command is offered", () => {

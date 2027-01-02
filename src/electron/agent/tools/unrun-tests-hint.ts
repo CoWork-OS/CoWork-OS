@@ -7,7 +7,7 @@ const MAX_TEST_FILE_BYTES = 1024 * 1024;
 
 /** `python3 -u tests/test_app.py`, but not `python3 -m pytest tests/test_app.py`. */
 const PYTHON_SCRIPT =
-  /(?:^|[\s;&|(/])python[\d.]*\s+(?:-[A-Za-ln-z]+\s+)*(["']?)([^\s"';&|()<>]+\.py)\1/g;
+  /(?:^|[\s;&|(/])(python[\d.]*|py(?:\s+-3[\d.]*)?)\s+(?:-[A-Za-ln-z]+\s+)*(["']?)([^\s"';&|()<>]+\.py)\2/g;
 
 /** The file defines pytest tests, and nothing in it calls or collects them. */
 export function definesTestsButRunsNone(source: string): boolean {
@@ -31,7 +31,7 @@ export async function unrunTestsHint(
   if (changesFolder > (startsInFolder ? 1 : 0)) return undefined;
   const folder = startsInFolder ? path.resolve(cwd, startsInFolder) : cwd;
 
-  for (const [, , script] of command.matchAll(PYTHON_SCRIPT)) {
+  for (const [, launcher, , script] of command.matchAll(PYTHON_SCRIPT)) {
     try {
       const file = await fs.realpath(path.resolve(folder, script!));
       if (evaluateWorkspaceFilesystemAccess(workspace, file, "read").decision !== "allow") continue;
@@ -40,7 +40,7 @@ export async function unrunTestsHint(
       if (definesTestsButRunsNone(await fs.readFile(file, "utf8"))) {
         return (
           `No test ran: ${script} only defines pytest test functions, so running it with python ` +
-          `exits 0 without checking anything. Run it with "python3 -m pytest ${script}", or call ` +
+          `exits 0 without checking anything. Run it with "${launcher === "python" ? "python3" : launcher} -m pytest ${script}", or call ` +
           "the test functions yourself if pytest is not installed."
         );
       }

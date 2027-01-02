@@ -99,6 +99,7 @@ describe("commandChangesFilesDirectly", () => {
     "sed -i '' 's/a/b/' check.py && python3 check.py",
     "echo ok > check.py",
     'python3 -c \'open("a", "w")\'',
+    'py -3 -c \'open("a", "w")\'',
     "python3 - <<EOF",
     "cp a.py check.py",
   ])("is true for %s", (command) => expect(commandChangesFilesDirectly(command)).toBe(true));

@@ -101,6 +101,8 @@ describe("isTestCommand", () => {
     "uv run pytest -q",
     "python -m pytest tests",
     "python3 -m unittest discover",
+    "py -m unittest",
+    "py -3.12 -m pytest tests",
     "make test",
     "make check",
     "./gradlew test",

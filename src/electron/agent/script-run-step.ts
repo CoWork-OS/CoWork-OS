@@ -101,7 +101,7 @@ export function namedScriptFiles(description: string): string[] {
 
 // Commands that change files themselves, and code given on the command line instead of in a script.
 const DIRECT_FILE_CHANGE_REGEX =
-  /(?:^|[\s;&|(])(?:(?:sed|perl|ruby)\s[^|;&\n]*?-[a-z]*i|(?:tee|cp|mv|rm|touch|truncate|patch|dd|install|ln)\s|\S*(?:python[\d.]*|node|ruby|perl|php|(?:ba|z)?sh)\s+-(?:l?c|e|\s))|<<|(?<![-=\d&])>>?\s*(?!\/dev\/|[&\s])/i;
+  /(?:^|[\s;&|(])(?:(?:sed|perl|ruby)\s[^|;&\n]*?-[a-z]*i|(?:tee|cp|mv|rm|touch|truncate|patch|dd|install|ln)\s|\S*(?:python[\d.]*|py(?:\s+-3[\d.]*)?|node|ruby|perl|php|(?:ba|z)?sh)\s+-(?:l?c|e|\s))|<<|(?<![-=\d&])>>?\s*(?!\/dev\/|[&\s])/i;
 
 /** Whether a command changes files itself, so that the change is not the work of a script it runs. */
 export function commandChangesFilesDirectly(command: string): boolean {

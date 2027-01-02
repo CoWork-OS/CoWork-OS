@@ -546,7 +546,11 @@ describe("sessions of a film's agents", () => {
     arrives({ messageId: "w-1" });
     // The session says it again when the message is delivered.
     arrives({ messageId: "w-1", deliveryStatus: "delivered" });
-    expect(wrote.mock.calls).toEqual([["task-1"]]);
+    expect(wrote.mock.calls).toEqual([["task-1", false]]);
+
+    permits.permitMessage("task-1", "Go on", "w-2");
+    arrives({ messageId: "w-2", waitForTurn: true });
+    expect(wrote.mock.calls.at(-1)).toEqual(["task-1", true]);
 
     // What the Studio sends for a click has a permit as well.
     task();
@@ -556,7 +560,7 @@ describe("sessions of a film's agents", () => {
     });
     await sessions.sendAsPerson(message());
     expect(sendMessage).toHaveBeenCalledOnce();
-    expect(wrote).toHaveBeenCalledOnce();
+    expect(wrote).toHaveBeenCalledTimes(2);
   });
 
   it.each([

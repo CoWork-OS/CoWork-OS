@@ -9815,6 +9815,11 @@ export class AgentDaemon extends EventEmitter {
     return this.activeTasks.get(taskId)?.executor.tellOutsideTurn(text) ?? null;
   }
 
+  /** Whether the running turn of this task takes a queued message at its next step. */
+  hasDrainableFollowUp(taskId: string): boolean {
+    return this.activeTasks.get(taskId)?.executor.runtime.hasDrainableFollowUp === true;
+  }
+
   /**
    * Tear down an active computer-use session when a task leaves the queue slot.
    */

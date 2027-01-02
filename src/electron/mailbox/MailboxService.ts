@@ -2157,6 +2157,11 @@ export class MailboxService {
 
     return {
       connected: accounts.length > 0,
+      // The same conditions as in `sync`.
+      hasMailboxSource:
+        (GoogleWorkspaceSettingsManager.loadSettings().enabled && !googleWorkspaceAuthIssue) ||
+        this.agentMailEnabled() ||
+        this.hasEmailChannel(),
       primaryProvider,
       accounts,
       lastSyncedAt,

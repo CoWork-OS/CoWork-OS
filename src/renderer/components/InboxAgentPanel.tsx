@@ -5,7 +5,6 @@ import {
   type ManualComposeMode,
 } from "./InboxManualCompose";
 import type { CSSProperties } from "react";
-import { useUnsyncedMailbox } from "./inbox-mailbox-source";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { remarkGfm } from "../utils/remark-gfm";
@@ -699,9 +698,8 @@ export type InboxAgentPanelProps = {
 export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
   const { externalAskRequest, onOpenMissionControlIssue, onOpenTask, onConnectMailbox } = props;
   const [status, setStatus] = useState<MailboxSyncStatus | null>(null);
-  const noAccounts = status?.accounts.length === 0;
-  const unsyncedMailbox = useUnsyncedMailbox(noAccounts);
-  const noMailbox = noAccounts && !unsyncedMailbox;
+  // An account is listed only after its first sync, so a mailbox can be set up without one.
+  const noMailbox = status?.accounts.length === 0 && !status.hasMailboxSource;
   const [mailboxClientState, setMailboxClientState] = useState<MailboxClientState | null>(null);
   const [digest, setDigest] = useState<MailboxDigestSnapshot | null>(null);
   const [senderCleanupDigest, setSenderCleanupDigest] = useState<MailboxSenderCleanupDigest | null>(

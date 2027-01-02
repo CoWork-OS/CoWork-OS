@@ -3381,6 +3381,31 @@ describeWithSqlite("MailboxService", () => {
     expect(status.statusLabel).toContain("2 accounts synced");
   });
 
+  it("says whether a mailbox is set up to sync from, whatever accounts are stored", async () => {
+    const { GoogleWorkspaceSettingsManager } =
+      await import("../../settings/google-workspace-manager");
+    const loadSettingsSpy = vi.spyOn(GoogleWorkspaceSettingsManager, "loadSettings");
+    try {
+      loadSettingsSpy.mockReturnValue({ enabled: false } as never);
+      expect((await service.getSyncStatus()).hasMailboxSource).toBe(false);
+
+      // Connected, also with only some of the Gmail permissions.
+      loadSettingsSpy.mockReturnValue({
+        enabled: true,
+        accessToken: "token",
+        refreshToken: "refresh-token",
+        scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+      } as never);
+      expect((await service.getSyncStatus()).hasMailboxSource).toBe(true);
+
+      // Without a sign-in the sync skips Gmail too.
+      loadSettingsSpy.mockReturnValue({ enabled: true } as never);
+      expect((await service.getSyncStatus()).hasMailboxSource).toBe(false);
+    } finally {
+      loadSettingsSpy.mockRestore();
+    }
+  });
+
   it("downgrades transient Gmail fetch failures without throwing mailbox sync", async () => {
     const { GoogleWorkspaceSettingsManager } =
       await import("../../settings/google-workspace-manager");

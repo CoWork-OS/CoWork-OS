@@ -257,7 +257,7 @@ const PROJECT_DESCRIPTIONS: Partial<Record<StudioToolName, string>> = {
   studio_claim:
     'Reserve a work item ("item:draft-1"), project file ("path:notes.md") or the local graphics card ("mac-gpu") before work. Respect other agents’ reservations.',
   studio_submit:
-    "Submit a finished project file for human review. Use a document, data file, source file or image of at most 64 MiB. Give each new version a distinct name.",
+    "Submit a finished project file for human review. Use a document, data file, source file, image or sound file of at most 64 MiB. Give each new version a distinct name.",
   studio_job_start:
     "Start a foreground command in the project folder on an authorized Linux machine. Only files and folders listed in upload are sent. Jobs continue after your turn.",
   studio_job_status: "List project jobs or inspect a job and the end of its log.",

@@ -582,6 +582,38 @@ html:root .film-studio .fs-frame.fs-text-picture img {
   object-fit: contain;
 }
 
+/* A sound file, under the text that names it and in the list of files. */
+html:root .film-studio .fs-sound-place {
+  width: min(420px, 100%);
+}
+
+html:root .film-studio .fs-sound-place[data-waiting] {
+  min-height: 40px;
+}
+
+html:root .film-studio .fs-sound-place:empty:not([data-waiting]) {
+  display: none;
+}
+
+html:root .film-studio .fs-sound {
+  display: grid;
+  gap: var(--fs-1);
+  max-width: 420px;
+}
+
+html:root .film-studio .fs-sound audio {
+  width: 100%;
+  height: 40px;
+}
+
+html:root .film-studio .fs-sound-name {
+  overflow: hidden;
+  color: var(--calm-text-muted);
+  font-size: var(--fs-text-s);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 html:root .film-studio .fs-update-picture .fs-frame-note {
   padding: var(--fs-2);
   font-size: var(--fs-text-s);

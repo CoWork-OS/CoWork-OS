@@ -521,6 +521,7 @@ const READ_ONLY = new Set<StudioMethodName>([
   "seats.turns",
   "seats.updates",
   "seats.picture",
+  "seats.sound",
   "seats.ofSession",
   "seats.remoteFiles",
   "messages.older",

@@ -181,6 +181,49 @@ describe("the updates of a session", () => {
     expect(updates.map(({ text }) => text)).toEqual(["Done. The ridge is rendered.", "Done."]);
   });
 
+  it("gives a sound file that the agent wrote or names once, in the newest update about it", () => {
+    const updates = updatesOfSession([
+      says(1, "I save it as `takes/boat song.mp3`."),
+      event("file_created", 2, { path: "takes/wind.wav" }),
+      says(3, "**Saved:** boat.mp3. See [the take](takes/boat%20song.mp3), ![wave](wave.ogg)"),
+      says(4, "Ready: /work/film/boat.mp3, from https://example.com/web.mp3?key=1"),
+    ]);
+    expect(updates.map(({ sounds }) => sounds?.map(({ name }) => name))).toEqual([
+      ["/work/film/boat.mp3"],
+      ["takes/boat song.mp3", "wave.ogg"],
+      ["takes/wind.wav"],
+    ]);
+    expect(updates[2].files).toEqual(["wind.wav"]);
+    expect(updates[2].sounds?.[0].inText).toBeUndefined();
+    expect(updates[0].sounds?.[0].inText).toBe(true);
+  });
+
+  it("keeps the longer name of a sound to find it by, and two files of one text apart", () => {
+    const [last, ...before] = updatesOfSession([
+      says(1, "Recording."),
+      event("file_created", 2, { path: "boat/takes/voice.mp3" }),
+      says(3, "Saved voice.mp3"),
+    ]);
+    expect(last.sounds).toMatchObject([
+      { name: "voice.mp3", others: [{ name: "boat/takes/voice.mp3", inText: undefined }] },
+    ]);
+    expect(before[0].sounds).toBeUndefined();
+    const [both] = updatesOfSession([says(1, "old/voice.mp3 is now voice.mp3")]);
+    expect(both.sounds?.map(({ name }) => name)).toEqual(["old/voice.mp3", "voice.mp3"]);
+  });
+
+  it("forgets the old name of a sound and gives a new state of it a new id", () => {
+    const wrote = (minute: number, more = {}) =>
+      event("file_modified", minute, { path: "a.mp3", ...more });
+    const id = (events: UpdateEvent[]) => updatesOfSession(events)[0].sounds?.[0].id;
+    expect(id([wrote(1)])).not.toBe(id([wrote(1), wrote(2)]));
+    const renamed = updatesOfSession([
+      wrote(1),
+      wrote(2, { action: "rename", from: "a.mp3", to: "b.mp3" }),
+    ]);
+    expect(renamed[0].sounds?.map(({ name }) => name)).toEqual(["b.mp3"]);
+  });
+
   it("takes events in any order, damaged ones too, and keeps the newest", () => {
     const many = Array.from({ length: 60 }, (_, index) => says(index, `Step ${index}`));
     const updates = updatesOfSession([

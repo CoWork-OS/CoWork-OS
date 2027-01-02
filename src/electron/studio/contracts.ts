@@ -48,6 +48,8 @@ import type {
   StudioUpdate,
   StudioUpdatePicture,
   StudioTurnEvent,
+  StudioSoundAnswer,
+  StudioUpdateSound,
 } from "../../shared/studio";
 import type { StudioToolName } from "./tools";
 
@@ -297,6 +299,8 @@ export interface FilmPort extends ProjectPort {
     width: number,
     inProject?: boolean,
   ): Promise<{ dataUrl: string } | { problem: string }>;
+  /** A sound of a session, found in the same way. */
+  workspaceSound(filmId: string, file: string, inProject?: boolean): Promise<StudioSoundAnswer>;
 }
 
 /**
@@ -500,8 +504,14 @@ export class ProjectPermit extends SeatPermit {
 export type LocalRuntime = Exclude<StudioRuntime, { kind: "server" }>;
 
 /** An update with the files of its pictures, relative to the workspace or absolute. */
-export type SessionUpdate = Omit<StudioUpdate, "seatId" | "pictures"> & {
+export type SessionUpdate = Omit<StudioUpdate, "seatId" | "pictures" | "sounds"> & {
   pictures: Array<StudioUpdatePicture & { file: string }>;
+  sounds?: SessionSound[];
+};
+
+/** `others`: what else the agent called the file, to find it when `name` leads nowhere. */
+export type SessionSound = StudioUpdateSound & {
+  others?: Array<Pick<StudioUpdateSound, "name" | "inText">>;
 };
 
 /**

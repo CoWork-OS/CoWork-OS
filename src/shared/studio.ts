@@ -376,6 +376,21 @@ export interface StudioTurn {
 /** Files that an agent's updates show as pictures. */
 export const STUDIO_PICTURE_FILE = /\.(png|jpe?g|webp|gif|bmp|tiff?|exr)$/i;
 
+/** Files that the window plays as sound. */
+export const STUDIO_SOUND_FILE = /\.(mp3|wav|m4a|flac|ogg|aac)$/i;
+
+/** A sound file that an agent wrote or named. The window asks for it by its id. */
+export interface StudioUpdateSound {
+  id: string;
+  /** The path as the agent gave it. */
+  name: string;
+  /** The agent names it in the text of the update. It may not be there. */
+  inText?: boolean;
+}
+
+/** The address of a sound for the window's player. */
+export type StudioSoundAnswer = { url: string } | { problem: string };
+
 /** A picture of an agent's session. The window asks for it by its id, never by a path. */
 export interface StudioUpdatePicture {
   id: string;
@@ -387,11 +402,8 @@ export interface StudioUpdatePicture {
   inText?: boolean;
 }
 
-/**
- * The file that a Markdown picture names, as in `StudioUpdatePicture.name`. Null for an address on
- * the web and for anything that is not a picture.
- */
-export function pictureFileOf(address: string): string | null {
+/** A file of the given kind that a text names. Null for an address on the web and other files. */
+function fileOf(address: string, kind: RegExp): string | null {
   let file = address.trim();
   try {
     file = decodeURIComponent(file);
@@ -401,8 +413,13 @@ export function pictureFileOf(address: string): string | null {
   file = file.replace(/^(?:\.\/)+/, "");
   // One letter before the colon is a drive on Windows, more are a protocol.
   if (/^(?:[a-z][a-z0-9+.-]+:|\/\/|\\\\)/i.test(file)) return null;
-  return STUDIO_PICTURE_FILE.test(file) ? file : null;
+  return kind.test(file) ? file : null;
 }
+
+/** The file that a Markdown picture names, as in `StudioUpdatePicture.name`. */
+export const pictureFileOf = (address: string) => fileOf(address, STUDIO_PICTURE_FILE);
+/** The sound file that a text names, as in `StudioUpdateSound.name`. */
+export const soundFileOf = (address: string) => fileOf(address, STUDIO_SOUND_FILE);
 
 /** The crew of one session, as its own screen shows it. */
 export interface StudioSessionCrew {
@@ -428,6 +445,8 @@ export interface StudioUpdate {
   /** Names of the files it wrote, without pictures. */
   files: string[];
   pictures: StudioUpdatePicture[];
+  /** Each file only in the newest update that wrote or named it. */
+  sounds?: StudioUpdateSound[];
 }
 
 /** A file that differs between the film's folder here and the one on a server. */
@@ -979,6 +998,7 @@ export interface StudioMethods {
     { dataUrl: string } | { problem: string }
   >;
   /** The crew that a session on this computer is in, or null. */
+  "seats.sound": Method<InFilm & { seatId: string; soundId: string }, StudioSoundAnswer>;
   "seats.ofSession": Method<{ taskId: string }, StudioSessionCrew | null>;
   "seats.pushFiles": Method<
     InFilm & { seatId: string; paths: string[] },

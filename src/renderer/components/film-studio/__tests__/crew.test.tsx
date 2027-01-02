@@ -298,6 +298,16 @@ describe("crew", () => {
     expect(words(html)).not.toContain("made 1 picture");
   });
 
+  it("keeps a place under the text for each sound of an update", () => {
+    const [seat] = filmSnapshot().seats;
+    const base = { seatId: seat.id, at: STUDIO_NOW, commands: 0, reads: 0, pages: 0, pictures: [] };
+    reads.updates = live([
+      { ...base, id: "u1", text: "Saved a.mp3", files: [], sounds: [{ id: "s1", name: "a.mp3" }] },
+      { ...base, id: "u2", text: "Nothing yet", files: [] },
+    ]);
+    expect(crew().match(/fs-sound-place/g)).toHaveLength(1);
+  });
+
   it("sends words selected in the latest work to the agent that wrote them, as a quote", async () => {
     const snapshot = filmSnapshot();
     const [seat] = snapshot.seats;

@@ -22,6 +22,7 @@ import {
   type StudioShotProgress,
 } from "../../../shared/studio";
 import { ProjectService } from "../projects/project-service";
+import { soundUrl } from "../projects/sound-files";
 import { createLogger } from "../../utils/logger";
 import type {
   CheckCut,
@@ -512,27 +513,41 @@ export class FilmService extends ProjectService implements FilmPort, StudioPart 
     width: number,
     inProject = false,
   ): Promise<FramePicture> {
-    const project = await this.deps.store.getFilm(filmId);
-    if (!project) return { problem: "This project is not there anymore." };
     try {
-      const workspace = (await this.workspaceOf(project.workspaceId)).path;
-      const root = await realPath(workspace);
-      const find = (folder: string) =>
-        resolveInside(
-          root,
-          path.relative(workspace, path.resolve(workspace, folder, file)),
-          "This picture is outside the project's folder.",
-        );
-      if (inProject) {
-        const own = await find(project.folder).catch(() => null);
-        if (own && (await fs.stat(own).catch(() => null))?.isFile())
-          return await this.pictures.get(own, width);
-      }
-      return await this.pictures.get(await find(""), width);
+      const { found } = await this.sessionFile(filmId, file, inProject, "picture");
+      return await this.pictures.get(found, width);
     } catch (error) {
       this.closing.signal.throwIfAborted();
       return { problem: describePathProblem(error) };
     }
+  }
+
+  async workspaceSound(filmId: string, file: string, inProject = false) {
+    try {
+      const { found, root } = await this.sessionFile(filmId, file, inProject, "sound");
+      return { url: await soundUrl(found, root) };
+    } catch (error) {
+      this.closing.signal.throwIfAborted();
+      return { problem: describePathProblem(error) };
+    }
+  }
+
+  private async sessionFile(filmId: string, file: string, inProject: boolean, kind: string) {
+    const project = await this.deps.store.getFilm(filmId);
+    if (!project) throw new Error("This project is not there anymore.");
+    const workspace = (await this.workspaceOf(project.workspaceId)).path;
+    const root = await realPath(workspace);
+    const find = (folder: string) =>
+      resolveInside(
+        root,
+        path.relative(workspace, path.resolve(workspace, folder, file)),
+        `This ${kind} is outside the project's folder.`,
+      );
+    if (inProject) {
+      const own = await find(project.folder).catch(() => null);
+      if (own && (await fs.stat(own).catch(() => null))?.isFile()) return { found: own, root };
+    }
+    return { found: await find(""), root };
   }
 
   // ---- Cuts and notes ------------------------------------------------------------------------

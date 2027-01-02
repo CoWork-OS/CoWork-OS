@@ -39,6 +39,13 @@ const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BITWARDEN_BUILTIN_FIELDS = new Set(["password", "username", "notes", "totp"]);
 
+/** 1Password copies a reference with quotes around it. Any other value keeps its quotes. */
+function trimmed(value: string): string {
+  const text = value.trim();
+  const inner = /^(["'])(.*)\1$/s.exec(text)?.[2].trim();
+  return inner && sourceOf(inner) ? inner : text;
+}
+
 function sourceOf(value: string): SecretReferenceSource | null {
   const lower = value.slice(0, 6).toLowerCase();
   for (const [prefix, source] of PREFIXES) if (lower.startsWith(prefix)) return source;
@@ -47,7 +54,7 @@ function sourceOf(value: string): SecretReferenceSource | null {
 
 /** True when the value is written as a vault reference, valid or not. */
 export function looksLikeSecretReference(value: unknown): value is string {
-  return typeof value === "string" && sourceOf(value.trim()) !== null;
+  return typeof value === "string" && sourceOf(trimmed(value)) !== null;
 }
 
 /**
@@ -65,7 +72,7 @@ export function secretFieldInputType(value: unknown): "text" | "password" {
  */
 export function parseSecretReference(value: unknown): SecretReferenceParse | null {
   if (typeof value !== "string") return null;
-  const raw = value.trim();
+  const raw = trimmed(value);
   const source = sourceOf(raw);
   if (!source) return null;
   const fail = (error: string): SecretReferenceParse => ({ ok: false, source, error });
@@ -107,7 +114,7 @@ export function isBitwardenBuiltinField(field: string): boolean {
 /** "1Password", "Bitwarden" or "Bitwarden Secrets Manager" for a reference value, else null. */
 export function secretReferenceSourceLabel(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  const source = sourceOf(value.trim());
+  const source = sourceOf(trimmed(value));
   return source ? SECRET_REFERENCE_SOURCE_LABELS[source] : null;
 }
 

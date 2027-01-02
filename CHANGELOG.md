@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- **A slow disk stops fewer connector calls.** CoWork OS saves a record of each call before it sends it, and refuses the call with "Pause journal timed out" when saving takes longer than half a second. Saving now waits for the disk once instead of about four times.
-
 ## [0.5.71]
 
 See [Release Notes 0.5.71](docs/release-notes-0.5.71.md) for highlights and upgrade notes.

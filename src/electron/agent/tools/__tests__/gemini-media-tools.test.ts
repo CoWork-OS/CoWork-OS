@@ -107,6 +107,33 @@ describe("Gemini Studio media", () => {
       expect(fake.fetch).not.toHaveBeenCalled();
     },
   );
+  it("passes on why Google refused a request, in one short line without the key", async () => {
+    fake.key.mockResolvedValue("test-key-value");
+    const message = "Quota exceeded for test-key-value.\n\nSee the plan page. " + "x".repeat(900);
+    fake.fetch.mockResolvedValue({
+      response: Response.json({ error: { code: 429, message } }, { status: 429 }),
+    });
+    const error: Error = await tools.generate({ kind: "image", prompt: "Brief" }).then(
+      () => Error("no error"),
+      (reason) => reason,
+    );
+    expect(error.message).toContain("(HTTP 429)");
+    expect(error.message).toContain(
+      `Google's reason: "Quota exceeded for [key]. See the plan page. xxx`,
+    );
+    expect(error.message).not.toContain("test-key-value");
+    expect(error.message.length).toBeLessThan(450);
+    expect(fake.fetch).toHaveBeenCalledOnce();
+  });
+  it.each(["<html>Bad gateway</html>", "", '{"error":"no"}'])(
+    "still names the status when the answer gives no reason: %s",
+    async (body) => {
+      fake.fetch.mockResolvedValue({ response: new Response(body, { status: 502 }) });
+      await expect(tools.generate({ kind: "image", prompt: "Brief" })).rejects.toThrow(
+        /^Gemini generation failed \(HTTP 502\)\. Check [^"]+ trying again\.$/,
+      );
+    },
+  );
   it("refuses malformed media without retry or file", async () => {
     reply("image", Buffer.from("not an image"));
     await expect(tools.generate({ kind: "image", prompt: "Brief" })).rejects.toThrow("format");

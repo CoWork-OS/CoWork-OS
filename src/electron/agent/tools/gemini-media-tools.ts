@@ -4,6 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import type { Workspace } from "../../../shared/types";
 import { GEMINI_MEDIA, type GeminiMediaKind } from "../../../shared/studio-media";
+import { redactSecrets } from "../../memory/sensitive-content";
 import { evaluateWorkspaceFilesystemAccess } from "../../security/access-profile-paths";
 import { readBoundedResponse } from "../../security/bounded-response";
 import {
@@ -33,6 +34,19 @@ const interaction = z.object({
   steps: z.array(z.object({ type: z.string(), content: z.unknown().optional() })),
 });
 const mediaBlock = z.object({ type: z.string(), data: z.string().min(1) });
+const refusal = z.object({ error: z.object({ message: z.string() }) });
+
+/** What Google says about a request it refused, as one short line; "" when it says nothing. */
+async function refusalReason(response: Response, key: string, signal: AbortSignal) {
+  try {
+    const raw = await readBoundedResponse(response, 64 * 1024, "Gemini error", signal);
+    const { message } = refusal.parse(JSON.parse(Buffer.from(raw).toString("utf8"))).error;
+    const line = redactSecrets(message.replaceAll(key, "[key]")).text.replace(/\s+/g, " ").trim();
+    return line.length > 300 ? line.slice(0, 299) + "…" : line;
+  } catch {
+    return "";
+  }
+}
 
 function extension(kind: GeminiMediaKind, bytes: Buffer) {
   const tag = (start: number, end: number) => bytes.toString("latin1", start, end);
@@ -182,11 +196,12 @@ export class GeminiMediaTools {
       options,
     );
     if (!response.ok) {
-      await response.body?.cancel();
+      const reason = await refusalReason(response, key, active);
       throw new Error(
         "Gemini generation failed (HTTP " +
           response.status +
-          "). Check API key, model access and quota before trying again.",
+          "). Check API key, model access and quota before trying again." +
+          (reason && " Google's reason: \"" + reason + '"'),
       );
     }
     const raw = await readBoundedResponse(

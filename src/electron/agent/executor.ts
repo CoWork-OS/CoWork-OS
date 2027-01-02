@@ -11696,6 +11696,7 @@ ${transcript}
     // Preserve the transcript and surface a terminal budget failure rather
     // than converting the incomplete turn into a successful-looking result.
     if (this.isContextCapacityExhaustedError(error)) return false;
+    if (isProjectFolderError(error)) return false;
     const candidate = String(this.buildResultSummary() || this.getContentFallback() || "").trim();
     if (!candidate) return false;
     const message = String((error as Any)?.message || error || "");
@@ -43563,6 +43564,7 @@ Return ONLY a JSON object:
     });
 
     try {
+      this.requireProjectFolder();
       await this.executePlan();
 
       if (this.waitingForUserInput || this.cancelled) {
@@ -49457,7 +49459,6 @@ Return ONLY a JSON object:
       if (this.shutdownRequested) return;
       this.paused = false;
       this.restoreLostTemporaryFolder();
-      this.requireProjectFolder();
       if (this.waitingForUserInput) {
         // Resume implies the user acknowledged any workspace preflight warning.
         if (this.lastPauseReason?.startsWith("workspace_")) {

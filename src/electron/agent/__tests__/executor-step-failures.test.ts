@@ -11698,6 +11698,32 @@ describe("TaskExecutor step loop control", () => {
     );
   });
 
+  it("fails a resumed run whose project folder is gone instead of leaving it executing", async () => {
+    const executor = createExecutorWithStubs([], {}) as Any;
+    executor.toolRegistry.cleanup = vi.fn().mockResolvedValue(undefined);
+    executor.workspace = {
+      ...executor.workspace,
+      path: "/nowhere/moved-project",
+      isTemp: false,
+    };
+    executor.plan = {
+      description: "Plan",
+      steps: [{ id: "1", description: "Build", status: "pending" }],
+    };
+    executor.waitingForUserInput = true;
+    executor.executePlan = vi.fn();
+    executor.lastAssistantText = "The first file is saved. Which name should the second one have?";
+
+    await expect(executor.resume()).resolves.toBeUndefined();
+
+    expect(executor.executePlan).not.toHaveBeenCalled();
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
+      executor.task.id,
+      expect.stringMatching(/^This session's folder isn't there any more: /),
+      expect.anything(),
+    );
+  });
+
   it("marks a resumed run failed when the error is not a partial result", async () => {
     const executor = createExecutorWithStubs([], {}) as Any;
     executor.toolRegistry.cleanup = vi.fn().mockResolvedValue(undefined);

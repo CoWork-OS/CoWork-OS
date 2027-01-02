@@ -18,7 +18,7 @@ import {
   usageInsightsRangeFromDates,
   type UsageInsightsDateRange,
 } from "../../shared/usageInsightsDates";
-import { formatUsageCount, usageLineValue } from "./usageInsightsFormatting";
+import { formatUsageCount, taskSuccessRate, usageLineValue } from "./usageInsightsFormatting";
 import { UsageInsightsAgentsSection } from "./UsageInsightsAgentsSection";
 import { UsageInsightsLlmSection } from "./UsageInsightsLlmSection";
 import { PilotReport } from "./PilotReport";
@@ -618,8 +618,15 @@ export function UsageInsightsPanel({
   const hasAwuCard = !!(awu && awu.awuCount > 0);
   const maxDayTasks = ap ? Math.max(...ap.tasksByDayOfWeek, 1) : 1;
   const maxHourTasks = ap ? Math.max(...ap.tasksByHour, 1) : 1;
-  const successRate =
-    tm && tm.totalCreated > 0 ? Math.round((tm.completed / tm.totalCreated) * 100) : 0;
+  const successRate = tm ? taskSuccessRate(tm) : null;
+  const successColor =
+    successRate === null
+      ? "var(--color-text-secondary)"
+      : successRate >= 70
+        ? "var(--color-success, #22c55e)"
+        : successRate >= 40
+          ? "var(--color-warning, #f59e0b)"
+          : "var(--color-error, #ef4444)";
   const awuLineMetricLabel = awuLineMetric === "tokens" ? "Tokens / AWU" : "Cost / verified unit";
   const awuDailyRows = (awu?.byDay || []).map((row) => ({
     ...row,
@@ -799,31 +806,16 @@ export function UsageInsightsPanel({
             <div className="insights-hero-sub">of {tm.totalCreated} created</div>
           </div>
           <div className="insights-hero-card">
-            <div
-              className="insights-hero-value"
-              style={{
-                color:
-                  successRate >= 70
-                    ? "var(--color-success, #22c55e)"
-                    : successRate >= 40
-                      ? "var(--color-warning, #f59e0b)"
-                      : "var(--color-error, #ef4444)",
-              }}
-            >
-              {successRate}%
+            <div className="insights-hero-value" style={{ color: successColor }}>
+              {successRate === null ? "\u2014" : `${successRate}%`}
             </div>
             <div className="insights-hero-label">Success Rate</div>
             <div className="insights-hero-rate-bar">
               <div
                 className="insights-hero-rate-fill"
                 style={{
-                  width: `${successRate}%`,
-                  background:
-                    successRate >= 70
-                      ? "var(--color-success, #22c55e)"
-                      : successRate >= 40
-                        ? "var(--color-warning, #f59e0b)"
-                        : "var(--color-error, #ef4444)",
+                  width: `${successRate ?? 0}%`,
+                  background: successColor,
                 }}
               />
             </div>
@@ -865,7 +857,8 @@ export function UsageInsightsPanel({
                 ))}
               </div>
               <div className="insights-runtime-note">
-                {personaMetrics[0]?.total ?? 0} tasks for top persona
+                {personaMetrics[0].personaName}: {personaMetrics[0].total}{" "}
+                {personaMetrics[0].total === 1 ? "task" : "tasks"}
               </div>
             </div>
           )}

@@ -13,8 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A session whose folder was moved, renamed or deleted** now says so at once and names the folder. Before, the agent kept trying, used up model requests and ended with an unclear message. Put the folder back, or connect its drive, and choose **Try again**.
+- **Arabic, Hebrew, Persian and Urdu read from right to left** in answers, messages, lists, quotes, tables, Markdown files and session titles, and while you write. Code and file paths stay left to right, and so does an English sentence that only quotes one of these languages. Before, everything was laid out from the left, with the punctuation on the wrong side.
 - **Remote connectors can be added by their address alone.** Under **Remote (OAuth)**, a client ID is needed only if the provider gave you one. CoWork OS registers itself with the server, and it can now also sign in to servers that don't register apps but read an app's public description.
+- **A session whose folder was moved, renamed or deleted** now says so at once and names the folder. Before, the agent kept trying, used up model requests and ended with an unclear message. Put the folder back, or connect its drive, and choose **Try again**.
 - **The image viewer stops at the first and last image** of a set. Before, the arrows and the left and right keys went round to the other end. The arrow with nothing on its side is now dimmed.
 - **Repositories cloned through an SSH alias** are recognized as GitHub or GitLab. If you keep two accounts apart with a `Host` in your SSH config, such as `git@github-work:acme/widgets.git`, the project now appears in **Work**, and a pull request finds its checkout. Before, only names such as `github.com-work` worked, and only in **Work**.
 - **A message you send is shown.** If you had scrolled up in a long session, the view stayed there after sending, and you saw neither your message nor the answer. Now it goes to the end and follows the answer. A message that waits for the running turn leaves you where you are, and so does a message that couldn't be sent.

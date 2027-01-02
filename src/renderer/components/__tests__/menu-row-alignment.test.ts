@@ -20,3 +20,13 @@ describe("Menu rows", () => {
     expect(rule).toMatch(/justify-content:\s*(flex-)?start;/);
   });
 });
+
+describe("The title bar on Windows", () => {
+  it("keeps its icons on one line with the window buttons", () => {
+    const source = read("../styles/index.css");
+    const general = source.indexOf("\n.title-bar-actions {");
+    const windows = source.indexOf("html.platform-win32 .title-bar-actions {");
+    expect(general).toBeGreaterThan(-1);
+    expect(source.slice(windows, source.indexOf("}", windows))).toContain("padding-top: 0;");
+  });
+});

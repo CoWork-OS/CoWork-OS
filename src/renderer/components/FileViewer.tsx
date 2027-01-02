@@ -44,6 +44,7 @@ import { ImageLightbox } from "./ImageLightbox";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { VideoLightbox } from "./VideoLightbox";
 import { InlineIcon } from "./InlineIcon";
+import { rehypeTextDirection } from "../utils/rehype-text-direction";
 import {
   AlertTriangleIcon,
   ClipboardIcon,
@@ -675,7 +676,7 @@ export function FileViewer({
           <div className="file-viewer-markdown markdown-content">
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
-              rehypePlugins={[addFilePreviewHeadingFragments]}
+              rehypePlugins={[addFilePreviewHeadingFragments, rehypeTextDirection]}
               components={markdownComponents}
             >
               {fileData.content || ""}

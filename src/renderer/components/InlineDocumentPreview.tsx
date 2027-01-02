@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { remarkGfm } from "../utils/remark-gfm";
 import { usePreviewFileReader } from "../utils/preview-files";
+import { rehypeTextDirection } from "../utils/rehype-text-direction";
 import { markdownTableComponents } from "./MarkdownTable";
 import { TruncatedText } from "./TruncatedText";
 
@@ -260,7 +261,11 @@ export function InlineDocumentPreview({
         </button>
       ) : fileType === "markdown" ? (
         <div className="inline-document-markdown markdown-content">
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownTableComponents}>
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            rehypePlugins={[rehypeTextDirection]}
+            components={markdownTableComponents}
+          >
             {preview.text}
           </ReactMarkdown>
         </div>

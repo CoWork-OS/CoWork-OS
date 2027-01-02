@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ClaudeCodeLimits } from "../../../shared/claude-code-runtime";
+import { OPENROUTER_FREE_MODEL_ID } from "../../../shared/llm-provider-catalog";
 import { getModelAccessDescriptor } from "../../../shared/model-access";
 import type {
   GuardrailSettings,
@@ -69,10 +70,16 @@ const money = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 4,
 });
 
+function isFreeModel(key: string | undefined): boolean {
+  return key === OPENROUTER_FREE_MODEL_ID || /:free$/i.test(key ?? "");
+}
+
 /** Account limits, local hardware costs and model-price estimates have different meanings. */
 export function providerAccess(
   provider: LLMProviderType,
   model?: Partial<Pick<LLMModelInfo, "key" | "openaiAuthMethod">>,
+  /** Carries out the steps when `model` only plans. */
+  stepModel?: string,
 ) {
   const descriptor = getModelAccessDescriptor(provider);
   const kind =
@@ -85,6 +92,12 @@ export function providerAccess(
     case "account":
       return { label: "Account", detail: "Your plan applies. Remaining quota is unavailable." };
     case "api":
+      if (isFreeModel(model?.key) && (!stepModel || isFreeModel(stepModel))) {
+        return {
+          label: "Free model",
+          detail: "The provider doesn't bill usage of this model. Its usage limits apply.",
+        };
+      }
       return {
         label: "Paid API",
         detail: "The provider bills API usage. Remaining credits are unknown.",

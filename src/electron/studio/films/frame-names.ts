@@ -93,10 +93,12 @@ function frameAmong(numbers: readonly NumberInName[]): NumberInName | undefined 
     ({ prefix, digits, suffix }) =>
       isDataPass(suffix) && !SETTING.test(prefix) && !DATE.test(digits),
   );
-  const [longest] = own.toSorted(
+  // The window's type check reaches this file, and knows neither findLast nor toSorted.
+  const plain = own.filter(isPlainFrame).at(-1);
+  const [longest] = own.sort(
     (a, b) => b.digits.length - a.digits.length || Number(isInWord(a)) - Number(isInWord(b)),
   );
-  return own.findLast(isPlainFrame) ?? longest ?? first;
+  return plain ?? longest ?? first;
 }
 
 /**

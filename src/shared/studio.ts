@@ -766,6 +766,20 @@ export interface StudioRentalTask {
   kept?: string;
 }
 
+/**
+ * A finished job with only some frames of its range. Only the first and the last frame are known, so
+ * a job for frames 125, 165 and 250 looks like one that stopped early; its command ended well.
+ */
+export function pickedFrames(
+  job: Pick<StudioJob, "frames" | "framesDone" | "state">,
+): { done: number; start: number; end: number } | undefined {
+  const { frames, framesDone: done } = job;
+  if (job.state !== "finished" || !frames || !done) return undefined;
+  return done < frames.end - frames.start + 1
+    ? { done, start: frames.start, end: frames.end }
+    : undefined;
+}
+
 /** Recovered rows have no agreed price to fall back on. Zero is also used by older ledgers. */
 export function rentalPriceUnknown(rental: Pick<StudioRental, "recovered" | "hourlyUsd">): boolean {
   return rental.recovered === true && !(rental.hourlyUsd > 0);

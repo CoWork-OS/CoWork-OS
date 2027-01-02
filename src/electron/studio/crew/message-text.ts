@@ -7,7 +7,7 @@
  * written, so no writer can know the code.
  */
 import { createHash } from "node:crypto";
-import type { StudioJob } from "../../../shared/studio";
+import { pickedFrames, type StudioJob } from "../../../shared/studio";
 import type { CrewPort, UnreadMessage } from "../contracts";
 import type { JobResults } from "../machines/job-results";
 
@@ -79,20 +79,6 @@ export function jobEndNotice(job: StudioJob, left?: JobResults): Parameters<Crew
     ...(job.shotId ? { shotId: job.shotId } : {}),
     forDirector: job.state !== "finished" && job.state !== "stopped",
   };
-}
-
-/**
- * A finished job with only some frames of its range. Only the first and the last frame are known, so
- * a job for frames 125, 165 and 250 looks like one that stopped early; its command ended well.
- */
-export function pickedFrames(
-  job: StudioJob,
-): { done: number; start: number; end: number } | undefined {
-  const { frames, framesDone: done } = job;
-  if (job.state !== "finished" || !frames || !done) return undefined;
-  return done < frames.end - frames.start + 1
-    ? { done, start: frames.start, end: frames.end }
-    : undefined;
 }
 
 function describeEndedJob(job: StudioJob): string {

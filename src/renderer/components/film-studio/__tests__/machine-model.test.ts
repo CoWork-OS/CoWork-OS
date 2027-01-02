@@ -27,6 +27,7 @@ import {
   renderDraft,
   rentPlan,
   runsAgain,
+  jobFramesText,
 } from "../machine-model";
 import { filmSnapshot, machinesSnapshot, offers } from "./fixtures";
 
@@ -305,5 +306,17 @@ describe("alerts and rentals", () => {
       /Lambda gave no clear answer\. .*may be costing you \$4\.36 an hour/,
     );
     expect(describeRental({ ...rental, state: "ending" }).detail).toMatch(/may still cost money/);
+  });
+});
+
+describe("the frames of a job", () => {
+  const frames = { remoteDir: "frames/s1", start: 125, end: 250 };
+
+  it("is no fraction when a job ended well with the frames it picked", () => {
+    expect(jobFramesText({ frames, framesDone: 3, state: "finished" })).toBe("3 in 125–250");
+    expect(jobFramesText({ frames, framesDone: 126, state: "finished" })).toBe("126 / 126");
+    expect(jobFramesText({ frames, framesDone: 3, state: "running" })).toBe("3 / 126");
+    expect(jobFramesText({ frames, framesDone: 3, state: "failed" })).toBe("3 / 126");
+    expect(jobFramesText({ state: "finished" })).toBe("");
   });
 });

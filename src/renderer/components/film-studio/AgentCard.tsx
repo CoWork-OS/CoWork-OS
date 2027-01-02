@@ -10,6 +10,7 @@ import {
   MessageSquarePlus,
   Pause,
   Pencil,
+  Play,
   Square,
   Trash2,
 } from "lucide-react";
@@ -20,6 +21,7 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { EditAgentDialog } from "./AgentFields";
 import { claimName, handOverState } from "./crew-model";
 import { SEAT_STATE } from "./format";
+import { resumeSeat } from "./resume-seat";
 import {
   Button,
   IconButton,
@@ -63,7 +65,15 @@ export const AgentCard = memo(function AgentCard({
   onWrite,
 }: AgentCardProps) {
   const [dialog, setDialog] = useState<"edit" | "startOver" | "remove" | null>(null);
-  const { filmId, id } = seat;
+  const [resuming, setResuming] = useState(false);
+  const [resumeError, setResumeError] = useState<string | null>(null);
+  const { filmId, id, taskId } = seat;
+  const resume = async (session: string) => {
+    setResuming(true);
+    setResumeError(null);
+    setResumeError(await resumeSeat(session));
+    setResuming(false);
+  };
   const target = { filmId, seatId: id };
   const deliverKey = `seat-deliver:${id}`;
   const stopKey = `seat-stop:${id}`;
@@ -158,6 +168,18 @@ export const AgentCard = memo(function AgentCard({
         </div>
       )}
       <footer>
+        {seat.interrupted && taskId && (
+          <Button
+            size="sm"
+            variant="primary"
+            icon={Play}
+            title="Goes on with the turn that was cut off when CoWork OS closed."
+            pending={resuming}
+            onClick={() => void resume(taskId)}
+          >
+            Resume
+          </Button>
+        )}
         <HandOverPart
           seat={seat}
           pending={actions.isPending(deliverKey)}
@@ -191,6 +213,9 @@ export const AgentCard = memo(function AgentCard({
         <InlineError onDismiss={() => actions.clearError(failedKey)}>
           {actions.errorOf(failedKey)}
         </InlineError>
+      )}
+      {resumeError && seat.interrupted && (
+        <InlineError onDismiss={() => setResumeError(null)}>{resumeError}</InlineError>
       )}
       {dialog === "edit" && (
         <EditAgentDialog
@@ -333,9 +358,11 @@ function HandOverPart({
     <span
       className="fs-quiet fs-num"
       title={
-        seat.wakesItself
-          ? "Messages wait until the agent reads them or can start another turn."
-          : "It can read them in its turn. After the turn you can hand them over."
+        seat.interrupted
+          ? "Messages wait until you resume this agent."
+          : seat.wakesItself
+            ? "Messages wait until the agent reads them or can start another turn."
+            : "It can read them in its turn. After the turn you can hand them over."
       }
     >
       {count} waiting

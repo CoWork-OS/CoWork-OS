@@ -1447,6 +1447,25 @@ describe("a pause", () => {
     expect(f.sent.map(({ taskId }) => taskId)).toEqual([cut.taskId]);
   });
 
+  it("says where to resume an agent that the app's end cut off, and marks it", async () => {
+    const cut = await f.seat("cut", CLAUDE_CODE, "stopped");
+    const state = f.deps.sessions.state;
+    f.deps.sessions.state = async (taskId) => ({ ...(await state(taskId))!, interrupted: true });
+    f.deps.sessions.sendAsPerson = async () => {
+      throw new Error("Resume or discard the interrupted run before starting a new turn.");
+    };
+    await f.crew.sendMessage(
+      { filmId: "film", body: "Go on", toSeatIds: [cut.id], toEveryone: false },
+      permitFor,
+    );
+    await pass(100);
+    expect(f.systemLines()).toEqual([
+      "@cut was interrupted when CoWork OS closed, so your message waits. Press Resume on its card in Crew.",
+    ]);
+    const [shown] = await f.crew.seats("film");
+    expect(shown).toMatchObject({ id: cut.id, state: "stopped", interrupted: true });
+  });
+
   it("does not leave an agent stopped when it is switched off again at once", async () => {
     const opus = await f.seat("opus", CLAUDE_CODE, "working");
     let answer!: () => void;

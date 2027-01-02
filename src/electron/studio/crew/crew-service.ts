@@ -286,10 +286,7 @@ export class CrewService implements CrewPort, StudioPart {
     accounts: StudioServerAccount[],
   ): Promise<StudioSeat> {
     const { runtime, wakesItself, unavailable } = this.route(seat, film);
-    const [{ interrupted: _interrupted, ...reading }, look] = await Promise.all([
-      this.reading(seat),
-      this.look(runtime, accounts),
-    ]);
+    const [reading, look] = await Promise.all([this.reading(seat), this.look(runtime, accounts)]);
     const wakeHold =
       waiting && wakesItself && (reading.state === "idle" || reading.state === "new")
         ? this.wakeHolds.get(seat.id)
@@ -1481,10 +1478,15 @@ export class CrewService implements CrewPort, StudioPart {
       return await this.startPersonTurn(seat.id, permit, messageId);
     } catch (error) {
       logger.warn("Could not start an agent's turn:", errorText(error));
-      if (!(await this.activeSeat(seat.id))) return undefined;
+      const active = await this.activeSeat(seat.id);
+      if (!active) return undefined;
+      // Only the person may resume what the app's end cut off; a message never does.
+      const interrupted = (await this.reading(active)).interrupted === true;
       await this.system({
         filmId: seat.filmId,
-        body: `@${seat.handle} could not be started, so your message waits: ${errorText(error)}`,
+        body: interrupted
+          ? `@${seat.handle} was interrupted when CoWork OS closed, so your message waits. Press Resume on its card in Crew.`
+          : `@${seat.handle} could not be started, so your message waits: ${errorText(error)}`,
         forDirector: true,
       });
       return undefined;

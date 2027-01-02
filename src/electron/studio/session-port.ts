@@ -512,7 +512,7 @@ export class StudioSessions implements SessionPort {
         return read("stopped");
       case "interrupted":
         return {
-          ...read("stopped", "It was interrupted. Open the session to resume it."),
+          ...read("stopped", "It was interrupted when CoWork OS closed."),
           interrupted: true,
         };
       case "paused":

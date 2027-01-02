@@ -27,16 +27,35 @@ export interface Typography {
   wordWrap: boolean;
 }
 
+const PLATFORM =
+  globalThis.navigator?.platform || (typeof process === "undefined" ? "" : process.platform);
+
+/** A code font that comes with the computer. Menlo and SF Mono only come with macOS. */
+export function defaultMonospaceFont(platform = PLATFORM): Typography["monospaceFont"] {
+  if (/^(?:mac|darwin)/i.test(platform)) return "menlo";
+  return /^win/i.test(platform) ? "consolas" : "system";
+}
+
 export const DEFAULT_TYPOGRAPHY: Typography = {
   interfaceFont: "theme",
   interfaceSize: 16,
-  monospaceFont: "menlo",
+  monospaceFont: defaultMonospaceFont(),
   monospaceSize: 13,
   wordWrap: true,
 };
 
+/** Menlo used to be the default everywhere, so it is saved on computers that don't have it. */
+function availableMonospaceFont(font: Typography["monospaceFont"], platform: string) {
+  const own = defaultMonospaceFont(platform);
+  return own !== "menlo" && (font === "menlo" || font === "sfMono") ? own : font;
+}
+
 // Only persist known identifiers. A font name from storage never becomes arbitrary CSS.
-export function normalizeTypography(value: unknown, fallback = DEFAULT_TYPOGRAPHY): Typography {
+export function normalizeTypography(
+  value: unknown,
+  fallback = DEFAULT_TYPOGRAPHY,
+  platform = PLATFORM,
+): Typography {
   if (!value || typeof value !== "object") return fallback;
   const { interfaceFont, interfaceSize, monospaceFont, monospaceSize, wordWrap } =
     value as Typography;
@@ -47,10 +66,12 @@ export function normalizeTypography(value: unknown, fallback = DEFAULT_TYPOGRAPH
         ? interfaceFont
         : fallback.interfaceFont,
     interfaceSize: INTERFACE_SIZES.includes(interfaceSize) ? interfaceSize : fallback.interfaceSize,
-    monospaceFont:
+    monospaceFont: availableMonospaceFont(
       typeof monospaceFont === "string" && Object.hasOwn(MONOSPACE_FONTS, monospaceFont)
         ? monospaceFont
         : fallback.monospaceFont,
+      platform,
+    ),
     monospaceSize: MONOSPACE_SIZES.includes(monospaceSize) ? monospaceSize : fallback.monospaceSize,
   };
 }

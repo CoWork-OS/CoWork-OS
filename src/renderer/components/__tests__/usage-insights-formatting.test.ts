@@ -5,6 +5,7 @@ import {
   formatUsageCount,
   formatUsageTokens,
   pickBookComparison,
+  taskSuccessRate,
   usageLineValue,
 } from "../usageInsightsFormatting";
 
@@ -12,6 +13,18 @@ describe("formatUsageCount", () => {
   it("renders counts with a multiplication sign instead of the escaped token text", () => {
     expect(formatUsageCount(22)).toBe("22×");
     expect(formatUsageCount(22)).not.toContain("\\u00D7");
+  });
+});
+
+describe("taskSuccessRate", () => {
+  it("has no rate while no task has finished", () => {
+    expect(taskSuccessRate({ completed: 0, failed: 0, cancelled: 0 })).toBeNull();
+  });
+
+  it("compares the completed tasks with all that finished", () => {
+    expect(taskSuccessRate({ completed: 2, failed: 1, cancelled: 0 })).toBe(67);
+    expect(taskSuccessRate({ completed: 1, failed: 0, cancelled: 1 })).toBe(50);
+    expect(taskSuccessRate({ completed: 0, failed: 1, cancelled: 0 })).toBe(0);
   });
 });
 

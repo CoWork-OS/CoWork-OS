@@ -45,6 +45,7 @@ import { ModelDropdown } from "./MainContent";
 import type { SpreadsheetTurnContext } from "./SpreadsheetArtifactViewer";
 import { DocumentArtifactCard } from "./DocumentArtifactCard";
 import { ChevronDown } from "lucide-react";
+import { rehypeTextDirection } from "../utils/rehype-text-direction";
 import { markdownTableComponents } from "./MarkdownTable";
 import { FileTypeIcon, getDocumentIconKind } from "./FileTypeIcon";
 import "./artifact-viewers.css";
@@ -595,7 +596,11 @@ export function DocumentArtifactViewer({
       }
       return (
         <div className="document-viewer-markdown markdown-content">
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownTableComponents}>
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            rehypePlugins={[rehypeTextDirection]}
+            components={markdownTableComponents}
+          >
             {preview.text || ""}
           </ReactMarkdown>
         </div>

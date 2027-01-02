@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Play } from "lucide-react";
 import { RemoteDeviceControlVisual } from "./RemoteDeviceControlVisual";
+import { localControlPlaneUrl } from "./control-plane-url";
 import type {
   ControlPlaneSettingsData,
   ControlPlaneStatus,
@@ -664,10 +665,10 @@ export function ControlPlaneSettings() {
                     <div className="status-details">
                       <div className="detail-row">
                         <span className="label">Local URL:</span>
-                        <code>{status.address.wsUrl}</code>
+                        <code>{localControlPlaneUrl(status.address)}</code>
                         <button
                           className="copy-btn"
-                          onClick={() => copyToClipboard(status.address!.wsUrl)}
+                          onClick={() => copyToClipboard(localControlPlaneUrl(status.address!))}
                           title="Copy"
                         >
                           Copy

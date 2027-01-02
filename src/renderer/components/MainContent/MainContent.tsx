@@ -1,3 +1,4 @@
+import { titleDirection } from "../../utils/text-direction";
 import { messageMenuRef } from "./message-menu-source";
 import { RunRecoveryPanel } from "../RunRecoveryPanel";
 import { canRetryVerification } from "../../../shared/run-recovery";
@@ -9905,7 +9906,11 @@ function MainContentComponent({
                 </span>
               )}
             {!isBotConversation && (showHeaderTitle || task) && headerTitle.trim().length > 0 && (
-              <div className="main-header-title" title={headerTooltip}>
+              <div
+                className="main-header-title"
+                dir={titleDirection(headerTitle)}
+                title={headerTooltip}
+              >
                 {headerTitle}
               </div>
             )}

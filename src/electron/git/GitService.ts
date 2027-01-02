@@ -44,25 +44,6 @@ export class GitService {
   }
 
   /**
-   * Normalize a GitHub remote URL into owner/repo form.
-   */
-  static normalizeGithubRepoIdentity(remoteUrl: string): string | null {
-    const value = remoteUrl.trim().replace(/\.git$/i, "");
-    const patterns = [
-      /^git@github\.com:(?<repo>[^/]+\/[^/]+)$/i,
-      /^ssh:\/\/git@github\.com\/(?<repo>[^/]+\/[^/]+)$/i,
-      /^https:\/\/github\.com\/(?<repo>[^/]+\/[^/]+)$/i,
-      /^http:\/\/github\.com\/(?<repo>[^/]+\/[^/]+)$/i,
-    ];
-    for (const pattern of patterns) {
-      const match = value.match(pattern);
-      const repo = match?.groups?.repo?.trim();
-      if (repo) return repo;
-    }
-    return null;
-  }
-
-  /**
    * Check if a directory is inside a git repository.
    */
   static async isGitRepo(dirPath: string): Promise<boolean> {

@@ -2,6 +2,7 @@ import type { ReleaseBoard } from "../../shared/release-review";
 import type { Task } from "../../shared/types";
 import type { AgentDaemon } from "../agent/daemon";
 import { GitService } from "../git/GitService";
+import { sshHosts } from "../git/ssh-host-alias";
 import type { RelatedBranchService, BranchAccess } from "../git/related-branches";
 import type { VisualCheckStore } from "../preview/visual-checks";
 import { summarizeVisualCheck } from "../preview/visual-checks";
@@ -93,7 +94,7 @@ export async function dependencies(
         "release project",
       );
       for (const remote of await GitService.getRemotes(workspace.path)) {
-        const id = GitService.normalizeGithubRepoIdentity(remote.url);
+        const id = await sshHosts.gitHubName(remote.url);
         if (id) identities.push(id);
       }
     }

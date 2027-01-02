@@ -5,6 +5,7 @@ import { isSecretLikePath } from "../turn-changes/turn-change-journal";
 import { createLogger } from "../utils/logger";
 import { checkoutLeftovers, nameFiles } from "./checkout-leftovers";
 import { GitService } from "./GitService";
+import { sshHosts } from "./ssh-host-alias";
 
 const logger = createLogger("RepositoryCheckouts");
 
@@ -237,12 +238,8 @@ export async function findPullRequestCheckout(
   if (!wanted) return undefined;
   for (const checkout of repositoryCheckouts(info)) {
     const remotes = await GitService.getRemotes(checkout.repoPath!);
-    if (
-      remotes.some(
-        (remote) => GitService.normalizeGithubRepoIdentity(remote.url)?.toLowerCase() === wanted,
-      )
-    )
-      return checkout;
+    for (const remote of remotes)
+      if ((await sshHosts.gitHubName(remote.url))?.toLowerCase() === wanted) return checkout;
   }
   return undefined;
 }

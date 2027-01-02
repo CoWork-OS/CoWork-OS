@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Repositories cloned through an SSH alias** are recognized as GitHub or GitLab. If you keep two accounts apart with a `Host` in your SSH config, such as `git@github-work:acme/widgets.git`, the project now appears in **Work**, and a pull request finds its checkout. Before, only names such as `github.com-work` worked, and only in **Work**.
 - **A message you send is shown.** If you had scrolled up in a long session, the view stayed there after sending, and you saw neither your message nor the answer. Now it goes to the end and follows the answer. A message that waits for the running turn leaves you where you are, and so does a message that couldn't be sent.
 - **Automated Tasks Model** under **Settings > AI & Models > Profile-Based Routing** was saved but had no effect. Scheduled, heartbeat and other automated tasks now use it, unless the task or its agent has its own model. If you chose one earlier, those tasks start using it.
 - **Profile-Based Routing** under **Settings > AI & Models** now does what it says: the strong model plans and verifies, the cheap model carries out the steps. Before, tasks used the selected model for everything. Nothing changes while both are the same model, or for a session, task or agent with its own model. If you turned it on earlier with two different models, your sessions start using both, and the model menu shows them.

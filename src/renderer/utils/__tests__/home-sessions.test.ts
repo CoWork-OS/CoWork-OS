@@ -142,6 +142,16 @@ describe("formatHomeSessionTime", () => {
     expect(formatHomeSessionTime(now - 5 * 60_000, now)).toBe("5m");
     expect(formatHomeSessionTime(now - 3 * 3_600_000, now)).toBe("3h");
   });
+  it("shows the year only for a date in another calendar year", () => {
+    const day = (year: number, month: number, date: number) =>
+      new Date(year, month, date, 12).getTime();
+    expect(formatHomeSessionTime(day(2026, 1, 26), now)).toBe(
+      new Date(day(2026, 1, 26)).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+    );
+    expect(formatHomeSessionTime(day(2025, 1, 26), now)).toMatch(/26.*2025|2025.*26/);
+    // Ten days back, across New Year.
+    expect(formatHomeSessionTime(day(2025, 11, 27), day(2026, 0, 6))).toContain("2025");
+  });
   it("returns an empty label for missing timestamps", () => {
     expect(formatHomeSessionTime(0, now)).toBe("");
   });

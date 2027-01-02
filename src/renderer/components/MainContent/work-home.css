@@ -131,7 +131,7 @@ html.visual-calm .work-home .calm-today {
 }
 .work-home-row {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) minmax(0, max-content) 40px;
+  grid-template-columns: 18px minmax(0, 1fr) minmax(0, max-content) minmax(40px, max-content);
   align-items: center;
   gap: 12px;
   width: calc(100% + 20px);
@@ -182,6 +182,7 @@ html.visual-calm .work-home .calm-today {
 .work-home-open {
   grid-area: 1 / 4;
   justify-self: end;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 .work-home-open,

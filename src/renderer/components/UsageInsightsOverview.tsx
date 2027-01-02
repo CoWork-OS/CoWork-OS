@@ -77,7 +77,17 @@ function tokenCount(row: RequestDayRow): number {
   return row.inputTokens + row.outputTokens;
 }
 
-function buildHeatmap(
+/**
+ * Cell shade from 0 (no usage) to 4. Cumulative totals only ever grow, so they are placed between
+ * the first day's total and the last: a busy first day must not paint every later day the same.
+ */
+function heatmapIntensity(count: number, max: number, floor: number): number {
+  if (count <= 0 || max <= 0) return 0;
+  const ratio = max > floor ? (count - floor) / (max - floor) : 1;
+  return ratio > 0.75 ? 4 : ratio > 0.5 ? 3 : ratio > 0.25 ? 2 : 1;
+}
+
+export function buildHeatmap(
   requestsByDay: RequestDayRow[],
   mode: HeatmapMode,
 ): { weeks: HeatmapCell[][]; max: number; months: MonthLabel[] } {
@@ -148,14 +158,10 @@ function buildHeatmap(
   }
 
   const max = values.length > 0 ? Math.max(...values) : 0;
+  const floor = mode === "cumulative" && values.length > 0 ? values[0] : 0;
   for (const week of weeks) {
     for (const cell of week) {
-      let intensity = 0;
-      if (cell.count > 0 && max > 0) {
-        const ratio = cell.count / max;
-        intensity = ratio > 0.75 ? 4 : ratio > 0.5 ? 3 : ratio > 0.25 ? 2 : 1;
-      }
-      cell.intensity = intensity;
+      cell.intensity = heatmapIntensity(cell.count, max, floor);
     }
   }
 

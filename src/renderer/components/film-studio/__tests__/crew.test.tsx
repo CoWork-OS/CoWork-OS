@@ -394,6 +394,28 @@ describe("channel", () => {
     expect(words(channel())).toContain("Starts @checker. @opus gets it next.");
   });
 
+  it("offers to tell the others only what the person wrote to some of the crew", () => {
+    const { messages, seats } = filmSnapshot();
+    const own = {
+      ...messages[0],
+      kind: "message" as const,
+      fromSeatId: null,
+      toSeatIds: [seats[0].id],
+      toEveryone: false,
+      pictures: undefined,
+      body: "Small renders on this computer are fine.",
+    };
+    const offered = (change: object) =>
+      channel(pageOf(filmSnapshot({ messages: [{ ...own, ...change }] }))).includes(
+        'aria-label="Tell the other agents too"',
+      );
+    expect(offered({})).toBe(true);
+    expect(offered({ toEveryone: true, toSeatIds: [] })).toBe(false);
+    expect(offered({ toSeatIds: seats.map((seat) => seat.id) })).toBe(false);
+    expect(offered({ fromSeatId: seats[1].id })).toBe(false);
+    expect(offered({ pictures: ["1.png"] })).toBe(false);
+  });
+
   it("offers earlier messages only when there can be some", () => {
     expect(channel()).not.toContain("Show earlier messages");
     const [first] = filmSnapshot().messages;

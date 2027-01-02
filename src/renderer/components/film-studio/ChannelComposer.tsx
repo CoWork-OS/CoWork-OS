@@ -59,6 +59,8 @@ export interface ComposerTarget {
   seatIds: string[];
   shotId?: string;
   answers?: Pick<StudioMessage, "id" | "body">;
+  /** Put behind what is typed already. */
+  body?: string;
 }
 
 const NOBODY: Receivers = { everyone: false, seatIds: [] };
@@ -132,6 +134,14 @@ export function ChannelComposer({
     if (!target) return;
     setDraft((current) => ({
       ...current,
+      ...(target.body
+        ? {
+            body: [current.body.trimEnd(), target.body]
+              .filter(Boolean)
+              .join("\n\n")
+              .slice(0, STUDIO_LIMITS.message),
+          }
+        : {}),
       to: { everyone: target.seatIds.length === 0, seatIds: target.seatIds },
       chosen: true,
       shotId: target.shotId,

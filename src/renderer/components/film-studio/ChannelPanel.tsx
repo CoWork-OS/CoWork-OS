@@ -119,6 +119,14 @@ export function ChannelPanel({
       answers: { id: message.id, body: message.body },
     });
   }, []);
+  const tellOthers = useCallback(
+    (message: StudioMessage) => {
+      const seatIds = seats.map((seat) => seat.id).filter((id) => !message.toSeatIds.includes(id));
+      // Without a name the box would write to everyone.
+      if (seatIds.length > 0) setReply({ seatIds, shotId: message.shotId, body: message.body });
+    },
+    [seats],
+  );
   const done = useCallback(
     (message: StudioMessage) => settleMessage(film.id, message.id),
     [film.id],
@@ -238,6 +246,7 @@ export function ChannelPanel({
                         }
                         current={row.key === current}
                         onReply={answer}
+                        onTellOthers={tellOthers}
                         onDone={done}
                         onShow={showMessage}
                       />

@@ -101,21 +101,6 @@ describe("FramePictures", () => {
     expect(started).toHaveLength(2);
   });
 
-  it("takes a frame of a video, with ffmpeg when the system has no picture of it", async () => {
-    await put(root, { "1.mp4": "video" });
-    const system = setup();
-    expect(await system.pictures.get(file("1.mp4"), 320)).toHaveProperty("dataUrl");
-    expect(system.started).toEqual([]);
-    await fs.rm(file("pictures"), { recursive: true });
-    const { pictures, started } = setup({ imageThumbnail: async () => null });
-    const result = pictures.get(file("1.mp4"), 320);
-    await waitForProcesses(started, 1);
-    expect(started[0].args.join(" ")).toContain("thumbnail=24,");
-    expect(started[0].args).not.toContain("-pattern_type");
-    started[0].process.end(0, JPEG);
-    expect(await result).toHaveProperty("dataUrl");
-  });
-
   it("asks for ffmpeg, and works as soon as it is installed", async () => {
     await put(root, { "1.exr": "a" });
     let ffmpeg: string | null = null;
@@ -169,6 +154,30 @@ describe("FramePictures", () => {
     await waitForProcesses(started, 2);
     started[1].process.end(0, JPEG);
     expect(await again).toHaveProperty("dataUrl");
+  });
+
+  it("takes a frame of a video with ffmpeg, and the system's picture without it", async () => {
+    await put(root, { "1.mp4": "video", "2.mp4": "video", "3.mp4": "broken" });
+    const imageThumbnail = vi.fn(async (): Promise<Buffer | null> => JPEG);
+    const { pictures, started } = setup({ imageThumbnail });
+    const result = pictures.get(file("1.mp4"), 320);
+    await waitForProcesses(started, 1);
+    expect(started[0].args.join(" ")).toContain("thumbnail=");
+    started[0].process.end(0, JPEG);
+    expect(await result).toHaveProperty("dataUrl");
+    expect(imageThumbnail).not.toHaveBeenCalled();
+
+    const without = setup({ findProgram: async () => null });
+    expect(await without.pictures.get(file("2.mp4"), 320)).toHaveProperty("dataUrl");
+
+    imageThumbnail.mockResolvedValue(null);
+    const broken = pictures.get(file("3.mp4"), 320);
+    await waitForProcesses(started, 2);
+    started[1].process.end(1);
+    const problem = { problem: expect.stringContaining("could not be read") };
+    expect(await broken).toEqual(problem);
+    expect(await pictures.get(file("3.mp4"), 320)).toEqual(problem);
+    expect(started).toHaveLength(2);
   });
 
   it("says what is wrong with files that are empty, gone or no pictures", async () => {

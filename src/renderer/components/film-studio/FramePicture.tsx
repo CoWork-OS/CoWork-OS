@@ -6,17 +6,10 @@
  * turn. The old picture stays until the new one is here. Use PICTURE_SMALL for everything up to
  * 160 px wide and PICTURE_LARGE for the big one, so that the same picture is made once.
  */
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from "react";
-import type { StudioCut } from "../../../shared/studio";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useThrottledValue } from "../../hooks/useThrottledValue";
 import { studioRequest } from "../../state/film-studio-store";
+import type { StudioCut } from "../../../shared/studio";
 
 export const PICTURE_SMALL = 320;
 export const PICTURE_LARGE = 1280;
@@ -166,7 +159,6 @@ export function FramePicture({
   alt = "",
   explain = false,
   live = false,
-  fallback,
   className,
 }: {
   filmId: string;
@@ -183,8 +175,6 @@ export function FramePicture({
   explain?: boolean;
   /** It follows the newest frame, so it changes at most every five seconds. */
   live?: boolean;
-  /** Shown while there is no picture. */
-  fallback?: ReactNode;
   className?: string;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -239,9 +229,6 @@ export function FramePicture({
       data-stale={stale || undefined}
     >
       {answer && "dataUrl" in answer && <img src={answer.dataUrl} alt={alt} draggable={false} />}
-      {fallback && !(answer && "dataUrl" in answer) && (
-        <span className="fs-frame-note">{fallback}</span>
-      )}
       {problem && explain && <span className="fs-frame-note">{problem}</span>}
       {explain && !answer && loading && (
         <span className="fs-frame-note loading-note">Making the picture…</span>

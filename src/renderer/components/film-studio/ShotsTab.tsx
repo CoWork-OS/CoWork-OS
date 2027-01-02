@@ -295,7 +295,6 @@ export const ShotRow = memo(function ShotRow({
             shotId={shot.id}
             frame={counted?.newest?.frame ?? null}
             cut={cut}
-            fallback={cut && <Film size={16} aria-hidden="true" />}
             version={pictureVersion(shot, counted)}
             live
           />

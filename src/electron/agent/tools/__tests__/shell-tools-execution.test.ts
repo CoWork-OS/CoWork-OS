@@ -64,6 +64,7 @@ vi.mock("../../sandbox/sandbox-factory", () => ({
   createSandbox: vi.fn(async () => {
     throw new Error("full-access commands in this test must not use the OS sandbox");
   }),
+  hasNoSandbox: vi.fn(async () => false),
 }));
 
 import { GuardrailManager } from "../../../guardrails/guardrail-manager";
@@ -75,7 +76,7 @@ import { AgentDaemon } from "../../daemon";
 import { PermissionEngine } from "../../runtime/PermissionEngine";
 import type { Workspace } from "../../../../shared/types";
 import { loadPolicies } from "../../../admin/policies";
-import { createSandbox } from "../../sandbox/sandbox-factory";
+import { createSandbox, hasNoSandbox } from "../../sandbox/sandbox-factory";
 import { buildAssistantApprovalRequest } from "../../assistant-approval";
 
 const workspacePath = path.join(testUserDataDir, "workspace");
@@ -317,6 +318,8 @@ describe.skipIf(process.platform === "win32")("ShellTools execution with real sh
             cleanup: vi.fn().mockResolvedValue(undefined),
           }) as never,
       );
+      vi.mocked(hasNoSandbox).mockResolvedValueOnce(sandboxType === "none");
+      const started = vi.mocked(createSandbox).mock.calls.length;
       const workspace = createWorkspace();
       workspace.permissions.accessSandboxMode = "workspace-write";
       workspace.permissions.accessApprovalPolicy = "on-request";
@@ -328,7 +331,11 @@ describe.skipIf(process.platform === "win32")("ShellTools execution with real sh
         const result = await tools
           .runCommand("printf once; printf done", { cwd: workspacePath })
           .catch((error: Error) => error);
-        return { result, requests: daemon.requestApproval.mock.calls };
+        return {
+          result,
+          requests: daemon.requestApproval.mock.calls,
+          sandboxesStarted: vi.mocked(createSandbox).mock.calls.length - started,
+        };
       } finally {
         vi.mocked(loadPolicies).mockReturnValue(previous);
         vi.mocked(createSandbox).mockImplementation(real!);
@@ -355,11 +362,12 @@ describe.skipIf(process.platform === "win32")("ShellTools execution with real sh
       expect(question).toContain("Approve only if you trust it.");
     });
 
-    it("runs nothing and asks nothing more after a no", async () => {
-      const { result, requests } = await run("none", false);
+    it("runs nothing, starts no sandbox and asks nothing more after a no", async () => {
+      const { result, requests, sandboxesStarted } = await run("none", false);
 
       expect(result).toBeInstanceOf(Error);
       expect(requests).toHaveLength(1);
+      expect(sandboxesStarted).toBe(0);
       expect(spawnCalls).toEqual([]);
     });
 

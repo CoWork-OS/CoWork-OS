@@ -19,7 +19,7 @@ import { GuardrailManager, containsShellControlOperator } from "../../guardrails
 import { BuiltinToolsSettingsManager, type RunCommandApprovalMode } from "./builtin-settings";
 import { extractArtifactPathCandidates } from "../step-contract";
 import { ShellSessionManager, isLikelyInteractiveCommand } from "./shell-session-manager";
-import { createSandbox, type ISandbox } from "../sandbox/sandbox-factory";
+import { createSandbox, hasNoSandbox, type ISandbox } from "../sandbox/sandbox-factory";
 import {
   getLoopbackListenerGuard,
   type LoopbackListenerViolation,
@@ -998,14 +998,9 @@ export class ShellTools {
     )
       return false;
     try {
-      const sandbox = await createSandbox(
-        this.workspace,
-        this.workspace.permissions.sandboxType || "auto",
-      );
-      await sandbox.cleanup();
-      return sandbox.type === "none";
+      return await hasNoSandbox(this.workspace.permissions.sandboxType);
     } catch {
-      // The command meets the same error when it gets its sandbox, and reports it there.
+      // Unknown: the separate question is asked when the command gets its sandbox.
       return false;
     }
   }

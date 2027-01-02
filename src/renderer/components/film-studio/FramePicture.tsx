@@ -8,8 +8,8 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useThrottledValue } from "../../hooks/useThrottledValue";
-import { studioRequest } from "../../state/film-studio-store";
 import type { StudioCut } from "../../../shared/studio";
+import { studioRequest } from "../../state/film-studio-store";
 
 export const PICTURE_SMALL = 320;
 export const PICTURE_LARGE = 1280;

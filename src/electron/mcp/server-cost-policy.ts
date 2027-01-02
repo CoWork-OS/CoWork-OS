@@ -129,7 +129,10 @@ export const SHADEFORM_COST_POLICY = gpuCloudPolicy("Shadeform", [
   "volumes_list_types",
 ]);
 
-/** Prices from https://automatio.ai/api/v1/catalog. Tools not listed here ask. */
+/**
+ * Fixed prices from https://automatio.ai/api/v1/catalog. Tools not listed here, such as the
+ * metered ones, ask each time.
+ */
 export const AUTOMATIO_COST_POLICY: ToolCostPolicy = {
   vendor: "Automatio",
   unit: "credits",
@@ -138,7 +141,30 @@ export const AUTOMATIO_COST_POLICY: ToolCostPolicy = {
     web_search: { low: 1, high: 1 },
     web_read_url: { low: 1, high: 1 },
     web_screenshot: { low: 2, high: 2 },
+    crypto_get_prices: { low: 3, high: 3 },
+    crypto_get_market_data: { low: 5, high: 5 },
+    reddit_domain_posts: { low: 5, high: 5 },
+    reddit_user: { low: 5, high: 5 },
+    youtube_video_info: { low: 15, high: 15 },
+    youtube_comments: { low: 15, high: 15 },
+    youtube_transcript: { low: 15, high: 15 },
+    youtube_search: { low: 15, high: 15 },
+    twitter_user: { low: 15, high: 15 },
+    twitter_user_tweets: { low: 15, high: 15 },
+    twitter_tweet_comments: { low: 15, high: 15 },
+    twitter_tweet: { low: 15, high: 15 },
+    twitter_followers: { low: 15, high: 15 },
+    twitter_verified_followers: { low: 15, high: 15 },
+    twitter_users: { low: 15, high: 15 },
+    email_send: { low: 3, high: 3 },
   },
+  freeTools: new Set([
+    "browser_scripts",
+    "browser_batch_status",
+    "browser_batch_rows",
+    "browser_batch_cancel",
+  ]),
+  askEveryTime: true,
   unlistedNote:
     "This uses your Automatio credits. CoWork OS does not know the price of this tool, so it asks. Your daily limit from the Automatio sign-in still applies.",
 };

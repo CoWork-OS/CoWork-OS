@@ -94,6 +94,8 @@ export const HOSTED_MCP_SERVERS: MCPRegistryEntry[] = [
     transport: "streamable-http",
     defaultUrl: "https://automatio.ai/api/v1/mcp",
     remoteAuth: "oauth",
+    // Analyzing a video or running a scraper can take minutes, and is billed either way.
+    defaultRequestTimeout: 600_000,
     tools: [],
     tags: ["automatio", "web-search", "screenshot", "oauth", "streamable-http"],
     category: "productivity",

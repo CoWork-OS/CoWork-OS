@@ -317,6 +317,8 @@ describe("MCPRegistryManager install defaults", () => {
       else expect(url.protocol).toBe("https:");
     }
     expect(hosted.filter((server) => server.remoteAuth === "oauth")).toHaveLength(42);
+    // Its slowest tools run for minutes, and a call that timed out was still billed.
+    expect(hosted.find((server) => server.id === "automatio")?.defaultRequestTimeout).toBe(600_000);
     for (const server of hosted.filter((entry) => entry.remoteAuth === "api-key"))
       expect(server.apiKeyHeader, server.id).toBeTruthy();
   });

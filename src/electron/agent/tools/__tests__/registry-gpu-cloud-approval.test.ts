@@ -1,6 +1,7 @@
 /**
  * A GPU cloud's own MCP server can rent and erase machines. These tests run the real registry
  * middleware and PermissionEngine: no saved answer and no approval mode may make it quiet.
+ * The same holds for a metered Automatio tool, whose price is known only after the call.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -34,6 +35,8 @@ const TOOLS = [
   { name: "create-pod", readOnlyHint: false },
   { name: "delete-pod", readOnlyHint: false },
   { name: "list-pods", readOnlyHint: true },
+  { name: "apify_run_actor", readOnlyHint: false },
+  { name: "web_read_url", readOnlyHint: false },
 ].map(({ name, readOnlyHint }) => ({
   name,
   serverToolName: name,
@@ -191,5 +194,40 @@ describe("a GPU cloud's own MCP server", () => {
     expect(await run("mcp_list-pods")).toBeNull();
     expect(ask).not.toHaveBeenCalled();
     expect(callTool).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Automatio's MCP server", () => {
+  const runpod = { ...SERVER };
+  beforeEach(() => {
+    Object.assign(SERVER, {
+      name: "Automatio",
+      registryId: "automatio",
+      url: "https://automatio.ai/api/v1/mcp",
+    });
+  });
+  afterEach(() => {
+    Object.assign(SERVER, runpod);
+  });
+
+  it("keeps no answer for a tool without a fixed price", async () => {
+    const { ask, run } = setup({ rules: alwaysAllow("mcp_apify_run_actor") });
+
+    expect(await run("mcp_apify_run_actor")).toBeNull();
+    expect(await run("mcp_apify_run_actor")).toBeNull();
+
+    expect(ask).toHaveBeenCalledTimes(2);
+    for (const [, request] of ask.mock.calls)
+      expect(request).toMatchObject({ requireExplicitApproval: true, noStandingApproval: true });
+  });
+
+  it("lets the answer for a tool with a fixed price be kept", async () => {
+    const { ask, run } = setup();
+
+    expect(await run("mcp_web_read_url")).toBeNull();
+
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask.mock.calls[0][1].details.approvalPreview.text).toContain("Costs about 1 credit.");
+    expect(ask.mock.calls[0][1]).not.toHaveProperty("noStandingApproval");
   });
 });

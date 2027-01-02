@@ -3955,9 +3955,10 @@ export class ToolRegistry {
               pipeline.approvalSource === "semantic_review" ||
               pipeline.approvalSource === "workspace_policy" ||
               pipeline.approvalSource === "runtime_metadata",
-            // One approval covers one paid call in a game context, or one change at a GPU cloud:
+            // One approval covers one paid call in a game context, or one call of unknown cost at
+            // a vendor that asks every time (a change at a GPU cloud, a metered Automatio tool):
             // no saved rule, recurring approval or always-allowed app may answer it.
-            ...(gameSpendGate || mcpCharge?.policy.askEveryTime
+            ...(gameSpendGate || (mcpCharge?.unknown && mcpCharge.policy.askEveryTime)
               ? { noStandingApproval: true }
               : {}),
             ...(opensApp

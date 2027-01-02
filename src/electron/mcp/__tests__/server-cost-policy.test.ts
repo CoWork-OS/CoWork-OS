@@ -85,5 +85,18 @@ describe("Automatio tools", () => {
     expect(chargeLines(charge)).toEqual(["Costs about 1 credit."]);
     expect(asks(AUTOMATIO_COST_POLICY, "web_read_url")).toBe(false);
     expect(asks(AUTOMATIO_COST_POLICY, "image_analyze")).toBe(true);
+    const transcript = pendingCharge(
+      AUTOMATIO_COST_POLICY,
+      "task",
+      "server",
+      "youtube_transcript",
+    )!;
+    expect(chargeLines(transcript)).toEqual(["Costs about 15 credits."]);
+  });
+
+  it("does not ask about the price of a free tool", () => {
+    expect(pendingCharge(AUTOMATIO_COST_POLICY, "task", "server", "browser_batch_status")).toBe(
+      null,
+    );
   });
 });

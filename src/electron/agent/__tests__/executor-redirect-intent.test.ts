@@ -1,3 +1,4 @@
+import os from "os";
 import { describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
 
@@ -425,7 +426,7 @@ describe("TaskExecutor — redirect follow-up wiring after a completed task", ()
     executor.task = task;
     executor.workspace = {
       id: "workspace-1",
-      path: "/tmp/workspace",
+      path: os.tmpdir(),
       permissions: { read: false, write: false, delete: false, network: false, shell: false },
     };
     executor.provider = { type: "openai" };

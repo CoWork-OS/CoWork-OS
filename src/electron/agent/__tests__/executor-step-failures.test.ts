@@ -10782,6 +10782,32 @@ describe("TaskExecutor step loop control", () => {
       },
     );
 
+    it("fails at once, without a model request, when the project's folder is gone", async () => {
+      const executor = createFollowUpExecutor([]);
+      const folder = "/nowhere/moved-project";
+      executor.workspace = { ...executor.workspace, path: folder, isTemp: false };
+      executor.refreshProviderIfSettingsChanged = vi.fn();
+      executor.isKnownContextInformationalFollowUp = () => false;
+      executor.emitEvent = vi.fn();
+      executor.daemon.beginFollowUpRun = () => ({
+        ...executor.task,
+        runId: "new-run",
+        status: "executing",
+      });
+      executor.daemon.failTask = vi.fn(() => true);
+      executor.callLLMWithRetry = vi.fn();
+      await sendFollowUp(executor, "Write a short note to notes.md");
+      expect(executor.callLLMWithRetry).not.toHaveBeenCalled();
+      expect(executor.emitEvent).toHaveBeenCalledWith(
+        "follow_up_failed",
+        expect.objectContaining({
+          userMessage: expect.stringMatching(
+            /^This session's folder isn't there any more: \/nowhere\/moved-project\./,
+          ),
+        }),
+      );
+    });
+
     it.each(["cancelled", "interrupted", "replaced", "cancelling"])(
       "ignores a late refusal after the run is %s",
       async (status) => {
@@ -11669,6 +11695,32 @@ describe("TaskExecutor step loop control", () => {
 
     expect(partial).toHaveBeenCalledWith(
       expect.objectContaining({ message: expect.stringContaining("3 step(s) failed") }),
+    );
+  });
+
+  it("fails a resumed run whose project folder is gone instead of leaving it executing", async () => {
+    const executor = createExecutorWithStubs([], {}) as Any;
+    executor.toolRegistry.cleanup = vi.fn().mockResolvedValue(undefined);
+    executor.workspace = {
+      ...executor.workspace,
+      path: "/nowhere/moved-project",
+      isTemp: false,
+    };
+    executor.plan = {
+      description: "Plan",
+      steps: [{ id: "1", description: "Build", status: "pending" }],
+    };
+    executor.waitingForUserInput = true;
+    executor.executePlan = vi.fn();
+    executor.lastAssistantText = "The first file is saved. Which name should the second one have?";
+
+    await expect(executor.resume()).resolves.toBeUndefined();
+
+    expect(executor.executePlan).not.toHaveBeenCalled();
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
+      executor.task.id,
+      expect.stringMatching(/^This session's folder isn't there any more: /),
+      expect.anything(),
     );
   });
 

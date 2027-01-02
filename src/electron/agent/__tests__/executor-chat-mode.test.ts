@@ -1,3 +1,4 @@
+import os from "os";
 import { describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
 import { LLMRefusalError } from "../llm/provider-error-classifier";
@@ -52,7 +53,7 @@ describe("TaskExecutor chat mode", () => {
       status: "executing",
       agentConfig: { executionMode: "chat", conversationMode, retainMemory: false },
     };
-    executor.workspace = { id: "workspace-1", path: "/tmp/workspace" };
+    executor.workspace = { id: "workspace-1", path: os.tmpdir() };
     executor.provider = { type: "openai" };
     executor.conversationHistory = [];
     executor.daemon = {
@@ -732,7 +733,7 @@ describe("TaskExecutor chat mode", () => {
         retainMemory: false,
       },
     };
-    executor.workspace = { id: "workspace-1", path: "/tmp/workspace" };
+    executor.workspace = { id: "workspace-1", path: os.tmpdir() };
     executor.provider = { type: "openai" };
     executor.conversationHistory = history;
     executor.getRoleContextPrompt = () => "";
@@ -790,7 +791,7 @@ describe("TaskExecutor chat mode", () => {
       id: "chat-refusal",
       agentConfig: { conversationMode: "chat", retainMemory: false },
     };
-    executor.workspace = { id: "workspace-1", path: "/tmp/workspace" };
+    executor.workspace = { id: "workspace-1", path: os.tmpdir() };
     executor.provider = { type: "anthropic" };
     executor.conversationHistory = [];
     executor.getRoleContextPrompt = () => "";
@@ -827,7 +828,7 @@ describe("TaskExecutor chat mode", () => {
         id: `chat-budget-${conversationMode}`,
         agentConfig: { conversationMode, retainMemory: false },
       };
-      executor.workspace = { id: "workspace-1", path: "/tmp/workspace" };
+      executor.workspace = { id: "workspace-1", path: os.tmpdir() };
       executor.provider = { type: "openai" };
       executor.conversationHistory = [];
       executor.getRoleContextPrompt = () => "";
@@ -892,7 +893,7 @@ describe("TaskExecutor chat mode", () => {
     executor.task = task;
     executor.workspace = {
       id: "workspace-1",
-      path: "/tmp/workspace",
+      path: os.tmpdir(),
       permissions: { read: false, write: false, delete: false, network: false, shell: false },
     };
     executor.provider = { type: "anthropic" };
@@ -1021,7 +1022,7 @@ describe("TaskExecutor chat mode", () => {
       executor.task = task;
       executor.workspace = {
         id: "workspace-1",
-        path: "/tmp/workspace",
+        path: os.tmpdir(),
         permissions: { read: false, write: false, delete: false, network: false, shell: false },
       };
       executor.provider = { type: "openai" };

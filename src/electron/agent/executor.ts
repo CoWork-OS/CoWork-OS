@@ -563,6 +563,7 @@ import {
   TEMP_FOLDER_LOST_NOTE,
 } from "../utils/temp-workspace";
 import { relativePathEscapes } from "../utils/path-containment";
+import { assertProjectFolderExists, isProjectFolderError } from "../utils/project-folder";
 import { listRepositoryFolders } from "../git/project-repositories";
 import { MAX_PROJECT_REPOSITORIES } from "../../shared/project-repositories";
 import {
@@ -4219,6 +4220,7 @@ export class TaskExecutor {
         messageId: options?.messageId,
         fromPerson: options?.messageSource !== "agent" && !options?.surfaceOrigin,
       });
+      this.requireProjectFolder();
       const runner = this.getAcpxRuntimeRunner();
       const followUpConversationMessage = this.buildQuotedAssistantContextMessage(
         message,
@@ -11694,6 +11696,7 @@ ${transcript}
     // Preserve the transcript and surface a terminal budget failure rather
     // than converting the incomplete turn into a successful-looking result.
     if (this.isContextCapacityExhaustedError(error)) return false;
+    if (isProjectFolderError(error)) return false;
     const candidate = String(this.buildResultSummary() || this.getContentFallback() || "").trim();
     if (!candidate) return false;
     const message = String((error as Any)?.message || error || "");
@@ -34385,6 +34388,11 @@ ${this.formatGoalStatusMessage()}`;
     }
   }
 
+  /** A project's folder is never made again: the work would go into an empty copy. */
+  private requireProjectFolder(): void {
+    if (this.workspace && !this.workspace.isTemp) assertProjectFolderExists(this.workspace.path);
+  }
+
   /**
    * A command cannot start in a folder that is gone, so a session without a folder of its own
    * gets an empty one again. The runner of a person's own program does this itself.
@@ -34424,6 +34432,7 @@ ${this.formatGoalStatusMessage()}`;
       }
       if (this.studioTurn) this.assertStudioTurn();
       this.restoreLostTemporaryFolder();
+      this.requireProjectFolder();
       this.appendTaskContextNote("BEFORE YOU START:", this.task.agentConfig?.startNote ?? "");
       await this.toolRegistry?.refreshStudioSeat?.();
       await this.toolRegistry?.refreshUnreachableTools?.();
@@ -43555,6 +43564,7 @@ Return ONLY a JSON object:
     });
 
     try {
+      this.requireProjectFolder();
       await this.executePlan();
 
       if (this.waitingForUserInput || this.cancelled) {
@@ -43637,6 +43647,7 @@ Return ONLY a JSON object:
     await this.getLifecycleMutex().runExclusive(async () => {
       if (this.shutdownRequested) return;
       this.restoreLostTemporaryFolder();
+      this.requireProjectFolder();
       await this.resumeAfterInterruptionUnlocked(recoveredBotHandoff);
     });
   }
@@ -44637,6 +44648,7 @@ Return ONLY a JSON object:
 
   private buildFollowUpFailureMessage(error: Any): string {
     const raw = String(error?.message || "Unknown error");
+    if (isProjectFolderError(error)) return raw;
     const lower = raw.toLowerCase();
 
     if (lower.includes("toolresult") && lower.includes("tooluse")) {
@@ -46492,6 +46504,7 @@ Return ONLY a JSON object:
     let lastSharedContextBlock = "";
 
     try {
+      this.requireProjectFolder();
       // For follow-up messages, reset taskCompleted flag to allow processing
       // The user explicitly sent a message, so we should handle it
       if (this.taskCompleted) {

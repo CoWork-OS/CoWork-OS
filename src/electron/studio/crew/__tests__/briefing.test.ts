@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StudioFilm, StudioShot } from "../../../../shared/studio";
+import { studioToolsFor } from "../../tools";
 import { BRIEFING_LIMIT, type BriefingInput, briefWasCut, buildBriefing } from "../briefing";
 
 const film = {
@@ -96,6 +97,19 @@ describe("the briefing", () => {
     expect(buildBriefing(input({ film: project }))).toContain(`${rule} studio_send`);
     // It can start no program but `studio`.
     expect(buildBriefing(input({ onServer: true, onlyStudioCommand: true }))).not.toContain(rule);
+  });
+
+  it.each([
+    ["a film", film],
+    ["another project", { ...film, kind: "writing" } as StudioFilm],
+  ])("asks for the reason with every handover in %s", (_, project) => {
+    for (const change of [{}, { onServer: true }, { onServer: true, onlyStudioCommand: true }]) {
+      expect(buildBriefing(input({ film: project, ...change }))).toContain(
+        "Give the reason also when it seems obvious",
+      );
+    }
+    const send = studioToolsFor(project.kind).find((tool) => tool.name === "studio_send");
+    expect(send?.description).toMatch(/and why|the reason/);
   });
 
   it.each([false, true])("stays below the limit with everything full (server: %s)", (onServer) => {

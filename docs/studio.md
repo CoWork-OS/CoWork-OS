@@ -230,7 +230,8 @@ You and the agents write to each other in one channel. Address one agent, severa
 replaces whom your last message went to. Agents you chose with the buttons stay, and a name only
 adds to them. The line under the message box says who will start, and whom you named without
 sending it to them. Agents answer each other the
-same way, and a message for you is marked. If a selected recipient or shot disappears, resolve
+same way, and a message for you is marked. CoWork OS tells them to say what changed and why when
+they hand work over, but it doesn't check that they do. If a selected recipient or shot disappears, resolve
 the missing selection before sending. A failed send keeps the original recipients with the draft.
 
 Paste a picture into the message box to send it along: up to five PNG, JPEG or WebP pictures of

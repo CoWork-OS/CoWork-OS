@@ -232,6 +232,30 @@ describe("a job that became slower", () => {
     expect(slowerThanBefore(drawn(21, 21, 21, 100, 100, 100), job)).toBeUndefined();
   });
 
+  it.each([
+    { cards: 8, workers: 8 },
+    { cards: 8, workers: 16 },
+    { cards: 4, workers: 8 },
+    { cards: 1, workers: 3 },
+    { cards: 1, workers: 5 },
+    { cards: 1, workers: 7 },
+    { cards: 1, workers: 12 },
+  ])("keeps $workers workers that finish together on $cards cards apart from a change", (on) => {
+    const burst = (seconds: number, count = on.workers) =>
+      [seconds, ...Array<number>(on.workers).fill(0)].slice(0, count);
+    const before = Array.from({ length: 20 }, () => burst(240)).flat();
+    for (let done = 1; done <= on.workers; done += 1) {
+      const frames = drawn(...before, ...burst(240, done));
+      expect(slowerThanBefore(frames, { startedAgo: 1e6, cards: on.cards })).toBeUndefined();
+    }
+    const slow = Array.from({ length: 12 }, () => burst(1_200)).flat();
+    const found = slowerThanBefore(drawn(...before, ...slow), {
+      startedAgo: 1e6,
+      cards: on.cards,
+    });
+    expect(found!.now / found!.before).toBeGreaterThan(3);
+  });
+
   it("does not take the bursts of several cards or an earlier run for a change", () => {
     const bursts = Array.from({ length: 12 }, () => [84, 0, 0, 0]).flat();
     expect(slowerThanBefore(drawn(...bursts), { startedAgo: 1e6, cards: 4 })).toBeUndefined();

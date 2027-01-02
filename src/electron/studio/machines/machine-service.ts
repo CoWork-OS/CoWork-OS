@@ -71,6 +71,23 @@ const TURNS_SEARCHED = 50;
 /** The end of a job is told even when its other files can't be listed by then. */
 const RESULTS_MS = 30_000;
 
+/** Jobs of these states can have left files. */
+const WROTE = new Set<StoredJob["state"]>(["finished", "stopped", "failed", "timed_out"]);
+/** Of a card-less machine, or one not read yet. Too many only makes a warning later. */
+const UNKNOWN_CARDS = 8;
+
+/** What the crew heard of the files that jobs of one project left on one machine. */
+interface JobReports {
+  /** Files that a notice named. */
+  told: Set<string>;
+  /** Jobs that ended and whose notice is not out yet. */
+  telling: Set<string>;
+  /** Jobs whose files no notice named yet, and when they were written. */
+  heldBack: Array<{ name: string; seatId: string | null; from: number; to: number }>;
+  /** The notice being written. */
+  last: Promise<void>;
+}
+
 const machineRate = (machine: GpuMachine, rental?: StoredRental) =>
   rental && rentalPriceUnknown(rental) ? undefined : (rental?.hourlyUsd ?? machine.hourlyUsd);
 
@@ -102,8 +119,8 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 export class MachineService implements MachinePort, StudioPart {
   private readonly telemetry: MachineTelemetry;
   private readonly tracker: JobTracker;
-  /** Results that a notice named already, by machine and project, and the notice being written. */
-  private readonly reports = new Map<string, { told: Set<string>; last: Promise<void> }>();
+  /** By machine and project. */
+  private readonly reports = new Map<string, JobReports>();
   private readonly closing = new AbortController();
   /** Starts under way, so that Stop can end one that still sends files. */
   private readonly starts = new Map<string, AbortController>();
@@ -130,6 +147,7 @@ export class MachineService implements MachinePort, StudioPart {
       run,
       getMachine: (id) => settings.get(id),
       listMachines: () => settings.list(),
+      cardsOf: (machine) => this.telemetry.view(machine).gpus.length || UNKNOWN_CARDS,
       rentalReturned: (job) => {
         // Settings restores an old id only for the same provider instance. A new rental may
         // instead inherit its address, in which case it did not exist when the job started.
@@ -146,11 +164,23 @@ export class MachineService implements MachinePort, StudioPart {
         const machine = settings.get(job.machineId);
         if (machine) this.telemetry.noteBusy(machine, job.endedAt ?? base.now());
         const report = this.reportsOf(job);
-        const told = report.last.then(async () => {
-          const results = await this.resultsOf(job, report.told);
-          await deps.onJobEnded(this.jobView(job), ...(results ? [results.left] : []));
-          for (const key of results?.keys ?? []) report.told.add(key);
-        });
+        report.telling.add(job.id);
+        const told = report.last
+          .then(async () => {
+            const others = this.jobsBeside(job, report);
+            const results = await this.resultsOf(job, report, others);
+            const to = base.now();
+            await deps.onJobEnded(this.jobView(job), ...(results?.left ? [results.left] : []));
+            if (!results) return;
+            for (const key of results.keys) report.told.add(key);
+            // Kept when the files could not be listed: the next notice names them then.
+            if (results.listed && others.length === 0) report.heldBack = [];
+            if (results.held && !neverRan(job)) {
+              const { name, seatId, startedAt: from } = job;
+              report.heldBack.push({ name, seatId, from, to });
+            }
+          })
+          .finally(() => report.telling.delete(job.id));
         report.last = told.catch(() => undefined);
         await told;
       },
@@ -384,37 +414,81 @@ export class MachineService implements MachinePort, StudioPart {
 
   private reportsOf({ machineId, filmId }: StoredJob) {
     const place = `${machineId}:${filmId}`;
-    const found = this.reports.get(place) ?? { told: new Set<string>(), last: Promise.resolve() };
+    const found: JobReports = this.reports.get(place) ?? {
+      told: new Set(),
+      telling: new Set(),
+      heldBack: [],
+      last: Promise.resolve(),
+    };
     this.reports.set(place, found);
     return found;
   }
 
-  /** Files the job wrote that stay on the machine; nothing when that can't be told. */
-  private async resultsOf(job: StoredJob, told: ReadonlySet<string>) {
+  /**
+   * Other jobs in the same folder that still run, or whose own notice comes later. One that this
+   * app is only starting wrote nothing yet, and may never begin.
+   */
+  private jobsBeside(job: StoredJob, { telling }: JobReports): StoredJob[] {
+    return this.tracker
+      .known()
+      .filter(
+        (other) =>
+          other.id !== job.id &&
+          other.filmId === job.filmId &&
+          other.machineId === job.machineId &&
+          ((!isOver(other.state) && !this.tracker.isStarting(other.id)) ||
+            (WROTE.has(other.state) &&
+              !neverRan(other) &&
+              (telling.has(other.id) || this.tracker.isUnannounced(other.id)))),
+      );
+  }
+
+  /**
+   * Files the job wrote that stay on the machine, and those that earlier notices left out; nothing
+   * when there is nothing to look for. Nobody knows which job wrote a file, so those that one of
+   * the `others` can have written wait for its notice.
+   */
+  private async resultsOf(
+    job: StoredJob,
+    { told, heldBack }: JobReports,
+    others: readonly StoredJob[],
+  ) {
     const { run, films, base } = this.deps;
     const machine = this.machine(job.machineId);
-    const over = ["finished", "stopped", "failed", "timed_out"].includes(job.state);
-    if (!machine || !over || neverRan(job)) return undefined;
+    const ran = !neverRan(job);
+    // Nobody else would name what earlier jobs left to one that was lost or never began.
+    const wanted = (WROTE.has(job.state) && ran) || heldBack.length > 0;
+    if (!machine || !wanted) return undefined;
+    const secondsSince = (at: number) => (base.now() - at) / 1000;
     try {
       const film = await films.project(job.filmId);
       const folders = this.tracker
         .known()
         .filter((other) => other.filmId === job.filmId && other.machineId === job.machineId)
         .flatMap((other) => (other.frames && other.bringBack ? [other.frames.remoteDir] : []));
-      const left = await resultsOnlyThere(run, machine, {
+      const found = await resultsOnlyThere(run, machine, {
         ...filmPlace(film, undefined),
         root: await films.projectPath(film),
-        startedAgoSeconds: (base.now() - job.startedAt) / 1000,
+        ...(ran ? { startedAgoSeconds: secondsSince(job.startedAt) } : {}),
+        ...(others.length > 0
+          ? { othersStartedAgoSeconds: secondsSince(Math.min(...others.map((o) => o.startedAt))) }
+          : {}),
         frameFolders: new Set(
           folders.map((folder) => path.posix.normalize(folder).replace(/\/+$/, "")),
         ),
         told,
+        // The machine tells its time a little later than now, at most when the listing gives up.
+        heldBack: heldBack.map(({ from, to, ...earlier }) => ({
+          ...earlier,
+          fromAgo: secondsSince(from) + RESULTS_MS / 1000,
+          toAgo: secondsSince(to),
+        })),
         signal: AbortSignal.any([this.closing.signal, AbortSignal.timeout(RESULTS_MS)]),
       });
-      return left ?? undefined;
+      return { ...found, listed: true };
     } catch (error) {
       log.warn(`Could not look for other files of ${job.name}:`, error);
-      return undefined;
+      return { left: undefined, keys: [], held: true, listed: false };
     }
   }
 

@@ -151,6 +151,29 @@ describe("an OpenEXR file with several parts", () => {
     expect(runs).toHaveLength(1);
   });
 
+  it("names the kind of a file that can't be shown, and does not call it damaged", async () => {
+    const { pictures, runs } = setup(() => 50);
+    const tiled = Buffer.from(
+      severalParts(["sky"]).toString("latin1").replace("scanlineimage", "tiledimage\0\0\0"),
+      "latin1",
+    );
+    tiled.writeInt32LE(10, tiled.indexOf("tiledimage") - 4);
+    const files = {
+      "deep data": Buffer.concat([start(0x802), end]),
+      "without a layer in colour": severalParts(["depth"]),
+      "tiles in several parts": Buffer.concat([
+        tiled.subarray(0, tiled.indexOf("tiledimage") + 10),
+        tiled.subarray(tiled.indexOf("tiledimage") + 13),
+      ]),
+    };
+    for (const [kind, data] of Object.entries(files)) {
+      const answer = await pictures.get(await write(`${kind}.exr`, data), 200);
+      expect(answer).toEqual({ problem: expect.stringContaining(kind) });
+      expect(JSON.stringify(answer)).not.toContain("damaged");
+    }
+    expect(runs).toEqual([]);
+  });
+
   it("says that a damaged one can't be read", async () => {
     const whole = severalParts(["sky"]);
     const { pictures } = setup(() => 50);

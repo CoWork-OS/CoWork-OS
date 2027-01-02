@@ -34,7 +34,10 @@ export interface ExrFile {
   parts: ExrPart[];
 }
 
-/** Null when this is no file that can be read here. */
+/** A kind of file that nothing here can show, damaged or not. The message names the kind. */
+export class UnsupportedPictureError extends Error {}
+
+/** Null when this is no whole header. Throws `UnsupportedPictureError` for deep data. */
 export async function readExr(file: string): Promise<ExrFile | null> {
   const handle = await fs.open(file, "r");
   try {
@@ -52,7 +55,7 @@ export async function readExr(file: string): Promise<ExrFile | null> {
 function parseHeaders(data: Buffer): ExrFile | null {
   if (data.readInt32LE(0) !== MAGIC) return null;
   const version = data.readInt32LE(4);
-  if (version & DEEP) return null;
+  if (version & DEEP) throw new UnsupportedPictureError("OpenEXR with deep data");
   const multipart = (version & MULTIPART) !== 0;
   let at = 8;
   const text = () => {
@@ -124,7 +127,9 @@ export async function copyExrPart(
   signal: AbortSignal,
 ): Promise<void> {
   const part = exr.parts[index];
-  if (part.type !== "scanlineimage") throw new RangeError("This kind of part can't be read.");
+  if (part.type !== "scanlineimage") {
+    throw new UnsupportedPictureError("OpenEXR with tiles in several parts");
+  }
   const source = await fs.open(file, "r");
   try {
     const read = async (bytes: number, from: number) => {

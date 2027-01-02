@@ -9,7 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { Readable } from "node:stream";
 import { createLogger } from "../../utils/logger";
-import { copyExrPart, readExr } from "./exr-parts";
+import { copyExrPart, readExr, UnsupportedPictureError } from "./exr-parts";
 import { Slots } from "./frame-scan";
 
 const logger = createLogger("StudioPictures");
@@ -29,6 +29,9 @@ const MAX_REMEMBERED_FAILURES = 500;
 const MAX_LAYERS = 16;
 const MAX_REMEMBERED_LAYERS = 200;
 const CLEARLY_BRIGHTER = 1.02;
+const UNREADABLE = "This picture could not be read. It may be damaged or not finished yet.";
+/** What ffmpeg says about a file of a kind that it has no decoder for. */
+const NO_DECODER = /not yet implemented|is not implemented/i;
 
 const SHOWN_BY_APP = new Set([".png", ".jpg", ".jpeg", ".webp"]);
 const NEEDS_FFMPEG = new Map([
@@ -150,8 +153,14 @@ export class FramePictures {
           made =
             extension === ".exr"
               ? await this.convertExr(ffmpeg, file, width, key)
-              : await this.convert(ffmpeg, pictureArgs(file, extension, width));
+              : await this.convert(ffmpeg, pictureArgs(file, extension, width), kind);
         } catch (error) {
+          if (error instanceof UnsupportedPictureError) {
+            return this.fail(
+              key,
+              `CoWork OS can't show this kind of picture: ${error.message}. Another program may open it.`,
+            );
+          }
           if (!this.closing.signal.aborted) {
             logger.debug("ffmpeg did not get to a frame:", error);
             // Not remembered: a render that takes every core says nothing about the file.
@@ -167,8 +176,7 @@ export class FramePictures {
   }
 
   /** The same file with the same date will not become readable, so it is not tried again. */
-  private fail(key: string): FramePicture {
-    const problem = "This picture could not be read. It may be damaged or not finished yet.";
+  private fail(key: string, problem = UNREADABLE): FramePicture {
     this.failures.set(key, problem);
     for (const oldest of this.failures.keys()) {
       if (this.failures.size <= MAX_REMEMBERED_FAILURES) break;
@@ -201,10 +209,17 @@ export class FramePictures {
     width: number,
     key: string,
   ): Promise<Buffer | null> {
-    const exr = await readExr(file).catch(() => null);
+    const exr = await readExr(file).catch((error: unknown) => {
+      if (error instanceof UnsupportedPictureError) throw error;
+      return null;
+    });
     const layers = exr?.parts.flatMap((part, index) =>
       part.layers.map((layer) => ({ layer, index })),
     );
+    // ffmpeg can't read several parts either.
+    if (exr?.multipart && !layers?.length) {
+      throw new UnsupportedPictureError("OpenEXR without a layer in colour");
+    }
     if (!exr || !layers?.length) return this.convert(ffmpeg, pictureArgs(file, ".exr", width));
     if (!exr.multipart) {
       const layer = await this.pickLayer(ffmpeg, file, layers, async () => file);
@@ -268,7 +283,12 @@ export class FramePictures {
   }
 
   /** Null when ffmpeg read the file and found no picture; throws when it could not work. */
-  private async convert(ffmpeg: string, ways: string[][]): Promise<Buffer | null> {
+  private async convert(
+    ffmpeg: string,
+    ways: string[][],
+    kind = "OpenEXR",
+  ): Promise<Buffer | null> {
+    let noDecoder = false;
     for (const args of ways) {
       try {
         const made = await this.runWithAlpha(ffmpeg, args);
@@ -276,8 +296,10 @@ export class FramePictures {
       } catch (error) {
         if (this.closing.signal.aborted || !(error instanceof UnreadablePictureError)) throw error;
         logger.debug("ffmpeg could not read a frame:", error);
+        noDecoder ||= NO_DECODER.test(error.message);
       }
     }
+    if (noDecoder) throw new UnsupportedPictureError(`${kind} of a kind that ffmpeg can't read`);
     return null;
   }
 

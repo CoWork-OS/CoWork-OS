@@ -151,6 +151,7 @@ CoWork counts the frames on your disk. An agent cannot report a frame as done th
   then it says **Count uncertain** and how many are left out. A job counts the file type it drew.
 - OpenEXR, TIFF and DPX frames need `ffmpeg` on your computer to be shown. Of an OpenEXR file with
   several layers you see the combined picture. When no layer is named so, you see the brightest one.
+  A frame that can't be shown says why, and the shot's page opens its file in another program.
 - Only you can approve a shot.
 
 ## The crew

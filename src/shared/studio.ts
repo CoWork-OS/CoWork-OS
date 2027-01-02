@@ -979,7 +979,8 @@ export interface StudioMethods {
   /** A small picture of a finished frame, also for OpenEXR when ffmpeg is installed. */
   "shots.frame": Method<
     InFilm & { shotId: string; frame: number; width: number },
-    { dataUrl: string } | { problem: string }
+    /** `path` (in the workspace) when the file is there and could not be shown. */
+    { dataUrl: string } | { problem: string; path?: string }
   >;
 
   "seats.add": Method<StudioSeatInput, StudioSeat>;

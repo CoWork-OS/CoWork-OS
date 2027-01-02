@@ -7,8 +7,11 @@
  * 160 px wide and PICTURE_LARGE for the big one, so that the same picture is made once.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { ImageOff } from "lucide-react";
 import { useThrottledValue } from "../../hooks/useThrottledValue";
 import { studioRequest } from "../../state/film-studio-store";
+import { ipcErrorMessage } from "../../utils/ipc-error-message";
+import { Button } from "./primitives";
 
 export const PICTURE_SMALL = 320;
 export const PICTURE_LARGE = 1280;
@@ -22,7 +25,7 @@ export interface FrameRequest {
   version?: string | number;
 }
 
-export type FrameAnswer = { dataUrl: string } | { problem: string };
+export type FrameAnswer = { dataUrl: string } | { problem: string; path?: string };
 
 const frameKeyOf = ({ filmId, shotId, frame, width, version = "" }: FrameRequest) =>
   `${filmId}/${shotId}/${frame}/${width}/${version}`;
@@ -153,6 +156,7 @@ export function FramePicture({
   alt = "",
   explain = false,
   live = false,
+  workspacePath,
   className,
 }: {
   filmId: string;
@@ -167,6 +171,8 @@ export function FramePicture({
   explain?: boolean;
   /** It follows the newest frame, so it changes at most every five seconds. */
   live?: boolean;
+  /** With `explain`, offers to open a file that can't be shown in another program. */
+  workspacePath?: string;
   className?: string;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -208,6 +214,7 @@ export function FramePicture({
   // The number beside it already names the next frame. A live one is at most a few seconds old.
   const stale = !live && answer !== null && shown.shot === shotId && shown.frame !== frame;
   const problem = answer && "problem" in answer ? answer.problem : null;
+  const path = answer && "problem" in answer ? answer.path : undefined;
   return (
     <span
       ref={ref}
@@ -218,10 +225,46 @@ export function FramePicture({
       data-stale={stale || undefined}
     >
       {answer && "dataUrl" in answer && <img src={answer.dataUrl} alt={alt} draggable={false} />}
-      {problem && explain && <span className="fs-frame-note">{problem}</span>}
+      {problem && !explain && (
+        <span className="fs-frame-note">
+          <ImageOff size={16} aria-hidden="true" />
+        </span>
+      )}
+      {problem && explain && (
+        <FrameTrouble key={path} problem={problem} path={path} workspacePath={workspacePath} />
+      )}
       {explain && !answer && loading && (
         <span className="fs-frame-note loading-note">Making the picture…</span>
       )}
+    </span>
+  );
+}
+
+function FrameTrouble({
+  problem,
+  path,
+  workspacePath,
+}: {
+  problem: string;
+  path: string | undefined;
+  workspacePath: string | undefined;
+}) {
+  const [openError, setOpenError] = useState<string | null>(null);
+  const open = async (file: string) => {
+    try {
+      // Answers with a message when it could not be opened.
+      setOpenError((await window.electronAPI.openFile(file, workspacePath)) || null);
+    } catch (error) {
+      setOpenError(ipcErrorMessage(error));
+    }
+  };
+  if (!path || !workspacePath) return <span className="fs-frame-note">{problem}</span>;
+  return (
+    <span className="fs-cut-trouble">
+      <span role={openError ? "alert" : undefined}>{openError ?? problem}</span>
+      <Button size="sm" onClick={() => void open(path)}>
+        Open in another app
+      </Button>
     </span>
   );
 }

@@ -1,9 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { STUDIO_LIMITS, type StudioFilm, type StudioRuntime } from "../../../../shared/studio";
+import {
+  STUDIO_LIMITS,
+  type StudioFilm,
+  type StudioJob,
+  type StudioRuntime,
+} from "../../../../shared/studio";
 import { studioPersonText } from "../../../../shared/runtime-notice-message";
 import type { StoredTurn } from "../../contracts";
 import { detachStudioSeatsFromTask } from "../../store/studio-schema";
+import { jobEndNotices } from "../message-text";
 import { GO_ON_MESSAGE, PAUSE_NOTE } from "../pause";
+import { WAIT_HOPS } from "../wake";
 import { CLAUDE_CODE, createCrew, permitFor, PROVIDER, SERVER } from "./crew-fixture";
 
 type Fixture = ReturnType<typeof createCrew>;
@@ -1910,6 +1917,23 @@ describe("limits", () => {
     await pass(3_000);
     expect(f.woken).toHaveLength(1);
     expect(f.sql.getValue(`crew.hop.${seat.id}`)).toBe("4");
+  });
+
+  it("do not keep the agent of an ended job from starting because another one is at its limit", async () => {
+    const [sim, scene] = [await f.seat("sim"), await f.seat("scene")];
+    f.sql.setValue(`crew.hop.${scene.id}`, String(WAIT_HOPS));
+    const job = { id: "j", filmId: "film", shotId: null, seatId: sim.id, state: "finished" };
+    const left = {
+      files: 2,
+      bytes: 2,
+      example: "dust/1.vdb",
+      beside: [{ name: "check", seatId: scene.id }],
+    };
+    const named = { ...job, name: "dust", machineName: "Box" } as unknown as StudioJob;
+    for (const notice of jobEndNotices(named, left)) await f.crew.system(notice);
+    await pass(3_000);
+    expect(f.woken.map(({ taskId }) => taskId)).toEqual([sim.taskId]);
+    expect(f.sql.getValue(`crew.hop.${sim.id}`)).toBe("1");
   });
 
   it("keep a model on the person's plan for the person's click", async () => {

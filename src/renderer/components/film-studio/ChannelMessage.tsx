@@ -9,7 +9,7 @@
  *   LongText         formatted prose, folded until the reader opens a longer message
  */
 import { memo, useMemo, useState, type MouseEvent } from "react";
-import { ArrowRight, Check, Reply } from "lucide-react";
+import { ArrowRight, Check, Forward, Reply } from "lucide-react";
 import { messageWords, type StudioMessage, type StudioSeat } from "../../../shared/studio";
 import { messagePieces, messagePreview } from "./crew-model";
 import { StudioMarkdown, type StudioMarkdownProps } from "./StudioMarkdown";
@@ -114,6 +114,8 @@ export interface ChannelMessageProps {
   /** The entry that Tab reaches; the arrow keys reach the others. */
   current: boolean;
   onReply: (message: StudioMessage) => void;
+  /** The person wants the agents that did not get this message of theirs to have it too. */
+  onTellOthers: (message: StudioMessage) => void;
   /** The person is done with it and does not write an answer. */
   onDone: (message: StudioMessage) => void;
   onShow: (messageId: string) => void;
@@ -130,6 +132,7 @@ export const ChannelMessage = memo(function ChannelMessage({
   delivery,
   current,
   onReply,
+  onTellOthers,
   onDone,
   onShow,
 }: ChannelMessageProps) {
@@ -147,6 +150,14 @@ export const ChannelMessage = memo(function ChannelMessage({
   };
   const from = seats.find((seat) => seat.id === message.fromSeatId);
   const canReply = from !== undefined;
+  // A picture can't go along, and the words alone would say less than they seem to.
+  const canTellOthers =
+    message.kind === "message" &&
+    message.fromSeatId === null &&
+    !message.toEveryone &&
+    message.body !== "" &&
+    !message.pictures &&
+    seats.some((seat) => !message.toSeatIds.includes(seat.id));
   return (
     <li
       className="fs-message"
@@ -200,6 +211,16 @@ export const ChannelMessage = memo(function ChannelMessage({
           label={`Answer @${from.handle}`}
           tabIndex={tabIndex}
           onClick={() => onReply(message)}
+        />
+      )}
+      {canTellOthers && (
+        <IconButton
+          size="sm"
+          className="fs-message-reply"
+          icon={Forward}
+          label="Tell the other agents too"
+          tabIndex={tabIndex}
+          onClick={() => onTellOthers(message)}
         />
       )}
     </li>

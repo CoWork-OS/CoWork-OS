@@ -232,6 +232,7 @@ CoWork supports multiple app profiles so one install can keep separate operating
 
 - each profile has its own user-data root, SQLite database, encrypted settings, channel configs, managed skills, and session history
 - profile export/import moves a complete app profile bundle without merging it into another profile implicitly
+- a profile export runs in a process of its own (`src/electron/profiles/profile-copy.ts`), because a plain copy inside the app would drop SQLite's locks on the open databases
 - workspaces still live outside the app profile, but the profile controls the credentials, automations, channels, and runtime state that operate on those workspaces
 - profile switching is an app-level concern, separate from personality export/import or workspace-kit files
 

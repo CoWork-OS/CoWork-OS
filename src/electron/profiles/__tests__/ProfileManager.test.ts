@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -86,5 +87,65 @@ describe("ProfileManager", () => {
     );
 
     fs.rmSync(exportRoot, { recursive: true, force: true });
+  });
+
+  it("leaves an open journal's pauses visible to other processes", async () => {
+    process.env.COWORK_USER_DATA_DIR = userDataRoot;
+    process.argv = ["electron", "app"];
+    const { ProfileManager } = await import("../ProfileManager");
+    const { ConnectorPauseStore } = await import("../../mcp/connector-pause");
+    const profile = await ProfileManager.ensureProfile("Research");
+    const file = path.join(profile.userDataDir, "connector-pause.sqlite");
+    // Another CoWork OS process that opens the journal, reads it and ends.
+    const pausesSeenElsewhere = () =>
+      Number(
+        execFileSync(process.execPath, [
+          "-e",
+          `const { DatabaseSync } = require("node:sqlite");
+           const journal = new DatabaseSync(process.argv[1]);
+           console.log(journal.prepare("SELECT count(*) AS n FROM changes").get().n);
+           journal.close();`,
+          file,
+        ]).toString(),
+      );
+    const store = new ConnectorPauseStore(file);
+    try {
+      store.pause({ workspaceId: "sales", reason: "incident" }, "operator", []);
+      const exported = await ProfileManager.exportProfile(
+        profile.id,
+        path.join(userDataRoot, "exports"),
+      );
+      expect(pausesSeenElsewhere()).toBe(1);
+      store.pause({ workspaceId: "support", reason: "incident" }, "operator", []);
+      expect(pausesSeenElsewhere()).toBe(2);
+
+      // The bundle holds the state at the export in the database itself.
+      expect(
+        fs.readdirSync(exported.bundlePath).filter((name) => /-(wal|shm)$/.test(name)),
+      ).toEqual([]);
+      const copy = new ConnectorPauseStore(
+        path.join(exported.bundlePath, "connector-pause.sqlite"),
+      );
+      expect(copy.status("sales").pauses).toHaveLength(1);
+      expect(copy.status("support").pauses).toEqual([]);
+      copy.close();
+    } finally {
+      store.close();
+    }
+  });
+
+  it("exports a database file that SQLite can't read as it is", async () => {
+    process.env.COWORK_USER_DATA_DIR = userDataRoot;
+    process.argv = ["electron", "app"];
+    const { ProfileManager } = await import("../ProfileManager");
+    const profile = await ProfileManager.ensureProfile("Research");
+    fs.writeFileSync(path.join(profile.userDataDir, "cowork-os.db"), "damaged, but all there is");
+    const { bundlePath } = await ProfileManager.exportProfile(
+      profile.id,
+      path.join(userDataRoot, "x"),
+    );
+    expect(fs.readFileSync(path.join(bundlePath, "cowork-os.db"), "utf8")).toBe(
+      "damaged, but all there is",
+    );
   });
 });

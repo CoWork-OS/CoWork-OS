@@ -1,7 +1,7 @@
 /**
  * One message of the channel: who wrote it, to whom, about which shot, and whether everybody has
  * it. The colour dots stand in a column of their own, so the writers can be told apart while
- * scrolling. Lines of the Studio itself are small and centred.
+ * scrolling. Lines of the Studio itself are in ChannelNotices.tsx.
  *
  *   ChannelMessage   one entry of the list; give it props that stay the same between renders.
  *                    Only the `current` one and its buttons are tab stops (ChannelPanel.tsx)
@@ -30,7 +30,7 @@ interface TextProps {
   tabIndex?: number;
 }
 
-function SystemText({ text, handles = NO_HANDLES, tabIndex }: TextProps) {
+export function SystemText({ text, handles = NO_HANDLES, tabIndex }: TextProps) {
   const pieces = useMemo(() => messagePieces(text, handles), [handles, text]);
   return pieces.map((piece, index) => {
     switch (piece.kind) {
@@ -140,23 +140,6 @@ export const ChannelMessage = memo(function ChannelMessage({
     event.currentTarget.closest<HTMLElement>("[data-message-id]")?.focus({ preventScroll: true });
     onDone(message);
   };
-  if (message.kind === "system") {
-    return (
-      <li
-        className="fs-message-system"
-        data-message-id={message.id}
-        data-open={open || undefined}
-        tabIndex={tabIndex}
-      >
-        <SystemText text={message.body} handles={handles} tabIndex={tabIndex} /> {time}
-        {open && (
-          <Button size="sm" variant="plain" icon={Check} tabIndex={tabIndex} onClick={done}>
-            Done
-          </Button>
-        )}
-      </li>
-    );
-  }
   const from = seats.find((seat) => seat.id === message.fromSeatId);
   const canReply = from !== undefined;
   return (

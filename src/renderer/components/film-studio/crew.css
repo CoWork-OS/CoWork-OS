@@ -620,20 +620,81 @@ html:root .film-studio .fs-message:is(:hover, :focus-within) .fs-message-reply {
   }
 }
 
-html:root .film-studio .fs-message-system {
-  padding: 10px var(--fs-4) 0;
+/* A line of the Studio: framed, so it does not read as the end of the message above it. */
+html:root .film-studio .fs-notice {
+  margin: var(--fs-3) 0 var(--fs-1);
+  border: 1px solid var(--calm-border);
+  border-radius: var(--fs-radius-s);
   color: var(--calm-text-muted);
   font-size: var(--fs-text-s);
-  text-align: center;
   overflow-wrap: anywhere;
 }
 
-html:root .film-studio .fs-message-system[data-open] {
+html:root .film-studio .fs-notice + .fs-notice {
+  margin-top: var(--fs-1);
+}
+
+html:root .film-studio .fs-notice[data-open] {
   color: var(--fs-attention);
 }
 
-html:root .film-studio .fs-message-system > :is(time, .fs-button) {
-  vertical-align: middle;
+html:root .film-studio .fs-notice p {
+  margin: 0;
+}
+
+html:root .film-studio .fs-notice-line,
+html:root .film-studio .fs-notice ul > li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--fs-2);
+  width: 100%;
+  padding: 6px 10px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+html:root .film-studio button.fs-notice-line {
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  cursor: pointer;
+}
+
+html:root .film-studio button.fs-notice-line:hover {
+  background: var(--calm-surface-hover);
+}
+
+html:root .film-studio .fs-notice-line > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+html:root .film-studio .fs-notice-line[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+
+html:root .film-studio .fs-notice :is(p, .fs-notice-line > span) {
+  flex: 1;
+  min-width: 0;
+}
+
+html:root .film-studio .fs-notice time {
+  flex-shrink: 0;
+}
+
+html:root .film-studio .fs-notice ul {
+  margin: 0;
+  padding: 0 0 var(--fs-1);
+  list-style: none;
+}
+
+html:root .film-studio .fs-notice ul > li {
+  padding: 3px 10px 3px 32px;
+}
+
+html:root .film-studio .fs-notice > .fs-button {
+  margin: 0 0 6px 28px;
 }
 
 html:root .film-studio [data-message-id][data-shown] {

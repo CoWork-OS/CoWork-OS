@@ -28,6 +28,7 @@ import { keepUnchanged, useStudioNow, type StudioActions } from "../../state/fil
 import { formatCount } from "../../utils/plural";
 import { ChannelComposer, type ComposerTarget } from "./ChannelComposer";
 import { ChannelMessage, type MessageWriter } from "./ChannelMessage";
+import { ChannelNotice, ChannelNotices } from "./ChannelNotices";
 import {
   channelRows,
   describeDelivery,
@@ -218,6 +219,22 @@ export function ChannelPanel({
                       <li key={row.key} className="fs-message-day">
                         <span>{formatDay(row.at, now)}</span>
                       </li>
+                    ) : row.kind === "notices" ? (
+                      <ChannelNotices
+                        key={row.key}
+                        messages={row.messages}
+                        handles={handles}
+                        current={row.messages.some((message) => message.id === current)}
+                      />
+                    ) : row.message.kind === "system" ? (
+                      <ChannelNotice
+                        key={row.key}
+                        message={row.message}
+                        handles={handles}
+                        open={open.has(row.key)}
+                        current={row.key === current}
+                        onDone={done}
+                      />
                     ) : (
                       <ChannelMessage
                         key={row.key}

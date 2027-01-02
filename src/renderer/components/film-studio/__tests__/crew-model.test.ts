@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   STUDIO_FIRST_TASK,
+  type StudioJob,
   type StudioMessage,
   type StudioSeat,
   type StudioTurn,
 } from "../../../../shared/studio";
 import {
   channelRows,
+  describeNotices,
   claimName,
   CREW_ROLES,
   describeSend,
@@ -35,6 +37,7 @@ import {
   withOlder,
   type ChannelHistory,
 } from "../crew-model";
+import { jobEndNotice } from "../../../../electron/studio/crew/message-text";
 import { turnParts, turnSummary } from "../turn-model";
 import { filmSnapshot, serverTurns, STUDIO_NOW } from "./fixtures";
 
@@ -239,7 +242,7 @@ describe("the channel", () => {
       message(3, { createdAt: STUDIO_NOW + 60_000 }),
       message(4, { createdAt: STUDIO_NOW + 120_000, toSeatIds: [opus.id] }),
     ]);
-    expect(rows.map((row) => (row.kind === "day" ? "day" : row.follows))).toEqual([
+    expect(rows.map((row) => (row.kind === "message" ? row.follows : row.kind))).toEqual([
       "day",
       false,
       "day",
@@ -251,6 +254,44 @@ describe("the channel", () => {
     expect(formatDay(STUDIO_NOW - day, STUDIO_NOW)).toBe("Yesterday");
     expect(formatDay(STUDIO_NOW - 3 * day, STUDIO_NOW)).toBe("Saturday 26 December");
     expect(formatDay(STUDIO_NOW - 400 * day, STUDIO_NOW)).toMatch(/2025$/);
+  });
+
+  it("folds notices in a row, and keeps a failed job and the messages between them apart", () => {
+    const notice = (seq: number, rest: Partial<StudioMessage> = {}) =>
+      message(seq, { kind: "system", ...rest });
+    const rows = channelRows([
+      message(1, {}),
+      notice(2),
+      notice(3),
+      notice(4, { forDirector: true }),
+      notice(5),
+      message(6, {}),
+      notice(7),
+      notice(8),
+      notice(9),
+    ]).filter((row) => row.kind !== "day");
+    expect(
+      rows.map((row) =>
+        row.kind === "notices" ? row.messages.map(({ seq }) => seq) : row.message.seq,
+      ),
+    ).toEqual([1, [2, 3], 4, 5, 6, [7, 8, 9]]);
+  });
+
+  it("counts the finished jobs among folded notices, in the words the app writes", () => {
+    const over = (state: StudioJob["state"]) => ({
+      body: jobEndNotice({
+        id: state,
+        name: 's3 "last" look',
+        machineName: "Lambda 1",
+        state,
+        frames: { remoteDir: "s3", start: 1, end: 4 },
+        framesDone: 4,
+      } as StudioJob).body,
+    });
+    const finished = over("finished");
+    expect(describeNotices([finished, finished])).toBe("2 jobs finished");
+    expect(describeNotices([finished, over("stopped")])).toBe("1 job finished, 1 other notice");
+    expect(describeNotices([over("stopped"), { body: "The crew goes on." }])).toBe("2 notices");
   });
 
   it("finds code, addresses and names, and leaves the rest as text", () => {

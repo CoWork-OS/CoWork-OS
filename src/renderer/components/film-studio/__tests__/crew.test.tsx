@@ -327,6 +327,32 @@ describe("channel", () => {
   const channel = (page = pageOf(), rest = {}) =>
     renderToStaticMarkup(<ChannelPanel {...page} draft={null} onDraftDone={noop} {...rest} />);
 
+  it("puts notices in a row behind one line, and a failed job beside it", () => {
+    const snapshot = filmSnapshot();
+    const [first] = snapshot.messages;
+    const notice = (seq: number, body: string, forDirector = false) => ({
+      ...first,
+      id: `notice-${seq}`,
+      seq,
+      kind: "system" as const,
+      toEveryone: false,
+      fromSeatId: null,
+      forDirector,
+      body,
+    });
+    snapshot.messages = [
+      first,
+      notice(101, 'The job "a" on Lambda 1 is over.'),
+      notice(102, 'The job "b" on Lambda 1 is over.'),
+      notice(103, 'The job "c" on Lambda 1 did not finish. Its log says why.', true),
+    ];
+    const html = channel(pageOf(snapshot));
+    expect(words(html)).toContain("2 jobs finished");
+    expect(html).toContain('aria-expanded="false"');
+    expect(words(html)).not.toContain('"a" on Lambda 1');
+    expect(words(html)).toMatch(/c.* on Lambda 1 did not finish/);
+  });
+
   it("shows who speaks to whom, about what, and what waits", () => {
     const html = channel(undefined, { onClose: noop });
     preview(

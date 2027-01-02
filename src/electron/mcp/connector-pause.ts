@@ -172,7 +172,8 @@ export class ConnectorPauseStore {
     this.shutDown = true;
     if (!this.closed) {
       try {
-        this.sync({ op: "close" });
+        // The last process to close writes the log back into the file, which waits for the disk.
+        this.sync({ op: "close" }, requestTimeout);
       } finally {
         this.stop();
       }

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A slow disk stops fewer connector calls.** CoWork OS saves a record of each call before it sends it, and refuses the call with "Pause journal timed out" when saving takes longer than half a second. Saving now waits for the disk once instead of about four times.
+
 ### Added
 
 - **Choose the model of a scheduled task.** The editor under **Settings > Automations > Scheduled Tasks** has a **Model** choice with an optional effort, and an agent can set it when you ask, as in "run this every morning on Haiku". If that model's provider isn't connected when a run is due, the run doesn't start and the task asks for your attention, instead of using another model. See [Task Automations](task-automations.md#schedule-presets).

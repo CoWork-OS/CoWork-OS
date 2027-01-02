@@ -6,12 +6,13 @@
 import { memo, useEffect, useRef, type KeyboardEvent } from "react";
 import {
   shotFrameCount,
+  type StudioCut,
   type StudioFilmSnapshot,
   type StudioShot,
   type StudioShotProgress,
 } from "../../../shared/studio";
 import { scrollBehavior } from "../../utils/motion";
-import { countedProgress, pictureVersion, shotsInOrder } from "./film-model";
+import { countedProgress, newestPicture, pictureVersion, shotsInOrder } from "./film-model";
 import { formatOf, SHOT_STATUS } from "./format";
 import { FramePicture } from "./FramePicture";
 import { ProgressBar } from "./primitives";
@@ -20,12 +21,14 @@ export const FilmStrip = memo(function FilmStrip({
   filmId,
   shots,
   progress,
+  cuts,
   selectedShotId,
   onSelect,
 }: {
   filmId: string;
   shots: StudioFilmSnapshot["shots"];
   progress: StudioFilmSnapshot["progress"];
+  cuts: StudioFilmSnapshot["cuts"];
   selectedShotId: string | null;
   onSelect: (shotId: string) => void;
 }) {
@@ -63,6 +66,7 @@ export const FilmStrip = memo(function FilmStrip({
           filmId={filmId}
           shot={shot}
           progress={progress.find((entry) => entry.shotId === shot.id)}
+          cut={newestPicture(shot, cuts)}
           selected={shot.id === selectedShotId}
           tabStop={shot.id === tabStop}
           onSelect={onSelect}
@@ -76,6 +80,7 @@ const StripShot = memo(function StripShot({
   filmId,
   shot,
   progress,
+  cut,
   selected,
   tabStop,
   onSelect,
@@ -83,6 +88,8 @@ const StripShot = memo(function StripShot({
   filmId: string;
   shot: StudioShot;
   progress: StudioShotProgress | undefined;
+  /** Shown when the shot has no frames (`newestPicture`). */
+  cut: StudioCut | undefined;
   selected: boolean;
   tabStop: boolean;
   onSelect: (shotId: string) => void;
@@ -94,7 +101,7 @@ const StripShot = memo(function StripShot({
     <button
       type="button"
       className="fs-strip-shot"
-      data-empty={!counted?.newest || undefined}
+      data-empty={(!cut && !counted?.newest) || undefined}
       aria-pressed={selected}
       aria-label={`${shot.code}${shot.title ? `, ${shot.title}` : ""}, ${SHOT_STATUS[shot.status].label}, ${frames}`}
       title={shot.title ? `${shot.code} · ${shot.title}` : shot.code}
@@ -105,6 +112,7 @@ const StripShot = memo(function StripShot({
         filmId={filmId}
         shotId={shot.id}
         frame={counted?.newest?.frame ?? null}
+        cut={cut}
         version={pictureVersion(shot, counted)}
         live
       />

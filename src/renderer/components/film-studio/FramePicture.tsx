@@ -9,6 +9,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ImageOff } from "lucide-react";
 import { useThrottledValue } from "../../hooks/useThrottledValue";
+import type { StudioCut } from "../../../shared/studio";
 import { studioRequest } from "../../state/film-studio-store";
 import { ipcErrorMessage } from "../../utils/ipc-error-message";
 import { Button } from "./primitives";
@@ -23,12 +24,14 @@ export interface FrameRequest {
   width: number;
   /** Names the state of the file (`pictureVersion`); a frame drawn again gets a new picture. */
   version?: string | number;
+  /** A version of the shot to show instead of a frame. */
+  cutId?: string;
 }
 
 export type FrameAnswer = { dataUrl: string } | { problem: string; path?: string };
 
-const frameKeyOf = ({ filmId, shotId, frame, width, version = "" }: FrameRequest) =>
-  `${filmId}/${shotId}/${frame}/${width}/${version}`;
+const frameKeyOf = ({ filmId, shotId, frame, width, version = "", cutId = "" }: FrameRequest) =>
+  `${filmId}/${shotId}/${frame}/${width}/${version}/${cutId}`;
 
 interface Waiting<R> {
   request: R;
@@ -140,8 +143,10 @@ export class FramePictureLoader extends PictureLoader<FrameRequest> {
   }
 }
 
-const pictures = new FramePictureLoader(({ filmId, shotId, frame, width }) =>
-  studioRequest("shots.frame", { filmId, shotId, frame, width }),
+const pictures = new FramePictureLoader(({ filmId, shotId, frame, width, cutId }) =>
+  cutId
+    ? studioRequest("cuts.picture", { filmId, cutId, width })
+    : studioRequest("shots.frame", { filmId, shotId, frame, width }),
 );
 
 /** While frames are being drawn, the newest one changes often; a picture every 5 s is enough. */
@@ -150,8 +155,9 @@ const NEWEST_EVERY_MS = 5_000;
 export function FramePicture({
   filmId,
   shotId,
-  frame,
-  version,
+  frame: finished,
+  cut,
+  version: frameVersion,
   width = PICTURE_SMALL,
   alt = "",
   explain = false,
@@ -163,6 +169,8 @@ export function FramePicture({
   shotId: string;
   /** Null draws an empty frame. */
   frame: number | null;
+  /** A version to show instead of a frame, for a shot without frames. */
+  cut?: StudioCut;
   version?: string | number;
   width?: number;
   /** Empty when the text beside it already says which frame it is. */
@@ -177,7 +185,10 @@ export function FramePicture({
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const onScreen = useOnScreen(ref);
-  const wanted = frame === null ? "" : JSON.stringify({ filmId, shotId, frame, width, version });
+  const frame = cut ? 0 : finished;
+  const version = cut ? (cut.fileVersion ?? cut.createdAt) : frameVersion;
+  const wanted =
+    frame === null ? "" : JSON.stringify({ filmId, shotId, frame, width, version, cutId: cut?.id });
   const asked = useThrottledValue(wanted, live ? NEWEST_EVERY_MS : 0);
   const [shown, setShown] = useState<{
     shot: string;

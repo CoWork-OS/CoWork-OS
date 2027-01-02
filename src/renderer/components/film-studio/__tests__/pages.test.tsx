@@ -91,6 +91,7 @@ const filmPage = (page: FilmPageContext, content: ReactElement) =>
         filmId={page.snapshot.film.id}
         shots={page.snapshot.shots}
         progress={page.snapshot.progress}
+        cuts={page.snapshot.cuts}
         selectedShotId="shot-3"
         onSelect={noop}
       />
@@ -343,6 +344,7 @@ describe("film page", () => {
         filmId={film.id}
         shots={[...shots].reverse()}
         progress={progress}
+        cuts={[]}
         selectedShotId="shot-3"
         onSelect={noop}
       />,

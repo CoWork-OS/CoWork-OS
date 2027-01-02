@@ -504,6 +504,21 @@ export class FilmService extends ProjectService implements FilmPort, StudioPart 
     }
   }
 
+  /** `cuts.picture`: a small picture of a version, one frame of it when it is a video. */
+  async cutPicture(filmId: string, cutId: string, width: number): Promise<FramePicture> {
+    const film = await this.mediaProject(filmId);
+    const cut = (await this.deps.store.listCuts(filmId)).find(({ id }) => id === cutId);
+    if (!cut) return { problem: "This cut is not in the film anymore." };
+    await this.reads.settled(filmId);
+    try {
+      const workspace = await realPath((await this.workspaceOf(film.workspaceId)).path);
+      return await this.pictures.get(await resolveInside(workspace, cut.path), width);
+    } catch (error) {
+      this.closing.signal.throwIfAborted();
+      return { problem: describePathProblem(error) };
+    }
+  }
+
   async picture(absolutePath: string, width: number): Promise<FramePicture> {
     return this.pictures.get(absolutePath, width);
   }

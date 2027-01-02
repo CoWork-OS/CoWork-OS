@@ -646,6 +646,7 @@ export class StudioService implements StudioPart {
         const files = await request.pickMedia(await films.projectPath(await films.project(filmId)));
         return files.length > 0 ? films.addCutFiles(filmId, files, shotId) : [];
       },
+      "cuts.picture": ({ filmId, cutId, width }) => films.cutPicture(filmId, cutId, width),
       "cuts.detect": ({ filmId }) => films.detectCuts(filmId),
       "cuts.addPaths": ({ filmId, paths, shotId }) => films.addCutPaths(filmId, paths, shotId),
       "cuts.state": ({ filmId, cutId, state, ...seen }) =>

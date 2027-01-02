@@ -41,6 +41,8 @@ const NEEDS_FFMPEG = new Map([
   [".dpx", "DPX"],
 ]);
 
+const VIDEOS = new Set([".mp4", ".mov", ".m4v", ".webm", ".mkv"]);
+
 export type FramePicture = { dataUrl: string } | { problem: string };
 
 /** The parts of a child process that are used here. */
@@ -93,7 +95,8 @@ export class FramePictures {
   /** `file` was checked by the caller; it is never written to. */
   async get(file: string, width: number): Promise<FramePicture> {
     const extension = path.extname(file).toLowerCase();
-    if (!SHOWN_BY_APP.has(extension) && !NEEDS_FFMPEG.has(extension)) {
+    const known = SHOWN_BY_APP.has(extension) || NEEDS_FFMPEG.has(extension);
+    if (!known && !VIDEOS.has(extension)) {
       return { problem: "CoWork OS can't show this kind of picture." };
     }
     let stats: { size: number; mtimeMs: number; isFile(): boolean };
@@ -136,6 +139,7 @@ export class FramePictures {
 
     return this.slots.run(async () => {
       if (this.closing.signal.aborted) return { problem: "CoWork OS is closing." };
+      if (VIDEOS.has(extension)) return this.ofVideo(file, width, key, kept);
       let made: Buffer | null = null;
       if (SHOWN_BY_APP.has(extension)) made = await this.thumbnail(file, width);
       if (!made) {
@@ -183,6 +187,35 @@ export class FramePictures {
       this.failures.delete(oldest);
     }
     return { problem };
+  }
+
+  private async ofVideo(
+    file: string,
+    width: number,
+    key: string,
+    kept: string,
+  ): Promise<FramePicture> {
+    const ffmpeg = await this.deps.findProgram("ffmpeg");
+    let made: Buffer | null = null;
+    let unreadable = false;
+    if (ffmpeg) {
+      try {
+        made = await this.run(ffmpeg, videoArgs(file, width));
+      } catch (error) {
+        unreadable = error instanceof UnreadablePictureError;
+        logger.debug("ffmpeg could not read a video:", error);
+      }
+    }
+    // The system shows the first frame, which is black in a video that fades in.
+    if (!made?.length && !this.closing.signal.aborted) made = await this.thumbnail(file, width);
+    if (this.closing.signal.aborted) return { problem: "CoWork OS is closing." };
+    if (made?.length) {
+      await this.store(kept, made);
+      return asDataUrl(made);
+    }
+    if (unreadable) return this.fail(key);
+    // Not remembered: ffmpeg may be installed now, or be less busy.
+    return { problem: "There is no picture of this video. Installing ffmpeg can help." };
   }
 
   private async thumbnail(file: string, width: number): Promise<Buffer | null> {
@@ -460,6 +493,17 @@ const exrArgs = (file: string, layer: string, output: string[]) =>
 export function pictureArgs(file: string, extension: string, width: number): string[][] {
   if (extension !== ".exr") return [command([], file, ["-vf", fitted(width), ...JPEG])];
   return ["", "ViewLayer.Combined"].map((layer) => exrArgs(file, layer, pictureOutput(width)));
+}
+
+/** The frame most like the others of the first three seconds, so not one that is still black. */
+function videoArgs(file: string, width: number): string[] {
+  const filter = `scale=w='min(${width},iw)':h=-2,thumbnail=72`;
+  const output = ["-frames:v", "1", "-vf", filter, "-c:v", "mjpeg", "-q:v", "4"];
+  return [
+    ...["-v", "error", "-nostdin", "-threads", "2", "-i", file],
+    ...output,
+    ...["-f", "image2pipe", "pipe:1"],
+  ];
 }
 
 function asDataUrl(picture: Buffer): FramePicture {

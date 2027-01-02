@@ -75,6 +75,12 @@ export function shotVersions(
   return cuts.filter((cut) => cut.shotId === shot.id).sort((a, b) => b.createdAt - a.createdAt);
 }
 
+/** The version whose picture stands for a shot without frames: the newest that is still there. */
+export const newestPicture = (
+  shot: Pick<StudioShot, "id" | "framesDir">,
+  cuts: readonly StudioCut[],
+): StudioCut | undefined => shotVersions(shot, cuts).find((cut) => !cut.missing);
+
 export interface FilmTotals {
   frames: number;
   /** Finished frames of the shots that were counted. */

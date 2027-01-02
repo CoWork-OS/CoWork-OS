@@ -15016,8 +15016,11 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
   width: 22px;
   height: 22px;
+  /* right-panel.css pads every button by 10px 16px, which leaves this icon no width. */
+  padding: 0;
   border: none;
   border-radius: 999px;
   background: transparent;

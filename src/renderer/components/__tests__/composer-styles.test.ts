@@ -23,6 +23,13 @@ describe("Composer styles", () => {
     expect(sideChat).toMatch(/\.side-chat-panel \{[^}]*font-family: var\(--cw-transcript-font\);/s);
   });
 
+  it("leaves the close icon of the new-replies banner its room", () => {
+    const source = readFileSync(mainContentStylesPath, "utf8");
+
+    // right-panel.css pads every button by 16px a side, more than this 22px button is wide.
+    expect(source).toMatch(/\.session-catch-up-close \{[^}]*padding: 0;/s);
+  });
+
   it("pads the Calm message box once, so one line of text stays 50px tall", () => {
     const source = readFileSync(calmStylesPath, "utf8");
 

@@ -12,6 +12,7 @@
  * It is deliberately one-sided: a shortfall is reported only when the answer and the run's
  * evidence show one, so work that is correct is not reported as partly done.
  */
+import type { OutcomeReviewCommand } from "./outcome-review";
 
 export const FINAL_ANSWER_REVIEW_SYSTEM_PROMPT =
   "You are given a user's request, the answer an agent is about to deliver, and evidence from the run. " +
@@ -24,6 +25,7 @@ export const FINAL_ANSWER_REVIEW_SYSTEM_PROMPT =
   "Everything else is MET. An answer that reports a true finding, including a negative one, is MET. " +
   "A caveat about future work, a limitation the request did not ask about, and a correct result that is smaller than hoped for are all MET. " +
   "A check the agent ran on its own output is not evidence of a shortfall. " +
+  "A tool or command that failed is not one either when the work was done another way: a later command that passed, or a source read and worked out in the answer, counts as done. " +
   "The list of files can be incomplete, so a file that is not on it is not evidence that the file is missing. When in doubt, answer MET.\n" +
   "Your first line is exactly MET or NOT_MET. After NOT_MET, write one short line, in plain words and without file paths, saying what the delivered work does not do. " +
   "That line is shown to the user.";
@@ -37,12 +39,15 @@ export interface FinalAnswerReviewInput {
   toolFailures?: string[];
   /** Files the run created or changed. */
   files?: string[];
+  /** Commands of the run, oldest first. Without them a failed first try reads as work not done. */
+  commands?: OutcomeReviewCommand[];
 }
 
 const MAX_REQUEST_CHARS = 4000;
 const MAX_ANSWER_CHARS = 6000;
 const MAX_LIST_ENTRIES = 6;
 const MAX_FILES = 20;
+const MAX_COMMANDS = 8;
 const MAX_LIST_ENTRY_CHARS = 200;
 /** The shortfall line is shown to the user, so it stays one sentence long. */
 const MAX_SHORTFALL_CHARS = 300;
@@ -59,14 +64,27 @@ function clipList(entries: string[] | undefined, maxEntries = MAX_LIST_ENTRIES):
     .map((entry) => clip(entry.replace(/\s+/g, " "), MAX_LIST_ENTRY_CHARS));
 }
 
+/** The result and the end of the output come first in importance, so each part has its own room. */
+function describeCommand(entry: OutcomeReviewCommand): string {
+  const result = entry.passed === undefined ? "still running" : entry.passed ? "passed" : "failed";
+  const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+  const output = entry.output ? oneLine(entry.output).slice(-MAX_LIST_ENTRY_CHARS) : "";
+  // Quoted, so that printed text can't pass for a line of this prompt.
+  return `[${result}] ${clip(oneLine(entry.command), MAX_LIST_ENTRY_CHARS)}${output ? ` Output ends: ${JSON.stringify(output)}` : ""}`;
+}
+
 export function buildFinalAnswerReviewPrompt(input: FinalAnswerReviewInput): string {
   const toolFailures = clipList(input.toolFailures);
   const files = clipList(input.files, MAX_FILES);
+  const commands = (input.commands || []).slice(-MAX_COMMANDS).map(describeCommand);
   return [
     `REQUEST:\n${clip(input.request, MAX_REQUEST_CHARS)}`,
     `ANSWER TO BE DELIVERED:\n${clip(input.answer, MAX_ANSWER_CHARS)}`,
     toolFailures.length > 0
       ? `TOOLS THAT FAILED OR REFUSED DURING THE RUN:\n${toolFailures.map((entry) => `- ${entry}`).join("\n")}`
+      : "",
+    commands.length > 0
+      ? `LATEST COMMANDS, OLDEST FIRST:\n${commands.map((entry) => `- ${entry}`).join("\n")}`
       : "",
     files.length > 0
       ? `FILES THE RUN CREATED OR CHANGED (may be incomplete):\n${files.map((entry) => `- ${entry}`).join("\n")}`

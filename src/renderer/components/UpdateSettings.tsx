@@ -40,6 +40,53 @@ function describeUpdateCheck(info: UpdateInfo): string {
   return `Checked ${checked}.`;
 }
 
+const LATEST_RELEASE_URL = "https://github.com/CoWork-OS/CoWork-OS/releases/latest";
+
+/** Terminal commands only for copies that came from a terminal; an installer has none of them. */
+export function ManualUpdate({
+  isNpmGlobal,
+  isGitRepo,
+}: {
+  isNpmGlobal?: boolean;
+  isGitRepo?: boolean;
+}) {
+  const fromTerminal = isNpmGlobal || isGitRepo;
+  return (
+    <div className="settings-section">
+      <h3>Manual Update</h3>
+      {fromTerminal ? (
+        <>
+          <p className="settings-description">
+            You can also manually update by running{" "}
+            {isNpmGlobal ? "this command" : "these commands"} in the terminal:
+          </p>
+          <div className="manual-update-commands">
+            {isNpmGlobal ? (
+              <code>npm update -g cowork-os</code>
+            ) : (
+              <code>
+                git fetch origin{"\n"}
+                git pull origin main{"\n"}
+                npm install{"\n"}
+                npm run build
+              </code>
+            )}
+          </div>
+          <p className="settings-hint">After updating, restart the application to apply changes.</p>
+        </>
+      ) : (
+        <p className="settings-description">
+          You can also{" "}
+          <a href={LATEST_RELEASE_URL} target="_blank" rel="noopener noreferrer">
+            download the latest version
+          </a>{" "}
+          and install it over this one. Your sessions and settings stay.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function UpdateSettings() {
   const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
@@ -411,26 +458,7 @@ export function UpdateSettings() {
         </div>
       )}
 
-      <div className="settings-section">
-        <h3>Manual Update</h3>
-        <p className="settings-description">
-          You can also manually update by running{" "}
-          {versionInfo?.isNpmGlobal ? "this command" : "these commands"} in the terminal:
-        </p>
-        <div className="manual-update-commands">
-          {versionInfo?.isNpmGlobal ? (
-            <code>npm update -g cowork-os</code>
-          ) : (
-            <code>
-              git fetch origin{"\n"}
-              git pull origin main{"\n"}
-              npm install{"\n"}
-              npm run build
-            </code>
-          )}
-        </div>
-        <p className="settings-hint">After updating, restart the application to apply changes.</p>
-      </div>
+      <ManualUpdate isNpmGlobal={versionInfo?.isNpmGlobal} isGitRepo={versionInfo?.isGitRepo} />
     </div>
   );
 }

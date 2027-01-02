@@ -108,7 +108,7 @@ import {
   PICTURE_LOOK_EVENT_TYPES,
   PICTURE_LOOK_REFUSED,
 } from "./verifier-warned-pass";
-import { effectiveTaskModelConfig } from "./task-model-config";
+import { effectiveTaskModelConfig, taskModelConfig } from "./task-model-config";
 import { buildBotTeamContextPrompt, hasBotTeamDelegationRequest } from "../agents/bot-team";
 import { ensureWorkspaceDirectory } from "../utils/workspace-directory";
 import { modifiedSince } from "../utils/file-freshness";
@@ -45053,17 +45053,20 @@ Return ONLY a JSON object:
 
   /**
    * The model config this task runs on: the conversation's own pick, then its bot's model
-   * (looked up each time, so a change to the bot applies on the next turn), then the global.
+   * (looked up each time, so a change to the bot applies on the next turn), then the one
+   * Settings names for automated tasks, then the global.
    */
   private modelSelectionConfig(): AgentConfig | undefined {
+    return taskModelConfig(this.task, this.assignedRole());
+  }
+
+  private assignedRole(): AgentRole | undefined {
     const roleId = this.task.assignedAgentRoleId;
-    let role: AgentRole | undefined;
     try {
-      role = roleId ? this.daemon.getAgentRoleById(roleId) : undefined;
+      return roleId ? this.daemon.getAgentRoleById(roleId) : undefined;
     } catch {
-      role = undefined;
+      return undefined;
     }
-    return effectiveTaskModelConfig(this.task.agentConfig, role);
   }
 
   private getEffectiveModelProfile(): LlmProfile | undefined {
@@ -45130,7 +45133,9 @@ Return ONLY a JSON object:
         ? [primarySelection]
         : LLMProviderFactory.resolveProviderFailoverChain(
             primarySelection,
-            this.modelSelectionConfig(),
+            // The model for automated tasks is a setting, not a pin, so the fallback providers
+            // from Settings still apply to it.
+            effectiveTaskModelConfig(this.task.agentConfig, this.assignedRole()),
             {
               forceProfile,
               isVerificationTask: this.isVerificationTaskRoute(),

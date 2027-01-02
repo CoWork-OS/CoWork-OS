@@ -5,6 +5,15 @@ import assert from "node:assert/strict";
 const PROMPT = "Write one line about the tide tables.";
 const SMALL = "small-model";
 
+/** Polls from here: page.waitForFunction takes the promise of an async check for a yes. */
+async function until(what, check) {
+  for (let tries = 0; tries < 300; tries += 1) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`Gave up waiting until ${what}`);
+}
+
 export default async function run({ model, page, shot }) {
   const main = model.names[0];
   model.names.push(SMALL);
@@ -76,5 +85,37 @@ export default async function run({ model, page, shot }) {
   await provider.waitFor({ state: "detached" });
   assert.equal((await jobs())[0].model, undefined);
   assert.deepEqual((await usedBy(job.id)).models, [main]);
-  console.log("A scheduled task ran on its own model, stopped without it, and went back to the default.");
+
+  // The model Settings names for automated tasks applies to one that has none of its own.
+  const openSettings = (tab) => page.locator(`.settings-sidebar [data-tab="${tab}"]`).click();
+  await openSettings("aimodels");
+  await page.getByLabel("Enable profile-based routing").check();
+  const automated = page
+    .locator(".settings-subsection", { has: page.getByText("Automated Tasks Model", { exact: true }) })
+    .last();
+  await automated.locator("select").selectOption(SMALL);
+  await automated.scrollIntoViewIfNeeded();
+  await shot("05-automated-tasks-model");
+  await page.getByRole("button", { name: /^Save/ }).first().click();
+  await until("the setting is saved", async () =>
+    (await page.evaluate(() => window.electronAPI.getLLMConfigStatus())).providers.some(
+      (entry) => entry.automatedTaskModelKey === SMALL,
+    ),
+  );
+  const followed = await usedBy(job.id);
+  assert.deepEqual(followed.models, [SMALL], JSON.stringify(followed.result));
+  const ownSession = model.requests.length;
+  const task = await page.evaluate(
+    (workspaceId) =>
+      window.electronAPI.createTask({ title: "Tides", prompt: "When is high tide?", workspaceId }),
+    job.workspaceId,
+  );
+  await until(
+    "the session is done",
+    async () =>
+      (await page.evaluate((id) => window.electronAPI.getTask(id), task.id))?.status === "completed",
+  );
+  const sent = new Set(model.requests.slice(ownSession).map((request) => request.model));
+  assert.deepEqual([...sent], [main], "A session of the person keeps the selected model");
+  console.log("A scheduled task ran on its own model, stopped without it, went back to the default, and followed the Automated Tasks Model.");
 }

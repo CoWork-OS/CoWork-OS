@@ -1,4 +1,8 @@
+import { isAutomatedTaskLike } from "../../shared/automated-task-detection";
 import type { AgentConfig, AgentRole, Task } from "../../shared/types";
+import { LLMProviderFactory } from "./llm/provider-factory";
+
+type ModelTask = Pick<Task, "agentConfig" | "assignedAgentRoleId"> & Partial<Task>;
 
 /**
  * The model config a task runs on: the person's choice for this conversation (`modelPinned`)
@@ -24,12 +28,27 @@ export function effectiveTaskModelConfig(
 }
 
 /**
- * `effectiveTaskModelConfig` for a task, looking its bot up with `lookupRole`. Every
+ * `effectiveTaskModelConfig`, and for a scheduled or other automated task without a model of
+ * its own or of its bot, the "Automated Tasks Model" from Settings. Like a bot's model it is
+ * read for each turn and never stored.
+ */
+export function taskModelConfig(
+  task: ModelTask,
+  role: Pick<AgentRole, "modelKey" | "providerType"> | null | undefined,
+): AgentConfig | undefined {
+  const config = effectiveTaskModelConfig(task.agentConfig, role);
+  if (config?.modelPinned === true || !isAutomatedTaskLike(task as Task)) return config;
+  const automated = LLMProviderFactory.getAutomatedTaskModel();
+  return automated ? { ...config, ...automated, modelPinned: true } : config;
+}
+
+/**
+ * `taskModelConfig` for a task, looking its bot up with `lookupRole`. Every
  * task-scoped model resolution (the executor, title generation, composer predictions) goes
  * through this so they agree on the bot's model.
  */
 export async function effectiveTaskModelConfigFor(
-  task: Pick<Task, "agentConfig" | "assignedAgentRoleId">,
+  task: ModelTask,
   lookupRole: (
     roleId: string,
   ) =>
@@ -45,5 +64,5 @@ export async function effectiveTaskModelConfigFor(
   } catch {
     role = undefined;
   }
-  return effectiveTaskModelConfig(task.agentConfig, role);
+  return taskModelConfig(task, role);
 }

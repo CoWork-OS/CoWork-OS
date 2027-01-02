@@ -11,7 +11,7 @@ import { visualPdfPageRange } from "../../../shared/visual-consent";
 import { AgentDaemon } from "../daemon";
 import { LLMTool, MODELS } from "../llm/types";
 import { LLMProviderFactory, type LLMSettings } from "../llm/provider-factory";
-import { effectiveTaskModelConfig } from "../task-model-config";
+import { taskModelConfig } from "../task-model-config";
 import {
   createAnthropicClient,
   loadAwsIniCredentialProvider,
@@ -551,7 +551,7 @@ export class VisionTools {
       ? this.daemon.getAgentRoleById(task.assignedAgentRoleId)
       : undefined;
     const { providerType, modelId, modelSource } = LLMProviderFactory.resolveTaskModelSelection(
-      effectiveTaskModelConfig(task.agentConfig, role),
+      taskModelConfig(task, role),
     );
     return {
       providerType,

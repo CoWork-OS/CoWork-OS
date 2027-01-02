@@ -53,4 +53,19 @@ describe("resolveThreadModelSelection", () => {
       ),
     ).toMatchObject({ modelKey: "gpt-4o-mini", source: "thread", pinned: true });
   });
+
+  it("shows the automated tasks model only for automated tasks without a model of their own", () => {
+    const scheduled = { title: "Digest", source: "cron" as const };
+    const pick = (task: Any, bot?: Any) =>
+      resolveThreadModelSelection(task, "gpt-4o", "openai", bot, "gpt-small");
+    expect(pick(scheduled)).toEqual({
+      modelKey: "gpt-small",
+      providerType: "openai",
+      pinned: false,
+      source: "automated",
+    });
+    expect(pick({ ...scheduled, source: "manual" }).source).toBe("global");
+    expect(pick(undefined).source).toBe("global");
+    expect(pick(scheduled, { modelKey: "opus", providerType: "anthropic" }).source).toBe("bot");
+  });
 });

@@ -1898,6 +1898,25 @@ export class LLMProviderFactory {
     };
   }
 
+  /**
+   * The model chosen in Settings for scheduled and other automated tasks, on the current
+   * provider. Settings shows the choice only while profile-based routing is on, so a value
+   * left behind after turning it off does nothing.
+   */
+  static getAutomatedTaskModel(): { providerType: LLMProviderType; modelKey: string } | undefined {
+    const settings = this.loadSettings();
+    const modelKey = this.automatedTaskModelKeyFor(settings, settings.providerType);
+    return modelKey ? { providerType: settings.providerType, modelKey } : undefined;
+  }
+
+  private static automatedTaskModelKeyFor(
+    settings: LLMSettings,
+    providerType: LLMProviderType,
+  ): string | undefined {
+    const routing = this.getProviderRoutingSettings(settings, providerType);
+    return routing.profileRoutingEnabled ? routing.automatedTaskModelKey : undefined;
+  }
+
   static getProviderFailoverSettings(
     settings: LLMSettings,
     providerType: LLMProviderType,
@@ -3185,6 +3204,7 @@ export class LLMProviderFactory {
       name: string;
       configured: boolean;
       reasoningEffort?: LLMReasoningEffort;
+      automatedTaskModelKey?: string;
     }>;
     models: Array<{
       key: string;
@@ -3232,7 +3252,12 @@ export class LLMProviderFactory {
       // Each provider's saved effort, so a conversation pinned to another provider shows it.
       providers: this.getAvailableProviders().map((provider) => {
         const effort = this.getProviderRoutingSettings(settings, provider.type).reasoningEffort;
-        return effort ? { ...provider, reasoningEffort: effort } : provider;
+        const automated = this.automatedTaskModelKeyFor(settings, provider.type);
+        return {
+          ...provider,
+          ...(effort ? { reasoningEffort: effort } : {}),
+          ...(automated ? { automatedTaskModelKey: automated } : {}),
+        };
       }),
       models: modelStatus.models,
       routing: {

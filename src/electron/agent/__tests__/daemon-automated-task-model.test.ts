@@ -143,7 +143,7 @@ describe("AgentDaemon automated task model selection", () => {
     expect(result.agentConfig.turnBudgetPolicy).toBeUndefined();
   });
 
-  it("does not use automatedTaskModelKey for automated tasks", () => {
+  it("does not store automatedTaskModelKey on the task (taskModelConfig reads it per turn)", () => {
     const daemonLike = createDaemonLike();
     vi.mocked(LLMProviderFactory.loadSettings).mockReturnValue({
       providerType: "openai",

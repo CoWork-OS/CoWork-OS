@@ -1951,10 +1951,7 @@ export async function setupIpcHandlers(
   ): void => {
     // A bot's task titles with the bot's own model, like its turns.
     void effectiveTaskModelConfigFor(
-      {
-        agentConfig: agentConfig ?? task.agentConfig,
-        assignedAgentRoleId: task.assignedAgentRoleId,
-      },
+      { ...task, agentConfig: agentConfig ?? task.agentConfig },
       (roleId) => agentRoleRepo.findById(roleId),
     ).then((modelConfig) =>
       generateAndApplyTaskTitle(

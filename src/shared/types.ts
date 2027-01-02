@@ -10308,7 +10308,7 @@ export interface ProviderRoutingSettings {
   profileRoutingEnabled?: boolean;
   strongModelKey?: string;
   cheapModelKey?: string;
-  /** Optional dedicated model for automated tasks (cron, improvement, heartbeat). When set, overrides cheap model for these tasks. */
+  /** Optional model for automated tasks (scheduled, heartbeat, improvement) that have none of their own. Without it they use the selected model. */
   automatedTaskModelKey?: string;
   preferStrongForVerification?: boolean;
   reasoningEffort?: LLMReasoningEffort;
@@ -10656,6 +10656,8 @@ export interface LLMProviderInfo {
   configured: boolean;
   /** The provider's saved reasoning effort (shown when a conversation is pinned to it). */
   reasoningEffort?: LLMReasoningEffort;
+  /** The model chosen for automated tasks on this provider, while profile-based routing is on. */
+  automatedTaskModelKey?: string;
 }
 
 export interface LLMModelInfo {

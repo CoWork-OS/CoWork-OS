@@ -76,7 +76,9 @@ export async function filesNamedByDeletes(
     }
   };
 
-  const collectPlace = async (given: string, into: Map<string, Stats>): Promise<void> => {
+  const collectPlace = async (named: string, into: Map<string, Stats>): Promise<void> => {
+    // With a slash at its end, a link stands for the folder it leads to.
+    const given = named.replace(/(?<=.)\/+$/, "");
     const parent = canonicalizeAccessPath(path.dirname(given));
     const real = path.join(parent, path.basename(given));
     if (!isPathInside(root, parent)) return;

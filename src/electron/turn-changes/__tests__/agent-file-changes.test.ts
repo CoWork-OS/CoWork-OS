@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FIRST_TURN_KEY } from "../../../shared/turn-changes";
 import { RevisionSnapshotStore } from "../../annotations/revision-snapshots";
 import { AgentFileChanges } from "../agent-file-changes";
-import { MAX_DELETED_FILES } from "../files-named-by-deletes";
+import { filesNamedByDeletes, MAX_DELETED_FILES } from "../files-named-by-deletes";
 import { setActiveTurnChangeJournal, TurnChangeJournal } from "../turn-change-journal";
 
 describe("what an agent program changes", () => {
@@ -236,6 +236,16 @@ describe("what an agent program changes", () => {
       await turn.settle();
       expect(await journal.undo("t", FIRST_TURN_KEY, [], link)).toMatchObject({ ok: true });
       expect(read("a.txt")).toBe("one");
+    });
+
+    it("does not follow a linked folder out of the workspace", async () => {
+      const outside = path.join(tmp, "outside");
+      fs.mkdirSync(outside);
+      fs.writeFileSync(path.join(outside, "o.txt"), "o");
+      fs.symlinkSync(outside, file("link"));
+      old("a.txt", "one");
+      const named = await filesNamedByDeletes("rm -rf link link/ link/* a.txt", workspace);
+      expect([...named.keys()]).toEqual([file("a.txt")]);
     });
 
     it("records nothing when the command did not delete the file", async () => {

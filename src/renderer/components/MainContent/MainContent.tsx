@@ -1043,7 +1043,8 @@ function MainContentComponent({
       onTranscriptSearchJumpResult?.(requestedSearchJump.requestId, false);
   }, [requestedSearchJump, searchEvent, onTranscriptSearchJumpResult]);
   const dismissSearchJump = useCallback(
-    () => setDismissedSearchRequest(requestedSearchJump?.requestId ?? null),
+    // Without an open result, the one left earlier stays dismissed.
+    () => setDismissedSearchRequest((current) => requestedSearchJump?.requestId ?? current),
     [requestedSearchJump],
   );
   const [transcriptModeOverride, setTranscriptModeOverride] = useState<TranscriptMode | null>(null);
@@ -1170,8 +1171,12 @@ function MainContentComponent({
     messageId: string;
     acceptance: ReturnType<typeof createComposerSubmissionAcceptance>;
   } | null>(null);
+  const selectionReplyAcceptanceRef = useRef<ReturnType<
+    typeof createComposerSubmissionAcceptance
+  > | null>(null);
   useEffect(() => {
     pendingFollowUpSubmissionRef.current?.acceptance.observe(rawEvents);
+    selectionReplyAcceptanceRef.current?.observe(rawEvents);
   }, [rawEvents]);
   const [agentRoles, setAgentRoles] = useState<AgentRoleData[]>([]);
   const [integrationMentionOptions, setIntegrationMentionOptions] = useState<
@@ -4481,7 +4486,10 @@ function MainContentComponent({
         mode: runningSendMode,
         alternate,
       });
-      const result = await onSendMessage(reply, undefined, quote, {
+      // Agents such as Codex answer the send only after their whole turn.
+      const acceptance = createComposerSubmissionAcceptance(task.id, messageId);
+      selectionReplyAcceptanceRef.current = acceptance;
+      const submission = onSendMessage(reply, undefined, quote, {
         interactionMode: selectedInteractionMode,
         returnOnAccepted: true,
         deliveryMode: "follow_up",
@@ -4489,6 +4497,7 @@ function MainContentComponent({
         messageId,
         ...(taskAccessProfileId ? { accessProfileId: taskAccessProfileId } : {}),
       });
+      const result = await acceptance.waitFor(submission);
       void showSentMessage(task.id, result, waitForTurn);
       return result !== false;
     },

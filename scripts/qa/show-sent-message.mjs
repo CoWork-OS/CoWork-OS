@@ -99,6 +99,18 @@ export default async function ({ page, seeded, model, shot }) {
   await delay(1200);
   assert((await fromEnd()) < 5, `the search result held the view at ${await fromEnd()} px`);
 
+  // A reply to selected text does the same.
+  await scrollUp();
+  await main.getByText("Bed 3 holds").first().click({ clickCount: 3 });
+  await page.getByRole("button", { name: "Quote", exact: true }).click();
+  const reply = page.getByRole("textbox", { name: /^Reply to/ });
+  await reply.fill(SENT + " And this one?");
+  await reply.press("Enter");
+  await reply.waitFor({ state: "detached" });
+  await idle();
+  await delay(1200);
+  assert((await fromEnd()) < 5, `a reply to a selection left the view at ${await fromEnd()} px`);
+
   // A message that waits for the running turn isn't in the conversation yet.
   await input.fill(RUNNING);
   await input.press("Enter");

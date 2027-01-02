@@ -40,7 +40,16 @@ export function attachTerminalClipboard(
   platform: TerminalPlatform,
   onError: () => void,
 ): void {
+  let copied = false;
   terminal.attachCustomKeyEventHandler((event) => {
+    if (event.type === "keydown") {
+      // Holding Ctrl+C repeats it, and must not interrupt once the text is copied.
+      if (event.repeat && copied) {
+        event.preventDefault();
+        return false;
+      }
+      copied = false;
+    }
     const action = terminalClipboardAction(event, terminal.hasSelection(), platform);
     if (action === null) return true;
     // The browser pastes by itself once the terminal leaves the key alone.
@@ -51,6 +60,7 @@ export function attachTerminalClipboard(
       void navigator.clipboard.writeText(text).catch(onError);
       // The next Ctrl+C interrupts again.
       terminal.clearSelection();
+      copied = true;
     }
     return false;
   });

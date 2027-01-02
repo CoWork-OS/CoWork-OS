@@ -64,12 +64,15 @@ describe("a terminal with clipboard keys", () => {
     expect(handle(ctrlC)).toBe(false);
     expect(writeText).toHaveBeenCalledExactlyOnceWith("npm run build");
     expect(preventDefault).toHaveBeenCalledOnce();
+    // Still held down: the repeats must not interrupt.
+    expect(handle({ ...(ctrlC as KeyboardEvent), repeat: true })).toBe(false);
+    preventDefault.mockClear();
     expect(handle(ctrlC)).toBe(true);
     expect(writeText).toHaveBeenCalledOnce();
 
     // A paste is the browser's own, so its default must stay.
     const ctrlV = { ...press("Ctrl+v"), type: "keydown", preventDefault } as never;
     expect(handle(ctrlV)).toBe(false);
-    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(preventDefault).not.toHaveBeenCalled();
   });
 });

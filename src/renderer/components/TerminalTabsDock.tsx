@@ -9,6 +9,7 @@ import { Plus, Search, SquareTerminal, X } from "lucide-react";
 import type { AgentTerminalTab, ShellSessionInfo, Workspace } from "../../shared/types";
 import { terminalTabLabel } from "../../shared/terminal-tab-links";
 import { isTerminalSearchChord, TerminalSearch } from "./Terminal/TerminalSearch";
+import { attachTerminalClipboard } from "./Terminal/terminal-clipboard";
 import "@xterm/xterm/css/xterm.css";
 import "./terminal-tabs-dock.css";
 
@@ -25,6 +26,7 @@ const DIM = "\u001b[2m";
 const RESET = "\u001b[0m";
 const HIDE_CURSOR = "\u001b[?25l";
 const IS_MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+const IS_WINDOWS = typeof navigator !== "undefined" && /^Win/i.test(navigator.platform);
 
 /** Output and tab changes put the cursor back in the terminal, but not while somebody searches. */
 function focusTerminal(terminal: Terminal | undefined): void {
@@ -293,6 +295,9 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
         scrollback: 10_000,
         theme: buildTerminalTheme(),
       });
+      attachTerminalClipboard(terminal, { isMac: IS_MAC, isWindows: IS_WINDOWS }, () =>
+        setError("Couldn't copy the selected text."),
+      );
       const fitAddon = new FitAddon();
       const webLinksAddon = new WebLinksAddon((_event, uri) => {
         void window.electronAPI.openExternal(uri).catch((err: unknown) => {
@@ -357,6 +362,9 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
       scrollback: 10_000,
       theme: buildTerminalTheme(),
     });
+    attachTerminalClipboard(terminal, { isMac: IS_MAC, isWindows: IS_WINDOWS }, () =>
+      setError("Couldn't copy the selected text."),
+    );
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
     terminal.loadAddon(

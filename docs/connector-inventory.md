@@ -10,7 +10,7 @@ Every row here is **available** in the build. Whether it is **configured**, **co
 | --- | ---: |
 | Native app integrations | 14 |
 | Gateway channels | 17 |
-| MCP connectors (Settings > Tools & Integrations > Connectors) | 123 |
+| MCP connectors (Settings > Tools & Integrations > Connectors) | 124 |
 | Bundled skills | 157 |
 
 Requirement keys: `macos-only`, `local-service` (a local app or server must be running), `public-webhook` (a reachable HTTPS URL is needed in production), `oauth-consent`, `api-key`, `cli-binary`, `personal-account-session`.
@@ -68,6 +68,7 @@ Requirement keys: `macos-only`, `local-service` (a local app or server must be r
 | `amplitude` | Amplitude | read, write | api-key | third-party-package |
 | `asana` | Asana | read, write | api-key | first-party-api |
 | `attio` | Attio | read, write | api-key | third-party-package |
+| `automatio` | Automatio |  | oauth-consent | first-party-api |
 | `aws-knowledge` | AWS Knowledge |  |  | first-party-api |
 | `betterstack` | Better Stack |  | oauth-consent | first-party-api |
 | `blender` | Blender | read, write | local-service | first-party-api |

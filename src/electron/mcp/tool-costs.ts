@@ -31,7 +31,7 @@ export interface ToolCostPolicy {
    * later server version) has an unknown cost and always asks.
    */
   freeTools?: ReadonlySet<string>;
-  /** Every costed call needs its own yes: no saved or recurring answer covers the next one. */
+  /** A call of unknown cost needs its own yes: no saved or recurring answer covers the next one. */
   askEveryTime?: boolean;
   /** Shown for a tool without a declared price, in place of the general sentence. */
   unlistedNote?: string;

@@ -306,8 +306,8 @@ describe("MCPRegistryManager install defaults", () => {
     const registry = await MCPRegistryManager.fetchRegistry();
     const hosted = registry.servers.filter((server) => server.remoteAuth);
 
-    expect(hosted).toHaveLength(53);
-    expect(new Set(hosted.map((server) => server.id)).size).toBe(53);
+    expect(hosted).toHaveLength(54);
+    expect(new Set(hosted.map((server) => server.id)).size).toBe(54);
     for (const server of hosted) {
       expect(server.transport).toBe("streamable-http");
       expect(server[REGISTRY_ENTRY_PROVENANCE as keyof typeof server]).toBe("bundled");
@@ -316,7 +316,9 @@ describe("MCPRegistryManager install defaults", () => {
       if (server.id === "unreal-engine") expect(url.hostname).toBe("127.0.0.1");
       else expect(url.protocol).toBe("https:");
     }
-    expect(hosted.filter((server) => server.remoteAuth === "oauth")).toHaveLength(41);
+    expect(hosted.filter((server) => server.remoteAuth === "oauth")).toHaveLength(42);
+    // Its slowest tools run for minutes, and a call that timed out was still billed.
+    expect(hosted.find((server) => server.id === "automatio")?.defaultRequestTimeout).toBe(600_000);
     for (const server of hosted.filter((entry) => entry.remoteAuth === "api-key"))
       expect(server.apiKeyHeader, server.id).toBeTruthy();
   });

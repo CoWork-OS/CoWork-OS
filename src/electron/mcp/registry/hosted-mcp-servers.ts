@@ -83,6 +83,25 @@ export const HOSTED_MCP_SERVERS: MCPRegistryEntry[] = [
     verified: true,
   },
   {
+    id: "automatio",
+    name: "Automatio",
+    description:
+      "Automatio: search the web, read a page as clean text, and take screenshots, on your Automatio credits. Sign in with OAuth.",
+    version: "1.0.0",
+    author: "Automatio",
+    homepage: "https://github.com/automatio-co/automatio-mcp",
+    installMethod: "manual",
+    transport: "streamable-http",
+    defaultUrl: "https://automatio.ai/api/v1/mcp",
+    remoteAuth: "oauth",
+    // Analyzing a video or running a scraper can take minutes, and is billed either way.
+    defaultRequestTimeout: 600_000,
+    tools: [],
+    tags: ["automatio", "web-search", "screenshot", "oauth", "streamable-http"],
+    category: "productivity",
+    verified: true,
+  },
+  {
     id: "aws-knowledge",
     name: "AWS Knowledge",
     description: "Authoritative AWS docs, API references, and best practices.",

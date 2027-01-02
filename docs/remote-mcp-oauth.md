@@ -10,7 +10,7 @@ CoWork can connect to remote MCP servers that require an OAuth 2.1 sign-in, such
   - MCP endpoint: `https://{region}.agent.workday.com/{tenant}/mcp`
   - Authorize endpoint: `/auth/authorize/{tenant}`
   - Token endpoint: `/auth/oauth2/{tenant}/token`
-- **Other OAuth 2.1 MCP servers:** enter the MCP URL, authorization URL and token URL. **Discover from server** fills them in when the server publishes RFC 9728 protected-resource metadata and RFC 8414 or OpenID authorization-server metadata.
+- **Other OAuth 2.1 MCP servers:** enter the MCP URL. That is enough when the server publishes its sign-in (RFC 9728 protected-resource metadata and RFC 8414 or OpenID authorization-server metadata) and lets apps bring their own client; see [Without a client ID](#without-a-client-id). If the provider gave you a client ID, enter it with the authorization URL and token URL; **Discover from server** fills in the two addresses when the server publishes them.
 
 Then choose an identity:
 
@@ -26,6 +26,16 @@ For delegate sign-in, register the redirect URI with the provider exactly as sho
 **Edit** on a server row opens the same form with the saved settings. Secret fields start empty: leave a client secret or private key blank to keep the saved one, or type a new one to replace it. Changing the identity, endpoints, client ID, secret, redirect URI or scopes signs the server out (its tokens are deleted and it disconnects), so the next sign-in uses the new settings and earlier tool-call approvals are asked again. A rename keeps the sign-in. **Save and sign in** saves and starts the sign-in straight away.
 
 While a sign-in waits for the browser, **Cancel** next to **Signing in...** stops it and frees the redirect port. Starting a new sign-in on the same redirect port replaces CoWork's own pending one; only a port held by another app reports "port is in use". A cancelled or replaced sign-in ends quietly, without an error.
+
+## Without a client ID
+
+Leave **Client ID** empty, or install a hosted server from the catalog. On the first sign-in CoWork OS finds its client in this order:
+
+1. **Registration.** If the server registers clients (RFC 7591), CoWork OS registers itself there.
+2. **The public document.** If the server does not, or refuses, and says that it reads Client ID Metadata Documents, the client ID is `https://coworkosapp.com/oauth/client.json`. The provider reads the app's name and redirect URI there. The document holds no secret and nothing about you, but the provider fetches it from the website, so that address has to be reachable for it. It names only the redirect URI `http://127.0.0.1:18768/oauth/callback`; leave **Redirect URI** empty.
+3. Otherwise the sign-in stops and asks you to get a client ID from the provider.
+
+In both cases CoWork OS checks who answered the sign-in (RFC 9207): an answer that names another provider is refused and its code is not sent on. This stops a dishonest server from sending you to another provider's sign-in page and collecting that provider's code. It works only when the other provider names itself in its answer. A server that was signed in before this check was added keeps its client without it; remove the server and add it again to get the check.
 
 ## Runtime behavior
 
@@ -113,4 +123,4 @@ Tools whose names start with `create_`, `update_`, `delete_`, `submit_` or `requ
 
    `bc33aa3152ec42d4995f4791a106ed09` is the United States in Workday's demo data; check the country WID in your own tenant. Workday answers with the business process and its status (`Successfully Completed`).
 
-Implementation: `src/electron/mcp/oauth/mcp-oauth.ts` (flows, loopback listener, renewal, discovery), `src/electron/mcp/oauth/mcp-server-authorization.ts` (server setup, edit, sign-in and cancel), `src/electron/mcp/oauth/workday-agent-setup.ts` (admin sign-in and ASOR agent setup), `src/electron/ipc/mcp-oauth-handlers.ts` and `src/electron/ipc/workday-agent-handlers.ts` (IPC), and `src/electron/mcp/client/transports/StreamableHttpTransport.ts` (renewal, 401 and rate-limit handling).
+Implementation: `src/electron/mcp/oauth/mcp-oauth.ts` (flows, loopback listener, renewal, discovery), `src/electron/mcp/oauth/client-document.ts` (the public client document), `src/electron/mcp/oauth/mcp-server-authorization.ts` (server setup, edit, sign-in and cancel), `src/electron/mcp/oauth/workday-agent-setup.ts` (admin sign-in and ASOR agent setup), `src/electron/ipc/mcp-oauth-handlers.ts` and `src/electron/ipc/workday-agent-handlers.ts` (IPC), and `src/electron/mcp/client/transports/StreamableHttpTransport.ts` (renewal, 401 and rate-limit handling).

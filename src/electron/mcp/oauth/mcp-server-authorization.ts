@@ -51,7 +51,8 @@ const RemoteOAuthServerFields = z
     authorizationUrl: httpsUrl.optional(),
     tokenUrl: httpsUrl.optional(),
     grant: z.enum(["authorization_code", "jwt_bearer"]),
-    clientId: z.string().trim().min(1).max(500),
+    // Left out for a server that lets the app find its own client (prepareDynamicClient).
+    clientId: z.string().trim().min(1).max(500).optional(),
     clientSecret: z.string().max(2000).optional(),
     // Only a loopback listener on this machine can receive the code.
     redirectUri: z
@@ -77,8 +78,22 @@ const RemoteOAuthServerFields = z
 
 type RemoteOAuthServerFieldsInput = z.infer<typeof RemoteOAuthServerFields>;
 
+/** Only a person's sign-in at a server that publishes its endpoints works without a client ID. */
+function findsOwnClient(
+  value: Pick<RemoteOAuthServerFieldsInput, "kind" | "grant" | "clientId">,
+): boolean {
+  return !value.clientId && value.kind === "custom" && value.grant === "authorization_code";
+}
+
 export const RemoteOAuthServerSchema = RemoteOAuthServerFields.superRefine(
   (value: RemoteOAuthServerFieldsInput, ctx) => {
+    if (findsOwnClient(value)) {
+      if (!value.url)
+        ctx.addIssue({ code: "custom", message: "A custom server needs its MCP URL" });
+      return;
+    }
+    if (!value.clientId)
+      ctx.addIssue({ code: "custom", message: "This sign-in needs a client ID" });
     if (value.kind === "workday" && (!value.region || !value.tenant))
       ctx.addIssue({ code: "custom", message: "Workday needs a gateway region and tenant" });
     if (value.kind === "custom" && (!value.url || !value.tokenUrl))
@@ -97,6 +112,24 @@ export type RemoteOAuthServerInput = z.infer<typeof RemoteOAuthServerSchema>;
 
 /** Builds a streamable-http MCP server whose tools sign in with OAuth 2.1. */
 export function buildRemoteOAuthServer(input: RemoteOAuthServerInput): Omit<MCPServerConfig, "id"> {
+  if (findsOwnClient(input))
+    return {
+      name: input.name,
+      enabled: true,
+      transport: "streamable-http",
+      url: input.url!,
+      // The first sign-in fills in the endpoints and the client.
+      auth: {
+        type: "bearer",
+        oauth: {
+          grant: "authorization_code",
+          redirectUri: input.redirectUri || DEFAULT_OAUTH_REDIRECT_URI,
+          dynamicClientRegistration: true,
+          ...(input.scopes?.length ? { scopes: input.scopes, scopesDiscovered: false } : {}),
+        },
+      },
+      defaultToolsApprovalMode: "writes",
+    };
   const endpoints =
     input.kind === "workday"
       ? workdayEndpoints(input.region!, input.tenant!)
@@ -284,14 +317,14 @@ export async function authorizeMcpServer(
     const controller = new AbortController();
     pendingSignIns.set(serverId, controller);
     try {
-      // Servers installed for dynamic client registration register a client on first sign-in.
+      // A server added without a client ID finds its client on the first sign-in.
       if (auth.oauth.dynamicClientRegistration && !server.url)
         throw new Error("This MCP server has no URL to sign in to");
       const signInAuth = await prepareDynamicClient(before, server.url || "", {
         signal: controller.signal,
       });
       if (signInAuth !== before) {
-        // Keep the registered client even if this sign-in is cancelled, so a
+        // Keep the client even if this sign-in is cancelled, so a
         // retry reuses it instead of registering another.
         const latest = MCPSettingsManager.getServer(serverId)?.auth;
         if (credentialFingerprint(latest) !== credentialFingerprint(before))

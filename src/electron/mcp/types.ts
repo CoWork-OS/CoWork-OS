@@ -66,11 +66,14 @@ export interface MCPOAuthSettings {
   /** RFC 8707 resource indicator. */
   resource?: string;
   tokenAuthMethod?: "client_secret_post" | "client_secret_basic" | "none";
+  /** Who must have answered a sign-in with the app's public document (RFC 9207). */
+  expectedIssuer?: { issuer: string; required?: boolean };
   jwt?: { subject: string; audience?: string; keyId?: string; algorithm?: "RS256" | "ES256" };
   preset?: { kind: "workday"; region: string; tenant: string };
   /**
-   * Discover the endpoints and register a client (RFC 7591) on the first
-   * sign-in; the registered client is then stored in clientId/clientSecret.
+   * Nobody entered a client ID: discover the endpoints and find the client on the first
+   * sign-in, by registering one (RFC 7591) or with the app's public document
+   * (mcp/oauth/client-document.ts). It is then stored in clientId/clientSecret.
    */
   dynamicClientRegistration?: boolean;
 }

@@ -313,3 +313,26 @@ describe("cancelling a server's sign-in", () => {
     }
   });
 });
+
+describe("adding a server without a client ID", () => {
+  const custom = { name: "Notes", kind: "custom", grant: "authorization_code" };
+
+  it("leaves the endpoints and the client to the first sign-in", () => {
+    const { url, auth } = addRemoteOAuthServer({ ...custom, url: "https://notes.example/mcp" });
+    expect(url).toBe("https://notes.example/mcp");
+    expect(auth).toEqual({
+      type: "bearer",
+      oauth: {
+        grant: "authorization_code",
+        redirectUri: "http://127.0.0.1:18768/oauth/callback",
+        dynamicClientRegistration: true,
+      },
+    });
+  });
+
+  it("is refused where nobody could find one", () => {
+    expect(() => addRemoteOAuthServer(custom)).toThrow(/MCP URL/);
+    const { clientId: _clientId, ...preset } = workday;
+    expect(() => addRemoteOAuthServer(preset)).toThrow(/client ID/);
+  });
+});

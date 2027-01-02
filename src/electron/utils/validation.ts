@@ -2735,6 +2735,9 @@ export const MCPAuthConfigSchema = z
         resource: z.string().url().max(1000).optional(),
         tokenAuthMethod: z.enum(["client_secret_post", "client_secret_basic", "none"]).optional(),
         dynamicClientRegistration: z.boolean().optional(),
+        expectedIssuer: z
+          .object({ issuer: z.string().url().max(1000), required: z.boolean().optional() })
+          .optional(),
         jwt: z
           .object({
             subject: z.string().min(1).max(500),

@@ -8686,7 +8686,8 @@ export interface RemoteOAuthServerRequest {
   authorizationUrl?: string;
   tokenUrl?: string;
   grant: "authorization_code" | "jwt_bearer";
-  clientId: string;
+  /** Left out for a custom server that lets the app find its own client. */
+  clientId?: string;
   clientSecret?: string;
   redirectUri?: string;
   scopes?: string[];

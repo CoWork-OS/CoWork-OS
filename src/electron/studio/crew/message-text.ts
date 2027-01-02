@@ -9,6 +9,7 @@
 import { createHash } from "node:crypto";
 import type { StudioJob } from "../../../shared/studio";
 import type { CrewPort, UnreadMessage } from "../contracts";
+import type { JobResults } from "../machines/job-results";
 
 export function oneLine(text: string, length: number): string {
   const line = text.replace(/\s+/g, " ").trim();
@@ -69,11 +70,11 @@ export function handoverId(
 
 /** A receipt write can fail after the channel insert. Use the same id on retry,
  * but keep a later correction (for example lost to finished) as its own event. */
-export function jobEndNotice(job: StudioJob): Parameters<CrewPort["system"]>[0] {
+export function jobEndNotice(job: StudioJob, left?: JobResults): Parameters<CrewPort["system"]>[0] {
   return {
     eventId: stableId(JSON.stringify(["job-ended", job.filmId, job.id, job.state])),
     filmId: job.filmId,
-    body: describeEndedJob(job),
+    body: describeEndedJob(job) + (left ? ` ${describeResults(job, left)}` : ""),
     ...(job.seatId ? { toSeatIds: [job.seatId] } : {}),
     ...(job.shotId ? { shotId: job.shotId } : {}),
     forDirector: job.state !== "finished" && job.state !== "stopped",
@@ -111,6 +112,19 @@ function describeEndedJob(job: StudioJob): string {
     default:
       return `${name} did not finish${job.exitCode === undefined ? "" : ` (exit code ${job.exitCode})`}.${frames} Its log says why.`;
   }
+}
+
+/** The name comes from a program, so it stays on one line. */
+function describeResults(job: StudioJob, { files, bytes, example }: JobResults): string {
+  const mib = bytes / 1024 ** 2;
+  const size =
+    mib >= 1024 ? `${(mib / 1024).toFixed(1)} GiB` : mib >= 1 ? `${Math.round(mib)} MiB` : "";
+  const name = `"${oneLine(example, 160)}"`;
+  const what =
+    files === 1
+      ? `The new file ${name}${size && ` (${size})`} is`
+      : `${files} new files${size && ` (${size})`}, such as ${name}, are`;
+  return `${what} only on ${job.machineName}: just the numbered pictures of a render's folder are copied back.`;
 }
 
 /** Sent to several agents at once, so it says how they avoid doing the same work twice. */

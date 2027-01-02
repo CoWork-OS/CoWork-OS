@@ -49,6 +49,7 @@ import { frameTotal, isOver, JobTracker, neverRan, remoteFolderOf } from "./job-
 import { withSentRecord } from "./sent-record";
 import { filesOnlyThere, type FilesLeft } from "./left-behind";
 import { fetchFiles, mayHoldKeys, remoteManifest } from "./remote-files";
+import { resultsOnlyThere, type JobResults } from "./job-results";
 import { clearEmptyFrames, listRemoteFrames } from "./remote-frames";
 import { BUSY_PERCENT, MachineTelemetry } from "./telemetry";
 import type { MachineActivity } from "./machine-activity";
@@ -67,6 +68,8 @@ const FRESH_READING_MS = 20_000;
 /** Readings come once a minute; an older one says nothing about now. */
 const AT_REST_MS = 3 * 60_000;
 const TURNS_SEARCHED = 50;
+/** The end of a job is told even when its other files can't be listed by then. */
+const RESULTS_MS = 30_000;
 
 const machineRate = (machine: GpuMachine, rental?: StoredRental) =>
   rental && rentalPriceUnknown(rental) ? undefined : (rental?.hourlyUsd ?? machine.hourlyUsd);
@@ -82,7 +85,7 @@ export interface MachineServiceDeps {
   /** It only waits for its last work, and is then ended as the person agreed. */
   isPastAgreedEnd?: (machineId: string) => boolean;
   /** Once per job, when its command ended and no new frames come. The crew tells the agent. */
-  onJobEnded: (job: StudioJob) => void | Promise<void>;
+  onJobEnded: (job: StudioJob, left?: JobResults) => void | Promise<void>;
   /** A machine or job changed state, was found idle, or frames were brought back. */
   onMachinesChanged: () => void;
 }
@@ -99,6 +102,8 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 export class MachineService implements MachinePort, StudioPart {
   private readonly telemetry: MachineTelemetry;
   private readonly tracker: JobTracker;
+  /** Results that a notice named already, by machine and project, and the notice being written. */
+  private readonly reports = new Map<string, { told: Set<string>; last: Promise<void> }>();
   private readonly closing = new AbortController();
   /** Starts under way, so that Stop can end one that still sends files. */
   private readonly starts = new Map<string, AbortController>();
@@ -140,7 +145,14 @@ export class MachineService implements MachinePort, StudioPart {
       onJobEnded: async (job) => {
         const machine = settings.get(job.machineId);
         if (machine) this.telemetry.noteBusy(machine, job.endedAt ?? base.now());
-        await deps.onJobEnded(this.jobView(job));
+        const report = this.reportsOf(job);
+        const told = report.last.then(async () => {
+          const results = await this.resultsOf(job, report.told);
+          await deps.onJobEnded(this.jobView(job), ...(results ? [results.left] : []));
+          for (const key of results?.keys ?? []) report.told.add(key);
+        });
+        report.last = told.catch(() => undefined);
+        await told;
       },
       onChange: (job, important) => this.changed(important, job.filmId),
     });
@@ -368,6 +380,42 @@ export class MachineService implements MachinePort, StudioPart {
         return { files: left, frameVersion, unchecked };
       })(),
     );
+  }
+
+  private reportsOf({ machineId, filmId }: StoredJob) {
+    const place = `${machineId}:${filmId}`;
+    const found = this.reports.get(place) ?? { told: new Set<string>(), last: Promise.resolve() };
+    this.reports.set(place, found);
+    return found;
+  }
+
+  /** Files the job wrote that stay on the machine; nothing when that can't be told. */
+  private async resultsOf(job: StoredJob, told: ReadonlySet<string>) {
+    const { run, films, base } = this.deps;
+    const machine = this.machine(job.machineId);
+    const over = ["finished", "stopped", "failed", "timed_out"].includes(job.state);
+    if (!machine || !over || neverRan(job)) return undefined;
+    try {
+      const film = await films.project(job.filmId);
+      const folders = this.tracker
+        .known()
+        .filter((other) => other.filmId === job.filmId && other.machineId === job.machineId)
+        .flatMap((other) => (other.frames && other.bringBack ? [other.frames.remoteDir] : []));
+      const left = await resultsOnlyThere(run, machine, {
+        ...filmPlace(film, undefined),
+        root: await films.projectPath(film),
+        startedAgoSeconds: (base.now() - job.startedAt) / 1000,
+        frameFolders: new Set(
+          folders.map((folder) => path.posix.normalize(folder).replace(/\/+$/, "")),
+        ),
+        told,
+        signal: AbortSignal.any([this.closing.signal, AbortSignal.timeout(RESULTS_MS)]),
+      });
+      return left ?? undefined;
+    } catch (error) {
+      log.warn(`Could not look for other files of ${job.name}:`, error);
+      return undefined;
+    }
   }
 
   /** After recovery the old machine id and its job history may no longer be available. */

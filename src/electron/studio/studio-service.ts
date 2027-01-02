@@ -202,7 +202,7 @@ export class StudioService implements StudioPart {
       settings: deps.machineSettings,
       rentalOfMachine: (machineId) => this.rentals.rentalOfMachine(machineId),
       isPastAgreedEnd: (machineId) => this.rentals.isPastAgreedEnd(machineId),
-      onJobEnded: (job) => this.crew.system(jobEndNotice(job)),
+      onJobEnded: (job, left) => this.crew.system(jobEndNotice(job, left)),
       onMachinesChanged: () => this.publish({ scope: "machines" }),
     });
     const taskFiles = new TaskFiles(deps.store, deps.run);

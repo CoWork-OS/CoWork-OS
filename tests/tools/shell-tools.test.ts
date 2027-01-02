@@ -231,6 +231,13 @@ describe("ShellTools auto-approval", () => {
     expect(sigA).toContain("<arg>");
   });
 
+  it("keeps inline code of the Windows Python launcher in the signature", () => {
+    const shellToolsAny = shellTools as any;
+    const sigA = shellToolsAny.getCommandSignature('py -c "print(1)"');
+    const sigB = shellToolsAny.getCommandSignature('py -c "print(open(0).read())"');
+    expect(sigA).not.toBe(sigB);
+  });
+
   it("normalizes near-identical commands with changing numbers and IDs", () => {
     const shellToolsAny = shellTools as any;
     const sigA = shellToolsAny.getCommandSignature(

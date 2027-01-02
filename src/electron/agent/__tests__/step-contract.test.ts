@@ -111,6 +111,8 @@ describe("step-contract token classification", () => {
   it("flags CLI snippets as commands", () => {
     expect(isLikelyCommandSnippet("python3 -m http.server")).toBe(true);
     expect(isLikelyCommandSnippet("py -m http.server")).toBe(true);
+    expect(isLikelyCommandSnippet("py tools/check.py")).toBe(true);
+    expect(isLikelyCommandSnippet("py/report.md")).toBe(false);
     expect(isLikelyCommandSnippet("npm run build")).toBe(true);
   });
 

@@ -25,7 +25,7 @@ export interface UnresolvedTestCommandFailures {
 const FULL_SUITE_PATTERNS: RegExp[] = [
   /^(?:npm|pnpm|yarn|bun)(?: run)? test$/,
   /^(?:(?:npx|bunx|pnpm exec|yarn) )?(?:vitest|jest|mocha)(?: run)?$/,
-  /^(?:(?:python3?|py(?: -3[\d.]*)?) -m )?pytest$/,
+  /^(?:python -m )?pytest$/,
   /^go test \.\/\.\.\.$/,
   /^cargo test$/,
 ];
@@ -44,12 +44,18 @@ function testSegments(command: string, isTestCommand: (segment: string) => boole
     .filter((segment) => segment.length > 0 && isTestCommand(segment));
 }
 
+/** `python`, `python3` and the Windows launcher `py` start the same suite. */
+const withOneLauncherName = (command: string): string =>
+  command.replace(/^(?:python3?|py(?: -3[\d.]*)?) -m /, "python -m ");
+
 /**
  * Whether a passing run of `passing` shows that `failing` would pass too: the
  * same command, the same command with only extra flags, a broader command
  * (`vitest run` covers `vitest run src/a.test.ts`), or the whole suite.
  */
-function covers(passing: string, failing: string): boolean {
+function covers(passingCommand: string, failingCommand: string): boolean {
+  const passing = withOneLauncherName(passingCommand);
+  const failing = withOneLauncherName(failingCommand);
   if (passing === failing) return true;
   if (FULL_SUITE_PATTERNS.some((pattern) => pattern.test(passing))) return true;
   if (failing.startsWith(`${passing} `)) return true;

@@ -41,6 +41,10 @@ describe("findUnresolvedTestCommandFailures", () => {
     expect(find(runs(["npx vitest run src/a.test.ts", false], ["npm test", true]))).toBeNull();
     expect(find(runs(["pytest tests/test_a.py", false], ["python -m pytest", true]))).toBeNull();
     expect(find(runs(["pytest tests/test_a.py", false], ["py -3 -m pytest", true]))).toBeNull();
+    // The first try hit the Microsoft Store placeholder.
+    expect(
+      find(runs(["python3 -m pytest tests/a.py", false], ["py -m pytest tests/a.py", true])),
+    ).toBeNull();
   });
 
   it("does not let a narrower pass resolve a broader failure", () => {

@@ -58,6 +58,15 @@ describe("unrunTestsHint", () => {
     expect(await unrunTestsHint(command, root, workspace)).toBeUndefined();
   });
 
+  it("suggests the Python command that was used", async () => {
+    expect(await unrunTestsHint("py -3 tests/test_app.py", root, workspace)).toContain(
+      '"py -3 -m pytest tests/test_app.py"',
+    );
+    expect(await unrunTestsHint("python tests/test_app.py", root, workspace)).toContain(
+      '"python3 -m pytest tests/test_app.py"',
+    );
+  });
+
   it("does not read a file the profile keeps from the agent", async () => {
     const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cowork-unrun-out-")));
     try {

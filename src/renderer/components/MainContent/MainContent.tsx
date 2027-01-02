@@ -114,6 +114,7 @@ import {
   repositoryShortcut,
 } from "./repository-launch";
 import { useRepositoryPreview } from "./useRepositoryPreview";
+import { useShowSentMessage } from "./useShowSentMessage";
 import { sameDraftCheckout, type DraftCheckout } from "../../../shared/draft-checkout";
 import {
   readTaskConnectorSelection,
@@ -1042,7 +1043,8 @@ function MainContentComponent({
       onTranscriptSearchJumpResult?.(requestedSearchJump.requestId, false);
   }, [requestedSearchJump, searchEvent, onTranscriptSearchJumpResult]);
   const dismissSearchJump = useCallback(
-    () => setDismissedSearchRequest(requestedSearchJump?.requestId ?? null),
+    // Without an open result, the one left earlier stays dismissed.
+    () => setDismissedSearchRequest((current) => requestedSearchJump?.requestId ?? current),
     [requestedSearchJump],
   );
   const [transcriptModeOverride, setTranscriptModeOverride] = useState<TranscriptMode | null>(null);
@@ -1169,8 +1171,12 @@ function MainContentComponent({
     messageId: string;
     acceptance: ReturnType<typeof createComposerSubmissionAcceptance>;
   } | null>(null);
+  const selectionReplyAcceptanceRef = useRef<ReturnType<
+    typeof createComposerSubmissionAcceptance
+  > | null>(null);
   useEffect(() => {
     pendingFollowUpSubmissionRef.current?.acceptance.observe(rawEvents);
+    selectionReplyAcceptanceRef.current?.observe(rawEvents);
   }, [rawEvents]);
   const [agentRoles, setAgentRoles] = useState<AgentRoleData[]>([]);
   const [integrationMentionOptions, setIntegrationMentionOptions] = useState<
@@ -4454,6 +4460,19 @@ function MainContentComponent({
       ? askAside
       : undefined;
 
+  const showSentMessage = useShowSentMessage({
+    taskId: task?.id,
+    containerRef: mainBodyRef,
+    followLatest: () => {
+      // Messages around an old search result don't include the new one.
+      onReturnToLatestMessages?.();
+      dismissSearchJump();
+      setPinnedToLatest(true);
+      setAutoScroll(true);
+      lastAutoScrollTargetRef.current = null;
+    },
+  });
+
   // Select text in an assistant message to reply to it (SelectionReplyPopover). The reply goes
   // out as a follow-up carrying the quote, through the same options the composer sends with.
   const handleReplyToSelection = useCallback(
@@ -4462,25 +4481,30 @@ function MainContentComponent({
       const messageId =
         globalThis.crypto?.randomUUID?.() ||
         `ui-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-      const result = await onSendMessage(reply, undefined, quote, {
+      const waitForTurn = shouldWaitForTurn({
+        working: showsRunningSendHint,
+        mode: runningSendMode,
+        alternate,
+      });
+      // Agents such as Codex answer the send only after their whole turn.
+      const acceptance = createComposerSubmissionAcceptance(task.id, messageId);
+      selectionReplyAcceptanceRef.current = acceptance;
+      const submission = onSendMessage(reply, undefined, quote, {
         interactionMode: selectedInteractionMode,
         returnOnAccepted: true,
         deliveryMode: "follow_up",
-        ...(shouldWaitForTurn({
-          working: showsRunningSendHint,
-          mode: runningSendMode,
-          alternate,
-        })
-          ? { waitForTurn: true }
-          : {}),
+        ...(waitForTurn ? { waitForTurn: true } : {}),
         messageId,
         ...(taskAccessProfileId ? { accessProfileId: taskAccessProfileId } : {}),
       });
+      const result = await acceptance.waitFor(submission);
+      void showSentMessage(task.id, result, waitForTurn);
       return result !== false;
     },
     [
       onSendMessage,
       permissionSettingsLoaded,
+      showSentMessage,
       showsRunningSendHint,
       runningSendMode,
       selectedInteractionMode,
@@ -6111,6 +6135,13 @@ function MainContentComponent({
           setAttachmentError(followUpHold);
           return;
         }
+        // A turn that waits for an approval or an answer goes on after it, so the shortcut
+        // still queues then. Plain Enter may be the reply it waits for.
+        const waitForTurn = shouldWaitForTurn({
+          working: isTaskWorking || (alternateSend && isTurnOpen),
+          mode: runningSendMode,
+          alternate: alternateSend,
+        });
         const submission = onSendMessage(
           message,
           imagePayload,
@@ -6120,15 +6151,7 @@ function MainContentComponent({
             integrationMentions: selectedIntegrationMentions,
             returnOnAccepted: true,
             deliveryMode: "follow_up",
-            ...(shouldWaitForTurn({
-              // A turn that waits for an approval or an answer goes on after it, so the shortcut
-              // still queues then. Plain Enter may be the reply it waits for.
-              working: isTaskWorking || (alternateSend && isTurnOpen),
-              mode: runningSendMode,
-              alternate: alternateSend,
-            })
-              ? { waitForTurn: true }
-              : {}),
+            ...(waitForTurn ? { waitForTurn: true } : {}),
             messageId,
             ...(taskAccessProfileId ? { accessProfileId: taskAccessProfileId } : {}),
           },
@@ -6137,6 +6160,7 @@ function MainContentComponent({
         // either durable acknowledgement, without waiting for the provider turn.
         acceptance.observe(rawEvents);
         submissionResult = acceptance.waitFor(submission);
+        void showSentMessage(submittedTaskId, submissionResult, waitForTurn);
         shouldDeferComposerClear = true;
         // IPC can remain pending for the full turn. Keep the composer available
         // for steering, but restore a failed draft if the user has not moved on.

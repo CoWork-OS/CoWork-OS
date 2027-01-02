@@ -1326,6 +1326,33 @@ describe("ToolRegistry tool catalog versioning", () => {
     expect(compact).toContain("background: true");
   });
 
+  it("warns about the python3 placeholder in run_command on Windows only", () => {
+    const describeOn = (platform: NodeJS.Platform) => {
+      const original = process.platform;
+      Object.defineProperty(process, "platform", { configurable: true, value: platform });
+      try {
+        const registry = new ToolRegistry(createWorkspace(), createDaemon(), "task-python");
+        return registry.getTools().find((tool) => tool.name === "run_command")!.description;
+      } finally {
+        Object.defineProperty(process, "platform", { configurable: true, value: original });
+      }
+    };
+    const unixText =
+      "On macOS/Linux prefer python3 for Python scripts; do not assume a python alias exists or retry python after python3 succeeded.";
+
+    const windows = describeOn("win32");
+    expect(windows).toContain(unixText);
+    expect(windows).toMatch(/On Windows python3 is often missing or only a Microsoft Store/);
+    expect(windows).toMatch(/use PowerShell for simple work/);
+    expect(windows).toMatch(/use py, or python if py is missing/);
+
+    for (const platform of ["darwin", "linux"] as const) {
+      const description = describeOn(platform);
+      expect(description).toContain(`workspace directory. ${unixText} Use get_file_info`);
+      expect(description).not.toContain("Microsoft Store");
+    }
+  });
+
   it("offers background process control exactly when run_command is offered", () => {
     const registry = new ToolRegistry(createWorkspace(), createDaemon(), "task-background");
     const tools = registry.getTools();

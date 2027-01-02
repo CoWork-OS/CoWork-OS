@@ -292,6 +292,26 @@ describe("the registry", () => {
     expect(offered(crew)).toEqual([]);
   });
 
+  it("keeps offering them when a message in the middle of a step rebuilds the registry", async () => {
+    const [crew, other] = [registryFor("t1"), registryFor("t2")];
+    await crew.refreshStudioSeat();
+    await other.refreshStudioSeat();
+
+    const rebuilt = registryFor("t1");
+    rebuilt.adoptMembershipsFrom(crew);
+    expect(offered(rebuilt).sort()).toEqual([...STUDIO_TOOL_NAMES].sort());
+    expect(rebuilt.getTools().some((t) => t.name === "gemini_create_media")).toBe(true);
+
+    const outsider = registryFor("t2");
+    outsider.adoptMembershipsFrom(other);
+    expect(offered(outsider)).toEqual([]);
+
+    // The next look still decides, so a seat that was given up does not stay.
+    seats.clear();
+    await rebuilt.refreshStudioSeat();
+    expect(offered(rebuilt)).toEqual([]);
+  });
+
   it("asks no second time for a job, because the person opened the machine in the Studio", async () => {
     const profile = {
       accessProfileId: "workspace",

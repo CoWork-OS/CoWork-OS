@@ -7522,6 +7522,7 @@ ${transcript}
     // Game spend gate: a rebuild keeps the latch and unreported receipts of the registry it
     // replaces, and a child task starts latched when its parent was (the gate only tightens).
     registry.adoptGameSpendStateFrom?.(this.toolRegistry);
+    registry.adoptMembershipsFrom?.(this.toolRegistry);
     if (this.task.agentConfig?.gameSpendLatched === true) {
       registry.latchGameSpendGuard?.("parent_task_latched");
     }

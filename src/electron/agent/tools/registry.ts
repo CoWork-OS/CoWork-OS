@@ -953,6 +953,19 @@ export class ToolRegistry {
     this.paidReceipts = previous.paidReceipts;
   }
 
+  /**
+   * Carries over which groups of tools the session is a member for. They are looked up at the
+   * start of a turn or step, and a message that arrives in between rebuilds the registry: without
+   * this, an agent of a crew loses its Studio tools for the rest of that step. Only the offered
+   * list depends on them; each call checks the membership again.
+   */
+  adoptMembershipsFrom(previous: ToolRegistry | undefined | null): void {
+    if (!previous || previous === this) return;
+    this.studioSeat = previous.studioSeat;
+    this.swarmToolsAvailable = previous.swarmToolsAvailable;
+    this.invalidateToolCaches();
+  }
+
   constructor(
     private workspace: Workspace,
     private daemon: AgentDaemon,

@@ -1075,7 +1075,7 @@ export function RoutineSettingsPanel({
               <TriggerToggle
                 checked={form.scheduleEnabled}
                 label="Schedule"
-                description="Compile this routine into a managed cron job."
+                description="Start at set times."
                 onChange={(checked) => setForm({ ...form, scheduleEnabled: checked })}
               />
               {form.scheduleEnabled && (
@@ -1139,12 +1139,12 @@ export function RoutineSettingsPanel({
                 <TriggerToggle
                   checked={form.apiEnabled}
                   label="API"
-                  description="Generate a webhook path and token for external callers."
+                  description="Let other programs start it with a web address and a token."
                   onChange={(checked) => setForm({ ...form, apiEnabled: checked })}
                 />
               ) : (
                 <p className="settings-help" role="status">
-                  API hooks are unavailable on this browser host. Configure API triggers in the
+                  Other programs can't be allowed to start it from the browser. Set this up in the
                   desktop app.
                 </p>
               )}
@@ -1160,7 +1160,7 @@ export function RoutineSettingsPanel({
               <TriggerToggle
                 checked={form.connectorEventEnabled}
                 label="Connector Event"
-                description="Watch MCP connector notifications."
+                description="Start when a connected app or tool reports a change."
                 onChange={(checked) => setForm({ ...form, connectorEventEnabled: checked })}
               />
               {form.connectorEventEnabled && (
@@ -1204,7 +1204,7 @@ export function RoutineSettingsPanel({
               <TriggerToggle
                 checked={form.channelEventEnabled}
                 label="Channel Event"
-                description="Listen for incoming channel messages."
+                description="Start when a message arrives in a messaging app."
                 onChange={(checked) => setForm({ ...form, channelEventEnabled: checked })}
               />
               {form.channelEventEnabled && (
@@ -1253,7 +1253,7 @@ export function RoutineSettingsPanel({
               <TriggerToggle
                 checked={form.mailboxEventEnabled}
                 label="Mailbox Event"
-                description="Use normalized inbox events as a trigger source."
+                description="Start when something happens in your inbox, such as a new message."
                 onChange={(checked) => setForm({ ...form, mailboxEventEnabled: checked })}
               />
               {form.mailboxEventEnabled && (
@@ -1325,7 +1325,7 @@ export function RoutineSettingsPanel({
               <TriggerToggle
                 checked={form.githubEventEnabled}
                 label="GitHub Event"
-                description="First-class GitHub trigger surface over connector events."
+                description="Start when something happens in a GitHub repository, such as a new pull request."
                 onChange={(checked) => setForm({ ...form, githubEventEnabled: checked })}
               />
               {form.githubEventEnabled && (
@@ -1370,7 +1370,7 @@ export function RoutineSettingsPanel({
               <TriggerToggle
                 checked={form.manualEnabled}
                 label="Manual"
-                description="Allow manual runs from the routines panel."
+                description="Start it by hand from this page."
                 onChange={(checked) => setForm({ ...form, manualEnabled: checked })}
               />
             </div>
@@ -1390,35 +1390,35 @@ export function RoutineSettingsPanel({
           >
             <strong>Where and when this routine runs</strong>
             <span>
-              The routine definition stays in this CoWork OS profile. The selected execution target
-              ({form.executionTargetKind.replace(/_/g, " ")}) controls where work is sent; it does
-              not move the scheduler.
+              The routine is saved in this CoWork OS profile and started from there. The place you
+              chose ({form.executionTargetKind.replace(/_/g, " ")}) only decides where the work is
+              done.
             </span>
             <span>
               {cronStatus?.scheduler
-                ? `This ${cronStatus.scheduler.runnerKind === "daemon" ? "daemon" : cronStatus.scheduler.runnerKind === "desktop" ? "desktop app" : "CoWork OS process"}${cronStatus.scheduler.runnerHost ? ` on ${cronStatus.scheduler.runnerHost}` : ""} currently reports the scheduler as ${cronStatus.scheduler.state === "running" ? "running" : cronStatus.scheduler.state === "disabled" ? "disabled" : cronStatus.scheduler.state === "not_started" ? "not started" : "unavailable"} (observed ${new Date(cronStatus.scheduler.observedAtMs).toLocaleTimeString()} ${cronStatus.scheduler.timeZone}).`
-                : "The current process could not report scheduler availability."}{" "}
-              Another desktop or daemon using this profile is not detected here, and this status
-              cannot promise future uptime. The scheduler host must remain awake and its process
-              running.
+                ? `This ${cronStatus.scheduler.runnerKind === "daemon" ? "daemon" : cronStatus.scheduler.runnerKind === "desktop" ? "desktop app" : "CoWork OS process"}${cronStatus.scheduler.runnerHost ? ` on ${cronStatus.scheduler.runnerHost}` : ""} says its scheduler is ${cronStatus.scheduler.state === "running" ? "running" : cronStatus.scheduler.state === "disabled" ? "disabled" : cronStatus.scheduler.state === "not_started" ? "not started" : "unavailable"} (checked at ${new Date(cronStatus.scheduler.observedAtMs).toLocaleTimeString()} ${cronStatus.scheduler.timeZone}).`
+                : "CoWork OS can't tell right now whether its scheduler is running."}{" "}
+              Scheduled runs start only while the computer that runs CoWork OS is awake and CoWork
+              OS is running. If CoWork OS also runs elsewhere with this profile, that isn't shown
+              here.
             </span>
             {form.scheduleEnabled && (
               <span>
                 {form.scheduleKind === "cron"
-                  ? `Calendar schedule: ${form.scheduleExpr || "cron expression not set"}; ${form.scheduleTz.trim() ? `timezone ${form.scheduleTz.trim()}` : `scheduler process timezone ${cronStatus?.scheduler?.timeZone || "unknown"}`}.`
+                  ? `Calendar schedule: ${form.scheduleExpr || "cron expression not set"}; ${form.scheduleTz.trim() ? `timezone ${form.scheduleTz.trim()}` : `timezone of the computer that runs CoWork OS (${cronStatus?.scheduler?.timeZone || "unknown"})`}.`
                   : form.scheduleKind === "every"
-                    ? `Interval schedule: every ${form.scheduleEveryMinutes} minutes; saving it stores an anchor for interval boundaries.`
+                    ? `Interval schedule: every ${form.scheduleEveryMinutes} minutes, counted from when you save it.`
                     : form.scheduleAt
-                      ? `One-shot schedule: ${new Date(form.scheduleAt).toLocaleString()}; a newly saved time in the past has no next run.`
-                      : "Choose a future time for a one-shot schedule."}{" "}
-                Saved overdue schedules may run once after the scheduler resumes; individual missed
-                slots are not replayed.
+                      ? `Single run: ${new Date(form.scheduleAt).toLocaleString()}. A time in the past never runs.`
+                      : "Choose a future time for the single run."}{" "}
+                A run that was due while CoWork OS was closed may start once when it opens again.
+                Other missed runs are not made up.
               </span>
             )}
             <span>
-              Approval policy: {form.approvalMode.replace(/_/g, " ")}. Review pending requests in
-              the native task or workflow record; this settings page does not enforce an approval
-              expiry. Repairing a connection does not approve a pending external action.
+              Approvals: {form.approvalMode.replace(/_/g, " ")}. Answer waiting requests in the task
+              or workflow itself. This page sets no time limit for an answer, and repairing a
+              connection doesn't approve an action that is waiting.
             </span>
           </div>
 
@@ -1442,8 +1442,8 @@ export function RoutineSettingsPanel({
           </div>
         ) : routineListDisplayState === "empty" ? (
           <div className="settings-empty-state">
-            No routines yet. Create one to compile schedules, webhooks, and event triggers from a
-            single top-level automation definition.
+            No routines yet. Create one to start work at set times, when something happens, or from
+            another program.
           </div>
         ) : (
           routines.map((routine) => {

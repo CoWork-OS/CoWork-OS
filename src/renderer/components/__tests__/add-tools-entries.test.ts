@@ -63,8 +63,8 @@ describe("what Add tools says about a tool", () => {
     const entries = [
       ...appEntries([], false),
       ...appEntries(null, null),
-      ...channelEntries([]),
-      ...channelEntries(null),
+      ...channelEntries([], true),
+      ...channelEntries(null, true),
       pack(),
       pack({ state: "error" }),
       pack({ enabled: false }),
@@ -95,12 +95,26 @@ describe("what Add tools says about a tool", () => {
   it("only offers to open an app whose account it can't read", () => {
     expect(named(appEntries(null, null), "Notion")).toMatchObject({ action: "Open", added: false });
     expect(named(appEntries([], false), "Meeting recorder")).toMatchObject({ action: "Open" });
-    expect(named(channelEntries(null), "Slack")).toMatchObject({ action: "Open", added: false });
+    expect(named(channelEntries(null, true), "Slack")).toMatchObject({
+      action: "Open",
+      added: false,
+    });
+  });
+
+  it("offers iMessage only on a Mac, or where it is already set up", () => {
+    const names = (...args: Parameters<typeof channelEntries>) =>
+      channelEntries(...args).map((entry) => entry.name);
+    const saved = { type: "imessage", enabled: false, status: "disconnected" } as const;
+    expect(names([], true)).toContain("iMessage");
+    expect(names([], false)).not.toContain("iMessage");
+    expect(names(null, false)).not.toContain("iMessage");
+    expect(names([saved], false)).toContain("iMessage");
+    expect(names([], false)).toContain("BlueBubbles");
   });
 
   it("shows a channel's real connection, the failing one first", () => {
     const state = (...channels: Parameters<typeof channelEntries>[0] & object) =>
-      named(channelEntries(channels), "Slack");
+      named(channelEntries(channels, true), "Slack");
     const on = { type: "slack", enabled: true } as const;
     expect(state()).toMatchObject({ action: "Connect", added: false });
     expect(state({ ...on, status: "connected" })).toMatchObject({ state: "Connected" });
@@ -213,7 +227,7 @@ describe("the order of Add tools", () => {
       skill({ id: "s1", name: "Slack Action Items" }),
       skill({ id: "s2", name: "Slack" }),
       registryMcpEntry({ id: "m", name: "Slack" }),
-      ...channelEntries([]),
+      ...channelEntries([], true),
     ];
     expect(searchTools(entries, " SLACK ").map((entry) => `${entry.label}: ${entry.name}`)).toEqual(
       [
@@ -230,7 +244,7 @@ describe("the order of Add tools", () => {
 
   it("keeps a catalog's match on a field that the card doesn't show", () => {
     const entry = registryPackEntry({ id: "p", name: "p", displayName: "Ops", description: "" });
-    expect(searchTools([entry, ...channelEntries([])], "retention")).toEqual([entry]);
+    expect(searchTools([entry, ...channelEntries([], true)], "retention")).toEqual([entry]);
   });
 
   it("shows one of an author's copies, and every author's skill with the same id", () => {

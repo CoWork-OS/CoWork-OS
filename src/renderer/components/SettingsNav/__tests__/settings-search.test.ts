@@ -11,6 +11,15 @@ const first = (query: string) => {
 };
 
 describe("settings search", () => {
+  it("finds iMessage only where it is offered", () => {
+    const titles = (...args: Parameters<typeof buildSettingsSearchItems>) =>
+      searchSettings(buildSettingsSearchItems(...args), "imessage").map((hit) => hit.title);
+    expect(titles(true)).toContain("iMessage");
+    expect(titles(false)).not.toContain("iMessage");
+    // A channel that is already set up stays reachable, so it can be removed.
+    expect(titles(false, true)).toContain("iMessage");
+  });
+
   it("finds single settings by name and says where they are", () => {
     expect(find("alert sound")[0]).toMatchObject({
       title: "Alert sound",

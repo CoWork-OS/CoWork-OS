@@ -313,8 +313,9 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
       <div className="settings-section">
         <h3>Webhooks</h3>
         <p className="settings-description">
-          Enable webhook endpoints to trigger tasks from external services. The webhook server
-          listens for HTTP requests and can create tasks based on incoming data.
+          Let other services start tasks by sending a web request (a webhook) to CoWork OS. While
+          this is on, CoWork OS listens for these requests and can create tasks from what they
+          contain.
         </p>
 
         {/* Status Indicator */}
@@ -377,20 +378,18 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
             </div>
             <div className="endpoint-item">
               <code>POST /hooks/agent</code>
-              <span className="endpoint-desc">Run an isolated agent task</span>
+              <span className="endpoint-desc">Start a separate agent task</span>
             </div>
             {settings.presets.includes("gmail") && (
               <div className="endpoint-item">
                 <code>POST /hooks/gmail</code>
-                <span className="endpoint-desc">Gmail Pub/Sub notifications (preset)</span>
+                <span className="endpoint-desc">New Gmail messages</span>
               </div>
             )}
             {settings.presets.includes("resend") && (
               <div className="endpoint-item">
                 <code>POST /hooks/resend</code>
-                <span className="endpoint-desc">
-                  Inbound email events via Resend webhook preset
-                </span>
+                <span className="endpoint-desc">Emails received by Resend</span>
               </div>
             )}
           </div>
@@ -496,8 +495,8 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
       <div className="settings-section">
         <h3>Resend Inbound Webhook</h3>
         <p className="settings-description">
-          Configure a preset mapping for inbound email webhooks. Use this endpoint when creating a
-          webhook:
+          Start tasks from emails that Resend receives for you. Use this address when you create the
+          webhook in Resend:
         </p>
         <div className="hooks-status">
           <div className="status-indicator">
@@ -527,7 +526,8 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
             disabled={saving || !settings?.enabled}
           />
           <p className="settings-hint">
-            If provided, CoWork OS verifies Svix signature headers before processing webhook events.
+            If you enter it, CoWork OS checks that each request is signed with this secret before
+            using it.
           </p>
         </div>
 
@@ -554,9 +554,7 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
         </div>
 
         {!settings?.enabled && (
-          <p className="settings-hint warning">
-            Enable webhooks first to configure the Resend preset.
-          </p>
+          <p className="settings-hint warning">Turn on webhooks first to set up Resend.</p>
         )}
       </div>
 

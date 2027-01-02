@@ -216,8 +216,8 @@ export function SuggestionsPanel({
             lineHeight: 1.4,
           }}
         >
-          Reviewable next actions based on memory, heartbeat signals, and recent workflow patterns.
-          Acting, editing, snoozing, or dismissing them tunes what appears next.
+          Suggested next steps, based on your memory and recent work. Acting on, editing, snoozing
+          or dismissing them changes what appears next.
         </p>
       </div>
 

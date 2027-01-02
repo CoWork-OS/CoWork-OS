@@ -489,6 +489,8 @@ import {
   TASK_DOMAIN_LABEL,
   TASK_DOMAIN_ORDER,
 } from "./task-domains";
+import { useMenuSpaceAbove } from "./use-menu-space-above";
+import "./composer-options-menu.css";
 
 import {
   CODE_PREVIEWS_EXPANDED_KEY,
@@ -2554,6 +2556,7 @@ function MainContentComponent({
   const [overflowSubmenu, setOverflowSubmenu] = useState<"domain" | null>(null);
   const overflowMenuRef = useRef<HTMLDivElement>(null);
   const overflowToggleBtnRef = useRef<HTMLButtonElement>(null);
+  useMenuSpaceAbove(showOverflowMenu, overflowMenuRef, overflowToggleBtnRef);
   const [showModeDropdown, setShowModeDropdown] = useState(false);
   const modeDropdownRef = useRef<HTMLDivElement>(null);
   const [showDomainDropdown, setShowDomainDropdown] = useState(false);
@@ -3957,12 +3960,11 @@ function MainContentComponent({
   const renderWelcomeTaskDomainRow = () => (
     <div className="overflow-menu-item" role="none">
       <button
-        className={`goal-mode-toggle overflow-submenu-trigger menu-tooltip-target ${
+        className={`goal-mode-toggle overflow-submenu-trigger ${
           overflowSubmenu === "domain" ? "active" : ""
         }`}
         style={{ margin: 0 }}
         onClick={() => setOverflowSubmenu((current) => (current === "domain" ? null : "domain"))}
-        data-tooltip={TASK_DOMAIN_HINT[taskDomain]}
         role="menuitem"
         aria-haspopup="menu"
         aria-expanded={overflowSubmenu === "domain"}
@@ -3971,6 +3973,7 @@ function MainContentComponent({
         <span className="overflow-submenu-trigger-content">
           <span className="goal-mode-toggle-text">
             <span className="goal-mode-label">Domain: {TASK_DOMAIN_LABEL[taskDomain]}</span>
+            <span className="goal-mode-description">{TASK_DOMAIN_HINT[taskDomain]}</span>
           </span>
           <svg
             width="14"
@@ -8480,20 +8483,19 @@ function MainContentComponent({
       </button>
       {showOverflowMenu && (
         <div
-          className="overflow-menu-dropdown"
+          className="overflow-menu-dropdown composer-options-menu"
           role="menu"
           aria-label="More options"
           onKeyDown={handleOverflowMenuKeyDown}
         >
           <div className="overflow-menu-item" role="none">
             <button
-              className="goal-mode-toggle goal-mode-toggle-switch-row menu-tooltip-target"
+              className="goal-mode-toggle goal-mode-toggle-switch-row"
               style={{ margin: 0 }}
               onClick={() => {
                 setOverflowSubmenu(null);
                 setAutonomousModeSelection(!autonomousModeEnabled);
               }}
-              data-tooltip="Runs without asking for approval"
               role="menuitemcheckbox"
               aria-checked={autonomousModeEnabled}
               data-overflow-menu-item
@@ -8501,6 +8503,9 @@ function MainContentComponent({
               <span className="goal-mode-toggle-switch-content">
                 <span className="goal-mode-toggle-text">
                   <span className="goal-mode-label">Autonomous</span>
+                  <span className="goal-mode-description">
+                    Never stops to ask you. Actions that need your approval are refused.
+                  </span>
                 </span>
                 <span
                   className={`goal-mode-switch-track ${autonomousModeEnabled ? "on" : ""}`}
@@ -8513,13 +8518,12 @@ function MainContentComponent({
           </div>
           <div className="overflow-menu-item" role="none">
             <button
-              className="goal-mode-toggle goal-mode-toggle-switch-row menu-tooltip-target"
+              className="goal-mode-toggle goal-mode-toggle-switch-row"
               style={{ margin: 0 }}
               onClick={() => {
                 setOverflowSubmenu(null);
                 setClarifyingCheckinsEnabled(!clarifyingCheckinsEnabled);
               }}
-              data-tooltip="Allow optional clarification pauses during this task"
               role="menuitemcheckbox"
               aria-checked={clarifyingCheckinsEnabled}
               disabled={autonomousModeEnabled}
@@ -8528,6 +8532,9 @@ function MainContentComponent({
               <span className="goal-mode-toggle-switch-content">
                 <span className="goal-mode-toggle-text">
                   <span className="goal-mode-label">Check-ins</span>
+                  <span className="goal-mode-description">
+                    May pause to ask you when something is unclear.
+                  </span>
                 </span>
                 <span
                   className={`goal-mode-switch-track ${clarifyingCheckinsEnabled ? "on" : ""}`}
@@ -8540,13 +8547,12 @@ function MainContentComponent({
           </div>
           <div className="overflow-menu-item" role="none">
             <button
-              className="goal-mode-toggle goal-mode-toggle-switch-row menu-tooltip-target"
+              className="goal-mode-toggle goal-mode-toggle-switch-row"
               style={{ margin: 0 }}
               onClick={() => {
                 setOverflowSubmenu(null);
                 setCollaborativeModeSelection(!collaborativeModeEnabled);
               }}
-              data-tooltip="Multiple agents share perspectives"
               role="menuitemcheckbox"
               aria-checked={collaborativeModeEnabled}
               data-overflow-menu-item
@@ -8554,6 +8560,9 @@ function MainContentComponent({
               <span className="goal-mode-toggle-switch-content">
                 <span className="goal-mode-toggle-text">
                   <span className="goal-mode-label">Collab</span>
+                  <span className="goal-mode-description">
+                    Several agents work on the task as a team.
+                  </span>
                 </span>
                 <span
                   className={`goal-mode-switch-track ${collaborativeModeEnabled ? "on" : ""}`}
@@ -8567,13 +8576,12 @@ function MainContentComponent({
           {renderWelcomeTaskDomainRow()}
           <div className="overflow-menu-item" role="none">
             <button
-              className="goal-mode-toggle goal-mode-toggle-switch-row menu-tooltip-target"
+              className="goal-mode-toggle goal-mode-toggle-switch-row"
               style={{ margin: 0 }}
               onClick={() => {
                 setOverflowSubmenu(null);
                 setVerificationAgentEnabled(!verificationAgentEnabled);
               }}
-              data-tooltip="Double-checks results before finishing"
               role="menuitemcheckbox"
               aria-checked={verificationAgentEnabled}
               data-overflow-menu-item
@@ -8581,6 +8589,9 @@ function MainContentComponent({
               <span className="goal-mode-toggle-switch-content">
                 <span className="goal-mode-toggle-text">
                   <span className="goal-mode-label">Verify</span>
+                  <span className="goal-mode-description">
+                    A second agent checks the result at the end.
+                  </span>
                 </span>
                 <span
                   className={`goal-mode-switch-track ${verificationAgentEnabled ? "on" : ""}`}
@@ -8593,13 +8604,12 @@ function MainContentComponent({
           </div>
           <div className="overflow-menu-item" role="none">
             <button
-              className="goal-mode-toggle goal-mode-toggle-switch-row menu-tooltip-target"
+              className="goal-mode-toggle goal-mode-toggle-switch-row"
               style={{ margin: 0 }}
               onClick={() => {
                 setOverflowSubmenu(null);
                 setChronicleEnabledForTask(!chronicleEnabledForTask);
               }}
-              data-tooltip="Allow Chronicle screen context for this task"
               role="menuitemcheckbox"
               aria-checked={chronicleEnabledForTask}
               data-overflow-menu-item
@@ -8607,6 +8617,9 @@ function MainContentComponent({
               <span className="goal-mode-toggle-switch-content">
                 <span className="goal-mode-toggle-text">
                   <span className="goal-mode-label">Chronicle</span>
+                  <span className="goal-mode-description">
+                    May use your recent screen, if Chronicle is on.
+                  </span>
                 </span>
                 <span
                   className={`goal-mode-switch-track ${chronicleEnabledForTask ? "on" : ""}`}
@@ -8619,12 +8632,11 @@ function MainContentComponent({
           </div>
           <div className="overflow-menu-item" role="none">
             <button
-              className="goal-mode-toggle goal-mode-toggle-switch-row menu-tooltip-target temporary-session-toggle"
+              className="goal-mode-toggle goal-mode-toggle-switch-row temporary-session-toggle"
               onClick={() => {
                 setOverflowSubmenu(null);
                 setTemporarySession(!temporarySession);
               }}
-              data-tooltip="No memory or Chronicle, and the session is deleted once you leave it"
               role="menuitemcheckbox"
               aria-checked={temporarySession}
               data-overflow-menu-item
@@ -8632,6 +8644,9 @@ function MainContentComponent({
               <span className="goal-mode-toggle-switch-content">
                 <span className="goal-mode-toggle-text">
                   <span className="goal-mode-label">Temporary</span>
+                  <span className="goal-mode-description">
+                    No memory or Chronicle. The session is deleted once you leave it.
+                  </span>
                 </span>
                 <span
                   className={`goal-mode-switch-track ${temporarySession ? "on" : ""}`}
@@ -8644,7 +8659,7 @@ function MainContentComponent({
           </div>
           <div className="overflow-menu-item" role="none">
             <button
-              className="goal-mode-toggle menu-tooltip-target"
+              className="goal-mode-toggle"
               style={{ margin: 0 }}
               onClick={() => {
                 setOverflowSubmenu(null);
@@ -8653,12 +8668,14 @@ function MainContentComponent({
                 overflowToggleBtnRef.current?.focus();
                 setUseCasesOpen(true);
               }}
-              data-tooltip="Finished work and prompts to start from"
               role="menuitem"
               data-overflow-menu-item
             >
               <span className="goal-mode-toggle-text">
                 <span className="goal-mode-label">Browse examples</span>
+                <span className="goal-mode-description">
+                  Finished work and prompts to start from.
+                </span>
               </span>
             </button>
           </div>

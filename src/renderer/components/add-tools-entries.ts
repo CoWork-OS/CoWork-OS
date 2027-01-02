@@ -1,3 +1,4 @@
+import { offersImessage } from "./SettingsNav/imessage-offer";
 import type {
   ChannelStatus,
   ChannelType,
@@ -150,34 +151,36 @@ const CHANNEL_STATES: Record<ChannelStatus, string> = {
   error: "Could not connect",
 };
 
-/** `channels` is null when the channels could not be read. */
-export function channelEntries(channels: ChannelState[] | null): ToolEntry[] {
-  return CHANNELS.map(({ id, name, description }) => {
-    const all = (channels ?? []).filter((channel) => channel.type === id);
-    const on = all.filter((channel) => channel.enabled);
-    // A channel can be set up more than once. One that fails matters most, then one that works.
-    const status = (["error", "connected", "connecting", "disconnected"] as const).find((state) =>
-      on.some((channel) => channel.status === state),
-    );
-    const added = all.length > 0;
-    return {
-      id: `channel:${id}`,
-      targetId: id,
-      name,
-      description: description ?? `Message CoWork OS from ${name}.`,
-      kind: "channel",
-      source: "Channel settings",
-      label: "Channel",
-      state: status ? CHANNEL_STATES[status] : added ? "Off" : undefined,
-      action: status === "error" ? "Fix" : added || !channels ? "Open" : "Connect",
-      added,
-      attention: status === "error",
-      route:
-        id === "slack" || id === "telegram" || id === "whatsapp"
-          ? { tab: id }
-          : { tab: "morechannels", secondaryChannel: id },
-    };
-  });
+/** `channels` is null when the channels could not be read. `isMac`: CoWork OS runs on a Mac. */
+export function channelEntries(channels: ChannelState[] | null, isMac: boolean): ToolEntry[] {
+  return CHANNELS.filter(({ id }) => id !== "imessage" || offersImessage(isMac, channels)).map(
+    ({ id, name, description }) => {
+      const all = (channels ?? []).filter((channel) => channel.type === id);
+      const on = all.filter((channel) => channel.enabled);
+      // A channel can be set up more than once. One that fails matters most, then one that works.
+      const status = (["error", "connected", "connecting", "disconnected"] as const).find((state) =>
+        on.some((channel) => channel.status === state),
+      );
+      const added = all.length > 0;
+      return {
+        id: `channel:${id}`,
+        targetId: id,
+        name,
+        description: description ?? `Message CoWork OS from ${name}.`,
+        kind: "channel",
+        source: "Channel settings",
+        label: "Channel",
+        state: status ? CHANNEL_STATES[status] : added ? "Off" : undefined,
+        action: status === "error" ? "Fix" : added || !channels ? "Open" : "Connect",
+        added,
+        attention: status === "error",
+        route:
+          id === "slack" || id === "telegram" || id === "whatsapp"
+            ? { tab: id }
+            : { tab: "morechannels", secondaryChannel: id },
+      };
+    },
+  );
 }
 
 export function packEntry(pack: InstalledPack): ToolEntry {

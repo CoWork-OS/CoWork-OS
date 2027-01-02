@@ -31,6 +31,7 @@ import {
 } from "./command-menu-model";
 import type { SettingsAnchor } from "../SettingsNav/reveal-setting";
 import type { SettingsTarget } from "../SettingsNav/settings-pages";
+import { hostIsMac, useOffersImessage } from "../SettingsNav/imessage-offer";
 import {
   buildSettingsSearchItems,
   searchSettings,
@@ -109,10 +110,10 @@ export function CommandMenu({
   const [files, setFiles] = useState<WorkspaceFileSearchResult | null>(null);
   const [searchingFiles, setSearchingFiles] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
+  const imessageOffered = useOffersImessage();
   const settingsItems = useMemo<SettingsSearchItem[]>(
-    () =>
-      buildSettingsSearchItems(typeof navigator !== "undefined" && /Mac/i.test(navigator.platform)),
-    [],
+    () => buildSettingsSearchItems(hostIsMac(), imessageOffered),
+    [imessageOffered],
   );
 
   const normalizedQuery = normalizeCommandMenuQuery(query);

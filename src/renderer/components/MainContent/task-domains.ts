@@ -21,13 +21,13 @@ export const TASK_DOMAIN_LABEL: Record<TaskDomain, string> = {
   media: "Video",
 };
 export const TASK_DOMAIN_HINT: Record<TaskDomain, string> = {
-  auto: "Adapts orchestration automatically",
-  code: "Optimized for coding and refactors",
-  research: "Optimized for research and synthesis",
-  operations: "Optimized for infra and operational workflows",
-  writing: "Optimized for writing and editing output",
-  general: "Balanced behavior for mixed tasks",
-  media: "Video generation mode — uses video tools strongly",
+  auto: "Chooses the way of working that fits the task",
+  code: "For writing and changing code",
+  research: "For finding information and summing it up",
+  operations: "For servers, deployments and routine operations",
+  writing: "For writing and editing text",
+  general: "For tasks that mix several kinds of work",
+  media: "For making videos with the video tools",
 };
 export const TASK_DOMAIN_ICON: Record<TaskDomain, LucideIcon> = {
   auto: Sparkles,

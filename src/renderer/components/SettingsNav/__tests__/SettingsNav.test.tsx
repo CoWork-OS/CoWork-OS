@@ -1,7 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { hostIsMac, withOfferedTabs } from "../imessage-offer";
 import { SettingsPageHeader } from "../SettingsPageHeader";
 import { SETTINGS_PAGES } from "../settings-pages";
 
@@ -23,6 +24,26 @@ const header = (id: string, unavailable: readonly string[] = []) => {
     }),
   );
 };
+
+describe("iMessage in the channel list", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is left out where it is not offered", () => {
+    const labels = (offered: boolean) =>
+      withOfferedTabs(page("channels"), offered).tabs.map((tab) => tab.label);
+    expect(labels(true)).toContain("iMessage");
+    expect(labels(false)).toEqual(labels(true).filter((label) => label !== "iMessage"));
+  });
+
+  it("goes by the computer that runs CoWork OS, not by the browser's", () => {
+    vi.stubGlobal("navigator", { platform: "MacIntel" });
+    vi.stubGlobal("window", { electronAPI: { getPlatform: () => "win32" } });
+    expect(hostIsMac()).toBe(false);
+    vi.stubGlobal("navigator", { platform: "Win32" });
+    vi.stubGlobal("window", { electronAPI: { getPlatform: () => "darwin" } });
+    expect(hostIsMac()).toBe(true);
+  });
+});
 
 describe("settings page header", () => {
   it("shows the page title and a tab for each part, with the open one marked", () => {

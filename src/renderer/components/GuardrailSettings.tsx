@@ -256,12 +256,12 @@ export function GuardrailSettings() {
           </label>
         </div>
         <p className="settings-description">
-          Limit the LLM calls in each continuation window to prevent infinite loops. When the limit
-          is reached, the task continues automatically if Execution Continuation allows it;
-          otherwise it stops.
+          Limits how often the agent may call the model in a row, so it can't go on forever. At the
+          limit the task continues by itself if Execution Continuation allows it. Otherwise it
+          stops.
         </p>
         <div className="settings-inline-input">
-          <label>Max iterations per window:</label>
+          <label>Max iterations in a row:</label>
           <input
             type="number"
             className="settings-input settings-input-number"
@@ -300,8 +300,8 @@ export function GuardrailSettings() {
           </label>
         </div>
         <p className="settings-description">
-          Automatically continue a task after turn-window exhaustion when recent progress is strong
-          and loop risk is low.
+          Lets a task that reached the iteration limit continue by itself when it is making good
+          progress and doesn't seem to repeat itself.
         </p>
         <div className="settings-inline-input">
           <label>Max auto continuations:</label>
@@ -590,9 +590,8 @@ export function GuardrailSettings() {
           </label>
         </div>
         <p className="settings-description">
-          Automatically approve shell commands that match trusted patterns without asking for
-          confirmation. This enables more autonomous operation while keeping dangerous commands
-          blocked.
+          Runs shell commands that match a trusted pattern without asking you. Only add patterns for
+          commands you would always allow.
         </p>
 
         {settings.autoApproveTrustedCommands && (
@@ -600,7 +599,7 @@ export function GuardrailSettings() {
             <div className="settings-subsection">
               <h4>Built-in Trusted Patterns</h4>
               <p className="settings-description">
-                Common safe commands that are auto-approved by default.
+                Common commands that run without asking while this is on.
               </p>
               <div className="pattern-list">
                 {DEFAULT_TRUSTED_COMMAND_PATTERNS.slice(0, 15).map((pattern, index) => (
@@ -619,7 +618,7 @@ export function GuardrailSettings() {
             <div className="settings-subsection">
               <h4>Custom Trusted Patterns</h4>
               <p className="settings-description">
-                Add your own glob patterns for commands to auto-approve. Use * as wildcard.
+                Add commands that may run without asking. Use * for any text.
               </p>
               <div className="settings-input-group">
                 <input
@@ -710,7 +709,8 @@ export function GuardrailSettings() {
           <h3>Web Search Policy</h3>
         </div>
         <p className="settings-description">
-          Control web_search mode, usage caps, and domain filtering for search results.
+          Choose how the agent searches the web, how often, and which websites may appear in the
+          results.
         </p>
         <div className="settings-inline-input">
           <label>Mode:</label>
@@ -771,8 +771,7 @@ export function GuardrailSettings() {
         <div className="settings-subsection">
           <h4>Allowed Domains (optional)</h4>
           <p className="settings-description">
-            If set, only search results from these domains are returned after blocked-domain
-            filtering.
+            If you add any, results come only from these websites. Blocked ones stay out.
           </p>
           <div className="settings-input-group">
             <input
@@ -853,9 +852,7 @@ export function GuardrailSettings() {
             <p className="settings-hint">No blocked domains configured.</p>
           )}
         </div>
-        <p className="settings-hint">
-          Domain precedence: blocked domains are applied first, then allowed-domain allowlist.
-        </p>
+        <p className="settings-hint">A blocked domain stays blocked even if it is also allowed.</p>
       </div>
 
       {/* Network Domain Allowlist Section */}
@@ -874,7 +871,7 @@ export function GuardrailSettings() {
           </label>
         </div>
         <p className="settings-description">
-          When enabled, browser automation will only navigate to allowed domains.
+          When on, the agent can open only the websites listed here in its browser.
         </p>
 
         {settings.enforceAllowedDomains && (
@@ -930,7 +927,7 @@ export function GuardrailSettings() {
           <h3>Behavior Adaptation</h3>
         </div>
         <p className="settings-description">
-          Control whether the assistant adapts style over time and adjusts delivery per channel.
+          Choose whether the assistant adapts its style to you over time and to each messaging app.
         </p>
 
         <div className="settings-form-group">
@@ -1002,8 +999,8 @@ export function GuardrailSettings() {
             </label>
           </div>
           <p className="settings-hint">
-            Keeps the same core persona while adapting response delivery to Slack, Telegram,
-            WhatsApp, desktop, and other channels.
+            Keeps the same personality everywhere, but adapts how replies are written to Slack,
+            Telegram, WhatsApp, the desktop app and other channels.
           </p>
         </div>
       </div>

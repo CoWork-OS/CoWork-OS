@@ -533,9 +533,9 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
       setRemoval({
         state: "finished",
         message: result.manifestRemoved
-          ? "Workspace rule removed from the database and manifest."
+          ? "Workspace rule removed, also from the workspace's rules file."
           : result.manifestError
-            ? `Workspace rule removed from the database. Manifest removal failed: ${result.manifestError}`
+            ? `Workspace rule removed here, but not from the workspace's rules file: ${result.manifestError}`
             : "Workspace rule removed.",
         error: Boolean(result.manifestError),
       });
@@ -614,15 +614,15 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
         <h3>Permissions</h3>
       </div>
       <p className="settings-description">
-        Configure task access profiles, the legacy permission fallback, global profile rules,
-        workspace-local rules for the current workspace, and recurring approvals.
+        Choose what the agent may do in new tasks, add rules for every workspace or only for this
+        one, and review the approvals you gave for repeated use.
       </p>
 
       <div className="settings-subsection">
         <h4 style={{ margin: "0 0 8px" }}>Approval experience</h4>
         <p className="settings-hint">
-          Fewer prompts keeps approvals for deletes, risky command tools, browser/system actions,
-          and external side effects, while letting routine repo work proceed with less friction.
+          Fewer prompts still asks before deletes, risky commands, browser and system actions, and
+          changes outside CoWork OS. Routine work in your project runs with fewer questions.
         </p>
         <p className="settings-hint" style={{ marginTop: "6px" }}>
           Current:{" "}
@@ -670,8 +670,8 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
           <option value="bypass_permissions">Bypass permissions</option>
         </select>
         <p className="settings-hint">
-          Named access profiles control new tasks. This compatibility fallback is retained for older
-          tasks and API callers that do not select a profile.
+          Used only for older tasks, and for other programs that start a task without choosing an
+          access profile. New tasks use the access chosen below.
         </p>
       </div>
 
@@ -718,14 +718,13 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
           ))}
         </select>
         <p className="settings-hint">
-          Ask and Approve for me use the workspace-write sandbox. Full access can run commands
-          without a local sandbox when administrator policy and access restrictions permit it. Full
-          access blocks most actions that need separate consent. Visual file analysis and reading
-          your terminal tabs can still ask when you can answer in the app. In profiles that prompt
-          for approval, interactive tasks show a Deny / Allow once card. Unattended tasks deny
-          requests that need a person. Set COWORK_APPROVAL_PROMPTS=on before launch to restore the
-          legacy approval queue for a diagnostic run. Custom profiles can narrow the command-tool
-          surface further.
+          Ask for approval and Approve for me run commands in a sandbox that limits where they can
+          write. Full access can run commands without a sandbox when your administrator and the
+          access rules allow it. It blocks most actions that need your separate consent, but looking
+          at images and other files, and reading your terminal tabs, can still ask when you can
+          answer in the app. In profiles that ask for approval, a task you are following shows a
+          card with Deny and Allow once. A task that runs without you denies requests that need a
+          person. Custom profiles can limit commands further.
         </p>
         <CommandSandboxNotice />
       </div>
@@ -733,8 +732,8 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
       <div className="settings-subsection">
         <h4 style={{ margin: "0 0 8px" }}>Custom access profiles</h4>
         <p className="settings-hint">
-          Named profiles are stored in encrypted settings and applied by the main process. Use
-          comma- or newline-separated paths and domains when a profile needs additional scope.
+          Make your own access level. To give it more folders or websites, list them separated by
+          commas or line breaks.
         </p>
         {(settings.accessProfiles || []).length === 0 ? (
           <p className="settings-hint">No custom profiles yet.</p>
@@ -819,7 +818,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                       ))}
                   </select>
                   <span className="settings-hint">
-                    Inheritance can narrow access, but cannot widen the parent boundary.
+                    A profile based on another one can only be stricter, never more open.
                   </span>
                 </div>
                 <div className="settings-inline-input">
@@ -1226,7 +1225,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
       <div className="settings-subsection">
         <h4 style={{ margin: "0 0 8px" }}>Workspace-local rules</h4>
         <p className="settings-hint">
-          These rules are persisted for the current workspace and can be removed directly here.
+          These rules apply only in the current workspace. You can remove them here.
         </p>
         {workspaceRemoval?.state === "finished" && (
           <p className="settings-hint" role={workspaceRemoval.error ? "alert" : "status"}>

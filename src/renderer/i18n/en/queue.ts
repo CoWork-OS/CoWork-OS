@@ -20,20 +20,19 @@ export const queue = defineMessages("queue", {
 
   sessionWatchdog: "Task Session Watchdog",
   sessionWatchdogHint:
-    "This timeout is a last-resort watchdog for genuinely stuck task sessions. It is not a per-step or per-message limit.",
+    "A last resort that ends a task session that is really stuck. It does not limit single steps or messages.",
   watchdogTimeout: "Watchdog timeout:",
   timeoutHours: { one: "{count} hour", other: "{count} hours" },
   watchdogTimeoutHint: {
-    one: "Default: {count} hour. Long-running interactive tasks can continue across multiple follow-ups without being cut off by the old 60-minute timeout.",
-    other:
-      "Default: {count} hours. Long-running interactive tasks can continue across multiple follow-ups without being cut off by the old 60-minute timeout.",
+    one: "Default: {count} hour. Long tasks can continue over several follow-ups.",
+    other: "Default: {count} hours. Long tasks can continue over several follow-ups.",
   },
 
   progressWatchdog: "Progress Watchdog",
   progressWatchdogHint: {
-    one: "A separate check that runs every {count} minute. It recovers tasks stalled by infrastructure problems (lost executors, stuck retries, provider outages) and asks your cheapest model whether long-running tasks still make progress. A task that drifts gets a steering note first; if it keeps drifting, it is paused and you are notified. Every decision is written to the task's activity log.",
+    one: "A separate check that runs every {count} minute. It recovers tasks stalled by technical problems (such as a model provider that stops answering) and asks your cheapest model whether long-running tasks still make progress. A task that drifts gets a steering note first; if it keeps drifting, it is paused and you are notified. Every decision is written to the task's activity log.",
     other:
-      "A separate check that runs every {count} minutes. It recovers tasks stalled by infrastructure problems (lost executors, stuck retries, provider outages) and asks your cheapest model whether long-running tasks still make progress. A task that drifts gets a steering note first; if it keeps drifting, it is paused and you are notified. Every decision is written to the task's activity log.",
+      "A separate check that runs every {count} minutes. It recovers tasks stalled by technical problems (such as a model provider that stops answering) and asks your cheapest model whether long-running tasks still make progress. A task that drifts gets a steering note first; if it keeps drifting, it is paused and you are notified. Every decision is written to the task's activity log.",
   },
   watchRunning: "Watch running tasks",
   watchRunningHint:
@@ -48,8 +47,8 @@ export const queue = defineMessages("queue", {
   behavior: "Queue Behavior",
   behaviorHint:
     "When you create more tasks than the concurrency limit allows, extra tasks are placed in a queue.",
-  fifoLabel: "FIFO Order:",
-  fifo: "{label} Tasks are processed in the order they were created (first-in, first-out).",
+  fifoLabel: "Order:",
+  fifo: "{label} Tasks are processed in the order they were created.",
   autoStartLabel: "Auto-Start:",
   autoStart: "{label} Queued tasks automatically start when a running task completes.",
   persistenceLabel: "Persistence:",

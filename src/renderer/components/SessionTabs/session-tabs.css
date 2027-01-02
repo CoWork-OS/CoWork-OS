@@ -1,7 +1,8 @@
 /* ---------- Tabs in the title bar ----------
    With two or more tabs, the strip takes the right part of the space the open session's
-   header uses (the header keeps the left part, unchanged), or all of it on pages without a
-   header. Empty strip space stays a window-drag region; tabs and buttons are not. */
+   header uses: as much as its tabs need, at most 58%, so the header keeps the rest for its
+   title. On pages without a header it takes all of it. Empty strip space stays a window-drag
+   region; tabs and buttons are not. */
 
 .title-bar:has(> .session-tab-strip) {
   --session-tabs-left: calc(
@@ -9,7 +10,12 @@
       clamp(var(--sidebar-width-min), var(--sidebar-width), var(--sidebar-width-max))
   );
   --session-tabs-right: var(--title-bar-reserved-right, 240px);
-  --session-tabs-header-share: 0.42;
+  /* Each tab is 180px and a gap; then the "New tab" button and the padding. The strip sets the
+     count. */
+  --session-tabs-width: min(
+    58% - (var(--session-tabs-left) + var(--session-tabs-right)) * 0.58,
+    var(--session-tab-count, 20) * 182px + 46px
+  );
 }
 
 /* Panel hidden, or a view without the panel (Settings): start after the history buttons. */
@@ -24,11 +30,7 @@ html.platform-win32 .title-bar:not(:has(> .title-bar-context)) {
 }
 
 .title-bar:has(> .session-tab-strip) > .title-bar-context:not(:empty) {
-  right: calc(
-    100% - var(--session-tabs-left) -
-      (100% - var(--session-tabs-left) - var(--session-tabs-right)) *
-      var(--session-tabs-header-share)
-  );
+  right: calc(var(--session-tabs-right) + var(--session-tabs-width));
 }
 
 .session-tab-strip {
@@ -46,10 +48,7 @@ html.platform-win32 .title-bar:not(:has(> .title-bar-context)) {
 }
 
 .title-bar-context:not(:empty) ~ .session-tab-strip {
-  left: calc(
-    var(--session-tabs-left) + (100% - var(--session-tabs-left) - var(--session-tabs-right)) *
-      var(--session-tabs-header-share)
-  );
+  left: calc(100% - var(--session-tabs-right) - var(--session-tabs-width));
 }
 
 .title-bar-context:empty ~ .session-tab-strip {

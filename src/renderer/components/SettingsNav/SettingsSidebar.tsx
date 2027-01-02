@@ -17,6 +17,7 @@ import "./settings-nav.css";
 interface SettingsSidebarProps {
   activePageId: string | undefined;
   isMacPlatform: boolean;
+  imessageOffered: boolean;
   onSelectPage: (page: SettingsPage) => void;
   /** Opens a search result; `anchor` is the setting to scroll to. */
   onOpenResult: (target: SettingsTarget, anchor?: SettingsAnchor) => void;
@@ -26,13 +27,17 @@ interface SettingsSidebarProps {
 export const SettingsSidebar = memo(function SettingsSidebar({
   activePageId,
   isMacPlatform,
+  imessageOffered,
   onSelectPage,
   onOpenResult,
 }: SettingsSidebarProps) {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const items = useMemo(() => buildSettingsSearchItems(isMacPlatform), [isMacPlatform]);
+  const items = useMemo(
+    () => buildSettingsSearchItems(isMacPlatform, imessageOffered),
+    [isMacPlatform, imessageOffered],
+  );
   const deferredQuery = useDeferredValue(query);
   const results = useMemo(() => searchSettings(items, deferredQuery), [items, deferredQuery]);
   const searching = query.trim().length > 0;

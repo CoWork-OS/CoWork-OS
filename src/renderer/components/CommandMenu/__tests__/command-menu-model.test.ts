@@ -16,6 +16,7 @@ import {
   type CommandMenuActionSpec,
   type CommandMenuShortcutSpec,
 } from "../command-menu-model";
+import { themeSwitchAction, themeSwitchTitle } from "../theme-switch";
 import type { SettingsSearchItem } from "../../SettingsNav/settings-search";
 
 const actions: CommandMenuActionSpec[] = [
@@ -404,5 +405,18 @@ describe("files", () => {
     const only = buildCommandMenuSections({ ...base, scope: "files", query: "plan" });
     expect(only.map((section) => [section.id, section.label])).toEqual([["files", "Files"]]);
     expect(only[0].items).toHaveLength(2);
+  });
+});
+
+describe("the color mode command", () => {
+  it.each(["dark", "light", "theme"])("is found by %s in either mode", (query) => {
+    for (const shown of ["light", "dark"] as const) {
+      const action = themeSwitchAction(themeSwitchTitle(shown));
+      const [found] = buildActionItems([...actions, action], query);
+      expect(found).toMatchObject({
+        title: shown === "dark" ? "Switch to light mode" : "Switch to dark mode",
+        action: { type: "toggle-theme" },
+      });
+    }
   });
 });

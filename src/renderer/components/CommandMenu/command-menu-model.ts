@@ -35,6 +35,7 @@ export type CommandMenuAction =
   | { type: "show-shortcuts" }
   | { type: "next-attention-session" }
   | { type: "mark-all-read" }
+  | { type: "toggle-theme" }
   | { type: "meeting-recorder"; command: "start" | "stop" }
   /** An action on the session on screen, published by the session view. */
   | { type: "session-command"; id: string };

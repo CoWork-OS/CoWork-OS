@@ -1,5 +1,6 @@
 import type { SettingsAnchor } from "./reveal-setting";
 import { SETTINGS_SEARCH_INDEX } from "./settings-search-index";
+import { withOfferedTabs } from "./imessage-offer";
 import { SETTINGS_PAGES, findSettingsPage, type SettingsTarget } from "./settings-pages";
 
 /** Something the settings search can open: a page, a tab of a page, or one setting on it. */
@@ -17,23 +18,29 @@ export interface SettingsSearchItem {
 const SEPARATOR = " › ";
 
 /** Pages first, then their tabs, then single settings. */
-export function buildSettingsSearchItems(isMac: boolean): SettingsSearchItem[] {
-  const pages = SETTINGS_PAGES.map((page) => ({
+export function buildSettingsSearchItems(
+  isMac: boolean,
+  imessageOffered = isMac,
+): SettingsSearchItem[] {
+  const offered = SETTINGS_PAGES.map((page) => withOfferedTabs(page, imessageOffered));
+  const pages = offered.map((page) => ({
     id: `page:${page.id}`,
     title: page.label,
     path: page.group,
     terms: page.tabs.length === 1 ? page.tabs[0].terms : [],
     target: page.tabs[0].target,
   }));
-  const tabs = SETTINGS_PAGES.filter((page) => page.tabs.length > 1).flatMap((page) =>
-    page.tabs.map((tab) => ({
-      id: `tab:${page.id}:${tab.label}`,
-      title: tab.label,
-      path: page.label,
-      terms: tab.terms,
-      target: tab.target,
-    })),
-  );
+  const tabs = offered
+    .filter((page) => page.tabs.length > 1)
+    .flatMap((page) =>
+      page.tabs.map((tab) => ({
+        id: `tab:${page.id}:${tab.label}`,
+        title: tab.label,
+        path: page.label,
+        terms: tab.terms,
+        target: tab.target,
+      })),
+    );
   const settings = SETTINGS_SEARCH_INDEX.flatMap((entry) => {
     const place = findSettingsPage(entry.target);
     if (!place || (entry.macOnly && !isMac)) return [];

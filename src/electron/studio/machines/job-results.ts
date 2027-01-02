@@ -20,6 +20,17 @@ export interface JobResults {
   bytes: number;
   /** The biggest one, relative to the project's folder. */
   example: string;
+  /** Jobs that ran beside this one and can have written some of them. */
+  beside?: Array<{ name: string; seatId: string | null }>;
+}
+
+/** A job that left files unnamed, because others still ran, and when they were written. */
+export interface HeldBack {
+  name: string;
+  seatId: string | null;
+  /** Seconds on the machine's clock. */
+  from: number;
+  to: number;
 }
 
 /** What `told` keeps of a file: the same file is news again when it was written again. */
@@ -37,10 +48,14 @@ export async function resultsOnlyThere(
     frameFolders: ReadonlySet<string>;
     /** Files that an earlier notice named. Jobs at the same time share the folder. */
     told: ReadonlySet<string>;
+    /** How long ago the first of the jobs began that still run here. Later files can be theirs. */
+    othersStartedAgoSeconds?: number;
+    /** Jobs that ended before and left files to a later notice. */
+    heldBack: readonly HeldBack[];
     signal: AbortSignal;
   },
-): Promise<{ left: JobResults; keys: string[] } | null> {
-  const { root, signal, startedAgoSeconds, frameFolders, told } = input;
+): Promise<{ left?: JobResults; keys: string[]; held?: { from: number; to: number } }> {
+  const { root, signal, startedAgoSeconds, othersStartedAgoSeconds, frameFolders, told } = input;
   const place = { folder: input.folder, relativeTo: input.relativeTo, signal };
   const clock = await run(machine, remoteScript("date +%s"), {
     timeoutMs: CLOCK_TIMEOUT_MS,
@@ -49,6 +64,10 @@ export async function resultsOnlyThere(
   const now = Number(clock.stdout.trim());
   if (clock.exitCode !== 0 || !now) throw new Error(`${machine.name} did not tell its time.`);
   const since = now - startedAgoSeconds;
+  const shared = othersStartedAgoSeconds === undefined ? Infinity : now - othersStartedAgoSeconds;
+  // The clock gives whole seconds, so what was written just now can look a second newer.
+  const beside = new Set<HeldBack>();
+  let held = false;
   const found: JobResults = { files: 0, bytes: 0, example: "" };
   const keys: string[] = [];
   let biggest = -1;
@@ -65,6 +84,14 @@ export async function resultsOnlyThere(
     if (here?.isFile() && here.size === bytes && here.mtimeMs / 1000 >= modifiedSeconds(stamp)) {
       continue;
     }
+    const written = modifiedSeconds(stamp);
+    if (written >= shared) {
+      held = true;
+      continue;
+    }
+    for (const job of input.heldBack) {
+      if (written >= job.from && written <= job.to) beside.add(job);
+    }
     keys.push(keyOf(name, stamp));
     found.files += 1;
     found.bytes += bytes;
@@ -73,5 +100,10 @@ export async function resultsOnlyThere(
       found.example = name.slice(0, 200);
     }
   }
-  return found.files > 0 ? { left: found, keys } : null;
+  if (beside.size > 0) found.beside = [...beside].map(({ name, seatId }) => ({ name, seatId }));
+  return {
+    ...(found.files > 0 ? { left: found } : {}),
+    keys,
+    ...(held ? { held: { from: Math.max(since, shared), to: now + 1 } } : {}),
+  };
 }

@@ -96,6 +96,8 @@ export interface JobTrackerDeps {
   run: RemoteRunner;
   getMachine: (id: string) => GpuMachine | undefined;
   listMachines: () => GpuMachine[];
+  /** How many cards a job has that names none. */
+  cardsOf: (machine: GpuMachine) => number;
   rentalReturned: (job: StoredJob) => boolean;
   /** Removes keys and tokens from what a program printed. */
   redact: (text: string) => string;
@@ -187,6 +189,11 @@ export class JobTracker {
   /** Open and recent jobs, possible returns, and all jobs of machines in Settings. */
   known(): StoredJob[] {
     return [...this.records.values()].map((record) => this.current(record.job));
+  }
+
+  /** It ended, and the crew was not told yet. */
+  isUnannounced(id: string): boolean {
+    return this.unannounced.has(id);
   }
 
   async find(id: string): Promise<StoredJob | null> {
@@ -488,7 +495,7 @@ export class JobTracker {
     const wasSlower = record.slower !== undefined;
     record.slower = slowerThanBefore(listing.frames, {
       startedAgo: (now - job.startedAt) / 1000,
-      cards: job.gpus.length,
+      cards: job.gpus.length || this.deps.cardsOf(machine),
     });
     if (wasSlower !== (record.slower !== undefined) && !over) this.deps.onChange(record.job, true);
     // Looked at before `seen` moves on: a frame counts as written once two looks agree.

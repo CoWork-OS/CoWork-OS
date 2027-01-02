@@ -789,10 +789,87 @@ describe("following", () => {
     const named = ended.mock.calls.filter(([, results]) => results);
     expect(named).toHaveLength(1);
     const [told, left] = named[0];
-    expect(left).toEqual({ files: 3, bytes: 8, example: "cache/dust_0001.vdb" });
+    expect(left).toEqual({
+      files: 3,
+      bytes: 8,
+      example: "cache/dust_0001.vdb",
+      beside: [{ name: "render s1", seatId: null }],
+    });
     expect(jobEndNotice(told, left).body).toContain(
       '3 new files, such as "cache/dust_0001.vdb", are only on Box:',
     );
+  });
+
+  it("calls no render slower whose cards finish together when it names none of them", async () => {
+    runningRemote();
+    // All 8 cards: a burst every 240 s, and 3 frames of the next one.
+    for (let number = 1; number <= 67; number += 1) {
+      const age = 10 + 240 * (8 - Math.floor((number - 1) / 8));
+      box.write(`home/${WORK}/out/s1/${String(number).padStart(4, "0")}.exr`, "x", age);
+    }
+    const frames = { remoteDir: "out/s1", start: 1, end: 200 };
+    await open(stored({ gpus: [], frames, startedAt: Date.now() - 60 * MINUTE }));
+    await later(MINUTE);
+    expect((await job()).framesDone).toBe(67);
+    expect((await job()).slower).toBeUndefined();
+  });
+
+  it("leaves the files of a long job to its own agent while short ones end beside it", async () => {
+    const check = { id: "check", seatId: "seat-check", name: "check", frames: undefined };
+    const long = { id: "dust", seatId: "seat-dust", name: "dust", frames: undefined };
+    const ids = { check: "film1234-check-abcdef", dust: "film1234-dust-abcdef" };
+    remote(exit(0), ids.check);
+    const alive = { pid: String(process.pid) };
+    remote(alive, ids.dust);
+    box.write(`home/${WORK}/dust/0001.vdb`, "dust", 200);
+    // Written before the long job began, so it can only be the short one's.
+    box.write(`home/${WORK}/check/early.csv`, "1", 9 * 60);
+    await open(
+      stored({ ...check, remoteJobId: ids.check }),
+      stored({ ...long, remoteJobId: ids.dust, startedAt: Date.now() - 5 * MINUTE }),
+    );
+    await later(MINUTE);
+    expect(ended.mock.calls.map(([of, left]) => [of.id, left])).toEqual([
+      ["check", { files: 1, bytes: 1, example: "check/early.csv" }],
+    ]);
+
+    ended.mockClear();
+    box.write(`home/${WORK}/dust/0002.vdb`, "dust", 1);
+    remote(exit(0, 0), ids.dust);
+    await later(MINUTE);
+    expect(ended).toHaveBeenCalledTimes(1);
+    const [of, left] = ended.mock.calls[0];
+    expect(of.id).toBe("dust");
+    expect(left).toMatchObject({ files: 2, beside: [{ name: "check", seatId: "seat-check" }] });
+    const notice = jobEndNotice(of, left);
+    expect(notice.toSeatIds).toEqual(["seat-dust", "seat-check"]);
+    expect(notice.body).toContain('Some can be from "check", which ran at the same time.');
+  });
+
+  it("names the files of a short job later when the long one beside it is lost", async () => {
+    const ids = { check: "film1234-check-abcdef", dust: "film1234-dust-abcdef" };
+    remote(exit(0), ids.check);
+    remote({ pid: String(process.pid) }, ids.dust);
+    box.write(`home/${WORK}/check/late.csv`, "1", 200);
+    const check = { id: "check", seatId: "seat-check", name: "check", frames: undefined };
+    await open(
+      stored({ ...check, remoteJobId: ids.check }),
+      stored({ id: "dust", name: "dust", frames: undefined, remoteJobId: ids.dust }),
+    );
+    await later(MINUTE);
+    expect(ended.mock.calls.map((call) => call.length)).toEqual([1]);
+    ended.mockClear();
+    const { tracker } = service as unknown as {
+      tracker: { patch: (id: string, change: Partial<StoredJob>) => Promise<unknown> };
+    };
+    await tracker.patch("dust", { state: "lost", endedAt: Date.now() + ahead });
+    await later(MINUTE);
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(ended.mock.calls[0][1]).toMatchObject({
+      files: 1,
+      example: "check/late.csv",
+      beside: [{ name: "check", seatId: "seat-check" }],
+    });
   });
 
   it("tells of an end again after a restart when that did not work", async () => {
@@ -854,7 +931,7 @@ describe("following", () => {
       box.write(`home/${WORK}/out/s1/${String(number).padStart(4, "0")}.exr`, "frame", age);
     for (let i = 0; i < 12; i++) draw(i + 1, 400 + (11 - i) * 15);
     for (let i = 0; i < 5; i++) draw(13 + i, (4 - i) * 80);
-    await open(stored({ frames: wide }));
+    await open(stored({ frames: wide, gpus: [0] }));
     expect((await job()).slower?.now).toBeCloseTo(80, 0);
     expect((await job()).slower?.before).toBeCloseTo(15, 0);
     expect(service.alerts()).toContainEqual(

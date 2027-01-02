@@ -71,11 +71,12 @@ export function handoverId(
 /** A receipt write can fail after the channel insert. Use the same id on retry,
  * but keep a later correction (for example lost to finished) as its own event. */
 export function jobEndNotice(job: StudioJob, left?: JobResults): Parameters<CrewPort["system"]>[0] {
+  const seats = [job, ...(left?.beside ?? [])].flatMap(({ seatId }) => seatId ?? []);
   return {
     eventId: stableId(JSON.stringify(["job-ended", job.filmId, job.id, job.state])),
     filmId: job.filmId,
     body: describeEndedJob(job) + (left ? ` ${describeResults(job, left)}` : ""),
-    ...(job.seatId ? { toSeatIds: [job.seatId] } : {}),
+    ...(seats.length > 0 ? { toSeatIds: [...new Set(seats)] } : {}),
     ...(job.shotId ? { shotId: job.shotId } : {}),
     forDirector: job.state !== "finished" && job.state !== "stopped",
   };
@@ -100,8 +101,13 @@ function describeEndedJob(job: StudioJob): string {
   }
 }
 
+const MAX_NAMED_JOBS = 3;
+
 /** The name comes from a program, so it stays on one line. */
-function describeResults(job: StudioJob, { files, bytes, example }: JobResults): string {
+function describeResults(
+  job: StudioJob,
+  { files, bytes, example, beside = [] }: JobResults,
+): string {
   const mib = bytes / 1024 ** 2;
   const size =
     mib >= 1024 ? `${(mib / 1024).toFixed(1)} GiB` : mib >= 1 ? `${Math.round(mib)} MiB` : "";
@@ -110,7 +116,13 @@ function describeResults(job: StudioJob, { files, bytes, example }: JobResults):
     files === 1
       ? `The new file ${name}${size && ` (${size})`} is`
       : `${files} new files${size && ` (${size})`}, such as ${name}, are`;
-  return `${what} only on ${job.machineName}: just the numbered pictures of a render's folder are copied back.`;
+  const names = [...new Set(beside.map((other) => `"${oneLine(other.name, 60)}"`))];
+  const others = [
+    ...names.slice(0, MAX_NAMED_JOBS),
+    ...(names.length > MAX_NAMED_JOBS ? [`${names.length - MAX_NAMED_JOBS} more`] : []),
+  ].join(", ");
+  const mixed = others && ` Some can be from ${others}, which ran at the same time.`;
+  return `${what} only on ${job.machineName}: just the numbered pictures of a render's folder are copied back.${mixed}`;
 }
 
 /** Sent to several agents at once, so it says how they avoid doing the same work twice. */

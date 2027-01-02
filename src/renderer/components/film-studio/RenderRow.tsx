@@ -28,6 +28,7 @@ import {
   formatPrice,
   jobFrameTotal,
   neverStarted,
+  SLOWER_JOB,
 } from "./machine-model";
 import {
   AgentName,
@@ -90,7 +91,7 @@ export const RenderRow = memo(function RenderRow({
   // A short render is over before the usual clock moves.
   const now = useStudioNow(isJobRunning(job) ? 1_000 : undefined);
   const total = jobFrameTotal(job);
-  const state = JOB_STATE[job.state];
+  const state = job.slower ? SLOWER_JOB : JOB_STATE[job.state];
   const sync = describeSync(job, machineGone);
   const seconds = ((job.endedAt ?? now) - job.startedAt) / 1_000;
   const count =
@@ -214,6 +215,13 @@ function RenderDetail({ seat, ...rest }: DetailProps) {
         {job.stalled && running && (
           <p className="fs-quiet">
             It still runs, but no new frame came for much longer than usual. The log may say why.
+          </p>
+        )}
+        {job.slower && (
+          <p className="fs-quiet">
+            A frame takes about {Math.round(job.slower.now)} s now. Before it was{" "}
+            {Math.max(1, Math.round(job.slower.before))} s. Other work on the same machine can be
+            the reason.
           </p>
         )}
         <dl className="fs-facts">

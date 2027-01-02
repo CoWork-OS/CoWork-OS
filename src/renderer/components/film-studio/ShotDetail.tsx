@@ -28,6 +28,7 @@ import {
   type StudioShotProgress,
 } from "../../../shared/studio";
 import type { StudioActions } from "../../state/film-studio-store";
+import { SLOWER_JOB } from "./machine-model";
 import { useThrottledValue } from "../../hooks/useThrottledValue";
 import { formatCount } from "../../utils/plural";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -230,8 +231,10 @@ export function ShotDetail({ page, shot, shots, onRender, onRemoved }: ShotDetai
                     : ""}{" "}
                   <RelativeTime at={job.endedAt ?? job.startedAt} />
                 </span>
-                <Chip tone={job.stalled ? "warning" : JOB_STATE[job.state].tone}>
-                  {job.stalled ? "No new frames" : JOB_STATE[job.state].label}
+                <Chip tone={job.stalled || job.slower ? "warning" : JOB_STATE[job.state].tone}>
+                  {job.stalled
+                    ? "No new frames"
+                    : (job.slower ? SLOWER_JOB : JOB_STATE[job.state]).label}
                 </Chip>
               </li>
             ))}

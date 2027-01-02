@@ -3,6 +3,7 @@ import {
   clearEmptyFrames,
   listRemoteFrames,
   secondsPerFrame,
+  slowerThanBefore,
   selectFrames,
 } from "../remote-frames";
 import { readRemoteStat } from "../remote-stat";
@@ -197,5 +198,44 @@ describe("frames on a machine", () => {
       box.exists(`home/cowork/film/out/s 1/${name}.exr`),
     );
     expect(left).toEqual(["0002", "0003", "0004"]);
+  });
+});
+
+describe("a job that became slower", () => {
+  /** Frames that took this many seconds each, the newest one last, and the newest just finished. */
+  const drawn = (...seconds: number[]) => {
+    let age = 0;
+    return [...seconds].reverse().map((took) => {
+      const frame = { age };
+      age += took;
+      return frame;
+    });
+  };
+  const steady = Array<number>(12).fill(21);
+  const job = { startedAgo: 1e6, cards: 1 };
+
+  it("sees the pace of the Mars flame: 21 s a frame, then 80 to 190 s", () => {
+    const found = slowerThanBefore(drawn(...steady, 80, 120, 190, 150, 90), job);
+    expect(found?.before).toBe(21);
+    expect(found?.now).toBeGreaterThan(100);
+    // It stays slow: most of its frames are slow ones by now.
+    expect(slowerThanBefore(drawn(...steady, ...Array<number>(60).fill(100)), job)).toEqual({
+      before: 21,
+      now: 100,
+    });
+  });
+
+  it("says nothing of a steady job, one slow frame, short frames or too few of them", () => {
+    expect(slowerThanBefore(drawn(...steady, 25, 30, 28, 24), job)).toBeUndefined();
+    expect(slowerThanBefore(drawn(...steady, 90), job)).toBeUndefined();
+    expect(slowerThanBefore(drawn(...steady.map(() => 1), 5, 5, 5, 5), job)).toBeUndefined();
+    expect(slowerThanBefore(drawn(21, 21, 21, 100, 100, 100), job)).toBeUndefined();
+  });
+
+  it("does not take the bursts of several cards or an earlier run for a change", () => {
+    const bursts = Array.from({ length: 12 }, () => [84, 0, 0, 0]).flat();
+    expect(slowerThanBefore(drawn(...bursts), { startedAgo: 1e6, cards: 4 })).toBeUndefined();
+    const fastRunBefore = drawn(...steady, ...Array<number>(8).fill(100));
+    expect(slowerThanBefore(fastRunBefore, { startedAgo: 790, cards: 1 })).toBeUndefined();
   });
 });

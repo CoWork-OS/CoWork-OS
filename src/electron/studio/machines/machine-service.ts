@@ -525,6 +525,7 @@ export class MachineService implements MachinePort, StudioPart {
     const { hourlyUsd, bringBack, keptHere: _kept, ...job } = stored;
     const { base, settings, rentalOfMachine } = this.deps;
     const seconds = ((job.endedAt ?? base.now()) - job.startedAt) / 1000;
+    const slower = this.tracker.slower(job.id);
     const costUsd = neverRan(stored) ? undefined : estimateGpuCostUsd({ hourlyUsd }, seconds);
     return {
       ...job,
@@ -534,6 +535,7 @@ export class MachineService implements MachinePort, StudioPart {
         rentalOfMachine?.(job.machineId)?.name ??
         "A machine no longer in Settings",
       ...(costUsd === undefined ? {} : { costUsd }),
+      ...(slower ? { slower } : {}),
       ...(this.tracker.goesOn(job.id)
         ? {
             lastLine: `The command is over, but new frames still appear: ${job.framesDone ?? 0} of ${frameTotal(stored)}.`,

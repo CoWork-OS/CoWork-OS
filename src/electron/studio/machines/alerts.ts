@@ -129,6 +129,16 @@ export function buildAlerts(
         at: job.startedAt,
         ...about,
       });
+    } else if (job.slower) {
+      alerts.push({
+        id: `job_slower:${job.id}`,
+        level: "warning",
+        kind: "job_slower",
+        title: `${job.name} draws much slower than before`,
+        detail: `A frame now takes about ${Math.round(job.slower.now)} s on ${job.machineName}, before ${Math.max(1, Math.round(job.slower.before))} s. Other work on the same machine can be the reason.`,
+        at: job.startedAt,
+        ...about,
+      });
     }
   }
   return alerts;

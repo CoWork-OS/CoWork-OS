@@ -96,6 +96,9 @@ export function jobsInOrder(jobs: readonly StudioJob[]): StudioJob[] {
   });
 }
 
+/** The chip of a running job that draws much slower than it did. */
+export const SLOWER_JOB = { label: "Slower than before", tone: "warning" } as const;
+
 /** Failed or stopped before its command ran, for example while its files were being sent. */
 export function neverStarted(job: Pick<StudioJob, "state" | "exitCode" | "framesDone">): boolean {
   return (
@@ -578,6 +581,7 @@ export function alertAction(
       return open && { kind: "plan", rentalId: open.id };
     case "job_failed":
     case "job_stalled":
+    case "job_slower":
       return alert.jobId ? { kind: "render", jobId: alert.jobId } : null;
     case "machine_unreachable":
       return alert.machineId

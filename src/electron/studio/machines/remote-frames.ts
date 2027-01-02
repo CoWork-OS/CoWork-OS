@@ -214,6 +214,33 @@ export function secondsPerFrame(frames: readonly RemoteFrame[]): number | undefi
   return (ages[ages.length - 1] - ages[0]) / (ages.length - 1);
 }
 
+const SLOWER_TIMES = 3;
+/** Below this, a slower frame costs nobody anything. */
+const SLOWER_SECONDS = 10;
+
+/**
+ * The pace now beside the best one this job kept up, when it became much slower. Both are means
+ * over several frames, because cards that work side by side finish theirs in bursts.
+ */
+export function slowerThanBefore(
+  frames: readonly Pick<RemoteFrame, "age">[],
+  job: { startedAgo: number; cards: number },
+): { before: number; now: number } | undefined {
+  const span = Math.max(4, 2 * job.cards);
+  const ages = frames
+    .map((frame) => frame.age)
+    .filter((age) => age < job.startedAgo)
+    .sort((a, b) => a - b);
+  if (ages.length < 2 * span + 1) return undefined;
+  const pace = (from: number) => (ages[from + span] - ages[from]) / span;
+  const now = pace(0);
+  let before = Infinity;
+  for (let from = span; from + span < ages.length; from += 1) before = Math.min(before, pace(from));
+  return now >= SLOWER_TIMES * before && now - before >= SLOWER_SECONDS
+    ? { before, now }
+    : undefined;
+}
+
 // Only files that are still empty and that nobody touched for a minute.
 const CLEAR_SCRIPT = `
 cd "$base/$1/$2" 2>/dev/null || exit 0

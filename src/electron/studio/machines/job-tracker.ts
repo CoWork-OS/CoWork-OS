@@ -9,7 +9,12 @@
 import { createHash } from "crypto";
 import * as path from "path";
 import { gpuJobName, type GpuMachine } from "../../../shared/gpu-machines";
-import { STUDIO_LIMITS, type StudioProject, type StudioJobState } from "../../../shared/studio";
+import {
+  STUDIO_LIMITS,
+  type StudioJob,
+  type StudioProject,
+  type StudioJobState,
+} from "../../../shared/studio";
 import { readJobStatus, workFolderFor, type GpuJobStatus } from "../../gpu-machines/remote";
 import { type RemoteRunner } from "../../gpu-machines/ssh";
 import { createLogger } from "../../utils/logger";
@@ -19,6 +24,7 @@ import { HashLedger } from "./hash-ledger";
 import {
   listRemoteFrames,
   secondsPerFrame,
+  slowerThanBefore,
   spanOf,
   type RemoteFrame,
   type RemoteFrames,
@@ -72,6 +78,8 @@ interface JobRecord {
   frames?: RemoteFrames;
   /** The command is over, but workers it left behind still add frames. */
   goesOn: boolean;
+  /** Much slower than it was. Worked out from the frames again after a restart. */
+  slower?: StudioJob["slower"];
   /** All frames that count are older than the job. Absent until the first look. */
   drewNothing?: boolean;
   /** The frames the last complete copy was made from. */
@@ -202,6 +210,11 @@ export class JobTracker {
 
   goesOn(id: string): boolean {
     return this.records.get(id)?.goesOn ?? false;
+  }
+
+  slower(id: string): StudioJob["slower"] {
+    const record = this.records.get(id);
+    return record?.job.state === "running" && !record.job.stalled ? record.slower : undefined;
   }
 
   frames(id: string): RemoteFrames | undefined {
@@ -472,6 +485,12 @@ export class JobTracker {
         Boolean(job.stalled) !== stalled,
       );
     }
+    const wasSlower = record.slower !== undefined;
+    record.slower = slowerThanBefore(listing.frames, {
+      startedAgo: (now - job.startedAt) / 1000,
+      cards: job.gpus.length,
+    });
+    if (wasSlower !== (record.slower !== undefined) && !over) this.deps.onChange(record.job, true);
     // Looked at before `seen` moves on: a frame counts as written once two looks agree.
     const atRest = over && isQuiet(listing, job);
     const files = [...listing.frames, ...listing.beside];

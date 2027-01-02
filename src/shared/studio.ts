@@ -551,6 +551,8 @@ export interface StudioJob {
   costUsd?: number;
   framesDone?: number;
   newestFrame?: number;
+  /** It draws much slower than it did before: seconds per frame then and now. */
+  slower?: { before: number; now: number };
   /** The machine still draws it, but no new frame came for much longer than usual. */
   stalled?: boolean;
   /** Finished frames are brought back by themselves. False: only when the person asks for them. */
@@ -818,6 +820,7 @@ export interface StudioAlert {
     | "rental_failed"
     | "job_failed"
     | "job_stalled"
+    | "job_slower"
     | "safe_to_end"
     | "machine_unreachable";
   title: string;

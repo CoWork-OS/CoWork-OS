@@ -197,13 +197,13 @@ describe("MCPRegistryManager install defaults", () => {
     expect(config.command).toBeUndefined();
   });
 
-  it("installs a hosted server that needs no sign-in without auth", async () => {
-    const config = await MCPRegistryManager.installServer("deepwiki");
+  it.each([
+    ["deepwiki", "https://mcp.deepwiki.com/mcp"],
+    ["signalbeam-sitelens", "https://signalbeam.dev/mcp"],
+  ])("installs %s without sign-in or custom approval defaults", async (id, url) => {
+    const config = await MCPRegistryManager.installServer(id);
 
-    expect(config).toMatchObject({
-      transport: "streamable-http",
-      url: "https://mcp.deepwiki.com/mcp",
-    });
+    expect(config).toMatchObject({ transport: "streamable-http", url });
     expect(config.auth).toBeUndefined();
     expect(config.defaultToolsApprovalMode).toBeUndefined();
   });
@@ -306,8 +306,8 @@ describe("MCPRegistryManager install defaults", () => {
     const registry = await MCPRegistryManager.fetchRegistry();
     const hosted = registry.servers.filter((server) => server.remoteAuth);
 
-    expect(hosted).toHaveLength(52);
-    expect(new Set(hosted.map((server) => server.id)).size).toBe(52);
+    expect(hosted).toHaveLength(53);
+    expect(new Set(hosted.map((server) => server.id)).size).toBe(53);
     for (const server of hosted) {
       expect(server.transport).toBe("streamable-http");
       expect(server[REGISTRY_ENTRY_PROVENANCE as keyof typeof server]).toBe("bundled");

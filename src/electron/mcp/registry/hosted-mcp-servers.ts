@@ -722,6 +722,23 @@ export const HOSTED_MCP_SERVERS: MCPRegistryEntry[] = [
     verified: true,
   },
   {
+    id: "signalbeam-sitelens",
+    name: "SignalBeam SiteLens",
+    description:
+      "Check your public website's technology, company links, SPF and DMARC records. No sign-in.",
+    version: "1.0.0",
+    author: "SignalBeam",
+    homepage: "https://signalbeam.dev/docs#mcp",
+    installMethod: "manual",
+    transport: "streamable-http",
+    defaultUrl: "https://signalbeam.dev/mcp",
+    remoteAuth: "none",
+    tools: [],
+    tags: ["sitelens", "website", "dns", "spf", "dmarc", "streamable-http"],
+    category: "devtools",
+    verified: false,
+  },
+  {
     id: "strava",
     name: "Strava",
     description:

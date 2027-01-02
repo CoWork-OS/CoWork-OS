@@ -474,12 +474,13 @@ export class MachineService implements MachinePort, StudioPart {
   }
 
   private jobView(stored: StoredJob): StudioJob {
-    const { hourlyUsd, bringBack: _bring, keptHere: _kept, ...job } = stored;
+    const { hourlyUsd, bringBack, keptHere: _kept, ...job } = stored;
     const { base, settings, rentalOfMachine } = this.deps;
     const seconds = ((job.endedAt ?? base.now()) - job.startedAt) / 1000;
     const costUsd = neverRan(stored) ? undefined : estimateGpuCostUsd({ hourlyUsd }, seconds);
     return {
       ...job,
+      bringsBack: bringBack,
       machineName:
         settings.get(job.machineId)?.name ??
         rentalOfMachine?.(job.machineId)?.name ??

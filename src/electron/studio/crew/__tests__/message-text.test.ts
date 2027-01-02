@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { StudioJob } from "../../../../shared/studio";
 import { jobEndNotice } from "../message-text";
-import { jobFramesText } from "../status-text";
+import { jobFramesText, jobText } from "../status-text";
 
 const job = (change: Partial<StudioJob>) =>
   ({
@@ -30,5 +30,26 @@ describe("the frames of a job that is over", () => {
     expect(jobEndNotice(job({ framesDone: 0 })).body).toContain("0 of 126 frames are done.");
     expect(jobEndNotice(job({ state: "failed" })).body).toContain("3 of 126 frames are done.");
     expect(jobFramesText(job({ state: "running" }))).toBe("3/126 frames");
+  });
+});
+
+describe("frames that are not on the director's computer", () => {
+  const sync = { state: "none" as const, same: 0, total: 126, conflicts: [] };
+  const text = (change: Partial<StudioJob>) =>
+    jobText(job({ sync, startedAt: 1, ...change }), new Map(), { log: "" });
+
+  it("says that they come by themselves, so that no agent starts another job for them", () => {
+    const running = text({ state: "running", bringsBack: true });
+    expect(running).toContain("copies finished frames there by itself");
+    expect(running).toContain("Don't start another job for that.");
+    expect(running).not.toContain("not copied back");
+    expect(text({ state: "running", bringsBack: true, framesDone: 0 })).toContain(
+      "None is finished yet.",
+    );
+    expect(text({ endedAt: 2, bringsBack: true, framesDone: 0 })).toContain("no finished frame");
+  });
+
+  it("says when nobody asked for them", () => {
+    expect(text({ bringsBack: false })).toContain("does not copy them back by itself");
   });
 });

@@ -99,4 +99,17 @@ describe("Automatio tools", () => {
       null,
     );
   });
+
+  it("asks before starting a job, and not for a look at one", () => {
+    for (const tool of ["publish_website", "browse_web", "run_task"])
+      expect(asks(AUTOMATIO_COST_POLICY, tool), tool).toBe(true);
+    for (const tool of [
+      "get_website_job",
+      "list_website_jobs",
+      "get_browse_job",
+      "get_task",
+      "list_tasks",
+    ])
+      expect(pendingCharge(AUTOMATIO_COST_POLICY, "task", "server", tool), tool).toBeNull();
+  });
 });

@@ -13,14 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A 1Password reference can be pasted with its quotes.** 1Password copies `"op://vault/item/field"` with quotes around it, and every key field rejected that.
-- **Search finds what you dictate.** Dictation ends a phrase with a full stop, so "Acme." found nothing in the sidebar, the command menu and the folder list.
-- **Number fields take Persian and Arabic digits**, so you don't have to change the keyboard.
+- **Arabic, Hebrew, Persian and Urdu read from right to left** in answers, messages, lists, quotes, tables, Markdown files and session titles, and while you write. Code and file paths stay left to right, and so does an English sentence that only quotes one of these languages. Before, everything was laid out from the left, with the punctuation on the wrong side.
 - **Remote connectors can be added by their address alone.** Under **Remote (OAuth)**, a client ID is needed only if the provider gave you one. CoWork OS registers itself with the server, and it can now also sign in to servers that don't register apps but read an app's public description.
 - **The image viewer stops at the first and last image** of a set. Before, the arrows and the left and right keys went round to the other end. The arrow with nothing on its side is now dimmed.
 - **Repositories cloned through an SSH alias** are recognized as GitHub or GitLab. If you keep two accounts apart with a `Host` in your SSH config, such as `git@github-work:acme/widgets.git`, the project now appears in **Work**, and a pull request finds its checkout. Before, only names such as `github.com-work` worked, and only in **Work**.
 - **A message you send is shown.** If you had scrolled up in a long session, the view stayed there after sending, and you saw neither your message nor the answer. Now it goes to the end and follows the answer. A message that waits for the running turn leaves you where you are, and so does a message that couldn't be sent.
 - **Automated Tasks Model** under **Settings > AI & Models > Profile-Based Routing** was saved but had no effect. Scheduled, heartbeat and other automated tasks now use it, unless the task or its agent has its own model. If you chose one earlier, those tasks start using it.
+- **A 1Password reference can be pasted with its quotes.** 1Password copies `"op://vault/item/field"` with quotes around it, and every key field rejected that.
+- **Search finds what you dictate.** Dictation ends a phrase with a full stop, so "Acme." found nothing in the sidebar, the command menu and the folder list.
+- **Number fields take Persian and Arabic digits**, so you don't have to change the keyboard.
 - **Profile-Based Routing** under **Settings > AI & Models** now does what it says: the strong model plans and verifies, the cheap model carries out the steps. Before, tasks used the selected model for everything. Nothing changes while both are the same model, or for a session, task or agent with its own model. If you turned it on earlier with two different models, your sessions start using both, and the model menu shows them.
 
 ## [0.5.71]

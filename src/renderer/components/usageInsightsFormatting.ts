@@ -2,6 +2,16 @@ export function formatUsageCount(count: number): string {
   return `${count}×`;
 }
 
+/** Percent of the finished tasks that were completed, or null while none has finished. */
+export function taskSuccessRate(tasks: {
+  completed: number;
+  failed: number;
+  cancelled: number;
+}): number | null {
+  const finished = tasks.completed + tasks.failed + tasks.cancelled;
+  return finished > 0 ? Math.round((tasks.completed / finished) * 100) : null;
+}
+
 export function formatUsageTokens(n: number): string {
   if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)}B`;
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;

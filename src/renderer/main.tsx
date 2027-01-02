@@ -9,6 +9,7 @@ import "./styles/index.css";
 import "./styles/browser-workbench.css";
 import "./components/right-panel.css";
 import "./styles/calm-theme.css";
+import "./styles/text-direction.css";
 import "./styles/color-themes.css";
 
 acceptLocalDigits(document);

@@ -193,6 +193,15 @@ html.platform-darwin:not(.platform-native-frame)
   background: rgba(64, 64, 70, 0.85);
 }
 
+/* No more images on this side. */
+.image-lightbox-step[aria-disabled="true"],
+.image-lightbox-step[aria-disabled="true"]:hover {
+  background: rgba(32, 32, 36, 0.72);
+  color: rgba(255, 255, 255, 0.82);
+  opacity: 0.35;
+  cursor: default;
+}
+
 .image-lightbox-step.is-previous {
   left: 18px;
 }

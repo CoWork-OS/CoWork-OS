@@ -37,10 +37,10 @@ describe("ImageLightbox", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("goes round a set of images in both directions", () => {
+  it("stops at the first and last image of a set", () => {
     expect(stepGalleryIndex(0, 6, 1)).toBe(1);
-    expect(stepGalleryIndex(5, 6, 1)).toBe(0);
-    expect(stepGalleryIndex(0, 6, -1)).toBe(5);
+    expect(stepGalleryIndex(5, 6, 1)).toBeNull();
+    expect(stepGalleryIndex(0, 6, -1)).toBeNull();
     expect(stepGalleryIndex(3, 6, -1)).toBe(2);
   });
 
@@ -66,6 +66,28 @@ describe("ImageLightbox", () => {
     expect(set).toContain('aria-label="Previous image"');
     expect(set).toContain('aria-label="Next image"');
     expect(render(1)).not.toContain('aria-label="Next image"');
+  });
+
+  it("turns off the step button that has no image on its side", () => {
+    const disabledButtons = (index: number) => {
+      vi.stubGlobal("document", { body: {} });
+      try {
+        renderToStaticMarkup(
+          createElement(ImageLightbox, {
+            src: "data:image/png;base64,",
+            gallery: { index, count: 3, onSelect: vi.fn() },
+            onClose: vi.fn(),
+          }),
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      const html = renderToStaticMarkup(portalContent!);
+      return [...html.matchAll(/aria-label="(\w+ image)" aria-disabled="true"/g)].map((m) => m[1]);
+    };
+    expect(disabledButtons(0)).toEqual(["Previous image"]);
+    expect(disabledButtons(1)).toEqual([]);
+    expect(disabledButtons(2)).toEqual(["Next image"]);
   });
 
   it("wraps Tab focus between the first and last controls", () => {

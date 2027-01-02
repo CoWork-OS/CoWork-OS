@@ -4,6 +4,7 @@ import { parseSessionHref } from "../utils/session-links";
 import { remarkOrdinalSentences } from "../utils/remark-ordinal-sentences";
 import remarkBreaks from "remark-breaks";
 import { remarkGfm } from "../utils/remark-gfm";
+import { rehypeTextDirection } from "../utils/rehype-text-direction";
 import { remarkPathTargets } from "../utils/remark-path-targets";
 
 type MarkdownRendererProps = {
@@ -13,6 +14,7 @@ type MarkdownRendererProps = {
 };
 
 const gfmPlugins = [remarkGfm, remarkPathTargets, remarkOrdinalSentences];
+const htmlPlugins = [rehypeTextDirection];
 const gfmBreaksPlugins = [remarkGfm, remarkPathTargets, remarkBreaks, remarkOrdinalSentences];
 
 /** A name with an extension, then only numbers. A web address with a port isn't one. */
@@ -48,6 +50,7 @@ export function MarkdownRenderer({
   return (
     <ReactMarkdown
       remarkPlugins={withBreaks ? gfmBreaksPlugins : gfmPlugins}
+      rehypePlugins={htmlPlugins}
       components={components}
       urlTransform={transformMarkdownUrl}
     >

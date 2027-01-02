@@ -546,6 +546,7 @@ describe("MCP OAuth", () => {
       authorizationUrl: `${base}/as/authorize`,
       tokenUrl: `${base}/as/token`,
       issuer: `${base}/as`,
+      authorizationServer: `${base}/as`,
       resource: `${base}/mcp`,
     });
   });

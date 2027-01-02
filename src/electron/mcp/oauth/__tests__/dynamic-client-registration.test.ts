@@ -298,7 +298,7 @@ describe("MCP OAuth dynamic client registration", () => {
       prepareDynamicClient(registryAuth("http://127.0.0.1:18768/oauth/callback"), `${base}/mcp`, {
         fetchImpl: nativeFetch,
       }),
-    ).rejects.toThrow(/no client registration endpoint/);
+    ).rejects.toThrow(/does not let apps register themselves/);
   });
 
   it("refuses metadata that points an endpoint at plain http off this machine", async () => {

@@ -1183,6 +1183,12 @@ export function MCPSettings({
                             value={remote.url}
                             onChange={(e) => updateRemote({ url: e.target.value })}
                           />
+                          {remote.grant === "authorization_code" && (
+                            <p className="settings-hint">
+                              Often this is all you need: CoWork OS finds the sign-in page itself.
+                              Fill in the rest only if the provider gave you a client ID.
+                            </p>
+                          )}
                         </div>
                         <div className="settings-field">
                           <label>Authorization URL</label>
@@ -1250,7 +1256,11 @@ export function MCPSettings({
                       </select>
                     </div>
                     <div className="settings-field">
-                      <label>Client ID</label>
+                      <label>
+                        {remote.kind === "custom" && remote.grant === "authorization_code"
+                          ? "Client ID (optional)"
+                          : "Client ID"}
+                      </label>
                       <input
                         type="text"
                         className="settings-input"
@@ -1604,7 +1614,7 @@ export function MCPSettings({
                             </button>
                           )}
 
-                        {/* Registry servers register their own client, so there is nothing to edit. */}
+                        {/* A server that finds its own client has nothing to edit. */}
                         {config?.auth?.oauth &&
                           !config.auth.oauth.dynamicClientRegistration &&
                           !isBrowserHost && (

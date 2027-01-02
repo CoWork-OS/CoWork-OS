@@ -94,11 +94,17 @@ export function remoteOAuthFormFromServer(server: RemoteOAuthServerDisplay): {
   };
 }
 
+/** Without a client ID the app finds the server's sign-in and its own client by itself. */
+export function findsOwnClient(form: RemoteOAuthForm): boolean {
+  return form.kind === "custom" && form.grant === "authorization_code" && !form.clientId.trim();
+}
+
 /** The form can be submitted; an edit may leave a stored private key blank. */
 export function remoteOAuthFormReady(
   form: RemoteOAuthForm,
   stored: StoredRemoteSecrets = { clientSecret: false, privateKey: false },
 ): boolean {
+  if (findsOwnClient(form)) return Boolean(form.name.trim() && form.url.trim());
   return (
     Boolean(form.name.trim() && form.clientId.trim()) &&
     (form.kind === "workday"
@@ -120,11 +126,11 @@ export function remoteOAuthRequest(form: RemoteOAuthForm): RemoteOAuthServerRequ
       ? { region: form.region.trim(), tenant: form.tenant.trim() }
       : {
           url: form.url.trim(),
-          tokenUrl: form.tokenUrl.trim(),
+          tokenUrl: optional(form.tokenUrl),
           authorizationUrl: optional(form.authorizationUrl),
         }),
     grant: form.grant,
-    clientId: form.clientId.trim(),
+    clientId: optional(form.clientId),
     clientSecret: optional(form.clientSecret),
     redirectUri: optional(form.redirectUri),
     scopes: form.scopes.trim() ? form.scopes.trim().split(/\s+/) : undefined,

@@ -15,6 +15,13 @@ import { createHash, createPrivateKey, randomBytes, randomUUID, sign } from "nod
 import * as http from "node:http";
 import * as https from "node:https";
 import type { MCPAuthConfig, MCPOAuthSettings } from "../types";
+import {
+  answeredByAnother,
+  CLIENT_DOCUMENT_REDIRECT_URIS,
+  CLIENT_DOCUMENT_URL,
+  isIssuerOf,
+  type ExpectedIssuer,
+} from "./client-document";
 import { createLoopbackTlsCredentials } from "./loopback-tls";
 
 type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -395,6 +402,7 @@ async function listenForCallback(
   state: string,
   timeoutMs: number,
   signal?: AbortSignal,
+  expectedIssuer?: ExpectedIssuer,
 ): Promise<LoopbackCallback> {
   const port = Number(redirect.port);
   // Take the port over from CoWork's own earlier sign-in, if any. Re-check after
@@ -437,8 +445,9 @@ async function listenForCallback(
       res.end(page("This sign-in link does not match the current request."));
       return;
     }
+    const stranger = answeredByAnother(url.searchParams, expectedIssuer);
     const error = url.searchParams.get("error");
-    const received = url.searchParams.get("code");
+    const received = stranger ? null : url.searchParams.get("code");
     res.writeHead(error || !received ? 400 : 200, {
       "Content-Type": "text/html",
       "Cache-Control": "no-store",
@@ -450,7 +459,9 @@ async function listenForCallback(
           : "Authorization complete. You can close this window and return to CoWork OS.",
       ),
     );
-    if (error || !received)
+    if (stranger)
+      fail(new Error("Sign-in stopped: the answer did not come from this server's own provider"));
+    else if (error || !received)
       fail(new Error(`Authorization failed: ${sanitize(error || "no code returned")}`));
     else {
       settled = true;
@@ -536,6 +547,7 @@ export async function authorizeCodeFlow<T>(options: {
   exchange: (code: string, verifier: string | undefined, signal?: AbortSignal) => Promise<T>;
   timeoutMs?: number;
   signal?: AbortSignal;
+  expectedIssuer?: ExpectedIssuer;
 }): Promise<T> {
   const redirect = parseLoopbackRedirect(options.request.redirectUri);
   const state = base64Url(randomBytes(24));
@@ -549,6 +561,7 @@ export async function authorizeCodeFlow<T>(options: {
     state,
     options.timeoutMs ?? 5 * 60_000,
     options.signal,
+    options.expectedIssuer,
   );
   try {
     // Opening the browser can hang (shell.openExternal may never settle), so the
@@ -595,6 +608,7 @@ export async function authorizeWithPkce(
     openUrl: options.openUrl,
     timeoutMs: options.timeoutMs,
     signal: options.signal,
+    expectedIssuer: oauth.expectedIssuer,
     exchange: (code, verifier, signal) =>
       tokenRequest(
         auth,
@@ -655,6 +669,12 @@ export interface DiscoveredOAuth {
   issuer?: string;
   /** RFC 7591 dynamic client registration endpoint, when the server offers one. */
   registrationUrl?: string;
+  /** The server reads the client's own public document (see client-document.ts). */
+  readsClientDocument?: boolean;
+  /** Where the metadata was read for; `issuer` is what it says about itself. */
+  authorizationServer?: string;
+  /** The server always names itself in its answers (RFC 9207). */
+  namesIssuer?: boolean;
   /** token_endpoint_auth_methods_supported, when the server lists them. */
   tokenAuthMethods?: string[];
 }
@@ -800,6 +820,13 @@ export async function discoverOAuthMetadata(
     issuer: str(serverMetadata?.issuer),
     resource: str(resourceMetadata?.resource),
     registrationUrl: str(serverMetadata?.registration_endpoint),
+    authorizationServer: issuer,
+    ...(serverMetadata?.client_id_metadata_document_supported === true
+      ? { readsClientDocument: true }
+      : {}),
+    ...(serverMetadata?.authorization_response_iss_parameter_supported === true
+      ? { namesIssuer: true }
+      : {}),
     ...(Array.isArray(serverMetadata?.token_endpoint_auth_methods_supported)
       ? {
           tokenAuthMethods: (
@@ -926,11 +953,57 @@ function resourceCovers(resource: string, mcpUrl: string): boolean {
   }
 }
 
+/** This app as a client of the server: registered there, or described by its own document. */
+async function findClient(
+  discovered: DiscoveredOAuth,
+  redirectUri: string,
+  allowLoopbackHttp: boolean,
+  options: { fetchImpl?: FetchLike; signal?: AbortSignal },
+): Promise<Awaited<ReturnType<typeof registerOAuthClient>> & { expectedIssuer: ExpectedIssuer }> {
+  const usesDocument =
+    discovered.readsClientDocument && CLIENT_DOCUMENT_REDIRECT_URIS.includes(redirectUri);
+  const names = isIssuerOf(discovered.issuer, discovered.authorizationServer!);
+  // A dishonest server can hand out a client that it registered at another provider, so an answer
+  // is checked for registered clients too. Metadata that misnames its server is not believed: an
+  // answer that names anyone must then name the address the metadata was read from.
+  const expectedIssuer = {
+    issuer: names ? discovered.issuer! : discovered.authorizationServer!,
+    ...(discovered.namesIssuer ? { required: true } : {}),
+  };
+  // Registering comes first: servers that offer both have been signed in to that way.
+  if (discovered.registrationUrl) {
+    const registrationUrl = requireSecureEndpoint(
+      discovered.registrationUrl,
+      "client registration endpoint",
+      allowLoopbackHttp,
+    );
+    try {
+      const registered = await registerOAuthClient(registrationUrl, redirectUri, {
+        ...options,
+        supportedAuthMethods: discovered.tokenAuthMethods,
+      });
+      return { ...registered, expectedIssuer };
+    } catch (error) {
+      if (!usesDocument || options.signal?.aborted) throw error;
+    }
+  }
+  if (usesDocument) {
+    if (!names)
+      throw new Error("The MCP server's OAuth metadata names a different authorization server");
+    return { clientId: CLIENT_DOCUMENT_URL, tokenAuthMethod: "none", expectedIssuer };
+  }
+  throw new Error(
+    discovered.readsClientDocument
+      ? `This server needs the redirect URI ${CLIENT_DOCUMENT_REDIRECT_URIS[0]}`
+      : "This server does not let apps register themselves. Ask its provider for a client ID, then add the server under Remote (OAuth)",
+  );
+}
+
 /**
- * Fills in the endpoints and client of a server set up for dynamic client
- * registration: discovers the authorization server from the MCP URL and
- * registers a client the first time. A server already registered is returned
- * unchanged, so signing in again reuses its client.
+ * Fills in the endpoints and client of a server added without a client ID:
+ * discovers the authorization server from the MCP URL and finds this app's
+ * client the first time. A server that has one is returned unchanged, so
+ * signing in again reuses its client.
  */
 export async function prepareDynamicClient(
   auth: MCPAuthConfig,
@@ -961,19 +1034,11 @@ export async function prepareDynamicClient(
     local,
   );
   const tokenUrl = requireSecureEndpoint(discovered.tokenUrl, "token endpoint", local);
-  const registrationUrl = requireSecureEndpoint(
-    discovered.registrationUrl,
-    "client registration endpoint",
-    local,
-  );
   // RFC 9728 section 3.3: the metadata must describe this server, or a token
   // could be minted for some other resource.
   if (discovered.resource && !resourceCovers(discovered.resource, mcpUrl))
     throw new Error("The MCP server's OAuth metadata names a different resource");
-  const client = await registerOAuthClient(registrationUrl, oauth.redirectUri, {
-    ...options,
-    supportedAuthMethods: discovered.tokenAuthMethods,
-  });
+  const client = await findClient(discovered, oauth.redirectUri, local, options);
   return {
     ...auth,
     clientId: client.clientId,
@@ -983,6 +1048,7 @@ export async function prepareDynamicClient(
       ...oauth,
       authorizationUrl,
       tokenAuthMethod: client.tokenAuthMethod,
+      expectedIssuer: client.expectedIssuer,
       ...(discovered.resource ? { resource: discovered.resource } : {}),
       ...(scopes?.length ? { scopes, scopesDiscovered: !userScopes } : {}),
     },

@@ -55,6 +55,24 @@ describe("Remote (OAuth) server form", () => {
     ).toBe("s2");
   });
 
+  it("needs only a name and an address when the app finds its own client", () => {
+    const form = {
+      ...EMPTY_REMOTE_OAUTH_FORM,
+      kind: "custom" as const,
+      name: "Notes",
+      url: "https://notes.example/mcp",
+    };
+    expect(remoteOAuthFormReady(form)).toBe(true);
+    const request = remoteOAuthRequest(form);
+    expect(request).toMatchObject({ kind: "custom", url: "https://notes.example/mcp" });
+    expect(request.clientId).toBeUndefined();
+    expect(request.tokenUrl).toBeUndefined();
+    expect(remoteOAuthFormReady({ ...form, url: " " })).toBe(false);
+    expect(remoteOAuthFormReady({ ...form, clientId: "c" })).toBe(false);
+    expect(remoteOAuthFormReady({ ...form, grant: "jwt_bearer" })).toBe(false);
+    expect(remoteOAuthFormReady({ ...EMPTY_REMOTE_OAUTH_FORM, tenant: "acme" })).toBe(false);
+  });
+
   it("lets an edit keep a saved agent key", () => {
     const { form, stored } = remoteOAuthFormFromServer({
       name: "Agent",

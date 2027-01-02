@@ -138,14 +138,17 @@ const remote = (files: Record<string, string>, id = "film1234-render-s1-abcdef")
   }
 };
 /** The live process must also belong to the same boot, just like a real job. */
-const runningRemote = () =>
-  remote({
-    pid: String(process.pid),
-    boot:
-      process.platform === "linux"
-        ? fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8")
-        : "",
-  });
+const runningRemote = (id?: string) =>
+  remote(
+    {
+      pid: String(process.pid),
+      boot:
+        process.platform === "linux"
+          ? fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8")
+          : "",
+    },
+    id,
+  );
 const exit = (code: number, secondsAgo = 120) => ({
   exit: String(code),
   ended: String(Math.floor(Date.now() / 1000) - secondsAgo),
@@ -819,8 +822,7 @@ describe("following", () => {
     const long = { id: "dust", seatId: "seat-dust", name: "dust", frames: undefined };
     const ids = { check: "film1234-check-abcdef", dust: "film1234-dust-abcdef" };
     remote(exit(0), ids.check);
-    const alive = { pid: String(process.pid) };
-    remote(alive, ids.dust);
+    runningRemote(ids.dust);
     box.write(`home/${WORK}/dust/0001.vdb`, "dust", 200);
     // Written before the long job began, so it can only be the short one's.
     box.write(`home/${WORK}/check/early.csv`, "1", 9 * 60);
@@ -853,7 +855,7 @@ describe("following", () => {
   it("names the files of a short job later when the long one beside it is lost", async () => {
     const ids = { check: "film1234-check-abcdef", dust: "film1234-dust-abcdef" };
     remote(exit(0), ids.check);
-    remote({ pid: String(process.pid) }, ids.dust);
+    runningRemote(ids.dust);
     box.write(`home/${WORK}/check/late.csv`, "1", 200);
     const check = { id: "check", seatId: "seat-check", name: "check", frames: undefined };
     await open(

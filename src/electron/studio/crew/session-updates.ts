@@ -5,7 +5,13 @@
  */
 import { createHash } from "node:crypto";
 import * as path from "node:path";
-import { pictureFileOf, STUDIO_PICTURE_FILE, type StudioTurn } from "../../../shared/studio";
+import {
+  pictureFileOf,
+  soundFileOf,
+  STUDIO_PICTURE_FILE,
+  STUDIO_SOUND_FILE,
+  type StudioTurn,
+} from "../../../shared/studio";
 import type { SessionUpdate } from "../contracts";
 
 /** Session events an update is made of. */
@@ -56,6 +62,48 @@ function picturesInText({ text = "", at }: SessionUpdate): SessionUpdate["pictur
   }));
 }
 
+const SOUNDS_PER_UPDATE = 12;
+
+/** The sound files that a text names: as code, as a link or as a plain word. */
+function soundsInText(text: string): string[] {
+  const files = new Set<string>();
+  const take = (name: string) => {
+    const file = soundFileOf(name);
+    if (file) files.add(file);
+    return " ";
+  };
+  text
+    .replace(/`([^`\n]+)`/g, (_, code: string) => take(code))
+    .replace(
+      /\]\(\s*(?:<([^<>\n]+)>|((?:[^\s()<>]|\([^\s()]*\))+))/g,
+      (_, bracketed?: string, plain?: string) => take(bracketed ?? plain ?? ""),
+    )
+    .replace(/[^\s`"'()[\]<>*|]+/g, (word) => take(word.replace(/[.,;:!?]+$/, "")));
+  return [...files];
+}
+
+/** One may be given from the project's folder, the workspace or the top of the disk. */
+const isSameFile = (a: string, b: string) => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
+
+/** An agent names a file while it makes, checks and hands it in. One player is enough. */
+function keepNewestSounds(updates: readonly SessionUpdate[]): void {
+  const seen: string[] = [];
+  for (const update of updates.toReversed()) {
+    const named = soundsInText(update.text ?? "").map((name) => ({
+      id: pictureId(`text\0${name}`, update.at),
+      name,
+      inText: true,
+    }));
+    const sounds = [...(update.sounds ?? []), ...named].filter(({ name }) => {
+      if (seen.some((other) => isSameFile(other, name))) return false;
+      seen.push(name);
+      return true;
+    });
+    if (sounds.length > 0) update.sounds = sounds.slice(0, SOUNDS_PER_UPDATE);
+    else delete update.sounds;
+  }
+}
+
 /** Counted for the line under an update. Files and pictures come with their own events. */
 function kindOfStep(tool: string): "commands" | "reads" | "pages" | null {
   if (tool === "run_command") return "commands";
@@ -99,6 +147,7 @@ export function updatesOfSession(events: readonly UpdateEvent[]): SessionUpdate[
     for (const update of updates) {
       update.pictures = update.pictures.filter((picture) => picture.name !== file);
       update.files = update.files.filter((name) => name !== path.basename(file));
+      update.sounds = update.sounds?.filter((sound) => sound.name !== file);
     }
   };
 
@@ -153,9 +202,13 @@ export function updatesOfSession(events: readonly UpdateEvent[]): SessionUpdate[
         if (renamed) forget(renamed);
         if (STUDIO_PICTURE_FILE.test(file)) addPicture(event, file, file, false);
         else {
-          const { files } = during(event);
+          const update = during(event);
           const name = path.basename(file);
-          if (!files.includes(name)) files.push(name);
+          if (!update.files.includes(name)) update.files.push(name);
+          if (STUDIO_SOUND_FILE.test(file)) {
+            const others = (update.sounds ?? []).filter((sound) => sound.name !== file);
+            update.sounds = [...others, { id: pictureId(file, event.at), name: file }];
+          }
         }
         break;
       }
@@ -163,6 +216,7 @@ export function updatesOfSession(events: readonly UpdateEvent[]): SessionUpdate[
   }
   // Files fetched with a command have no event, so the text is what tells of them.
   for (const update of updates) update.pictures.push(...picturesInText(update));
+  keepNewestSounds(updates);
   // A renamed picture can have been all there was to an update.
   const filled = updates.filter(
     ({ text, commands, reads, pages, files, pictures }) =>

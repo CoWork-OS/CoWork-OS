@@ -10,7 +10,7 @@ import {
   type StudioSeat,
   type StudioUpdate,
 } from "../../../shared/studio";
-import { useStudioUpdates } from "../../state/film-studio-store";
+import { studioRequest, useStudioUpdates } from "../../state/film-studio-store";
 import { formatCount } from "../../utils/plural";
 import { SelectionReplyPopover } from "../MainContent/SelectionReplyPopover";
 import { LongText } from "./ChannelMessage";
@@ -18,6 +18,7 @@ import { describeSend, describeWork, quoteMessage } from "./crew-model";
 import { formatClock, formatNumber } from "./format";
 import { PictureGrid, PictureInText } from "./PictureGrid";
 import { AgentName, Button, InlineError, Section } from "./primitives";
+import { SoundPlayer } from "./SoundPlayer";
 import type { ProjectPageContext } from "./studio-page";
 
 const UPDATES_AT_FIRST = 12;
@@ -60,6 +61,15 @@ const Update = memo(function Update({
       </div>
       <div className="fs-update-content" data-reply-source="" data-reply-seat-id={update.seatId}>
         {update.text && <LongText text={update.text} handles={handles} picture={pictureInText} />}
+        {update.sounds?.map(({ id, name }) => (
+          <SoundPlayer
+            key={name}
+            id={id}
+            name={name}
+            titled
+            load={() => studioRequest("seats.sound", { filmId, seatId, soundId: id })}
+          />
+        ))}
         {work && <p className="fs-message-note">{work}</p>}
         {below.length > 0 && (
           <PictureGrid

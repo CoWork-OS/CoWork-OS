@@ -284,6 +284,7 @@ export const STUDIO_REQUEST_SCHEMAS: Schemas = {
   "seats.turns": z.object({ ...inFilm, seatId: id }).strict(),
   "seats.updates": z.object(inFilm).strict(),
   "seats.picture": z.object({ ...inFilm, seatId: id, pictureId: id, width }).strict(),
+  "seats.sound": z.object({ ...inFilm, seatId: id, soundId: id }).strict(),
   "seats.ofSession": z.object({ taskId: id }).strict(),
   "seats.pushFiles": z
     .object({ ...inFilm, seatId: id, paths: z.array(relativePath).max(500) })
@@ -464,6 +465,8 @@ const RATE_LIMITS: Partial<Record<StudioMethodName, RateLimit>> = {
   "jobs.remoteFiles": RATE_LIMIT_CONFIGS.expensive,
   "jobs.pullFiles": RATE_LIMIT_CONFIGS.expensive,
   "outputs.reveal": RATE_LIMIT_CONFIGS.expensive,
+  // The list of files asks once for each sound that comes on screen.
+  "outputs.preview": RATE_LIMIT_CONFIGS.frequent,
   "films.get": RATE_LIMIT_CONFIGS.frequent,
   "films.watch": RATE_LIMIT_CONFIGS.frequent,
   // Holding an arrow key steps through the frames of a shot.
@@ -472,6 +475,7 @@ const RATE_LIMITS: Partial<Record<StudioMethodName, RateLimit>> = {
   "seats.turns": RATE_LIMIT_CONFIGS.frequent,
   "seats.updates": RATE_LIMIT_CONFIGS.frequent,
   "seats.picture": perMinute(900),
+  "seats.sound": RATE_LIMIT_CONFIGS.frequent,
   "messages.picture": perMinute(900),
   // Every session that is opened asks once.
   "seats.ofSession": RATE_LIMIT_CONFIGS.frequent,

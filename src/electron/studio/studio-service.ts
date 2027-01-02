@@ -597,6 +597,12 @@ export class StudioService implements StudioPart {
         if (!picture) return { problem: "The agent has a newer version of this picture." };
         return films.workspacePicture(filmId, picture.file, width, picture.inText);
       },
+      "seats.sound": async ({ filmId, seatId, soundId }) => {
+        const updates = await this.updatesOf(await this.seat(filmId, seatId));
+        const sound = updates.flatMap(({ sounds = [] }) => sounds).find(({ id }) => id === soundId);
+        if (!sound) return { problem: "The agent has a newer version of this sound." };
+        return films.workspaceSound(filmId, sound.name, sound.inText);
+      },
       "seats.ofSession": async ({ taskId }) => {
         const found = await crew.seatForTask(taskId);
         if (!found) return null;

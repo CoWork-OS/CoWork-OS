@@ -7,6 +7,7 @@ import {
   type StudioItemInput,
   type StudioOutput,
   type StudioOutputInput,
+  STUDIO_SOUND_FILE,
   type StudioOutputPreview,
   type StudioOutputReview,
   type StudioItemStatus,
@@ -14,6 +15,7 @@ import {
 import type { StudioBase, ProjectPort, StoredSeat, StudioToolLimits } from "../contracts";
 import { assertAvailable } from "../store/claim-targets";
 import { inspectOutput, outputPath } from "./output-files";
+import { soundUrl } from "./sound-files";
 
 type AgentUpdate = {
   code: string;
@@ -263,10 +265,17 @@ export class ProjectWork {
     const output = await this.output(projectId, id);
     const project = await this.projects.project(projectId);
     try {
-      const { digest, text, truncated } = await inspectOutput(this.projects, project, output.path, {
-        preview: true,
-      });
+      const { absolute, digest, text, truncated } = await inspectOutput(
+        this.projects,
+        project,
+        output.path,
+        { preview: true },
+      );
       if (digest !== output.digest) return { version: "changed" };
+      if (STUDIO_SOUND_FILE.test(absolute)) {
+        const sound = await soundUrl(absolute, await this.projects.projectPath(project));
+        return { version: "current", sound };
+      }
       return { version: "current", text, truncated };
     } catch {
       return { version: "missing" };

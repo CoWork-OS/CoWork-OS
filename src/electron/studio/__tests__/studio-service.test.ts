@@ -497,6 +497,13 @@ describe("the crew through the bridge", () => {
     expect(await picture(update.pictures[0].id)).toEqual({
       problem: "This picture is not there anymore.",
     });
+    expect(
+      await service.request(
+        "seats.sound",
+        { filmId: film.id, seatId: seat.id, soundId: "another" },
+        request,
+      ),
+    ).toEqual({ problem: "The agent has a newer version of this sound." });
   });
 
   it("wakes an agent on a key for another's message, and never one on the person's sign-in", async () => {
@@ -1391,6 +1398,21 @@ describe("Studio project boundaries", () => {
     expect(sql.listItems(projectId)[0].revision).toBe(3);
     await service.request("items.remove", { projectId, id: item.id, revision: 3 }, request);
     expect(sql.listOutputs(projectId)[0].itemId).toBeNull();
+  });
+
+  it("takes a sound file for review and plays only the version that was submitted", async () => {
+    const { service, request } = setup();
+    const { id: projectId } = await service.request("projects.save", book, request);
+    fs.writeFileSync(place("voice.mp3"), "one take");
+    const input = { projectId, path: "voice.mp3", itemId: null, label: "" };
+    const { output } = await service.request("outputs.add", input, request);
+    const preview = () => service.request("outputs.preview", { projectId, id: output.id }, request);
+    expect(await preview()).toEqual({
+      version: "current",
+      sound: `data:audio/mpeg;base64,${Buffer.from("one take").toString("base64")}`,
+    });
+    fs.writeFileSync(place("voice.mp3"), "another take");
+    expect(await preview()).toEqual({ version: "changed" });
   });
 
   // macOS keeps "ö" as one character or as two, and finds the file under either spelling.

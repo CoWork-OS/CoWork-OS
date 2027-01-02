@@ -16,6 +16,7 @@ import {
   STUDIO_ITEM_STATUSES,
   STUDIO_LIMITS,
   STUDIO_PROFILES,
+  STUDIO_SOUND_FILE,
   type StudioItem,
   type StudioItemStatus,
   type StudioOutput,
@@ -38,7 +39,9 @@ import {
   Section,
   Segmented,
 } from "./primitives";
+import { Sound, SoundPlayer } from "./SoundPlayer";
 import type { ProjectPageContext } from "./studio-page";
+import { studioRequest } from "../../state/film-studio-store";
 import { useDialogActive, useFreshStart, useStudioAnswer } from "./use-answer";
 import "./project-work.css";
 
@@ -574,6 +577,12 @@ export function ItemForm({ page, item, close }: WithPage & { item?: StudioItem }
   );
 }
 
+/** Only the version that was submitted is played. */
+async function soundOf({ projectId, id }: StudioOutput) {
+  const { sound } = await studioRequest("outputs.preview", { projectId, id });
+  return sound ? { url: sound } : { problem: "This version is not there anymore." };
+}
+
 export function OutputsTab(page: ProjectPageContext & { initialItem?: string }) {
   const {
     snapshot: { items = [], outputs = [], seats, film: project },
@@ -665,6 +674,13 @@ export function OutputsTab(page: ProjectPageContext & { initialItem?: string }) 
                         </span>
                         <RelativeTime at={output.createdAt} />
                       </div>
+                      {!output.superseded && STUDIO_SOUND_FILE.test(output.path) && (
+                        <SoundPlayer
+                          id={output.id + output.digest}
+                          name={output.path}
+                          load={() => soundOf(output)}
+                        />
+                      )}
                       {output.feedback && (
                         <div className="fs-work-notes">
                           <StudioMarkdown text={output.feedback} inert />
@@ -762,7 +778,7 @@ export function AddFile({ page, close, initialItem }: WithPage & { initialItem: 
   return (
     <Dialog
       title="Add file for review"
-      description="Choose a document, data file, source file or image up to 64 MiB in this folder."
+      description="Choose a document, data file, source file, image or sound file up to 64 MiB in this folder."
       onClose={close}
       dirty={!!(path || label) || itemId !== initialItem}
       busy={actions.isPending(key) || actions.isPending(pickKey)}
@@ -952,6 +968,12 @@ function ReviewFile({ page, close, output }: WithPage & { output: StudioOutput }
               </p>
             )}
           </>
+        ) : preview.data.sound ? (
+          <Sound
+            name={output.path}
+            url={preview.data.sound}
+            onExpired={() => void preview.refresh()}
+          />
         ) : (
           <p className="fs-quiet">
             Preview unavailable for this format. Open the file in its folder to check it.

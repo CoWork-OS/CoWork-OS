@@ -180,6 +180,8 @@ export interface StudioOutputPreview {
   version: "current" | "changed" | "missing";
   text?: string;
   truncated?: boolean;
+  /** The address of a sound file for the window's player. */
+  sound?: string;
 }
 
 export function isStudioItemCode(value: string): boolean {

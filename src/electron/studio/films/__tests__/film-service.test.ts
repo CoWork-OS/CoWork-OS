@@ -127,6 +127,35 @@ describe("paths of a film", () => {
     expect(await shown(secret, true)).toBe("This picture is outside the project's folder.");
   });
 
+  it("plays a sound of a session only from inside the workspace", async () => {
+    await put(workspace, { "foundry/voice.mp3": "a", "voice.mp3": "bb", "notes.txt": "a" });
+    await fs.writeFile(path.join(outside, "secret.mp3"), "a");
+    await fs.symlink(path.join(workspace, "notes.txt"), path.join(workspace, "notes.mp3"));
+    await fs.symlink(outside, path.join(workspace, "way-out"));
+    const played = async (file: string, inProject?: boolean) => {
+      const answer = await films.workspaceSound("film-1", file, inProject);
+      if ("problem" in answer) return answer.problem;
+      expect(answer.url).toMatch(/^data:audio\/mpeg;base64,/);
+      return answer.url.split(",")[1];
+    };
+    expect(await played("voice.mp3", true)).toBe(
+      (await fs.readFile(film("voice.mp3"))).toString("base64"),
+    );
+    expect(await played("voice.mp3")).toBe(
+      (await fs.readFile(path.join(workspace, "voice.mp3"))).toString("base64"),
+    );
+    for (const bad of [path.join(outside, "secret.mp3"), "way-out/secret.mp3"]) {
+      expect(await played(bad, true), bad).toBe("This sound is outside the project's folder.");
+    }
+    expect(await played("notes.mp3")).toBe("This is not a sound file.");
+    expect(await films.workspaceSound("film-1", "gone.mp3")).toHaveProperty("problem");
+
+    await fs.truncate(film("voice.mp3"), 5 * 1024 * 1024);
+    expect(await films.workspaceSound("film-1", "voice.mp3", true)).toEqual({
+      url: expect.stringMatching(/^media:\/\/local\/[\w-]+$/),
+    });
+  });
+
   it("refuses a film whose folder leads out of the workspace", async () => {
     await fs.symlink(outside, path.join(workspace, "linked"));
     await expect(films.projectPath(filmOf({ folder: "linked" }))).rejects.toThrow("workspace");

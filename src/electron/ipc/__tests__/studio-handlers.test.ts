@@ -95,6 +95,7 @@ const VALID: Record<StudioMethodName, Record<string, unknown>> = {
   "seats.turns": { ...film, seatId: "a" },
   "seats.updates": film,
   "seats.picture": { ...film, seatId: "a", pictureId: "p", width: 320 },
+  "seats.sound": { ...film, seatId: "a", soundId: "p" },
   "seats.ofSession": { taskId: "t" },
   "seats.pushFiles": { ...film, seatId: "a", paths: [] },
   "seats.remoteFiles": { ...film, seatId: "a" },

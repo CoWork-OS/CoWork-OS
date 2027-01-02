@@ -89,8 +89,9 @@ unsaved changes, **Keep writing** returns to the draft. If someone removes a to-
 you are adding a file, choose another item or **Entire project** before submitting.
 
 Supported project files include text, source code,
-PDFs, office documents, tables, notebooks and common still images up to 64 MiB. Text previews
-show at most 48 KiB. Other formats can be located with **Show in folder**.
+PDFs, office documents, tables, notebooks, common still images and sound files (MP3, WAV, M4A,
+FLAC, OGG, AAC) up to 64 MiB. Text previews show at most 48 KiB. Sound files play in the list and
+in the review. Other formats can be located with **Show in folder**.
 
 ### Run a job on Linux
 
@@ -216,7 +217,8 @@ server get only the project's own tools from CoWork OS, also when
 **Latest work**, under the agents, shows what they do in their own sessions, newest first: what
 each one wrote about its work, a line with what it ran, read and wrote since, and the pictures it
 made or looked at. A picture from the project's folder that an agent shows in its text appears there,
-however the file was made or downloaded. Click a picture to see it large. An agent that works for a while without a word
+however the file was made or downloaded. Click a picture to see it large. A sound file
+that an agent wrote or names plays there too, under the newest entry about it. An agent that works for a while without a word
 gets a new entry every five minutes. An agent on a server has no pictures here and shows the time
 at which its turn began. What agents write to one another is in the channel.
 

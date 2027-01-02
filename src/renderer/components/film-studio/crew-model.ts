@@ -370,7 +370,9 @@ export function withOlder(
 export type ChannelRow =
   | { kind: "day"; key: string; at: number }
   /** `follows`: the same writer goes on, so its name is not repeated. */
-  | { kind: "message"; key: string; message: StudioMessage; follows: boolean };
+  | { kind: "message"; key: string; message: StudioMessage; follows: boolean }
+  /** Notices of the Studio in a row, two or more, that ask nothing of the person. */
+  | { kind: "notices"; key: string; messages: StudioMessage[] };
 
 const TOGETHER_MS = 5 * 60_000;
 
@@ -390,13 +392,39 @@ function goesOn(before: StudioMessage, message: StudioMessage): boolean {
   );
 }
 
-/** Messages with a line where a new day begins. */
+/** A failed job and anything else for the person is `forDirector`: it always stands by itself. */
+const canFold = (message: StudioMessage) => message.kind === "system" && !message.forDirector;
+
+/** The words of `jobEndNotice` in electron/studio/crew/message-text.ts; a test compares them. */
+const JOB_OVER = /^The (?:render|job) ".*" on .* is over\./;
+
+/** `8 jobs finished`, `8 jobs finished, 2 other notices`, `3 notices`. */
+export function describeNotices(messages: readonly Pick<StudioMessage, "body">[]): string {
+  const jobs = messages.filter(({ body }) => JOB_OVER.test(body)).length;
+  const others = messages.length - jobs;
+  if (jobs === 0) return formatCount(others, "notice");
+  const finished = `${formatCount(jobs, "job")} finished`;
+  return others === 0 ? finished : `${finished}, ${formatCount(others, "other notice")}`;
+}
+
+/** Messages with a line where a new day begins. Notices that follow one another are one row. */
 export function channelRows(messages: readonly StudioMessage[]): ChannelRow[] {
   const rows: ChannelRow[] = [];
   let before: StudioMessage | null = null;
   for (const message of messages) {
     const newDay = !before || dayOf(before.createdAt) !== dayOf(message.createdAt);
     if (newDay) rows.push({ kind: "day", key: `day-${message.id}`, at: message.createdAt });
+    const last = rows.at(-1);
+    if (canFold(message) && last?.kind === "notices") {
+      last.messages.push(message);
+      before = message;
+      continue;
+    }
+    if (canFold(message) && last?.kind === "message" && canFold(last.message)) {
+      rows[rows.length - 1] = { kind: "notices", key: last.key, messages: [last.message, message] };
+      before = message;
+      continue;
+    }
     rows.push({
       kind: "message",
       key: message.id,

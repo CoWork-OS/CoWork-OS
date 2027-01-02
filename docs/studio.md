@@ -237,6 +237,9 @@ same way, and a message for you is marked. CoWork OS tells them to say what chan
 they hand work over, but it doesn't check that they do. If a selected recipient or shot disappears, resolve
 the missing selection before sending. A failed send keeps the original recipients with the draft.
 
+Notices of CoWork OS, such as the end of a job, stand in a frame of their own. Several in a row fold
+into one line, such as "8 jobs finished"; click it to read them. A failed job always stays visible.
+
 Paste a picture into the message box to send it along: up to five PNG, JPEG or WebP pictures of
 20 MB each, with or without text. Agents on this computer are told where the pictures are and open
 them like any other file. They are kept in `.cowork/uploads/` of the workspace. Agents on a server

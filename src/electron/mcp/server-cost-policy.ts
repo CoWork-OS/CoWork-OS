@@ -163,6 +163,12 @@ export const AUTOMATIO_COST_POLICY: ToolCostPolicy = {
     "browser_batch_status",
     "browser_batch_rows",
     "browser_batch_cancel",
+    // Not in the catalog. They only look up a job; starting one spends the credits.
+    "get_website_job",
+    "list_website_jobs",
+    "get_browse_job",
+    "get_task",
+    "list_tasks",
   ]),
   askEveryTime: true,
   unlistedNote:

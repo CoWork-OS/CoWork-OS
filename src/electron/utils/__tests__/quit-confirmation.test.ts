@@ -57,6 +57,9 @@ describe("quit confirmation", () => {
     expect(quitConfirmationText(0, { ...rented, budgetNeedsApp: true }).detail).toContain(
       "The budget you agreed to can't end it while CoWork OS is closed.",
     );
+    expect(quitConfirmationText(0, { ...rented, endNeedsApp: true }).detail).toContain(
+      "CoWork OS has to be open to end it at its planned end.",
+    );
     expect(quitConfirmationText(2, { machines: 3, hourlyUsd: 10 }).detail).toMatch(
       /All 3 .*\$10\.00 an hour.* 2 tasks are still running/,
     );

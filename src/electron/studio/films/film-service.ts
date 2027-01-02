@@ -3,6 +3,7 @@
  * it is moved, renamed or written here. Counts come from the files and never from an agent.
  */
 import { randomUUID } from "node:crypto";
+import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import {
   isShotCounted,
@@ -21,6 +22,7 @@ import {
   type StudioShotProgress,
 } from "../../../shared/studio";
 import { ProjectService } from "../projects/project-service";
+import { soundUrl } from "../projects/sound-files";
 import { createLogger } from "../../utils/logger";
 import type {
   CheckCut,
@@ -505,22 +507,47 @@ export class FilmService extends ProjectService implements FilmPort, StudioPart 
   }
 
   /** The path comes from a session's events, so it is checked like any other. */
-  async workspacePicture(filmId: string, file: string, width: number): Promise<FramePicture> {
-    const project = await this.deps.store.getFilm(filmId);
-    if (!project) return { problem: "This project is not there anymore." };
+  async workspacePicture(
+    filmId: string,
+    file: string,
+    width: number,
+    inProject = false,
+  ): Promise<FramePicture> {
     try {
-      const workspace = (await this.workspaceOf(project.workspaceId)).path;
-      const relative = path.relative(workspace, path.resolve(workspace, file));
-      const found = await resolveInside(
-        await realPath(workspace),
-        relative,
-        "This picture is outside the project's folder.",
-      );
+      const { found } = await this.sessionFile(filmId, file, inProject, "picture");
       return await this.pictures.get(found, width);
     } catch (error) {
       this.closing.signal.throwIfAborted();
       return { problem: describePathProblem(error) };
     }
+  }
+
+  async workspaceSound(filmId: string, file: string, inProject = false) {
+    try {
+      const { found, root } = await this.sessionFile(filmId, file, inProject, "sound");
+      return { url: await soundUrl(found, root) };
+    } catch (error) {
+      this.closing.signal.throwIfAborted();
+      return { problem: describePathProblem(error) };
+    }
+  }
+
+  private async sessionFile(filmId: string, file: string, inProject: boolean, kind: string) {
+    const project = await this.deps.store.getFilm(filmId);
+    if (!project) throw new Error("This project is not there anymore.");
+    const workspace = (await this.workspaceOf(project.workspaceId)).path;
+    const root = await realPath(workspace);
+    const find = (folder: string) =>
+      resolveInside(
+        root,
+        path.relative(workspace, path.resolve(workspace, folder, file)),
+        `This ${kind} is outside the project's folder.`,
+      );
+    if (inProject) {
+      const own = await find(project.folder).catch(() => null);
+      if (own && (await fs.stat(own).catch(() => null))?.isFile()) return { found: own, root };
+    }
+    return { found: await find(""), root };
   }
 
   // ---- Cuts and notes ------------------------------------------------------------------------

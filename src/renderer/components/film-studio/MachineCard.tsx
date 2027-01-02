@@ -370,7 +370,7 @@ export function RentalPlan({ rental }: { rental: StudioRental }) {
             ? `Planned end was ${formatDuration(-left)} ago`
             : rental.task
               ? `The session's budget ends it in ${formatDuration(left)}`
-              : !byItself
+              : !byItself && !rental.endOnTime
                 ? `Planned end in ${formatDuration(left)}, not automatic`
                 : endsAt < rental.endsAt
                   ? `Ends in ${formatDuration(left)}, when ${formatUsd(rental.capUsd)} is used up`
@@ -381,7 +381,15 @@ export function RentalPlan({ rental }: { rental: StudioRental }) {
       {rental.endWhenDone &&
         !rental.task &&
         !isRentalClosed(rental) &&
-        rental.state !== "ending" && <span>Ends when all frames are here</span>}
+        rental.state !== "ending" && (
+          <span>
+            Ends when all frames are here
+            {rental.notDoneBecause && !rental.lateBecause && `. Not yet: ${rental.notDoneBecause}`}
+          </span>
+        )}
+      {rental.lateBecause && !isRentalClosed(rental) && rental.state !== "ending" && (
+        <span data-tone="warning">Not ended yet: {rental.lateBecause}</span>
+      )}
       {rental.state === "ready" ? (
         <span>
           {STUDIO_CLOUD_LABELS[rental.cloud]} · {rental.region}

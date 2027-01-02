@@ -52,13 +52,14 @@ const notesSchema = z.object({
   consent: z.string().optional(),
   disk: z.object({ name: z.string(), mountPoint: z.string() }).optional(),
   identityFile: z.string().optional(),
+  endOnTime: z.boolean().optional(),
   startup: z.enum(["address", "booting", "connecting"]).optional().catch(undefined),
 });
 
 const endOrderSchema = z.object({
   at: time,
   // An order is an order: a reason that a newer version wrote must not make it disappear.
-  reason: z.enum(["person", "done", "budget", "task"]).catch("person"),
+  reason: z.enum(["person", "done", "budget", "task", "time"]).catch("person"),
 });
 
 export interface RentalChange {
@@ -142,11 +143,11 @@ export class RentalLedger {
   orderEnd(
     id: string,
     order: EndOrder,
-    still: (rental: StoredRental) => boolean = () => true,
+    still: (rental: StoredRental, notes: RentalNotes) => boolean = () => true,
   ): Promise<boolean> {
     return this.inTurn(id, async () => {
       const rental = await this.store.getRental(id);
-      if (!rental || !still(rental)) return false;
+      if (!rental || !still(rental, (await this.withNotes(rental, true)).notes)) return false;
       const before = await this.store.getValue(endKey(id));
       if (!before) await this.store.setValue(endKey(id), JSON.stringify(order));
       // Once the order is durable the machine cannot accept work, even if the next

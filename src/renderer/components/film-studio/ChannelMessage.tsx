@@ -12,7 +12,7 @@ import { memo, useMemo, useState, type MouseEvent } from "react";
 import { ArrowRight, Check, Reply } from "lucide-react";
 import { messageWords, type StudioMessage, type StudioSeat } from "../../../shared/studio";
 import { messagePieces, messagePreview } from "./crew-model";
-import { StudioMarkdown } from "./StudioMarkdown";
+import { StudioMarkdown, type StudioMarkdownProps } from "./StudioMarkdown";
 import { formatClock } from "./format";
 import { PictureGrid } from "./PictureGrid";
 import { AgentName, Button, Chip, IconButton } from "./primitives";
@@ -69,13 +69,18 @@ const LONG_LINES = 14;
 export const isLong = (text: string): boolean =>
   text.length > LONG_CHARACTERS || text.split("\n", LONG_LINES + 1).length > LONG_LINES;
 
-export function LongText({ text, handles, tabIndex }: TextProps) {
+export function LongText({
+  text,
+  handles,
+  tabIndex,
+  picture,
+}: TextProps & Pick<StudioMarkdownProps, "picture">) {
   const [open, setOpen] = useState(false);
   const long = isLong(text);
   return (
     <>
       <div className="fs-message-body" data-cut={(long && !open) || undefined}>
-        <StudioMarkdown text={text} handles={handles} tabIndex={tabIndex} />
+        <StudioMarkdown text={text} handles={handles} tabIndex={tabIndex} picture={picture} />
       </div>
       {long && (
         <Button

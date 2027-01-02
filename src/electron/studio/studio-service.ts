@@ -201,6 +201,7 @@ export class StudioService implements StudioPart {
       scanHostKey: deps.scanHostKey,
       settings: deps.machineSettings,
       rentalOfMachine: (machineId) => this.rentals.rentalOfMachine(machineId),
+      isPastAgreedEnd: (machineId) => this.rentals.isPastAgreedEnd(machineId),
       onJobEnded: (job) => this.crew.system(jobEndNotice(job)),
       onMachinesChanged: () => this.publish({ scope: "machines" }),
     });
@@ -576,10 +577,11 @@ export class StudioService implements StudioPart {
         const seats = await this.store.listSeats(filmId, false);
         const updates = await Promise.all(
           seats.map(async (seat) =>
-            (await this.updatesOf(seat)).map(({ pictures, ...update }) => ({
+            (await this.updatesOf(seat)).map(({ pictures, sounds, ...update }) => ({
               ...update,
               seatId: seat.id,
               pictures: pictures.map(({ file: _file, ...picture }) => picture),
+              ...(sounds ? { sounds: sounds.map(({ others: _others, ...sound }) => sound) } : {}),
             })),
           ),
         );
@@ -594,7 +596,19 @@ export class StudioService implements StudioPart {
           .flatMap(({ pictures }) => pictures)
           .find(({ id }) => id === pictureId);
         if (!picture) return { problem: "The agent has a newer version of this picture." };
-        return films.workspacePicture(filmId, picture.file, width);
+        return films.workspacePicture(filmId, picture.file, width, picture.inText);
+      },
+      "seats.sound": async ({ filmId, seatId, soundId }) => {
+        const updates = await this.updatesOf(await this.seat(filmId, seatId));
+        const sound = updates.flatMap(({ sounds = [] }) => sounds).find(({ id }) => id === soundId);
+        if (!sound) return { problem: "The agent has a newer version of this sound." };
+        const answer = await films.workspaceSound(filmId, sound.name, sound.inText);
+        if ("url" in answer) return answer;
+        for (const { name, inText } of sound.others ?? []) {
+          const other = await films.workspaceSound(filmId, name, inText);
+          if ("url" in other) return other;
+        }
+        return answer;
       },
       "seats.ofSession": async ({ taskId }) => {
         const found = await crew.seatForTask(taskId);

@@ -136,6 +136,39 @@ describe("the updates of a session", () => {
     ]);
   });
 
+  it("finds the pictures of the project that the text shows, however they got there", () => {
+    const shown = (text: string) =>
+      updatesOfSession([says(1, text)])[0].pictures.map(({ name, inText }) => [name, inText]);
+    // Downloaded with a command, so no event names the file.
+    expect(shown("**Done.**\n\n![A red boat](red-boat.png)\n\n- Cost: $0.003")).toEqual([
+      ["red-boat.png", true],
+    ]);
+    expect(
+      shown(
+        '![a](./out/a.png) ![b](<out/b 2.jpg> "B") ![c](out/c%203.webp) ![d](d(1).png) ![a](out/a.png)',
+      ),
+    ).toEqual([
+      ["out/a.png", true],
+      ["out/b 2.jpg", true],
+      ["out/c 3.webp", true],
+      ["d(1).png", true],
+    ]);
+    // Nothing from the web, no other files, and a link is not a picture.
+    expect(
+      shown(
+        "![a](https://example.com/a.png) ![b](//example.com/b.png) ![c](data:image/png;base64,AA) " +
+          "![d](file:///etc/d.png) ![e](notes.md) [f](f.png) ![g](https%3A//example.com/g.png)",
+      ),
+    ).toEqual([]);
+
+    // The full answer at the end counts, not the shorter one it takes the place of.
+    const [answer] = updatesOfSession([
+      says(1, "Done."),
+      event("task_completed", 2, { resultSummary: "Done. ![A red boat](red-boat.png)" }),
+    ]);
+    expect(answer.pictures).toMatchObject([{ file: "red-boat.png", seen: false, inText: true }]);
+  });
+
   it("leaves the answer of an earlier turn as it was", () => {
     const done = (minute: number, resultSummary: string) =>
       event("task_completed", minute, { resultSummary });
@@ -146,6 +179,49 @@ describe("the updates of a session", () => {
       done(3, "Done. The ridge is rendered."),
     ]);
     expect(updates.map(({ text }) => text)).toEqual(["Done. The ridge is rendered.", "Done."]);
+  });
+
+  it("gives a sound file that the agent wrote or names once, in the newest update about it", () => {
+    const updates = updatesOfSession([
+      says(1, "I save it as `takes/boat song.mp3`."),
+      event("file_created", 2, { path: "takes/wind.wav" }),
+      says(3, "**Saved:** boat.mp3. See [the take](takes/boat%20song.mp3), ![wave](wave.ogg)"),
+      says(4, "Ready: /work/film/boat.mp3, from https://example.com/web.mp3?key=1"),
+    ]);
+    expect(updates.map(({ sounds }) => sounds?.map(({ name }) => name))).toEqual([
+      ["/work/film/boat.mp3"],
+      ["takes/boat song.mp3", "wave.ogg"],
+      ["takes/wind.wav"],
+    ]);
+    expect(updates[2].files).toEqual(["wind.wav"]);
+    expect(updates[2].sounds?.[0].inText).toBeUndefined();
+    expect(updates[0].sounds?.[0].inText).toBe(true);
+  });
+
+  it("keeps the longer name of a sound to find it by, and two files of one text apart", () => {
+    const [last, ...before] = updatesOfSession([
+      says(1, "Recording."),
+      event("file_created", 2, { path: "boat/takes/voice.mp3" }),
+      says(3, "Saved voice.mp3"),
+    ]);
+    expect(last.sounds).toMatchObject([
+      { name: "voice.mp3", others: [{ name: "boat/takes/voice.mp3", inText: undefined }] },
+    ]);
+    expect(before[0].sounds).toBeUndefined();
+    const [both] = updatesOfSession([says(1, "old/voice.mp3 is now voice.mp3")]);
+    expect(both.sounds?.map(({ name }) => name)).toEqual(["old/voice.mp3", "voice.mp3"]);
+  });
+
+  it("forgets the old name of a sound and gives a new state of it a new id", () => {
+    const wrote = (minute: number, more = {}) =>
+      event("file_modified", minute, { path: "a.mp3", ...more });
+    const id = (events: UpdateEvent[]) => updatesOfSession(events)[0].sounds?.[0].id;
+    expect(id([wrote(1)])).not.toBe(id([wrote(1), wrote(2)]));
+    const renamed = updatesOfSession([
+      wrote(1),
+      wrote(2, { action: "rename", from: "a.mp3", to: "b.mp3" }),
+    ]);
+    expect(renamed[0].sounds?.map(({ name }) => name)).toEqual(["b.mp3"]);
   });
 
   it("takes events in any order, damaged ones too, and keeps the newest", () => {

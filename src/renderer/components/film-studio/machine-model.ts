@@ -388,6 +388,12 @@ export function describeHourly(
   return rented ? `${rented} · own machines ${own}` : `Own machines ${own}`;
 }
 
+/** Said wherever the person can agree to it. */
+export const END_ON_TIME_LABEL =
+  "End it at the planned end, also when nothing was rendered. Files that are only on it are lost.";
+export const END_ON_TIME_NOTE =
+  "CoWork OS ends it, so keep it open and this computer awake. If a job, an agent or a transfer still works there, it waits for that, warns you and starts nothing new. It waits up to 30 minutes for missing frames or a machine that does not answer.";
+
 /** The providers differ in what happens at the planned end, and it decides what can be lost. */
 export function describePlannedEnd(cloud: StudioCloudId, hourlyUsd: number): string {
   switch (cloud) {

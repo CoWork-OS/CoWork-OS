@@ -5,6 +5,7 @@
  */
 export class MachineActivity {
   private readonly writers = new Map<string, number>();
+  private readonly readers = new Map<string, number>();
   private readonly checking = new Set<string>();
 
   async write<T>(machineId: string, work: () => Promise<T>): Promise<T> {
@@ -21,6 +22,25 @@ export class MachineActivity {
       if (left) this.writers.set(machineId, left);
       else this.writers.delete(machineId);
     }
+  }
+
+  /**
+   * Files on their way to this computer. They block no check, but a machine that CoWork OS ends by
+   * the clock waits for them.
+   */
+  async read<T>(machineId: string, work: () => Promise<T>): Promise<T> {
+    this.readers.set(machineId, (this.readers.get(machineId) ?? 0) + 1);
+    try {
+      return await work();
+    } finally {
+      const left = this.readers.get(machineId)! - 1;
+      if (left) this.readers.set(machineId, left);
+      else this.readers.delete(machineId);
+    }
+  }
+
+  isReading(machineId: string): boolean {
+    return this.readers.has(machineId);
   }
 
   /** Never queue an old confirmation behind a transfer or another final review. */

@@ -89,8 +89,9 @@ unsaved changes, **Keep writing** returns to the draft. If someone removes a to-
 you are adding a file, choose another item or **Entire project** before submitting.
 
 Supported project files include text, source code,
-PDFs, office documents, tables, notebooks and common still images up to 64 MiB. Text previews
-show at most 48 KiB. Other formats can be located with **Show in folder**.
+PDFs, office documents, tables, notebooks, common still images and sound files (MP3, WAV, M4A,
+FLAC, OGG, AAC) up to 64 MiB. Text previews show at most 48 KiB. Sound files play in the list and
+in the review. Other formats can be located with **Show in folder**.
 
 ### Run a job on Linux
 
@@ -215,7 +216,9 @@ server get only the project's own tools from CoWork OS, also when
 
 **Latest work**, under the agents, shows what they do in their own sessions, newest first: what
 each one wrote about its work, a line with what it ran, read and wrote since, and the pictures it
-made or looked at. Click a picture to see it large. An agent that works for a while without a word
+made or looked at. A picture from the project's folder that an agent shows in its text appears there,
+however the file was made or downloaded. Click a picture to see it large. A sound file
+that an agent wrote or names plays there too, under the newest entry about it. An agent that works for a while without a word
 gets a new entry every five minutes. An agent on a server has no pictures here and shows the time
 at which its turn began. What agents write to one another is in the channel.
 
@@ -230,7 +233,8 @@ You and the agents write to each other in one channel. Address one agent, severa
 replaces whom your last message went to. Agents you chose with the buttons stay, and a name only
 adds to them. The line under the message box says who will start, and whom you named without
 sending it to them. Agents answer each other the
-same way, and a message for you is marked. If a selected recipient or shot disappears, resolve
+same way, and a message for you is marked. CoWork OS tells them to say what changed and why when
+they hand work over, but it doesn't check that they do. If a selected recipient or shot disappears, resolve
 the missing selection before sending. A failed send keeps the original recipients with the draft.
 
 Paste a picture into the message box to send it along: up to five PNG, JPEG or WebP pictures of
@@ -368,6 +372,22 @@ Keep CoWork open for alerts. It warns 20 minutes before the planned end, or half
 a rental shorter than 40 minutes. A Lambda spending alert does not end a machine or move
 that reminder. Billing continues until termination. A machine that a session rented is
 different: CoWork OS ends it at its budget.
+
+The hours count from the order, not from the moment the machine is ready. Starting can take 10
+minutes or more, which matters for a short rental.
+
+On Lambda you can choose **End it at the planned end** when you rent, or later with the planned
+end. It is off at first, and a machine you rented before keeps its setting. CoWork OS then ends
+the machine at that time, also when it is idle, still starting or never rendered anything. Files
+that are only on it are lost.
+
+- While a job, an agent, a transfer or another program on a card still works there, CoWork OS
+  waits. An urgent alert and the machine's card say for what, and what the machine costs. This wait
+  has no limit, but nothing new can start there until you move the planned end.
+- If finished frames are not here yet, or the machine can't be read, it waits up to 30 minutes. That
+  time starts again with each frame that arrives, and after this computer slept.
+- CoWork OS has to be open. It keeps this computer from going to sleep while such a machine is
+  open. If it was closed or asleep at the planned end, it acts when it is back.
 If another window uses the remaining budget first, reopen the plan before increasing the limit.
 For a provider-managed stop, leave more than a minute when changing the plan. On Runpod a
 lower cost limit can bring that stop forward. If a provider refuses a reduction, the previous
@@ -415,7 +435,8 @@ With **End it when all frames are here** CoWork ends the machine by itself, but 
   comparison fails, CoWork pauses automatic ending.
 
 Then a countdown of 10 minutes starts, which you can stop, and everything is checked once more. If
-the machine rests but is not ended, an alert says why.
+the machine rests but is not ended, an alert says why. From the start, the machine's card shows what
+still keeps it from ending.
 
 What happens while CoWork is closed depends on the provider:
 
@@ -423,7 +444,7 @@ What happens while CoWork is closed depends on the provider:
 | --------- | --------------------------------------------------------------------------------- |
 | Shadeform | The provider deletes the machine                                                  |
 | Runpod    | The provider stops the machine; its storage still costs a little until you end it |
-| Lambda    | Nothing. **The machine keeps running and costing until you end it**               |
+| Lambda    | Nothing. **The machine keeps running and costing until it is ended**              |
 
 If a provider gives no clear answer to an order, CoWork does not order again. It looks for the
 machine at the provider and tells you that it may be costing money.

@@ -1834,7 +1834,10 @@ describe("project files and accounts on Linux", () => {
     const compare = () => app.service.pullJobFiles(book.id, "job", [name], false);
     const replace = (reviewId?: string) =>
       app.service.pullJobFiles(book.id, "job", [name], true, reviewId);
-    const first = await compare();
+    const comparing = compare();
+    await vi.waitFor(() => expect(app.activity.isReading("m1")).toBe(true), { interval: 1 });
+    const first = await comparing;
+    expect(app.activity.isReading("m1")).toBe(false);
     fs.writeFileSync(there(name), "edit");
     await expect(replace(first.reviewId)).rejects.toThrow("changed since");
     expect(fs.readFileSync(here(name), "utf8")).toBe("mine");

@@ -8,6 +8,7 @@ import { ConnectorSetupModal, ConnectorProvider } from "./ConnectorSetupModal";
 import { useAgentContext } from "../hooks/useAgentContext";
 import { invokeMcpApi } from "../host/browser-mcp-bridge";
 import { formatCommandArgs, parseCommandArgs } from "../utils/command-args";
+import { formatCount } from "../utils/plural";
 import type { AddToolsSelection } from "./AddToolsPanel";
 import type { RemoteOAuthAuthorizeResult } from "../../shared/types";
 import {
@@ -726,7 +727,7 @@ export function MCPSettings({
     try {
       const tools = await invokeMcpApi<MCPTool[]>("refreshMCPServerTools", server.id);
       setToolsDialog({ server, status: "ready", tools });
-      setToolsNotice(`Asked ${server.name} again: ${tools.length} tools.`);
+      setToolsNotice(`Asked ${server.name} again: ${formatCount(tools.length, "tool")}.`);
     } catch (error) {
       setToolsNotice(mcpErrorMessage(error, "Could not refresh the tools."));
     }

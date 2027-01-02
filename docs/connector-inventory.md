@@ -164,6 +164,7 @@ Requirement keys: `macos-only`, `local-service` (a local app or server must be r
 | `servicenow` | ServiceNow | read, write | api-key | first-party-api |
 | `shadcn-ui` | Shadcn UI | read |  | third-party-package |
 | `shadeform` | Shadeform |  | api-key | first-party-api |
+| `signalbeam-sitelens` | SignalBeam SiteLens |  |  | first-party-api |
 | `smartsheet` | Smartsheet | read, write | api-key | third-party-package |
 | `socket` | Socket | read | api-key | third-party-package |
 | `square` | Square | read | api-key | third-party-package |

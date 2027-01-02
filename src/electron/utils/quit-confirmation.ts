@@ -8,6 +8,8 @@ export interface RentedMachinesCost {
   priceUnknown?: boolean;
   /** A session's budget ends one of them, which only works while the app runs. */
   budgetNeedsApp?: boolean;
+  /** The same for a planned end at which CoWork OS was to end a machine. */
+  endNeedsApp?: boolean;
 }
 
 export interface QuitConfirmationDeps {
@@ -129,6 +131,9 @@ export function quitConfirmationText(
         `${one ? "It keeps" : `All ${rented.machines} keep`} running and costing ${price} an hour after you quit, until you end ${one ? "it" : "them"} in the Studio.` +
         (rented.budgetNeedsApp
           ? ` The budget you agreed to can't end ${one ? "it" : "every machine"} while CoWork OS is closed.`
+          : "") +
+        (rented.endNeedsApp
+          ? ` CoWork OS has to be open to end ${one ? "it" : "a machine"} at its planned end.`
           : "") +
         (workingTaskCount > 0 ? ` ${tasks}` : ""),
     };

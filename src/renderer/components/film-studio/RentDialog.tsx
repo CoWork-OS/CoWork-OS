@@ -21,6 +21,8 @@ import { CloudKeyForm } from "./CloudKeys";
 import { formatDuration, formatUsd } from "./format";
 import {
   describePlannedEnd,
+  END_ON_TIME_LABEL,
+  END_ON_TIME_NOTE,
   describeRental,
   endsItself,
   formatPlain,
@@ -342,6 +344,7 @@ export function RentForm({
   /** Null follows the hours; an empty text only stands while the field is being changed. */
   const [capText, setCapText] = useState<string | null>(null);
   const [endWhenDone, setEndWhenDone] = useState(false);
+  const [endOnTime, setEndOnTime] = useState(false);
   const [checked, setChecked] = useState(false);
   const [result, setResult] = useState<StudioRental | null>(null);
   const focusProblem = useFocusProblem();
@@ -387,6 +390,7 @@ export function RentForm({
       hours: plan.hours,
       capUsd: plan.capUsd,
       endWhenDone,
+      ...(endOnTime ? { endOnTime } : {}),
       shownHourlyUsd: hourlyUsd,
       ...(filmId ? { filmId } : {}),
     });
@@ -477,7 +481,11 @@ export function RentForm({
         )}
       </Field>
       <div className="fs-form-columns">
-        <Field label="Hours" error={shown("hours")}>
+        <Field
+          label="Hours"
+          error={shown("hours")}
+          hint="Counted from the order. Starting can take 10 minutes or more of it."
+        >
           {(control) => (
             <input
               {...control}
@@ -534,7 +542,7 @@ export function RentForm({
       </div>
 
       <div id={eraseId} className="fs-terms">
-        <p>{describePlannedEnd(offer.cloud, hourlyUsd)}</p>
+        <p>{endOnTime ? END_ON_TIME_NOTE : describePlannedEnd(offer.cloud, hourlyUsd)}</p>
         <p>
           Ending it erases everything on its disk. Frames that CoWork OS brought back and files on
           this computer stay.
@@ -544,10 +552,16 @@ export function RentForm({
         )}
       </div>
 
+      {!byItself && (
+        <Checkbox checked={endOnTime} onChange={setEndOnTime}>
+          {END_ON_TIME_LABEL}
+        </Checkbox>
+      )}
       {allowFrameCompletion && (
         <Checkbox checked={endWhenDone} onChange={setEndWhenDone}>
-          End it by itself when all renders are over and every frame is here and identical. You get
-          10 minutes to stop that.
+          End it by itself when all renders are over and every frame is here and identical. That
+          needs at least one render, all frames of its shot, and no file that is only there. You get
+          10 minutes to stop it.
         </Checkbox>
       )}
     </Dialog>

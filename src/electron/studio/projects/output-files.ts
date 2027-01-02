@@ -13,6 +13,7 @@ export const TEXT_OUTPUT_EXTENSIONS =
 export const OUTPUT_EXTENSIONS = [
   ...TEXT_OUTPUT_EXTENSIONS,
   ..."pdf docx odt epub xlsx ods pptx parquet feather png jpg jpeg webp".split(" "),
+  ..."mp3 wav m4a flac ogg aac".split(" "),
 ];
 const PREVIEW_BYTES = 48 * 1024;
 const extension = (name: string) => path.posix.extname(name).slice(1).toLowerCase();
@@ -29,7 +30,7 @@ export function outputPath(given: string) {
     !OUTPUT_EXTENSIONS.includes(extension(name))
   )
     throw new Error(
-      "Choose a project document, data file, source file or image. Hidden and private files cannot be submitted.",
+      "Choose a project document, data file, source file, image or sound file. Hidden and private files cannot be submitted.",
     );
   return name;
 }

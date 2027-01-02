@@ -102,6 +102,7 @@ export type SessionDaemon = Pick<
   | "cancelTask"
   | "cancelTaskRecord"
   | "tellRunningTurn"
+  | "hasDrainableFollowUp"
   | "takeOnUntrustedSources"
 > & {
   on(event: string, listener: (event: unknown) => void): unknown;
@@ -213,7 +214,7 @@ export function describeToolStep(tool: string, input: unknown): string {
 
 export class StudioSessions implements SessionPort {
   private readonly listeners = new Set<(taskId: string) => void>();
-  private readonly writeListeners = new Set<(taskId: string) => void>();
+  private readonly writeListeners = new Set<(taskId: string, afterTurn: boolean) => void>();
   private readonly knownMessages = new Set<string>();
   private readonly pending = new Map<string, NodeJS.Timeout>();
   /** What a working session did last. Kept here because these events are not a plan's steps. */
@@ -254,7 +255,7 @@ export class StudioSessions implements SessionPort {
     return () => this.listeners.delete(listener);
   }
 
-  onPersonWrote(listener: (taskId: string) => void): () => void {
+  onPersonWrote(listener: (taskId: string, afterTurn: boolean) => void): () => void {
     this.writeListeners.add(listener);
     return () => this.writeListeners.delete(listener);
   }
@@ -529,6 +530,10 @@ export class StudioSessions implements SessionPort {
     return this.deps.daemon.tellRunningTurn(taskId, text);
   }
 
+  messageWaits(taskId: string): boolean {
+    return this.deps.daemon.hasDrainableFollowUp(taskId);
+  }
+
   async stop(taskId: string): Promise<void> {
     if (!this.deps.daemon.getTask(taskId)) return;
     try {
@@ -647,7 +652,7 @@ export class StudioSessions implements SessionPort {
     if (messageId && this.knownMessages.has(messageId)) return;
     if (!this.permits.hasMessage(taskId, textOf(fields.message), messageId || undefined)) return;
     if (messageId) this.rememberMessage(messageId);
-    this.tell(this.writeListeners, taskId);
+    this.tell(this.writeListeners, taskId, fields.waitForTurn === true);
   }
 
   private rememberMessage(messageId: string): void {
@@ -657,10 +662,14 @@ export class StudioSessions implements SessionPort {
     this.knownMessages.delete(oldest);
   }
 
-  private tell(listeners: ReadonlySet<(taskId: string) => void>, taskId: string): void {
+  private tell<Rest extends unknown[]>(
+    listeners: ReadonlySet<(taskId: string, ...rest: Rest) => void>,
+    taskId: string,
+    ...rest: Rest
+  ): void {
     for (const listener of listeners) {
       try {
-        listener(taskId);
+        listener(taskId, ...rest);
       } catch (error) {
         logger.warn("A Studio listener failed:", errorText(error));
       }

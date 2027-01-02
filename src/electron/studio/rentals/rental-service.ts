@@ -68,6 +68,7 @@ import {
   dollars,
   END_COUNTDOWN_MS,
   isClosed,
+  isPastAgreedEnd,
   LAUNCH_WINDOW_MS,
   mayCostUsd,
   mayStillBill,
@@ -128,6 +129,11 @@ const IDLE_READING_MS = 2 * MINUTE_MS;
 const HELD_MS = 10 * MINUTE_MS;
 /** Nobody works with a machine whose session is over, so the person is told sooner. */
 const HELD_AFTER_TASK_MS = 2 * MINUTE_MS;
+/**
+ * How long the agreed end waits for what may never come: frames that don't arrive, a machine that
+ * can't be read. It starts over with each frame that does arrive.
+ */
+const LATE_WAIT_MS = 30 * MINUTE_MS;
 /** Looking through all files of a machine is not done in every round. */
 const LOOK_AGAIN_MS = 5 * MINUTE_MS;
 /** A slow disk check must not trap a person on a machine that keeps costing money. */
@@ -150,6 +156,7 @@ const rentSchema = z.object({
   hours,
   capUsd: usd,
   endWhenDone: z.boolean(),
+  endOnTime: z.boolean().optional(),
   shownHourlyUsd: z.number().finite().nonnegative().max(MAX_USD),
   filmId: z.string().max(100).optional(),
 });
@@ -159,6 +166,7 @@ const updateSchema = z.object({
   hours: hours.optional(),
   capUsd: usd.optional(),
   endWhenDone: z.boolean().optional(),
+  endOnTime: z.boolean().optional(),
 });
 
 /** What a session asks for. The person has agreed to every part of it before `rentForTask`. */
@@ -261,6 +269,12 @@ export interface LeftThere {
 /** What the end of all work looks like to someone who has to decide about a paid machine. */
 type Verdict = "done" | "working" | { why: string };
 
+/** Why a machine is not ended at its agreed end. `stuck` names a wait that has a limit. */
+interface LateReason {
+  why: string;
+  stuck?: string;
+}
+
 type Offers = Awaited<ReturnType<RentalPort["offers"]>>;
 
 export class RentalService implements RentalPort, StudioPart {
@@ -278,6 +292,10 @@ export class RentalService implements RentalPort, StudioPart {
   private readonly countdowns = new Map<string, { startedAt: number; endsAt: number }>();
   /** Machines that could end but don't, and when their files were last looked through. */
   private readonly held = new Map<string, { since: number; why: string }>();
+  /** What keeps `endWhenDone` from acting, from the first look on. */
+  private readonly notDone = new Map<string, string>();
+  /** In memory only, like the countdowns: a wait starts over after a restart or a sleep. */
+  private readonly late = new Map<string, LateReason & { since: number; endsAt?: number }>();
   private readonly looks = new Map<string, { at: number; why: string }>();
   private readonly reviews = new Map<string, Promise<StudioEndReview>>();
   /** Rentals whose one launch request is on its way from this window. */
@@ -292,6 +310,7 @@ export class RentalService implements RentalPort, StudioPart {
   private dueAt: number | null = null;
   private budgetTimer: NodeJS.Timeout | null = null;
   private budgetStop: Promise<void> | null = null;
+  private timeStop: Promise<void> | null = null;
   private offersCache: { at: number; answer: Promise<Offers> } | null = null;
   private keyKnown: boolean | null = null;
   private stopResume: (() => void) | null = null;
@@ -336,7 +355,10 @@ export class RentalService implements RentalPort, StudioPart {
     this.stopResume = this.deps.onResume?.(() => this.wake()) ?? null;
     // Apart from the rounds: one that compares a machine's files can take longer than the time
     // between a budget stop and the last of the money of another machine.
-    this.budgetTimer = setInterval(() => void this.track(this.stopOverBudget()), BUDGET_TICK_MS);
+    this.budgetTimer = setInterval(() => {
+      void this.track(this.stopOverBudget());
+      void this.track(this.stopOnTime());
+    }, BUDGET_TICK_MS);
     this.budgetTimer.unref?.();
     // The providers are asked in the background: a slow one must not hold up the app.
     void this.tick(true);
@@ -369,6 +391,7 @@ export class RentalService implements RentalPort, StudioPart {
   }
 
   private stopCountdowns(): void {
+    this.late.clear();
     if (this.countdowns.size === 0) return;
     this.countdowns.clear();
     this.deps.publish({ scope: "machines" });
@@ -461,6 +484,7 @@ export class RentalService implements RentalPort, StudioPart {
     if (this.stopping.signal.aborted) return;
     // The answers can have brought a higher price.
     await this.stopOverBudget();
+    await this.stopOnTime();
     await Promise.all(
       this.ledger
         .open()
@@ -509,6 +533,115 @@ export class RentalService implements RentalPort, StudioPart {
         }
       }),
     );
+  }
+
+  /** Ends machines at the planned end, where the person agreed to that and the provider doesn't. */
+  private stopOnTime(): Promise<void> {
+    this.timeStop ??= this.endOnTime().finally(() => {
+      this.timeStop = null;
+    });
+    return this.timeStop;
+  }
+
+  private async endOnTime(): Promise<void> {
+    if (this.stopping.signal.aborted) return;
+    const due = this.ledger
+      .open()
+      .filter((entry) => !entry.endOrder && isPastAgreedEnd(entry, this.deps.now()));
+    await Promise.all(
+      due.map(({ rental }) =>
+        this.endAtAgreedTime(rental).catch((error) =>
+          log.error(`Rental ${rental.id} could not be ended at its planned end:`, error),
+        ),
+      ),
+    );
+  }
+
+  private async endAtAgreedTime(rental: StoredRental): Promise<void> {
+    const { id, machineId } = rental;
+    if (!(await this.maySwitchOff(rental))) return;
+    // Nothing new can start there from here until the order is recorded.
+    const checked = await this.deps.activity.finalCheck(machineId, async () => {
+      if (!(await this.maySwitchOff(rental)) || this.stopping.signal.aborted) return;
+      log.info(`Rental ${id} is at its planned end. Ending it as agreed.`);
+      await this.orderEnd(id, "time", rental);
+    });
+    if (!checked) this.setLate(id, { why: "Files are being copied to it or compared." });
+  }
+
+  /** Writes down what the end waits for. True when it waits for nothing, or has waited enough. */
+  private async maySwitchOff(rental: StoredRental): Promise<boolean> {
+    const reason = await this.stillNeeded(rental);
+    // The person may have moved the end, or taken it back, while the machine was read.
+    const entry = this.ledger.get(rental.id);
+    if (!entry || entry.endOrder || !isPastAgreedEnd(entry, this.deps.now())) {
+      this.late.delete(rental.id);
+      return false;
+    }
+    if (!reason) return true;
+    const { endsAt } = this.setLate(rental.id, reason);
+    return endsAt !== undefined && this.deps.now() >= endsAt;
+  }
+
+  private setLate(id: string, reason: LateReason) {
+    const before = this.late.get(id);
+    const now = this.deps.now();
+    // A clock that was set back must not stretch the wait.
+    const same = before !== undefined && before.stuck === reason.stuck && before.since <= now;
+    const since = same ? before.since : now;
+    const next = {
+      ...reason,
+      since,
+      ...(reason.stuck === undefined ? {} : { endsAt: since + LATE_WAIT_MS }),
+    };
+    this.late.set(id, next);
+    if (before?.why !== next.why) this.deps.publish({ scope: "machines" });
+    return next;
+  }
+
+  /**
+   * Work is never cut off, whoever started it. Files that are only there are no reason to wait:
+   * the person agreed to lose them. Frames that are on their way here are, for a limited time.
+   */
+  private async stillNeeded({ machineId, state }: StoredRental): Promise<LateReason | null> {
+    if (!machineId || state !== "ready") return null;
+    const copying = { why: "Files are being copied from it." };
+    if (this.deps.activity.isReading(machineId)) return copying;
+    const { running, unsaved } = await this.deps
+      .unfinishedOn(machineId)
+      .catch(() => this.unfinishedInLedger(machineId));
+    if (running.length > 0) return { why: `${running[0].name} still runs there.` };
+    if ((await this.deps.store.openTurns()).some((turn) => turn.machineId === machineId))
+      return { why: "An agent is still at work there." };
+    const unread = {
+      why: "CoWork OS can't read the machine, so it can't tell whether something runs there.",
+      stuck: "unsure",
+    };
+    if ((await this.deps.checkMachine(machineId).catch(() => undefined)) !== "yes") return unread;
+    const active = await this.deps.activeOn(machineId).catch(() => null);
+    if (!active) return unread;
+    if (active.length > 0) return { why: `Still going on: ${active[0].name}.` };
+    const busyAt = this.deps.lastBusyAt(machineId);
+    if (busyAt !== undefined && this.deps.now() - busyAt < BUSY_CARD_MS)
+      return { why: "A card worked there a moment ago." };
+    if (unsaved.length > 0) {
+      return {
+        why: `Not all frames of ${unsaved[0].name} are here.`,
+        stuck: JSON.stringify(unsaved.map(({ id, sync }) => [id, sync.same])),
+      };
+    }
+    if (!(await this.isAtRest(machineId)))
+      return { why: "CoWork OS can't tell whether something still works there.", stuck: "unsure" };
+    // Last, because everything above takes a while in which the person can begin to copy.
+    return this.deps.activity.isReading(machineId) ? copying : null;
+  }
+
+  /** For new work: a machine that only waits for its last job must not get another one. */
+  isPastAgreedEnd(machineId: string): boolean {
+    const now = this.deps.now();
+    return this.ledger
+      .open()
+      .some((entry) => entry.rental.machineId === machineId && isPastAgreedEnd(entry, now));
   }
 
   /** The Studio's page shows every alert. A session's machine also matters to who never opens it. */
@@ -701,6 +834,8 @@ export class RentalService implements RentalPort, StudioPart {
     if (isClosed(entry.rental.state)) {
       this.countdowns.delete(id);
       this.held.delete(id);
+      this.notDone.delete(id);
+      this.late.delete(id);
       this.answeredSince.delete(id);
       if (entry.notes.task && missingSince(entry) === undefined) {
         await this.deps
@@ -1098,7 +1233,7 @@ export class RentalService implements RentalPort, StudioPart {
       { at: this.deps.now(), reason },
       // The person may have decided to keep it, or to pay for more, a moment ago, here or in
       // another window.
-      (fresh) => {
+      (fresh, notes) => {
         if (
           reviewed &&
           (fresh.machineId !== reviewed.machineId || fresh.instanceId !== reviewed.instanceId)
@@ -1108,6 +1243,7 @@ export class RentalService implements RentalPort, StudioPart {
         if (reason === "person") return true;
         if (fresh.recovered) return false;
         if (reason === "task") return true;
+        if (reason === "time") return isPastAgreedEnd({ rental: fresh, notes }, this.deps.now());
         if (reason === "budget")
           return fresh.capUsd <= rental.capUsd && fresh.endsAt <= rental.endsAt;
         return fresh.endWhenDone && fresh.state === "ready";
@@ -1336,7 +1472,11 @@ export class RentalService implements RentalPort, StudioPart {
   }
 
   /** Remembers why a machine that rests is not ended, for the person to see. */
-  private hold({ id, machineId, readyAt }: StoredRental, verdict: Verdict): void {
+  private hold(rental: StoredRental, verdict: Verdict): void {
+    const { id, machineId, readyAt } = rental;
+    if (verdict === "done" || !rental.endWhenDone || rental.state !== "ready")
+      this.notDone.delete(id);
+    else this.notDone.set(id, verdict === "working" ? "Work still goes on there." : verdict.why);
     const now = this.deps.now();
     const since = (machineId && this.deps.lastBusyAt(machineId)) || (readyAt ?? now);
     const wait = this.ledger.get(id)?.notes.task ? HELD_AFTER_TASK_MS : HELD_MS;
@@ -1499,6 +1639,7 @@ export class RentalService implements RentalPort, StudioPart {
     }
     const provider = this.providerOf(input.offerId);
     const { cloud } = provider;
+    if (input.endOnTime && provider.endsItself) throw new Error(endsThereText(cloud));
     this.requireKey(cloud);
     await this.ledger.load();
     if (extra.task) this.refuseWhileUnclear(extra.task.taskId);
@@ -1551,6 +1692,7 @@ export class RentalService implements RentalPort, StudioPart {
         ...(provider.stoppedHourlyUsd ? { stoppedHourlyUsd: provider.stoppedHourlyUsd } : {}),
         ...(hostKey ? { hostKey: hostKey.publicKey } : {}),
         ...(sshKey.identityFile ? { identityFile: sshKey.identityFile } : {}),
+        ...(input.endOnTime ? { endOnTime: true } : {}),
         ...(extra.task ? { task: extra.task } : {}),
         ...(extra.consent ? { consent: extra.consent } : {}),
         ...(disk ? { disk: { name: disk.name, mountPoint: disk.mountPoint } } : {}),
@@ -1666,6 +1808,7 @@ export class RentalService implements RentalPort, StudioPart {
     hours?: number;
     capUsd?: number;
     endWhenDone?: boolean;
+    endOnTime?: boolean;
   }): Promise<StudioRental> {
     const wanted = updateSchema.parse(input);
     // Keeping a machine during a countdown must not wait behind a slow provider call.
@@ -1699,6 +1842,13 @@ export class RentalService implements RentalPort, StudioPart {
         ? rental.endsAt
         : rental.requestedAt + Math.round(wanted.hours * 60 * MINUTE_MS);
     const capUsd = wanted.capUsd ?? rental.capUsd;
+    if (wanted.endOnTime) {
+      if (this.endsItself(rental.cloud)) throw new Error(endsThereText(rental.cloud));
+      if (rental.recovered || entry.notes.task)
+        throw new Error("CoWork OS can't take over the planned end of this machine.");
+      if (endsAt <= now + MINUTE_MS)
+        throw new Error("The planned end has passed. Choose more hours, or end the machine now.");
+    }
     if (endsAt !== rental.endsAt && endsAt <= now + MINUTE_MS) {
       throw new Error("That end has already passed. End the machine instead.");
     }
@@ -1724,6 +1874,7 @@ export class RentalService implements RentalPort, StudioPart {
     if (wanted.endWhenDone === false) {
       this.countdowns.delete(rental.id);
       this.held.delete(rental.id);
+      this.notDone.delete(rental.id);
     }
     // Only what was asked for: another window can have changed the rest since.
     const next = await this.ledger.change(rental.id, (fresh) => {
@@ -1758,8 +1909,9 @@ export class RentalService implements RentalPort, StudioPart {
           ...(wanted.endWhenDone === undefined ? {} : { endWhenDone: wanted.endWhenDone }),
         },
         expectedBudget,
-        notes:
-          moved && provider.setEnd
+        notes: {
+          ...(wanted.endOnTime === undefined ? {} : { endOnTime: wanted.endOnTime }),
+          ...(moved && provider.setEnd
             ? {
                 ...(capUsd < reserve ? { pendingCapUsd: reserve } : {}),
                 ...(rental.recovered
@@ -1771,9 +1923,11 @@ export class RentalService implements RentalPort, StudioPart {
                     }
                   : {}),
               }
-            : undefined,
+            : {}),
+        },
       };
     });
+    if (!isPastAgreedEnd(next, this.deps.now())) this.late.delete(rental.id);
     const agreed = agreedEnd(next.rental, provider.capsSpend);
     if (moved && provider.setEnd && next.rental.instanceId) {
       const { instanceId } = next.rental;
@@ -1950,14 +2104,14 @@ export class RentalService implements RentalPort, StudioPart {
 
   /**
    * A cloud that ends nothing itself needs this app, and a computer that is awake, for the budget
-   * of a session's machine.
+   * of a session's machine and for an agreed end.
    */
   needsAwake(): boolean {
     return this.ledger.open().some((entry) => this.stopsOnlyHere(entry));
   }
 
   private stopsOnlyHere({ rental, notes }: RentalEntry): boolean {
-    return notes.task !== undefined && !this.endsItself(rental.cloud);
+    return (notes.task !== undefined || notes.endOnTime === true) && !this.endsItself(rental.cloud);
   }
 
   // ---- The list ------------------------------------------------------------------------------------
@@ -1983,7 +2137,12 @@ export class RentalService implements RentalPort, StudioPart {
           state: isEnding ? "ending" : rental.state === "ready" ? "ready" : "starting",
           ...(notes.startup ? { startup: notes.startup } : {}),
           endsAt,
-          endedBy: budgetEnd === undefined && !endsItself ? "nobody" : isCost ? "cost" : "time",
+          endedBy:
+            budgetEnd === undefined && !endsItself && !notes.endOnTime
+              ? "nobody"
+              : isCost
+                ? "cost"
+                : "time",
         },
       ];
     });
@@ -2033,7 +2192,12 @@ export class RentalService implements RentalPort, StudioPart {
       hourlyUsd,
       ...(open.some(({ rental }) => rentalPriceUnknown(rental)) ? { priceUnknown: true } : {}),
       ...(open.some((entry) => missingSince(entry) !== undefined) ? { unknown: true } : {}),
-      ...(open.some((entry) => this.stopsOnlyHere(entry)) ? { budgetNeedsApp: true } : {}),
+      ...(open.some((entry) => entry.notes.task && this.stopsOnlyHere(entry))
+        ? { budgetNeedsApp: true }
+        : {}),
+      ...(open.some((entry) => entry.notes.endOnTime && this.stopsOnlyHere(entry))
+        ? { endNeedsApp: true }
+        : {}),
     };
   }
 
@@ -2117,6 +2281,7 @@ export class RentalService implements RentalPort, StudioPart {
       clouds: this.cloudStates,
       countdowns: this.countdowns,
       held: this.held,
+      late: this.late,
       unread: this.ledger.state === "failed",
       ends: (cloud) => this.providers[cloud],
       now,
@@ -2152,11 +2317,13 @@ export class RentalService implements RentalPort, StudioPart {
       lastBusyAt: _busy,
       ...rental
     } = entry.rental;
-    const { task, disk, startup } = entry.notes;
+    const { task, disk, startup, endOnTime } = entry.notes;
     const now = this.deps.now();
     const stopsAt = budgetStopAt(entry, now);
     const countdown = this.countdowns.get(rental.id);
     const held = this.held.get(rental.id);
+    const notDone = countdown ? undefined : this.notDone.get(rental.id);
+    const late = this.late.get(rental.id);
     return {
       ...rental,
       ...(task && stopsAt !== undefined
@@ -2173,6 +2340,9 @@ export class RentalService implements RentalPort, StudioPart {
       ...(disk ? { disk } : {}),
       ...(startup && rental.state === "starting" ? { startup } : {}),
       costUsd: costOf(entry, now),
+      ...(endOnTime ? { endOnTime } : {}),
+      ...(notDone && !task ? { notDoneBecause: notDone } : {}),
+      ...(late ? { lateBecause: late.why } : {}),
       endWhenDone: !rental.recovered && rental.endWhenDone,
       canEndWhenDone: !rental.recovered && (await this.canEndWhenDone(_film)),
     };
@@ -2506,6 +2676,10 @@ const placeOf = ({ host, port }: Pick<GpuMachine, "host" | "port"> | InstanceAdd
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
+}
+
+function endsThereText(cloud: StudioCloudId): string {
+  return `${STUDIO_CLOUD_LABELS[cloud]} ends the machine at its planned end itself.`;
 }
 
 /** From the order until the money is used up at this price. */

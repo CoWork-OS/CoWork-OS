@@ -39,6 +39,15 @@ describe("tool-policy-engine background process tools", () => {
   });
 });
 
+describe("tool-policy-engine tool search", () => {
+  it.each(["", "fix the login bug", "Record narration with ElevenLabs Cloud"])(
+    "always offers the search for tools that are not offered: %j",
+    (taskText) => {
+      expect(evaluateToolAvailability("tool_search", { taskText }).decision).toBe("allow");
+    },
+  );
+});
+
 describe("tool-policy-engine memory writes (SEC-12)", () => {
   const MEMORY_WRITES = [
     "memory_remember",

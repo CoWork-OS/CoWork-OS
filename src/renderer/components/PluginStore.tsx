@@ -3,6 +3,7 @@ import type { InstallSecurityOutcome } from "../../shared/types";
 import { isGitPluginUrl } from "../utils/plugin-store-install";
 import { hasHostMethod, hasHostMethods } from "../host/browser-capabilities";
 import { ModalDialog } from "./ModalDialog";
+import { formatCount } from "../utils/plural";
 
 interface PackRegistryEntry {
   id: string;
@@ -543,8 +544,12 @@ export function PluginStore({
                   <p className="ps-card-desc">{entry.description}</p>
                   <div className="ps-card-footer">
                     <div className="ps-card-stats">
-                      {entry.skillCount != null && <span>{entry.skillCount} skills</span>}
-                      {entry.agentCount != null && <span>{entry.agentCount} agents</span>}
+                      {entry.skillCount != null && (
+                        <span>{formatCount(entry.skillCount, "skill")}</span>
+                      )}
+                      {entry.agentCount != null && (
+                        <span>{formatCount(entry.agentCount, "agent")}</span>
+                      )}
                       {entry.category && <span className="ps-card-category">{entry.category}</span>}
                     </div>
                     <button

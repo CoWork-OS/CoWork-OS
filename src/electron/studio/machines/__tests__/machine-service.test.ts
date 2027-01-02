@@ -28,6 +28,7 @@ let jobs: Map<string, StoredJob>;
 let values: Map<string, string>;
 let machines: GpuMachine[];
 let rental: StoredRental | undefined;
+let pastEnd = false;
 let ahead: number;
 let run: RemoteRunner;
 let service: MachineService;
@@ -86,6 +87,7 @@ function create(project: StudioProject = film, offlineArchive?: StudioProject): 
       trustHostKey: vi.fn(),
     },
     rentalOfMachine: () => rental,
+    isPastAgreedEnd: () => pastEnd,
     onJobEnded: ended,
     onMachinesChanged: () => undefined,
   });
@@ -1398,6 +1400,15 @@ describe("alerts", () => {
     await service.check("m1");
     expect(service.alerts().map((alert) => alert.kind)).not.toContain("safe_to_end");
     expect(await service.activeOn("m1")).toMatchObject([{ id: "cards" }]);
+  });
+
+  it("takes no new work once the machine only waits for its last job", async () => {
+    await open();
+    pastEnd = true;
+    expect(() => service.assertCanStart("m1")).toThrow(/past its planned end/);
+    expect(service.machines()[0].startBlocked).toMatch(/move that end/);
+    pastEnd = false;
+    expect(() => service.assertCanStart("m1")).not.toThrow();
   });
 
   it("leaves ending to a rental that ends itself", async () => {

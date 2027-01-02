@@ -373,6 +373,24 @@ export interface StudioTurn {
   reconnecting?: boolean;
 }
 
+/** Files that an agent's updates show as pictures. */
+export const STUDIO_PICTURE_FILE = /\.(png|jpe?g|webp|gif|bmp|tiff?|exr)$/i;
+
+/** Files that the window plays as sound. */
+export const STUDIO_SOUND_FILE = /\.(mp3|wav|m4a|flac|ogg|aac)$/i;
+
+/** A sound file that an agent wrote or named. The window asks for it by its id. */
+export interface StudioUpdateSound {
+  id: string;
+  /** The path as the agent gave it. */
+  name: string;
+  /** The agent names it in the text of the update. It may not be there. */
+  inText?: boolean;
+}
+
+/** The address of a sound for the window's player. */
+export type StudioSoundAnswer = { url: string } | { problem: string };
+
 /** A picture of an agent's session. The window asks for it by its id, never by a path. */
 export interface StudioUpdatePicture {
   id: string;
@@ -380,7 +398,28 @@ export interface StudioUpdatePicture {
   name: string;
   /** The agent looked at it; otherwise it made it. */
   seen: boolean;
+  /** The agent shows it in the text of the update, as `![A ridge](stills/ridge.png)`. */
+  inText?: boolean;
 }
+
+/** A file of the given kind that a text names. Null for an address on the web and other files. */
+function fileOf(address: string, kind: RegExp): string | null {
+  let file = address.trim();
+  try {
+    file = decodeURIComponent(file);
+  } catch {
+    // A plain % in the name of a file.
+  }
+  file = file.replace(/^(?:\.\/)+/, "");
+  // One letter before the colon is a drive on Windows, more are a protocol.
+  if (/^(?:[a-z][a-z0-9+.-]+:|\/\/|\\\\)/i.test(file)) return null;
+  return kind.test(file) ? file : null;
+}
+
+/** The file that a Markdown picture names, as in `StudioUpdatePicture.name`. */
+export const pictureFileOf = (address: string) => fileOf(address, STUDIO_PICTURE_FILE);
+/** The sound file that a text names, as in `StudioUpdateSound.name`. */
+export const soundFileOf = (address: string) => fileOf(address, STUDIO_SOUND_FILE);
 
 /** The crew of one session, as its own screen shows it. */
 export interface StudioSessionCrew {
@@ -406,6 +445,8 @@ export interface StudioUpdate {
   /** Names of the files it wrote, without pictures. */
   files: string[];
   pictures: StudioUpdatePicture[];
+  /** Each file only in the newest update that wrote or named it. */
+  sounds?: StudioUpdateSound[];
 }
 
 /** A file that differs between the film's folder here and the one on a server. */
@@ -690,6 +731,12 @@ export interface StudioRental {
   endWhenDone: boolean;
   /** False when a rental belongs to a project without frame verification. */
   canEndWhenDone?: boolean;
+  /** What keeps `endWhenDone` from ending it now, in words for the person. */
+  notDoneBecause?: string;
+  /** CoWork OS ends it at the planned end, where the provider doesn't, also without any render. */
+  endOnTime?: boolean;
+  /** Past that end: what it still waits for. */
+  lateBecause?: string;
   costUsd: number;
   error?: string;
   /** Found at the provider with CoWork's tag, but not in CoWork's own list. */
@@ -733,6 +780,8 @@ export interface StudioRentInput {
   hours: number;
   capUsd: number;
   endWhenDone: boolean;
+  /** Only where the provider keeps no end itself. */
+  endOnTime?: boolean;
   /** The price the person saw; a higher one is refused and shown again. */
   shownHourlyUsd: number;
   filmId?: string;
@@ -949,6 +998,7 @@ export interface StudioMethods {
     { dataUrl: string } | { problem: string }
   >;
   /** The crew that a session on this computer is in, or null. */
+  "seats.sound": Method<InFilm & { seatId: string; soundId: string }, StudioSoundAnswer>;
   "seats.ofSession": Method<{ taskId: string }, StudioSessionCrew | null>;
   "seats.pushFiles": Method<
     InFilm & { seatId: string; paths: string[] },
@@ -1046,7 +1096,13 @@ export interface StudioMethods {
   "rentals.reviewEnd": Method<{ rentalId: string }, StudioEndReview>;
   "rentals.end": Method<{ rentalId: string; confirmation: StudioEndConfirmation }, void>;
   "rentals.update": Method<
-    { rentalId: string; hours?: number; capUsd?: number; endWhenDone?: boolean },
+    {
+      rentalId: string;
+      hours?: number;
+      capUsd?: number;
+      endWhenDone?: boolean;
+      endOnTime?: boolean;
+    },
     StudioRental
   >;
   "rentals.forget": Method<{ rentalId: string }, void>;

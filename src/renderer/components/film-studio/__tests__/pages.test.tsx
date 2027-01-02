@@ -22,7 +22,7 @@ import {
   Segmented,
   Tabs,
 } from "../primitives";
-import { AddFile, ItemForm } from "../ProjectWork";
+import { AddFile, ItemForm, OutputsTab } from "../ProjectWork";
 import { ShotDialog } from "../ShotDialog";
 import { ShotsTab } from "../ShotsTab";
 import { cardShots, FilmCard, MachinesSummary, pickEvenly } from "../StudioHome";
@@ -267,6 +267,19 @@ describe("projects", () => {
     expect(html).toContain("Files 1");
     expect(html.match(/Message @author/g)).toHaveLength(1);
     expect(html.match(/Review file/g)).toHaveLength(1);
+  });
+  it("offers a player only for a sound that nobody replaced", () => {
+    const [output] = snapshot.outputs;
+    const tab = (path: string, superseded = false) => {
+      const page = {
+        ...pageOf(),
+        snapshot: { ...snapshot, outputs: [{ ...output, path, superseded }] },
+      };
+      return renderToStaticMarkup(<OutputsTab {...page} />).includes("fs-sound-place");
+    };
+    expect(tab("voice.MP3")).toBe(true);
+    expect(tab("voice.mp3", true)).toBe(false);
+    expect(tab("voice.md")).toBe(false);
   });
   it("shows a revision and the linked reviewer in the files tab", () => {
     const text = words(render("files", 680));

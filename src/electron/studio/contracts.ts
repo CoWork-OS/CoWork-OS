@@ -48,6 +48,8 @@ import type {
   StudioUpdate,
   StudioUpdatePicture,
   StudioTurnEvent,
+  StudioSoundAnswer,
+  StudioUpdateSound,
 } from "../../shared/studio";
 import type { StudioToolName } from "./tools";
 
@@ -286,12 +288,19 @@ export interface FilmPort extends ProjectPort {
   }): Promise<StudioCut>;
   /** A small JPEG of a picture file as a data URL; the result is kept on disk. */
   picture(absolutePath: string, width: number): Promise<{ dataUrl: string } | { problem: string }>;
-  /** The same for a picture of a session, which may lie anywhere in the project's workspace. */
+  /**
+   * The same for a picture of a session, which may lie anywhere in the project's workspace. With
+   * `inProject` the project's own folder is tried first: agents write names from there or from
+   * the workspace.
+   */
   workspacePicture(
     filmId: string,
     file: string,
     width: number,
+    inProject?: boolean,
   ): Promise<{ dataUrl: string } | { problem: string }>;
+  /** A sound of a session, found in the same way. */
+  workspaceSound(filmId: string, file: string, inProject?: boolean): Promise<StudioSoundAnswer>;
 }
 
 /**
@@ -406,6 +415,7 @@ export interface RentalPort {
     hours?: number;
     capUsd?: number;
     endWhenDone?: boolean;
+    endOnTime?: boolean;
   }): Promise<StudioRental>;
   forget(rentalId: string): Promise<void>;
   costs(): Promise<{ todayUsd: number; monthUsd: number; runningHourlyUsd: number }>;
@@ -494,8 +504,14 @@ export class ProjectPermit extends SeatPermit {
 export type LocalRuntime = Exclude<StudioRuntime, { kind: "server" }>;
 
 /** An update with the files of its pictures, relative to the workspace or absolute. */
-export type SessionUpdate = Omit<StudioUpdate, "seatId" | "pictures"> & {
+export type SessionUpdate = Omit<StudioUpdate, "seatId" | "pictures" | "sounds"> & {
   pictures: Array<StudioUpdatePicture & { file: string }>;
+  sounds?: SessionSound[];
+};
+
+/** `others`: what else the agent called the file, to find it when `name` leads nowhere. */
+export type SessionSound = StudioUpdateSound & {
+  others?: Array<Pick<StudioUpdateSound, "name" | "inText">>;
 };
 
 /**
@@ -571,10 +587,15 @@ export interface SessionPort {
    * the turn read it before its end; null when the turn takes no message.
    */
   tellTurn(taskId: string, text: string): Promise<boolean> | null;
+  /** Whether a message is queued in this session for its next step, not for after the turn. */
+  messageWaits(taskId: string): boolean;
   /** Called when a session's state or step changed. */
   onChanged(listener: (taskId: string) => void): () => void;
-  /** Called when the person wrote to a session in the app's own window. */
-  onPersonWrote(listener: (taskId: string) => void): () => void;
+  /**
+   * Called when the person wrote to a session in the app's own window. `afterTurn`: the message is
+   * to wait until the running turn is over.
+   */
+  onPersonWrote(listener: (taskId: string, afterTurn: boolean) => void): () => void;
   /** How the program and model are called in the app, and the icon that goes with it. */
   describe(runtime: LocalRuntime): Promise<{ label: string; icon: string }>;
 }

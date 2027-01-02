@@ -1162,6 +1162,29 @@ describe("CronService", () => {
           lastError: "Anthropic isn't connected",
         });
       });
+
+      it("keeps a one-time task that could not start", async () => {
+        let problem: string | undefined = "Anthropic isn't connected";
+        service = createService({ modelProblem: () => problem });
+        await service.start();
+        await service.add({ ...job, deleteAfterRun: true });
+        await service.run("job-1", "force");
+        expect(await service.get("job-1")).toBeTruthy();
+        problem = undefined;
+        await service.run("job-1", "force");
+        expect(mockCreateTask).toHaveBeenCalledTimes(1);
+        expect(await service.get("job-1")).toBeFalsy();
+      });
+
+      it("is not replaced by the older modelKey of the same task", async () => {
+        service = createService();
+        await service.start();
+        await service.add({ ...job, modelKey: "opus-3" });
+        await service.run("job-1", "force");
+        const params = (mockCreateTask as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0];
+        expect(params.modelKey).toBeUndefined();
+        expect(params.agentConfig.modelKey).toBe("sonnet-5-6");
+      });
     });
 
     it("should run a job and create a task", async () => {

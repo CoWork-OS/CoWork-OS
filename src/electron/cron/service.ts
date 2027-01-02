@@ -1270,6 +1270,7 @@ export class CronService {
       let taskId: string | undefined;
       let status: CronJobStatus = "ok";
       let errorMsg: string | undefined;
+      let modelProblem: string | undefined;
       let skippedReason: "no-signal" | "future-paused" = "no-signal";
       let resultText: string | undefined;
       let outcomeDetail: string | undefined;
@@ -1334,7 +1335,9 @@ export class CronService {
             : {}),
         };
 
-        const modelProblem = job.model ? deps.modelProblem?.(job.model) : undefined;
+        if (job.model && (job.runMode ?? "new_task") === "new_task") {
+          modelProblem = deps.modelProblem?.(job.model);
+        }
 
         if (job.runMode === "workflow") {
           shouldPollTaskStatus = false;
@@ -1426,7 +1429,7 @@ export class CronService {
             prompt: renderedPrompt,
             workspaceId: workspaceIdForRun,
             assignedAgentRoleId: job.assignedAgentRoleId,
-            modelKey: job.modelKey,
+            modelKey: job.model ? undefined : job.modelKey,
             allowUserInput: job.allowUserInput ?? false,
             agentConfig: {
               ...agentConfig,
@@ -1537,8 +1540,8 @@ export class CronService {
         job.maxHistoryEntries ?? deps.maxHistoryEntries,
       );
 
-      // Handle one-shot jobs
-      if (job.deleteAfterRun) {
+      // Handle one-shot jobs. One whose model couldn't run stays, so the person can fix and run it.
+      if (job.deleteAfterRun && !modelProblem) {
         const index = store.jobs.findIndex((j) => j.id === job.id);
         if (index !== -1) {
           store.jobs.splice(index, 1);

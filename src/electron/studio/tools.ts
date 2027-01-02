@@ -189,7 +189,7 @@ export const STUDIO_TOOLS: readonly StudioToolDefinition[] = [
   {
     name: "studio_job_start",
     description:
-      "Starts a long job, such as a render or a simulation, on a GPU machine the director opened to the crew. It goes on when you stop. Sends the film's code and the named files first and, when you name the frames, CoWork OS counts them, copies them back and compares them. Try one frame before the whole shot.",
+      "Starts a long job, such as a render or a simulation, on a GPU machine the director opened to the crew. It goes on when you stop. Sends the film's code and the named files first and, when you name the frames, CoWork OS counts them, copies them back and compares them. Only numbered pictures in frames_dir come back; volumes, tables and other files stay on the machine. Try one frame before the whole shot.",
     inputSchema: {
       type: "object",
       properties: {

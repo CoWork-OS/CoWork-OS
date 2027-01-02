@@ -16,7 +16,7 @@ import { localManifest, remoteManifest, remoteSizes, type RemoteFolder } from ".
 const BATCH_BYTES = 2 * 1024 ** 3;
 const BATCH_FILES = 5_000;
 /** Logs, locks, older versions Blender keeps, and what a program was still writing. */
-const UNIMPORTANT =
+export const UNIMPORTANT =
   /^[.~]|\.(?:log|lock|pyc|blend\d+)$|\.(?:tmp|temp|part|partial)(?:\.[A-Za-z0-9]+)?$/i;
 
 export interface FilesLeft {

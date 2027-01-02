@@ -770,6 +770,31 @@ describe("following", () => {
     expect(ended).toHaveBeenCalledTimes(1);
   });
 
+  it("says which results of a job stay on the machine", async () => {
+    remote(exit(0));
+    for (const number of [1, 2, 3]) frame(number, 130);
+    box.write("here/src/a.py", "mine");
+    box.write(`home/${WORK}/src/a.py`, "sent", 20 * 60);
+    box.write(`home/${WORK}/render.log`, "log");
+    box.write(`home/${WORK}/cache/dust_0001.vdb`, "volume");
+    box.write(`home/${WORK}/tables/mass.csv`, "1");
+    // A picture in a folder that no job brings back is lost as well.
+    box.write(`home/${WORK}/looks/still_0001.png`, "p");
+    // Jobs that end together share the folder: only one of them names the files.
+    remote(exit(0), "film1234-next-abcdef");
+    const next = { id: "job-2", remoteJobId: "film1234-next-abcdef", frames: undefined };
+    await open(stored(), stored(next));
+    await later(MINUTE);
+    expect(ended).toHaveBeenCalledTimes(2);
+    const named = ended.mock.calls.filter(([, results]) => results);
+    expect(named).toHaveLength(1);
+    const [told, left] = named[0];
+    expect(left).toEqual({ files: 3, bytes: 8, example: "cache/dust_0001.vdb" });
+    expect(jobEndNotice(told, left).body).toContain(
+      '3 new files, such as "cache/dust_0001.vdb", are only on Box:',
+    );
+  });
+
   it("tells of an end again after a restart when that did not work", async () => {
     remote(exit(1));
     ended.mockRejectedValue(new Error("not now"));

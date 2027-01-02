@@ -89,9 +89,9 @@ export function ShellSandboxPolicySummary({
       value: formatPolicyFlag(runtime?.allowUnsandboxedShell),
       effect:
         "On: when no allowed OS sandbox is available, a command can run without one after you " +
-        "approve that single command (only while the sandbox is not required), or without a " +
-        "prompt under Full access when COWORK_ALLOW_UNSANDBOXED_SHELL=1 is set. Off: such " +
-        "commands are refused.",
+        "approve that single command (only while the sandbox is not required). Under Full access " +
+        "it runs without asking if this computer was set up that way; the admin policies guide " +
+        "says how. Off: such commands are refused.",
     },
     {
       label: "Allowed sandbox backends",
@@ -304,10 +304,7 @@ export function AdminPoliciesPanel() {
             onChange={(e) => setOrgDir(e.target.value)}
             placeholder="/path/to/org-plugins"
           />
-          <span className="ap-hint">
-            Directory containing org-managed plugin packs. Packs here are loaded with scope
-            "organization".
-          </span>
+          <span className="ap-hint">Folder with the plugin packs your organization manages.</span>
         </div>
       </div>
 
@@ -335,7 +332,7 @@ export function AdminPoliciesPanel() {
             placeholder="pack-id-1, pack-id-2"
           />
           <span className="ap-hint">
-            Comma-separated pack IDs that are auto-activated and cannot be disabled.
+            Comma-separated pack IDs that are always on and can't be turned off.
           </span>
         </div>
         <div className="ap-field">

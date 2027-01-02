@@ -462,18 +462,18 @@ function formatLocalDateTimeInput(timestampMs: number): string {
 function schedulerStateLabel(state?: CronSchedulerObservation["state"]): string {
   switch (state) {
     case "running":
-      return "running in this process";
+      return "running";
     case "disabled":
-      return "disabled in this process";
+      return "turned off";
     case "not_started":
-      return "initialized but not started in this process";
+      return "not started";
     default:
-      return "unavailable from this process";
+      return "not available";
   }
 }
 
 function schedulerRunnerLabel(scheduler?: CronSchedulerObservation): string {
-  if (!scheduler) return "scheduler runner unknown";
+  if (!scheduler) return "unknown";
   const kind =
     scheduler.runnerKind === "desktop"
       ? "desktop app"
@@ -1132,8 +1132,8 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
           <h3>Scheduled Tasks</h3>
         </div>
         <p className="settings-description">
-          Schedules are stored in this CoWork OS profile and can run while a desktop app or daemon
-          process is available. Results appear in your workspace.
+          Tasks that start by themselves at set times while CoWork OS is running. Results appear in
+          your workspace.
         </p>
         <div
           role="note"
@@ -1153,32 +1153,27 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
             <strong style={{ color: "var(--color-text-primary)" }}>Scheduler availability</strong>
             {status?.scheduler ? (
               <span>
-                {`: ${schedulerRunnerLabel(status.scheduler)} is ${schedulerStateLabel(status.scheduler.state)}. `}
-                Observed {new Date(status.scheduler.observedAtMs).toLocaleTimeString()} in{" "}
+                {`: ${schedulerStateLabel(status.scheduler.state)} (${schedulerRunnerLabel(status.scheduler)}). `}
+                Checked at {new Date(status.scheduler.observedAtMs).toLocaleTimeString()} in{" "}
                 {status.scheduler.timeZone}.
               </span>
             ) : (
-              <span>
-                {status
-                  ? ": scheduler details are unavailable from this process."
-                  : ": checking the current process…"}
-              </span>
+              <span>{status ? ": not known right now." : ": checking…"}</span>
             )}
           </div>
           <span>
-            This reports only the current process. CoWork OS does not verify whether another desktop
-            app or daemon is using the same profile, and this snapshot cannot promise future uptime.
-            Keep the scheduler host awake and the process running.
+            Scheduled tasks start only while the computer that runs CoWork OS is awake and CoWork OS
+            is running. If CoWork OS also runs elsewhere with this profile, that isn't shown here.
           </span>
           <span>
-            If the scheduler resumes with a saved job overdue, it may run once; missed schedule
-            slots are not replayed individually. Calendar schedules without their own timezone use
-            the scheduler process timezone. A one-shot time newly set in the past has no next run.
+            A task that was due while CoWork OS was closed may run once when it opens again. Other
+            missed runs are not made up. Without a timezone of its own, a schedule uses the one of
+            the computer that runs CoWork OS. A single run set to a time in the past never runs.
           </span>
           <span>
-            Saved credentials are not a guarantee that a provider will accept a later run. Review
-            the latest run error for connection or permission problems; pending approvals stay in
-            their task or workflow record. Turning triggers off does not stop work already running.
+            A saved sign-in can still be refused later, so check the latest run error for connection
+            or permission problems. Waiting approvals stay in their own task or workflow. Turning
+            triggers off doesn't stop work that is already running.
           </span>
         </div>
       </div>
@@ -2576,8 +2571,8 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
             ))}
           </select>
           <p style={{ ...modalStyles.hint, marginTop: "6px" }}>
-            The access profile controls command tools, filesystem boundaries, network access, and
-            approval behavior for each run.
+            Decides which commands, folders and network access each run gets, and whether it asks
+            for approval.
           </p>
           <label style={modalStyles.checkbox}>
             <input
@@ -2593,7 +2588,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
               checked={allowUserInput}
               onChange={(e) => setAllowUserInput(e.target.checked)}
             />
-            Allow interactive pauses when the task needs extra approvals or input
+            Let the task pause to ask for approval or input
           </label>
           <label className="scheduled-task-notify">
             <span>Notify me</span>
@@ -2614,7 +2609,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
                 checked={deleteAfterRun}
                 onChange={(e) => setDeleteAfterRun(e.target.checked)}
               />
-              Delete after execution (one-shot)
+              Delete after it has run
             </label>
           )}
         </div>

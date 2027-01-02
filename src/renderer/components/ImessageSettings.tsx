@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { hostIsMac } from "./SettingsNav/imessage-offer";
 import { ChannelOwnerSettings } from "./ChannelOwnerSettings";
 import { ChannelData, ChannelUserData, SecurityMode } from "../../shared/types";
 
@@ -32,8 +33,7 @@ export function ImessageSettings({ onStatusChange }: ImessageSettingsProps) {
   // Pairing code state
   const [pairingCode, setPairingCode] = useState<string | null>(null);
 
-  // Check if we're on macOS
-  const [isMacOS, setIsMacOS] = useState(true);
+  const isMacOS = hostIsMac();
 
   const loadChannel = useCallback(async () => {
     try {
@@ -72,10 +72,6 @@ export function ImessageSettings({ onStatusChange }: ImessageSettingsProps) {
   }, [onStatusChange]);
 
   useEffect(() => {
-    // Check platform
-    const platform = navigator.platform.toLowerCase();
-    setIsMacOS(platform.includes("mac"));
-
     loadChannel();
   }, [loadChannel]);
 
@@ -225,19 +221,20 @@ export function ImessageSettings({ onStatusChange }: ImessageSettingsProps) {
     }
   };
 
-  if (!isMacOS) {
+  if (loading) {
+    return <div className="settings-loading">Loading iMessage settings...</div>;
+  }
+
+  // A channel that already exists stays below, so it can be removed.
+  if (!isMacOS && !channel) {
     return (
       <div className="imessage-settings">
         <div className="settings-section">
           <h3>iMessage</h3>
-          <div className="settings-warning">iMessage integration is only available on macOS.</div>
+          <div className="settings-warning">iMessage works only when CoWork OS runs on a Mac.</div>
         </div>
       </div>
     );
-  }
-
-  if (loading) {
-    return <div className="settings-loading">Loading iMessage settings...</div>;
   }
 
   // No channel configured yet
@@ -456,6 +453,11 @@ export function ImessageSettings({ onStatusChange }: ImessageSettingsProps) {
   // Channel exists - show management UI
   return (
     <div className="imessage-settings">
+      {!isMacOS && (
+        <div className="settings-warning">
+          iMessage works only when CoWork OS runs on a Mac. You can remove this channel here.
+        </div>
+      )}
       <div className="settings-section">
         <h3>iMessage</h3>
         <p className="settings-description">Manage your iMessage connection and access settings.</p>

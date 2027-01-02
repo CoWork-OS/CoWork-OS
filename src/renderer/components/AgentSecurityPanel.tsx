@@ -103,8 +103,8 @@ export function AgentSecurityPanel() {
         <div>
           <h2>Agent Security</h2>
           <p className="settings-description">
-            Inspect CoWork OS actions with Numbat, review findings, and explicitly manage supported
-            external-agent hooks.
+            Check what the agent does with Numbat, a security tool, review what it finds, and add or
+            remove its hooks in other supported agents.
           </p>
         </div>
         <span

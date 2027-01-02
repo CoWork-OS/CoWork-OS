@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Check, RefreshCw, Search } from "lucide-react";
 import { hasHostMethods } from "../host/browser-capabilities";
 import { invokeMcpApi } from "../host/browser-mcp-bridge";
+import { hostIsMac } from "./SettingsNav/imessage-offer";
 import {
   appEntries,
   channelEntries,
@@ -91,7 +92,7 @@ async function loadInstalled(): Promise<Loaded> {
   return {
     entries: [
       ...appEntries(accounts, teams ? teams.connected : null),
-      ...channelEntries(channels),
+      ...channelEntries(channels, hostIsMac()),
       ...(packs ?? []).map(packEntry),
       ...(skills?.skills ?? []).map(skillEntry),
       ...(settings?.servers ?? []).map((server) => mcpEntry(server, statuses)),

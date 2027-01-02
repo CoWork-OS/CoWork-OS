@@ -271,8 +271,8 @@ export function SubconsciousSettingsPanel(props?: {
           <h2 className="sc-title">Workflow Intelligence</h2>
         </div>
         <p className="sc-subtitle">
-          Memory, heartbeat, and reflection working together to surface useful next actions across
-          workflows.
+          Looks back at your memory and recent work in the background and suggests useful next
+          steps.
         </p>
       </div>
 

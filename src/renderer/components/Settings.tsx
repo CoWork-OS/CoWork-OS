@@ -9,6 +9,7 @@ import { KeptPanels } from "./SettingsNav/KeptPanels";
 import { UsageLimitSetting } from "./UsageLimit/UsageLimitSetting";
 import { SettingsPageHeader } from "./SettingsNav/SettingsPageHeader";
 import { SettingsSidebar } from "./SettingsNav/SettingsSidebar";
+import { useOffersImessage, withOfferedTabs } from "./SettingsNav/imessage-offer";
 import { revealSetting, type SettingsAnchor } from "./SettingsNav/reveal-setting";
 import {
   availableSettingsTarget,
@@ -949,6 +950,7 @@ export function Settings({
       return "linux";
     })();
   const isMacPlatform = platform === "darwin";
+  const imessageOffered = useOffersImessage();
 
   // Form state for credentials (not persisted directly)
   const [anthropicApiKey, setAnthropicApiKey] = useState("");
@@ -9069,6 +9071,7 @@ export function Settings({
         <SettingsSidebar
           activePageId={activePlace?.page.id}
           isMacPlatform={isMacPlatform}
+          imessageOffered={imessageOffered}
           onSelectPage={openPage}
           onOpenResult={openTarget}
         />
@@ -9077,7 +9080,7 @@ export function Settings({
           <div className="settings-content" ref={contentRef}>
             {activePlace && (!activePlace.page.ownHeader || missingMethods) && (
               <SettingsPageHeader
-                page={activePlace.page}
+                page={withOfferedTabs(activePlace.page, imessageOffered)}
                 target={target}
                 onSelect={openTarget}
                 unavailableReason={unavailableTargetReason}

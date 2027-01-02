@@ -1,4 +1,12 @@
-import { memo, useEffect, useMemo, useRef, useSyncExternalStore, type ComponentType } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+  type ComponentType,
+} from "react";
 import { Globe, MessageSquare, Plus, Settings, X } from "lucide-react";
 import { sessionTitle } from "../../../shared/session-title";
 import type { Task } from "../../../shared/types";
@@ -98,6 +106,12 @@ function SessionTabStripImpl({
     observer.observe(list);
     return () => observer.disconnect();
   }, [state.activeId, state.tabs.length]);
+
+  // The title bar gives the strip the room its tabs need and the session's title the rest.
+  useLayoutEffect(() => {
+    const titleBar = listRef.current?.closest<HTMLElement>(".title-bar");
+    titleBar?.style.setProperty("--session-tab-count", String(state.tabs.length));
+  }, [state.tabs.length]);
 
   const focusTabAt = (index: number) => {
     const tabs = listRef.current?.querySelectorAll<HTMLElement>('[role="tab"]');

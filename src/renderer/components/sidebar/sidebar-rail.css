@@ -475,6 +475,11 @@ html.visual-calm .title-bar-divider {
   background: var(--calm-border);
 }
 
+/* The title may use all the room the bar has; the ellipsis starts at the next element. */
+.title-bar .main-header-title {
+  max-width: none;
+}
+
 /* Breadcrumb: the session's project before its title. */
 .title-bar .main-header-crumb {
   display: inline-flex;
@@ -503,8 +508,8 @@ html.visual-calm .title-bar-divider {
   opacity: 0.55;
 }
 
-/* With tabs open the header keeps less than half its width, and the tabs already name the
-   session: give the title the room. */
+/* With tabs open the header can be left with less than half its width, and the tabs already
+   name the session: give the title the room. */
 .title-bar:has(> .session-tab-strip) .main-header-crumb {
   display: none;
 }

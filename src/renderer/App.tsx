@@ -129,6 +129,7 @@ import { Sidebar, shouldShowTaskInSidebarSessions } from "./components/Sidebar";
 import type { SettingsTab } from "./components/Settings";
 import type { SettingsAnchor } from "./components/SettingsNav/reveal-setting";
 import type { SettingsTarget } from "./components/SettingsNav/settings-pages";
+import { themeSwitchAction, themeSwitchTitle } from "./components/CommandMenu/theme-switch";
 import {
   isCommandMenuShortcut,
   type CommandMenuAction,
@@ -8936,6 +8937,13 @@ export function App() {
     });
   };
 
+  // The title bar menu and the command menu offer the same switch.
+  const themeSwitchLabel = themeSwitchTitle(getEffectiveTheme(themeMode));
+  const toggleTheme = () =>
+    handleThemeChange(getEffectiveTheme(themeMode) === "dark" ? "light" : "dark");
+  const toggleThemeRef = useRef(toggleTheme);
+  toggleThemeRef.current = toggleTheme;
+
   const handleVisualThemeChange = (visual: VisualTheme) => {
     setVisualTheme(visual);
     // Persist to main process
@@ -9922,6 +9930,7 @@ export function App() {
         keywords: ["clear", "unread", "dots", "seen"],
         action: { type: "mark-all-read" },
       },
+      themeSwitchAction(themeSwitchLabel),
       ...(meetingRecorderState === "idle"
         ? [
             {
@@ -9967,6 +9976,7 @@ export function App() {
     sessionCommands,
     shortcutOverrides,
     sidebarDestinationContext,
+    themeSwitchLabel,
   ]);
   const keyboardShortcuts = useMemo(
     () =>
@@ -10042,6 +10052,7 @@ export function App() {
       else if (action.type === "open-settings") setCurrentView("settings");
       else if (action.type === "next-attention-session") goToNextAttentionSession();
       else if (action.type === "mark-all-read") setUnseenCompletedTaskIds([]);
+      else if (action.type === "toggle-theme") toggleThemeRef.current();
       else if (action.type === "meeting-recorder") {
         const command =
           action.command === "start"
@@ -10930,13 +10941,9 @@ export function App() {
                 : []),
               {
                 id: "theme",
-                label:
-                  getEffectiveTheme(themeMode) === "dark"
-                    ? "Switch to light mode"
-                    : "Switch to dark mode",
+                label: themeSwitchLabel,
                 icon: getEffectiveTheme(themeMode) === "dark" ? <Sun /> : <Moon />,
-                onSelect: () =>
-                  handleThemeChange(getEffectiveTheme(themeMode) === "dark" ? "light" : "dark"),
+                onSelect: toggleTheme,
               },
               // Focused density offers no way back from the title bar (it is
               // changed in Settings), as with the old standalone toggle.

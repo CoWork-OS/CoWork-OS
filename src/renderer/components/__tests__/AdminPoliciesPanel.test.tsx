@@ -28,7 +28,8 @@ describe("ShellSandboxPolicySummary", () => {
     expect(markup).toContain("macOS sandbox, Docker");
     expect((markup.match(/>On</g) || []).length).toBe(1);
     expect((markup.match(/>Off</g) || []).length).toBe(2);
-    expect(markup).toContain("COWORK_ALLOW_UNSANDBOXED_SHELL=1");
+    expect(markup).toContain("Under Full access it runs without asking");
+    expect(markup).not.toContain("COWORK_");
     expect(markup).toContain("policies.json");
     // Read-only: changes go through the admin policy update path and its
     // confirmation dialog, not through controls here.

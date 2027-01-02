@@ -198,6 +198,20 @@ describe("the updates of a session", () => {
     expect(updates[0].sounds?.[0].inText).toBe(true);
   });
 
+  it("keeps the longer name of a sound to find it by, and two files of one text apart", () => {
+    const [last, ...before] = updatesOfSession([
+      says(1, "Recording."),
+      event("file_created", 2, { path: "boat/takes/voice.mp3" }),
+      says(3, "Saved voice.mp3"),
+    ]);
+    expect(last.sounds).toMatchObject([
+      { name: "voice.mp3", others: [{ name: "boat/takes/voice.mp3", inText: undefined }] },
+    ]);
+    expect(before[0].sounds).toBeUndefined();
+    const [both] = updatesOfSession([says(1, "old/voice.mp3 is now voice.mp3")]);
+    expect(both.sounds?.map(({ name }) => name)).toEqual(["old/voice.mp3", "voice.mp3"]);
+  });
+
   it("forgets the old name of a sound and gives a new state of it a new id", () => {
     const wrote = (minute: number, more = {}) =>
       event("file_modified", minute, { path: "a.mp3", ...more });

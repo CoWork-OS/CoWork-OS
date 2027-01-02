@@ -69,7 +69,10 @@ export function SoundPlayer({
   load: () => Promise<StudioSoundAnswer>;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const wanted = useOnScreen(ref);
+  const onScreen = useOnScreen(ref);
+  // Stays wanted: asking again gives a long file another address, and the player starts over.
+  const [wanted, setWanted] = useState(false);
+  if (onScreen && !wanted) setWanted(true);
   const latest = useRef(load);
   latest.current = load;
   const [attempt, setAttempt] = useState(0);

@@ -1400,6 +1400,30 @@ describe("Studio project boundaries", () => {
     expect(sql.listOutputs(projectId)[0].itemId).toBeNull();
   });
 
+  it("plays a sound that the agent's last words name without its folder", async () => {
+    const { service, request, daemon } = setup();
+    const film = await service.request("films.save", filmInput, request);
+    const seat = await service.request(
+      "seats.add",
+      { filmId: film.id, handle: "voice", role: "", runtime: PROVIDER, firstMessage: "Begin" },
+      request,
+    );
+    const file = `${filmInput.folder}/takes/voice.mp3`;
+    fs.mkdirSync(path.dirname(path.join(dir, "work", file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, "work", file), "one take");
+    const events: Record<string, unknown[]> = {
+      file_created: [{ id: "a", timestamp: 1, payload: { path: file } }],
+      assistant_message: [{ id: "b", timestamp: 2, payload: { message: "Saved voice.mp3" } }],
+    };
+    vi.spyOn(daemon, "getDurableTaskEvents").mockImplementation(
+      (_id, type) => (events[type] ?? []) as never,
+    );
+    const [update] = await service.request("seats.updates", { filmId: film.id }, request);
+    expect(update.sounds).toEqual([{ id: expect.any(String), name: "voice.mp3", inText: true }]);
+    const input = { filmId: film.id, seatId: seat.id, soundId: update.sounds![0].id };
+    expect(await service.request("seats.sound", input, request)).toHaveProperty("url");
+  });
+
   it("takes a sound file for review and plays only the version that was submitted", async () => {
     const { service, request } = setup();
     const { id: projectId } = await service.request("projects.save", book, request);

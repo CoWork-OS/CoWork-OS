@@ -12,7 +12,7 @@ import {
   STUDIO_SOUND_FILE,
   type StudioTurn,
 } from "../../../shared/studio";
-import type { SessionUpdate } from "../contracts";
+import type { SessionSound, SessionUpdate } from "../contracts";
 
 /** Session events an update is made of. */
 export const UPDATE_EVENTS = [
@@ -85,21 +85,35 @@ function soundsInText(text: string): string[] {
 /** One may be given from the project's folder, the workspace or the top of the disk. */
 const isSameFile = (a: string, b: string) => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
 
-/** An agent names a file while it makes, checks and hands it in. One player is enough. */
+/**
+ * An agent names a file while it makes, checks and hands it in. One player is enough, in the
+ * newest update. The other names stay as `others`, because the last one is often only short.
+ */
 function keepNewestSounds(updates: readonly SessionUpdate[]): void {
-  const seen: string[] = [];
+  const kept: SessionSound[] = [];
   for (const update of updates.toReversed()) {
+    const own: SessionSound[] = [];
     const named = soundsInText(update.text ?? "").map((name) => ({
       id: pictureId(`text\0${name}`, update.at),
       name,
       inText: true,
     }));
-    const sounds = [...(update.sounds ?? []), ...named].filter(({ name }) => {
-      if (seen.some((other) => isSameFile(other, name))) return false;
-      seen.push(name);
-      return true;
-    });
-    if (sounds.length > 0) update.sounds = sounds.slice(0, SOUNDS_PER_UPDATE);
+    for (const sound of [...(update.sounds ?? []), ...named]) {
+      const { name, inText } = sound;
+      // One text can name two files, such as old/a.mp3 and a.mp3.
+      const same =
+        kept.find((other) => other.name === name) ??
+        kept.find((other) => isSameFile(other.name, name)) ??
+        own.find(
+          (other) =>
+            isSameFile(other.name, name) &&
+            (!other.inText || path.isAbsolute(other.name) || path.isAbsolute(name)),
+        );
+      if (same) (same.others ??= []).push({ name, inText });
+      else own.push(sound);
+    }
+    kept.push(...own);
+    if (own.length > 0) update.sounds = own.slice(0, SOUNDS_PER_UPDATE);
     else delete update.sounds;
   }
 }
